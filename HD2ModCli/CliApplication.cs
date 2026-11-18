@@ -2671,6 +2671,25 @@ public static class CliApplication
 					+ (degradedTotal == 0 ? string.Empty : $"{degradedTotal} 个只剩兜底灰材质（颜色/图案不对）")
 					+ "。明细见 --json 的 missingMaterials / degradedMaterials。";
 
+			foreach (var outcome in results)
+			{
+				if (!Directory.Exists(outcome.OutputDirectory))
+					continue;
+				var role = string.Equals(outcome.Kind, "model", StringComparison.OrdinalIgnoreCase)
+					? ModProvenanceRole.Model
+					: ModProvenanceRole.Material;
+				var extracted = await ModProvenanceService.ExtractFromVpkFilesAsync(
+					[new VpkProvenanceInput(outcome.VpkPath, role)]).ConfigureAwait(false);
+				var steps = ModProvenanceService.AppendOrFoldStep(
+					Array.Empty<ProvenanceStepRecord>(),
+					ModProvenanceOperation.L4d2VpkImport,
+					$"通过 vpk2patch 转换来源 VPK：{Path.GetFileName(outcome.VpkPath)}",
+					extracted.Select(item => item.SourceId).ToArray());
+				ModProvenanceFile.TryWrite(
+					outcome.OutputDirectory,
+					new ModProvenanceDocument(ModProvenanceSchema.Current, DateTimeOffset.UtcNow, extracted, steps));
+			}
+
 			Emit(invocation.Options,
 				new
 				{

@@ -115,6 +115,25 @@ public static class SectionalModBuilder
 				cancellationToken)
 			.ConfigureAwait(false);
 
+		// 5. 将刚才 CustomModelConversionService 写入的 custom_model_convert 步骤精确升级为 custom_model_sectional。
+		var existingProvenance = ModProvenanceFile.TryRead(modDirectory);
+		if (existingProvenance is not null)
+		{
+			var steps = existingProvenance.Steps.ToList();
+			if (steps.Count > 0 && string.Equals(steps[^1].Operation, ModProvenanceOperation.CustomModelConvert, StringComparison.OrdinalIgnoreCase))
+			{
+				steps[^1] = steps[^1] with
+				{
+					Operation = ModProvenanceOperation.CustomModelSectional,
+					Summary = $"生成分件自定义素体「{name.Trim()}」",
+					LastExecutedUtc = DateTimeOffset.UtcNow,
+				};
+				ModProvenanceFile.TryWrite(
+					modDirectory,
+					existingProvenance with { UpdatedUtc = DateTimeOffset.UtcNow, Steps = steps });
+			}
+		}
+
 		return new SectionalModArtifacts(
 			modDirectory,
 			payloadDirectory,

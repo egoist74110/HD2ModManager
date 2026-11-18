@@ -41,6 +41,7 @@ internal static class ScenarioCatalog
         ["cards-swap"] = () => CardScenario.BuildSwap("cards-swap"),
         ["moddetails"] = () => ModDetailsScenario.Build("moddetails", vpk: false),
         ["moddetails-vpk"] = () => ModDetailsScenario.Build("moddetails-vpk", vpk: true),
+        ["moddetails-provenance"] = () => ModDetailsScenario.Build("moddetails-provenance", vpk: true, provenanceFocus: true),
         ["moddetails-materials"] = () => ModDetailsScenario.Build("moddetails-materials", vpk: true, materials: true),
         ["moddetails-materials-empty"] = () => ModDetailsScenario.Build("moddetails-materials-empty", vpk: true, materials: true, filteredEmpty: true),
         ["nav"] = () => NavScenario.Build("nav", 1200),

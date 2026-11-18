@@ -2039,6 +2039,16 @@ namespace HD2ModManager.ViewModels
             + $"默认 {SettingsService.DefaultHeadScale:0.####}（8/7，现行比例）。"
             + "只影响 VPK 构建出的角色网格：头围绕颈/头接缝等比缩放，不碰材质与 id。";
 
+        public string ConverterNickname
+        {
+            get => SettingsService.GetConverterNickname() ?? string.Empty;
+            set
+            {
+                SettingsService.SetConverterNickname(value);
+                OnPropertyChanged(nameof(ConverterNickname));
+            }
+        }
+
 
         public RelayCommand OpenModFolderCommand { get; }
         public RelayCommand ResetModFolderCommand { get; }
@@ -2046,6 +2056,7 @@ namespace HD2ModManager.ViewModels
         public RelayCommand OpenDefaultExportFolderCommand { get; }
         public RelayCommand ResetDefaultExportPathCommand { get; }
         public RelayCommand ResetHeadScaleCommand { get; }
+        public RelayCommand ClearConverterNicknameCommand { get; }
         public RelayCommand DetectGameDataFolderCommand { get; }
         public RelayCommand ViewGameDataIndexCommand { get; }
         public RelayCommand OpenArmorRegistryCommand { get; }
@@ -2094,6 +2105,11 @@ namespace HD2ModManager.ViewModels
                 // 默认值必须是原来那个数，"看起来一样"不等于一样。
                 SettingsService.SetHeadScale(SettingsService.DefaultHeadScale);
                 OnPropertyChanged(nameof(HeadScaleText));
+            });
+            ClearConverterNicknameCommand = new RelayCommand(() =>
+            {
+                SettingsService.SetConverterNickname(null);
+                OnPropertyChanged(nameof(ConverterNickname));
             });
             DetectGameDataFolderCommand = new RelayCommand(DetectGameDataFolder);
             ViewGameDataIndexCommand = new RelayCommand(_ => ViewGameDataIndex(), _ => !IsLoadingGameDataIndex);
@@ -2260,6 +2276,7 @@ namespace HD2ModManager.ViewModels
             OnPropertyChanged(nameof(DefaultExportPath));
             OnPropertyChanged(nameof(HeadScaleText));
             OnPropertyChanged(nameof(HeadScaleHint));
+            OnPropertyChanged(nameof(ConverterNickname));
             _ = RefreshAssetIndexStatusAsync();
         }
 

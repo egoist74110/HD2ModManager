@@ -918,6 +918,16 @@ namespace HD2ModManager.Services
                     // 保留 Mod 自有的非 Patch 文件，仅以生成结果替换 Patch 及其 sidecar。
                     CopyNonPatchFiles(rollbackDirectory, targetDirectory, cancellationToken);
                     CopyFiles(sourceDirectory, targetDirectory, sourcePatchFiles, cancellationToken);
+                    var generatedProvenance = ModProvenanceFile.TryRead(sourceDirectory);
+                    if (generatedProvenance is not null)
+                    {
+                        var previousProvenance = ModProvenanceFile.TryRead(targetDirectory);
+                        var mergedProvenance = ModProvenanceService.MergeDocuments(
+                            previousProvenance,
+                            generatedProvenance,
+                            preferIncomingSameWeight: true);
+                        ModProvenanceFile.TryWrite(targetDirectory, mergedProvenance);
+                    }
                     SetDirectoryReadOnly(targetDirectory, readOnly: true);
                 }
                 catch

@@ -369,6 +369,16 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 				CopyExternalInstallFiles(sourceNodeDir, destDir, preferHardLinks, cancellationToken);
 			}
 			CopyResolvedIcon(sourceRoot, destDir, node, manifest, cancellationToken);
+			if (kvp.Key == imported.RootId)
+			{
+				var rootSourceProvenance = ModProvenanceFile.TryRead(sourceRoot);
+				var combinedRootProvenance = ModProvenanceService.MergeDocuments(rootSourceProvenance, manifest?.Provenance);
+				if (combinedRootProvenance.HasExportableAttribution || combinedRootProvenance.Sources.Count > 0)
+				{
+					var destProvenance = ModProvenanceFile.TryRead(destDir);
+					ModProvenanceFile.TryWrite(destDir, ModProvenanceService.MergeDocuments(destProvenance, combinedRootProvenance));
+				}
+			}
 			ModNodeStorageProtocol.SynchronizeNodeMetadata(destDir, node, cancellationToken);
 			NormalizePatchDirectories(destDir, cancellationToken);
 			WriteSectionalPatchManifest(destDir, cancellationToken);
@@ -1180,13 +1190,24 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 		foreach (var file in Directory.EnumerateFiles(sourceDir))
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			if (string.Equals(Path.GetFileName(file), ImportTemporaryMarkerFileName, StringComparison.OrdinalIgnoreCase))
+			var fileName = Path.GetFileName(file);
+			if (string.Equals(fileName, ImportTemporaryMarkerFileName, StringComparison.OrdinalIgnoreCase))
 				continue;
-			var destination = Path.Combine(destDir, Path.GetFileName(file));
+			var destination = Path.Combine(destDir, fileName);
 			if (File.Exists(destination))
 			{
+				if (string.Equals(fileName, ModProvenanceFile.FileName, StringComparison.OrdinalIgnoreCase))
+				{
+					var existingProv = ModProvenanceFile.TryReadFile(destination);
+					var incomingProv = ModProvenanceFile.TryReadFile(file);
+					var mergedProv = ModProvenanceService.MergeDocuments(existingProv, incomingProv);
+					ModProvenanceFile.TryWrite(destDir, mergedProv);
+					continue;
+				}
+				if (string.Equals(fileName, ModProvenanceFile.CreditsFileName, StringComparison.OrdinalIgnoreCase))
+					continue;
 				if (FilesAreByteIdentical(file, destination)) continue;
-				throw new InvalidDataException($"同一个逻辑选项的多个 Include 包含同名但内容不同的文件：{Path.GetFileName(file)}。");
+				throw new InvalidDataException($"同一个逻辑选项的多个 Include 包含同名但内容不同的文件：{fileName}。");
 			}
 			if (preferHardLinks)
 			{

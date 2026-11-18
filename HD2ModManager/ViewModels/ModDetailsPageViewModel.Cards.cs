@@ -21,7 +21,8 @@ public sealed record ModDetailsCardState(
     bool ShowVpkComponentCard,
     bool ShowUserStatusCard,
     bool ShowOutdatedCompatibility,
-    bool ShowKitPollution = false);
+    bool ShowKitPollution = false,
+    bool ShowProvenance = false);
 
 public static class ModDetailsCardLayout
 {
@@ -30,11 +31,15 @@ public static class ModDetailsCardLayout
     public const string SectionalActionsCardId = "sectional-actions";
     public const string VpkComponentsCardId = "vpk-components";
     public const string UserStatusCardId = "user-status";
+    public const string ProvenanceCardId = "mod-provenance";
     public const string AssetTagsCardId = "asset-tags";
     public const string CompatibilityCardId = "model-compatibility";
     public const string KitPollutionCardId = "kit-pollution";
 
-    public static IReadOnlyList<CardDescriptor> Create(object data, ICommand applyVpkComponentsCommand)
+    public static IReadOnlyList<CardDescriptor> Create(
+        object data,
+        ICommand applyVpkComponentsCommand,
+        ICommand? copyProvenanceCreditsCommand = null)
     {
         ArgumentNullException.ThrowIfNull(data);
 
@@ -52,6 +57,14 @@ public static class ModDetailsCardLayout
                 HeaderContent = new CardHeaderAction("应用", applyVpkComponentsCommand)
             },
             new CardDescriptor(UserStatusCardId, CardKind.UserStatus, data) { Order = 70, Title = "当前状态" },
+            new CardDescriptor(ProvenanceCardId, CardKind.ModProvenance, data)
+            {
+                Order = 75,
+                Title = "来源与贡献",
+                HeaderContent = copyProvenanceCreditsCommand is null
+                    ? null
+                    : new CardHeaderAction("复制署名说明", copyProvenanceCreditsCommand),
+            },
             new CardDescriptor(AssetTagsCardId, CardKind.AssetTags, data) { Order = 80, Title = "资产标签" },
             new CardDescriptor(CompatibilityCardId, CardKind.ModelCompatibility, data) { Order = 90, Title = "模型兼容性" },
             new CardDescriptor(KitPollutionCardId, CardKind.KitPollution, data) { Order = 85, Title = "共用部件" },
@@ -73,6 +86,7 @@ public static class ModDetailsCardLayout
                 SectionalActionsCardId => state.IsVpkMod,
                 VpkComponentsCardId => state.ShowVpkComponentCard,
                 UserStatusCardId => state.ShowUserStatusCard,
+                ProvenanceCardId => state.ShowProvenance,
                 AssetTagsCardId => state.CanUsePatchTools,
                 CompatibilityCardId => state.ShowOutdatedCompatibility,
                 KitPollutionCardId => state.ShowKitPollution,
@@ -96,7 +110,7 @@ public partial class ModDetailsPageViewModel
             if (_cards is null)
             {
                 _cards = new ObservableCollection<CardDescriptor>(
-                    ModDetailsCardLayout.Create(this, ApplyVpkComponentsCommand));
+                    ModDetailsCardLayout.Create(this, ApplyVpkComponentsCommand, CopyProvenanceCreditsCommand));
                 ModDetailsCardLayout.Sync(_cards, BuildCardState());
             }
 
@@ -119,7 +133,8 @@ public partial class ModDetailsPageViewModel
         ShowVpkComponentCard: ShowVpkComponentCard,
         ShowUserStatusCard: ShowUserStatusCard,
         ShowOutdatedCompatibility: ShowOutdatedCompatibility,
-        ShowKitPollution: ShowKitPollutionCard);
+        ShowKitPollution: ShowKitPollutionCard,
+        ShowProvenance: ShowProvenanceCard);
 
     private void OnCardStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

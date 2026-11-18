@@ -91,6 +91,20 @@ internal static class CliCrossArmorTransferExecutor
 			{
 				throw new CliUserException("CrossArmorOutputAlreadyExists", $"输出目录在生成过程中已出现：{target}。为避免混合旧文件，CLI 未发布本次结果。 ");
 			}
+			var targetDisplayNames = validation.Current.CorePlan.SelectedTargets
+				.Select(item => item.DisplayName)
+				.Where(name => !string.IsNullOrWhiteSpace(name))
+				.ToArray();
+			await ModProvenanceService.InheritAndWriteDerivedAsync(
+				[ModProvenanceService.ResolveOwningModDirectory(validation.Current.SourcePatchTocPath)],
+				staged,
+				ModProvenanceOperation.CrossArmorTransfer,
+				targetDisplayNames.Length > 0
+					? $"跨护甲迁移至目标装备（{string.Join("、", targetDisplayNames.Take(3))}{(targetDisplayNames.Length > 3 ? "…" : string.Empty)}）"
+					: "跨护甲模型迁移",
+				modsRootDirectory: workspace.LibraryRoot,
+				writeCreditsFile: true,
+				cancellationToken: cancellationToken).ConfigureAwait(false);
 			Directory.Move(staged, target);
 			return new CliCrossArmorTransferExecutionResult(
 				true,

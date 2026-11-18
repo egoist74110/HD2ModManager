@@ -514,38 +514,7 @@ public static class VpkImportPlanner
 
 	/// <summary>读 <c>addoninfo.txt</c> 里的 <c>addonTitle</c>；读不到返回 <c>null</c>。</summary>
 	private static string? ReadAddonTitle(VpkArchive archive)
-	{
-		var entry = archive.Entries.FirstOrDefault(candidate =>
-			candidate.Extension.Equals("txt", StringComparison.OrdinalIgnoreCase)
-			&& candidate.FileName.Equals("addoninfo", StringComparison.OrdinalIgnoreCase));
-		if (entry is null)
-			return null;
-		try
-		{
-			// addoninfo 是键值文本，不是 UTF-8 保证的：中文标题在实测样本里有 GBK 的。
-			var bytes = archive.Read(entry);
-			var text = System.Text.Encoding.UTF8.GetString(bytes);
-			if (text.Contains('\uFFFD', StringComparison.Ordinal))
-				text = System.Text.Encoding.GetEncoding(936).GetString(bytes);
-			foreach (var line in text.Split('\n'))
-			{
-				var trimmed = line.Trim();
-				var lower = trimmed.ToLowerInvariant();
-				if (!lower.StartsWith("addontitle", StringComparison.Ordinal))
-					continue;
-				var start = trimmed.IndexOf('"');
-				var end = trimmed.LastIndexOf('"');
-				if (start >= 0 && end > start)
-					return trimmed[(start + 1)..end].Trim();
-			}
-		}
-		catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException)
-		{
-			return null;
-		}
-
-		return null;
-	}
+		=> VpkAddonMetadataReader.Read(archive).RawAddonTitle;
 
 	/// <summary>
 	/// 开关的显示名。优先级：<c>addonTitle</c> 方括号里的内容 → <c>addonTitle</c> → 文件名。

@@ -146,9 +146,14 @@ public sealed class CanonicalSameKeyReconstructionService : IModSameKeyReconstru
 		{
 			try
 			{
-				return await GenerateGroupedCandidateAsync(
+				var groupedResult = await GenerateGroupedCandidateAsync(
 					source, patch, index, plan, resolver, targetReader, avatarTransforms, output, artifacts,
 					cancellationToken, progress, operationId, sourceReadRequest, useSharedHiddenUnitTemplate).ConfigureAwait(false);
+				if (groupedResult.IsSuccessful)
+				{
+					await TryWriteSameKeyProvenanceAsync(source, modsRootDirectory, output, cancellationToken).ConfigureAwait(false);
+				}
+				return groupedResult;
 			}
 			catch (Exception exception) when (exception is not OperationCanceledException)
 			{
@@ -347,6 +352,7 @@ public sealed class CanonicalSameKeyReconstructionService : IModSameKeyReconstru
         Report(progress, operationId, "WriteCandidate", $"Canonical Patch 打包完成，用时={writeStopwatch.ElapsedMilliseconds}ms", 1, 1);
         artifacts.Log($"[WRITE-DONE] Units={jobs.Count}; Replacements={replacementMeshCount}; Hidden={minifiedMeshCount}");
 		await artifacts.WriteReportAsync("WrittenForGameTest", $"Unit={jobs.Count}; 替换Mesh={replacementMeshCount}; 极小化Mesh={minifiedMeshCount}", issues.Select(issue => issue.Message).ToArray(), cancellationToken).ConfigureAwait(false);
+        await TryWriteSameKeyProvenanceAsync(source, modsRootDirectory, output, cancellationToken).ConfigureAwait(false);
         return new SameKeyReconstructionOperationResult(true, output, null, artifacts.ReportPath, jobs.Count,
             replacementUnitCount, minifyOnlyUnitCount, replacementMeshCount, minifiedMeshCount, issues);
     }
@@ -956,6 +962,27 @@ public sealed class CanonicalSameKeyReconstructionService : IModSameKeyReconstru
         public ModInformationReadRequest Request { get; } = request;
 
         public void Dispose() => reader.ClearOperation(operationId);
+    }
+
+    private static async ValueTask TryWriteSameKeyProvenanceAsync(
+        ModNode source,
+        string modsRootDirectory,
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        if (modsRootDirectory.Contains("hd2modmanager-legacy2sectional", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        var sourceDir = Path.Combine(modsRootDirectory, source.RelativePath);
+        await ModProvenanceService.InheritAndWriteDerivedAsync(
+            [ModProvenanceService.ResolveOwningModDirectory(sourceDir)],
+            outputDirectory,
+            ModProvenanceOperation.SameKeyReconstruction,
+            $"对「{source.Metadata.Name}」执行同 ID 兼容性升级重构",
+            outputDisplayName: source.Metadata.Name,
+            modsRootDirectory: modsRootDirectory,
+            writeCreditsFile: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     private static HD2ModCore.Domain.PatchTocEntry ToCoreEntry(HD2ModAdaptation.PatchReconstruction.PatchTocEntry entry) => new(new CoreAssetKey(entry.AssetKey.TypeId, entry.AssetKey.FileId), entry.SourceFilePath, entry.SourceFileName, entry.TocDataOffset, entry.StreamOffset, entry.GpuResourceOffset, entry.Unknown1, entry.Unknown2, entry.TocDataSize, entry.StreamSize, entry.GpuResourceSize, entry.Unknown3, entry.Unknown4, entry.EntryIndex);

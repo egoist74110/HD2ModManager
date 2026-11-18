@@ -11,6 +11,7 @@ internal sealed class StandardModManifest
     public string? IconPath { get; init; }
     public List<StandardModManifestOption> Options { get; init; } = [];
     public List<StandardModManifestNode>? Nodes { get; init; }
+    public Domain.ModProvenanceDocument? Provenance { get; init; }
 
     public static StandardModManifest? TryLoad(string packageRoot)
     {

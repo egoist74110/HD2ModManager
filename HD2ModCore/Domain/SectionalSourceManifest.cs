@@ -85,6 +85,12 @@ public sealed record SectionalSourceEntry(
 	/// <para>旧文件没有这一项时为空表，转换退回旧路径。</para>
 	/// </summary>
 	public IReadOnlyList<SectionalSourceUnitCell> Units { get; init; } = [];
+
+	/// <summary>
+	/// 装配时从该父节点继承的有效来源 ID 列表（<c>ProvenanceSourceRecord.SourceId</c>）。
+	/// 用于后续拆件转换时按实际命中白名单的 <see cref="PatchFiles"/> 精确对账有效/历史来源，不依赖父节点目录仍在库中。
+	/// </summary>
+	public IReadOnlyList<string>? ProvenanceSourceIds { get; init; }
 }
 
 /// <summary>

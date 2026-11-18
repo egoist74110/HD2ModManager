@@ -65,6 +65,20 @@ public sealed class ModFolderTreeExporter : IModFolderTreeExporter
 			throw new KeyNotFoundException($"导出失败：库里找不到节点 {rootNodeId}。");
 
 		var tree = CollectSubtree(snapshot, rootNodeId);
+		// 只在内存中读取或按需补全导出树各节点的溯源记录，绝不改动库内磁盘文件。
+		var provenanceByNode = new Dictionary<ModNodeId, ModProvenanceDocument>();
+		foreach (var treeNode in tree.Nodes)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			var dir = ResolveNodeDirectory(treeNode);
+			var (provDoc, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(dir, _paths.ModsDirectory, cancellationToken)
+				.ConfigureAwait(false);
+			if (provDoc is { HasExportableAttribution: true })
+				provenanceByNode[treeNode.Id] = provDoc;
+		}
+
+		var optionProvenanceSummaries = new List<ExportNodeProvenanceSummary>();
 		var zipPath = Path.GetFullPath(destinationZipPath);
 		var directory = Path.GetDirectoryName(zipPath);
 		if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -83,6 +97,19 @@ public sealed class ModFolderTreeExporter : IModFolderTreeExporter
 		{
 			zip = ZipFile.Open(temporaryPath, ZipArchiveMode.Create);
 			WriteNode(root, string.Empty, isRoot: true);
+
+			// 顶层汇总署名文件：仅在整棵树存在至少 1 条有效来源或转换步骤时写出；无来源纯普通 Mod 不写任何空白文件。
+			provenanceByNode.TryGetValue(root.Id, out var rootProvenance);
+			var creditsText = ModProvenanceService.FormatCreditsText(
+				root.Metadata.Name,
+				rootProvenance,
+				optionProvenanceSummaries);
+			if (!string.IsNullOrWhiteSpace(creditsText) && writtenEntries.Add(ModProvenanceFile.CreditsFileName))
+			{
+				WriteUtf8TextEntry(zip, ModProvenanceFile.CreditsFileName, creditsText);
+				fileCount++;
+			}
+
 			zip.Dispose();
 			zip = null;
 
@@ -145,6 +172,20 @@ public sealed class ModFolderTreeExporter : IModFolderTreeExporter
 				fileCount++;
 			}
 
+			// 机器可读来源记录：让从 Nexus 下载该发布包的玩家重新拖入 HD2ModManager 时能继续继承原始来源链。
+			if (provenanceByNode.TryGetValue(node.Id, out var nodeProvenance))
+			{
+				if (!isRoot)
+					optionProvenanceSummaries.Add(new ExportNodeProvenanceSummary(zipDirectory, nodeProvenance));
+
+				var provEntryPath = CombineZipPath(zipDirectory, ModProvenanceFile.FileName);
+				if (writtenEntries.Add(provEntryPath))
+				{
+					WriteUtf8TextEntry(zip!, provEntryPath, ModProvenanceFile.Serialize(nodeProvenance));
+					fileCount++;
+				}
+			}
+
 			if (!tree.ChildrenByParent.TryGetValue(node.Id, out var childIds)) return;
 			var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (var childId in childIds)
@@ -191,13 +232,17 @@ public sealed class ModFolderTreeExporter : IModFolderTreeExporter
 		{
 			if (ManagerMetadataFiles.Contains(file.Name)) continue;
 			if (file.Name.Equals(DescriptionFileName, StringComparison.OrdinalIgnoreCase)) continue;
+			if (file.Name.Equals(ModProvenanceFile.FileName, StringComparison.OrdinalIgnoreCase)) continue;
+			if (file.Name.Equals(ModProvenanceFile.CreditsFileName, StringComparison.OrdinalIgnoreCase)) continue;
 			payload.Add(new PayloadFile(file.FullPath, file.Name));
 		}
 
 		if (!useOverwrite) return payload;
 
 		var overwriteFiles = EnumerateTopLevelFiles(overwriteDirectory)
-			.Where(file => !ManagerMetadataFiles.Contains(file.Name))
+			.Where(file => !ManagerMetadataFiles.Contains(file.Name)
+				&& !file.Name.Equals(ModProvenanceFile.FileName, StringComparison.OrdinalIgnoreCase)
+				&& !file.Name.Equals(ModProvenanceFile.CreditsFileName, StringComparison.OrdinalIgnoreCase))
 			.ToArray();
 		var replaced = overwriteFiles
 			.Select(file => file.Name)
@@ -309,6 +354,14 @@ public sealed class ModFolderTreeExporter : IModFolderTreeExporter
 			var candidate = $"{name} ({suffix})";
 			if (used.Add(candidate)) return candidate;
 		}
+	}
+
+	private static void WriteUtf8TextEntry(ZipArchive zip, string entryPath, string content)
+	{
+		var entry = zip.CreateEntry(entryPath, CompressionLevel.Optimal);
+		using var stream = entry.Open();
+		using var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+		writer.Write(content);
 	}
 
 	private static string CombineZipPath(string directory, string name)

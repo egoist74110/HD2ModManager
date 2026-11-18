@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using HD2ModCore.Domain;
 using HD2ModManager.Controls.Cards;
 using HD2ModManager.ViewModels;
 
@@ -131,20 +132,82 @@ public sealed class ModDetailsStub
             if (_cards is not null) return _cards;
 
             _cards = new ObservableCollection<CardDescriptor>(
-                ModDetailsCardLayout.Create(this, ApplyVpkComponentsCommand));
+                ModDetailsCardLayout.Create(this, ApplyVpkComponentsCommand, CopyProvenanceCreditsCommand));
             ModDetailsCardLayout.Sync(_cards, new ModDetailsCardState(
                 HasDescription: HasDescription,
                 CanUsePatchTools: CanUsePatchTools,
-                ShowPatchSettingsCard: ShowPatchSettingsCard,
                 IsDecoration: IsDecoration,
                 CanShowDecorationPlan: CanShowDecorationPlan,
                 IsVpkMod: IsVpkMod,
                 ShowVpkComponentCard: ShowVpkComponentCard,
                 ShowUserStatusCard: ShowUserStatusCard,
-                ShowOutdatedCompatibility: ShowOutdatedCompatibility));
+                ShowOutdatedCompatibility: ShowOutdatedCompatibility,
+                ShowProvenance: ShowProvenanceCard));
             return _cards;
         }
     }
+
+    public bool ShowProvenanceCard { get; set; }
+    public ObservableCollection<ProvenanceSourceItemViewModel> ActiveProvenanceSources { get; } = new()
+    {
+        new ProvenanceSourceItemViewModel(new ProvenanceSourceRecord(
+            SourceId: "sha256:9f86d081884c7d65",
+            SourceGame: ModProvenanceGame.L4d2,
+            SourceKind: ModProvenanceSourceKind.L4d2Vpk,
+            Role: ModProvenanceRole.Model,
+            OriginalFileName: "chiffon_model.vpk",
+            Sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            OriginalTitle: "Chiffon - LUNALICE [Rochelle]",
+            TitleEvidence: ModProvenanceEvidence.FileDeclared,
+            OriginalAuthor: "ExampleCreator",
+            AuthorRole: ModProvenanceAuthorRole.AuthorDeclared,
+            AuthorEvidence: ModProvenanceEvidence.FileDeclared,
+            OriginalVersion: "1.2",
+            WorkshopId: "2876543210",
+            WorkshopEvidence: ModProvenanceEvidence.WorkshopPath,
+            SourceUrl: "https://steamcommunity.com/sharedfiles/filedetails/?id=2876543210",
+            UrlEvidence: ModProvenanceEvidence.WorkshopPath,
+            LicenseNotes: "Original character by LUNALICE. Ported to L4D2 by ExampleCreator. Please credit original authors when sharing.")),
+        new ProvenanceSourceItemViewModel(new ProvenanceSourceRecord(
+            SourceId: "sha256:a1b2c3d4e5f60718",
+            SourceGame: ModProvenanceGame.L4d2,
+            SourceKind: ModProvenanceSourceKind.L4d2Vpk,
+            Role: ModProvenanceRole.Material,
+            OriginalFileName: "2899999999.vpk",
+            Sha256: "a1b2c3d4e5f607189a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            CandidateWorkshopId: "2899999999",
+            WorkshopEvidence: ModProvenanceEvidence.UnverifiedFilenameCandidate)),
+    };
+    public ObservableCollection<ProvenanceSourceItemViewModel> HistoricalProvenanceSources { get; } = new()
+    {
+        new ProvenanceSourceItemViewModel(new ProvenanceSourceRecord(
+            SourceId: "sha256:deadbeef00112233",
+            Participation: ModProvenanceParticipation.Historical,
+            DeactivatedReason: "重构建时该来源文件已不在输入集中",
+            SourceGame: ModProvenanceGame.L4d2,
+            SourceKind: ModProvenanceSourceKind.L4d2Vpk,
+            Role: ModProvenanceRole.Material,
+            OriginalFileName: "old_2k_textures.vpk",
+            OriginalAuthor: "OldTexturePacker",
+            AuthorEvidence: ModProvenanceEvidence.FileDeclared)),
+    };
+    public ObservableCollection<ProvenanceStepItemViewModel> ProvenanceSteps { get; } = new()
+    {
+        new ProvenanceStepItemViewModel(new ProvenanceStepRecord(
+            1, ModProvenanceOperation.L4d2VpkImport, "HD2ModManager", "1.5.19", null,
+            "从 2 个 L4D2 VPK 导入并转换为自定义素体（1 个模型包、1 个材质包）",
+            [], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1)),
+        new ProvenanceStepItemViewModel(new ProvenanceStepRecord(
+            2, ModProvenanceOperation.VpkRebuild, "HD2ModManager", "1.5.19", "潜兵转换员",
+            "使用 2 个有效来源 VPK 重构建产物",
+            [], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 3)),
+    };
+    public bool HasActiveProvenanceSources => ActiveProvenanceSources.Count > 0;
+    public bool ShowEmptyActiveSourcesHint => !HasActiveProvenanceSources;
+    public bool HasProvenanceSteps => ProvenanceSteps.Count > 0;
+    public bool HasHistoricalProvenanceSources => HistoricalProvenanceSources.Count > 0;
+    public string HistoricalProvenanceHeader => $"曾参与但已移出当前产物的历史来源（{HistoricalProvenanceSources.Count} 项）";
+    public ICommand CopyProvenanceCreditsCommand => Noop;
 
     public ICommand Noop { get; } = new AlwaysCommand();
 

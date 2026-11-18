@@ -192,6 +192,15 @@ public sealed class ArmorNormalizationService : IArmorNormalizationService
             processed++;
             progress?.Report(new ArmorNormalizationProgress("Patch", processed, patches.Count));
         }
+        await ModProvenanceService.InheritAndWriteDerivedAsync(
+            [ModProvenanceService.ResolveOwningModDirectory(sourceDirectory)],
+            outputDirectory,
+            ModProvenanceOperation.ArmorNormalization,
+            $"对「{source.Metadata.Name}」执行护甲标准承载规整",
+            outputDisplayName: source.Metadata.Name,
+            modsRootDirectory: modsRootDirectory,
+            writeCreditsFile: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         return new(true, outputDirectory, processed, rebuiltUnits, hiddenUnits, issues);
     }
 

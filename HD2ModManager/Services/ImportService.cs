@@ -282,6 +282,20 @@ namespace HD2ModManager.Services
                         File.Copy(source, destination, overwrite: true);
                     }
 
+                    // 同源二次导入更新：非破坏性合并新包提取的溯源与原有记录（不抹掉已有作者、链接与历史步骤）。
+                    var incomingProvenance = ModProvenanceFile.TryRead(packageDirectory);
+                    if (incomingProvenance is not null)
+                    {
+                        var (existingProvenance, _) = await ModProvenanceService
+                            .ReadOrBackfillInMemoryAsync(targetDirectory, _paths.ModsDirectory, ct)
+                            .ConfigureAwait(false);
+                        var mergedProvenance = ModProvenanceService.MergeDocuments(
+                            existingProvenance,
+                            incomingProvenance,
+                            preferIncomingSameWeight: true);
+                        ModProvenanceFile.TryWrite(targetDirectory, mergedProvenance);
+                    }
+
                     var guid = node.Id.Value.ToString("N");
                     guids.Add(guid);
                     affected.Add(node.Id);

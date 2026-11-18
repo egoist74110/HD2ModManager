@@ -61,6 +61,8 @@ namespace HD2ModManager.Services
             public double? HeadScale { get; set; }
             // 低污染模式（P6）：VPK 模型 Mod 编译到自身素体时压缩成 2/3 个 unit。默认关；切换后需一键重构建才生效。
             public bool LowPollutionMode { get; set; } = false;
+            // 可选的转换者自定义昵称（不读取系统用户名；未填时仅记录工具自动转换）。
+            public string? ConverterNickname { get; set; }
         }
 
         public const string DefaultAssetMetadataRepository = GitHubAssetMetadataSyncService.DefaultRepositoryRawBaseUrl;
@@ -121,10 +123,33 @@ namespace HD2ModManager.Services
         /// </summary>
         public static void ApplyToVpkBuild()
         {
+            var settings = LoadAll();
             // 没设过就不传（null）：让转换器用它自己的 8/7，命令行参数也就与以前完全一致。
-            VpkRebuildService.HeadScale = LoadAll()?.HeadScale is { } stored && double.IsFinite(stored)
+            VpkRebuildService.HeadScale = settings?.HeadScale is { } stored && double.IsFinite(stored)
                 ? Math.Clamp(stored, MinHeadScale, MaxHeadScale)
                 : null;
+            ModProvenanceService.ContributorNickname = settings?.ConverterNickname;
+        }
+
+        public static string? GetConverterNickname()
+        {
+            try
+            {
+                return ModProvenanceService.NormalizeNickname(LoadAll()?.ConverterNickname);
+            }
+            catch { return null; }
+        }
+
+        public static bool SetConverterNickname(string? nickname)
+        {
+            try
+            {
+                var normalized = ModProvenanceService.NormalizeNickname(nickname);
+                Update(model => model.ConverterNickname = normalized);
+                ModProvenanceService.ContributorNickname = normalized;
+                return true;
+            }
+            catch { return false; }
         }
 
         public static string GetDefaultExportPath()

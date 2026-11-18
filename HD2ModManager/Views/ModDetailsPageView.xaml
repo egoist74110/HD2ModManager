@@ -251,6 +251,157 @@
                 </StackPanel>
             </DataTemplate>
 
+            <DataTemplate x:Key="CardTemplate.ModProvenance">
+                <StackPanel>
+                    <TextBlock Text="原始作品信息（当前有效来源）"
+                               FontWeight="SemiBold"
+                               FontSize="13"
+                               Foreground="{StaticResource TextPrimary}"/>
+                    <TextBlock Text="来源未知（未检测到可识别的跨游戏原始元数据）"
+                               FontSize="12"
+                               Foreground="{StaticResource TextSecondary}"
+                               Margin="0,4,0,0"
+                               Visibility="{Binding ShowEmptyActiveSourcesHint, Converter={StaticResource BoolToVis}}"/>
+                    <ItemsControl ItemsSource="{Binding ActiveProvenanceSources}"
+                                  Margin="0,6,0,0"
+                                  Visibility="{Binding HasActiveProvenanceSources, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{StaticResource SurfaceMuted}"
+                                        CornerRadius="4"
+                                        Padding="10,8"
+                                        Margin="0,0,0,6">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontWeight="SemiBold"
+                                                       FontSize="13"
+                                                       Foreground="{StaticResource TextPrimary}"
+                                                       TextWrapping="Wrap"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding BadgeText}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource Accent}"
+                                                       Margin="10,0,0,0"
+                                                       VerticalAlignment="Top"/>
+                                        </Grid>
+                                        <TextBlock Text="{Binding AuthorText}"
+                                                   FontSize="12"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,0"/>
+                                        <StackPanel Orientation="Horizontal"
+                                                    Margin="0,3,0,0"
+                                                    Visibility="{Binding HasSafeUrl, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="原始链接："
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       VerticalAlignment="Center"/>
+                                            <Button Command="{Binding OpenUrlCommand}"
+                                                    Background="Transparent"
+                                                    BorderThickness="0"
+                                                    Padding="0"
+                                                    Cursor="Hand"
+                                                    VerticalAlignment="Center"
+                                                    ToolTip="在浏览器中打开原始作品页面">
+                                                <TextBlock Text="{Binding UrlDisplay}"
+                                                           FontSize="12"
+                                                           Foreground="{StaticResource Accent}"
+                                                           TextDecorations="Underline"
+                                                           TextWrapping="Wrap"/>
+                                            </Button>
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding CandidateIdNotice}"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource StatusWarning}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0"
+                                                   Visibility="{Binding HasCandidateIdNotice, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding FileText}"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,3,0,0"
+                                                   Visibility="{Binding HasFileText, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding LicenseExcerpt}"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource TextSecondary}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,4,0,0"
+                                                   Visibility="{Binding HasLicenseExcerpt, Converter={StaticResource BoolToVis}}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <StackPanel Margin="0,8,0,0"
+                                Visibility="{Binding HasProvenanceSteps, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="转换与适配记录"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Foreground="{StaticResource TextPrimary}"/>
+                        <ItemsControl ItemsSource="{Binding ProvenanceSteps}" Margin="0,4,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding StepText}"
+                                               FontSize="12"
+                                               Foreground="{StaticResource TextSecondary}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <Expander Header="{Binding HistoricalProvenanceHeader}"
+                              Foreground="{StaticResource TextSecondary}"
+                              FontSize="12"
+                              Margin="0,8,0,0"
+                              Visibility="{Binding HasHistoricalProvenanceSources, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding HistoricalProvenanceSources}" Margin="0,4,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource SurfaceMuted}"
+                                            CornerRadius="4"
+                                            Padding="8,6"
+                                            Margin="0,0,0,4">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="12"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       TextWrapping="Wrap"/>
+                                            <TextBlock Text="{Binding AuthorText}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"/>
+                                            <TextBlock Text="{Binding DeactivatedText}"
+                                                       FontSize="11"
+                                                       Foreground="{StaticResource TextSecondary}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0"
+                                                       Visibility="{Binding HasDeactivatedText, Converter={StaticResource BoolToVis}}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Expander>
+
+                    <TextBlock Text="提示：自动署名仅用于保留来源追溯，不代表原作者已授权修改或公开再分发；分享前请遵守原作者授权条款。"
+                               FontSize="11"
+                               Foreground="{StaticResource TextSecondary}"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0"/>
+                </StackPanel>
+            </DataTemplate>
+
             <DataTemplate x:Key="CardTemplate.AssetTags">
                 <StackPanel>
                     <TextBlock Text="{Binding AssetTagsString}"

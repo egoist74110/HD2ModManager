@@ -399,6 +399,30 @@ public sealed class HelmetToArmorMergeService : IHelmetToArmorMergeService
 					cancellationToken,
 					issues).ConfigureAwait(false);
 			}
+			var outputLeaf = Path.GetFileName(outputRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+			var isInternalOverwriteOrTemp = string.Equals(outputLeaf, ModNodePayloadLayout.OverwriteDirectoryName, StringComparison.OrdinalIgnoreCase)
+				|| outputLeaf.StartsWith("HD2ModManager-HelmetVariant-", StringComparison.OrdinalIgnoreCase);
+			if (!isInternalOverwriteOrTemp)
+			{
+				var owningSourceDir = ModProvenanceService.ResolveOwningModDirectory(sourceRoot);
+				var provDoc = await ModProvenanceService.InheritAndWriteDerivedAsync(
+					[owningSourceDir],
+					outputRoot,
+					ModProvenanceOperation.HelmetToArmorMerge,
+					$"从「{source.Metadata.Name}」执行头盔合并至护甲",
+					outputDisplayName: source.Metadata.Name,
+					writeCreditsFile: true,
+					cancellationToken: cancellationToken).ConfigureAwait(false);
+				if (outputMode == HelmetToArmorMergeOutputMode.SharedArmorVariants && provDoc is not null)
+				{
+					foreach (var subDir in Directory.EnumerateDirectories(outputRoot, "*", SearchOption.TopDirectoryOnly))
+					{
+						var subLeaf = Path.GetFileName(subDir);
+						if (subLeaf.StartsWith('.')) continue;
+						ModProvenanceFile.TryWrite(subDir, provDoc);
+					}
+				}
+			}
 			progress?.Report(new HelmetToArmorMergeProgress("头盔合并完成", estimatedWorkTotal, estimatedWorkTotal));
 			return new HelmetToArmorMergeResult(true, outputRoot, processedPatches, mergedArmorUnits, hiddenHelmetUnits, issues);
 		}

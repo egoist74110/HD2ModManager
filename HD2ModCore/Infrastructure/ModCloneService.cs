@@ -94,12 +94,17 @@ public static class ModCloneService
 		CopyTree(sourceDirectory, cloneDirectory);
 
 		// 同族 VPK：同一批转换的材质包，缺了它们材质解析不到。
+		var siblingDirectories = new List<string>();
 		var idNamespace = VpkConversionReport.TryRead(sourceDirectory)?.IdNamespace;
 		if (!string.IsNullOrWhiteSpace(idNamespace))
 		{
-			var copied = CopySiblingSources(libraryRoot, sourceRelativePath, idNamespace, cloneDirectory);
+			var copied = CopySiblingSources(libraryRoot, sourceRelativePath, idNamespace, cloneDirectory, siblingDirectories);
 			if (copied > 0) notes.Add($"一并带上 {copied} 份同批来源 VPK（材质在它们里面）。");
 		}
+
+		// 先把源目录及带入的同族材质目录溯源合并进副本，重构建时会按实际输入对账有效来源。
+		await SeedCloneProvenanceAsync(sourceDirectory, siblingDirectories, cloneDirectory, libraryRoot, cancellationToken)
+			.ConfigureAwait(false);
 
 		var outcome = await VpkRebuildService.RunAsync(
 			sourceRelativePath,
@@ -109,12 +114,16 @@ public static class ModCloneService
 			disabledSections: null,
 			onStage,
 			cancellationToken,
-			idNamespaceOverride: variant).ConfigureAwait(false);
+			idNamespaceOverride: variant,
+			suppressProvenanceStep: true).ConfigureAwait(false);
 
 		if (!outcome.Ok)
 			return new ModCloneResult(false, outcome.Error, cloneDirectory, cloneName, null, notes);
 
 		notes.AddRange(outcome.Notes);
+
+		// 记录独立的克隆变体派生步骤。
+		RecordCloneVariantStep(cloneDirectory, sourceDisplayName, variant);
 
 		// 副本有自己的身份：新 id + 新名字。
 		var settingsError = ModSettingsFile.TryWrite(cloneDirectory, new ModSettingsFile.Document(
@@ -201,7 +210,8 @@ public static class ModCloneService
 		string libraryRoot,
 		string sourceRelativePath,
 		string idNamespace,
-		string cloneDirectory)
+		string cloneDirectory,
+		List<string> siblingDirectories)
 	{
 		var copied = 0;
 		foreach (var directory in Directory.EnumerateDirectories(libraryRoot))
@@ -211,14 +221,62 @@ public static class ModCloneService
 			var sibling = VpkConversionReport.TryRead(directory);
 			if (sibling is null || !string.Equals(sibling.IdNamespace, idNamespace, StringComparison.Ordinal))
 				continue;
+			var copiedFromThis = false;
 			foreach (var vpk in Directory.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly))
 			{
 				var target = Path.Combine(cloneDirectory, Path.GetFileName(vpk));
 				if (File.Exists(target)) continue;
 				File.Copy(vpk, target);
 				copied++;
+				copiedFromThis = true;
 			}
+			if (copiedFromThis)
+				siblingDirectories.Add(directory);
 		}
 		return copied;
+	}
+
+	private static async ValueTask SeedCloneProvenanceAsync(
+		string sourceDirectory,
+		IReadOnlyList<string> siblingDirectories,
+		string cloneDirectory,
+		string libraryRoot,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			var (primaryDoc, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(sourceDirectory, libraryRoot, cancellationToken)
+				.ConfigureAwait(false);
+			var merged = primaryDoc;
+			foreach (var siblingDir in siblingDirectories)
+			{
+				var (siblingDoc, _) = await ModProvenanceService
+					.ReadOrBackfillInMemoryAsync(siblingDir, libraryRoot, cancellationToken)
+					.ConfigureAwait(false);
+				if (siblingDoc is not null)
+					merged = ModProvenanceService.MergeDocuments(merged, siblingDoc);
+			}
+
+			if (merged is not null)
+				ModProvenanceFile.TryWrite(cloneDirectory, merged);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+		}
+	}
+
+	private static void RecordCloneVariantStep(string cloneDirectory, string sourceDisplayName, string variantName)
+	{
+		var doc = ModProvenanceFile.TryRead(cloneDirectory) ?? ModProvenanceDocument.Empty;
+		var activeIds = doc.ActiveSources.Select(source => source.SourceId).ToArray();
+		var steps = ModProvenanceService.AppendOrFoldStep(
+			doc.Steps,
+			ModProvenanceOperation.CloneVariant,
+			$"从「{sourceDisplayName}」复制为独立命名空间变体（{variantName}）",
+			activeIds);
+		ModProvenanceFile.TryWrite(
+			cloneDirectory,
+			new ModProvenanceDocument(ModProvenanceSchema.Current, DateTimeOffset.UtcNow, doc.Sources, steps));
 	}
 }

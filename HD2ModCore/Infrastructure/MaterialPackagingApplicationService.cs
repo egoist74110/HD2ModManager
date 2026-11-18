@@ -77,8 +77,26 @@ public sealed class MaterialPackagingApplicationService : IMaterialPackagingAppl
 		if (state.PatchTocPath is null || !state.CanSplit) return Failure(source.Id, state.Blockers);
 		try
 		{
-			var result = await packagingService.SplitAsync(state.PatchTocPath, Path.Combine(outputRootDirectory, Sanitize(source.Metadata.Name) + "-模型"), Path.Combine(outputRootDirectory, Sanitize(source.Metadata.Name) + "-材质"), cancellationToken).ConfigureAwait(false);
-			return ToResult(result);
+			var modelOut = Path.Combine(outputRootDirectory, Sanitize(source.Metadata.Name) + "-模型");
+			var materialOut = Path.Combine(outputRootDirectory, Sanitize(source.Metadata.Name) + "-材质");
+			var result = await packagingService.SplitAsync(state.PatchTocPath, modelOut, materialOut, cancellationToken).ConfigureAwait(false);
+			var mapped = ToResult(result);
+			if (mapped.IsSuccessful)
+			{
+				var parentDir = ModProvenanceService.ResolveOwningModDirectory(state.PatchTocPath);
+				foreach (var outDir in mapped.OutputDirectories)
+				{
+					await ModProvenanceService.InheritAndWriteDerivedAsync(
+						[parentDir],
+						outDir,
+						ModProvenanceOperation.MaterialSplit,
+						$"从「{source.Metadata.Name}」拆分内嵌材质与模型",
+						modsRootDirectory: modsRootDirectory,
+						writeCreditsFile: true,
+						cancellationToken: cancellationToken).ConfigureAwait(false);
+				}
+			}
+			return mapped;
 		}
 		catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
 		{
@@ -94,7 +112,24 @@ public sealed class MaterialPackagingApplicationService : IMaterialPackagingAppl
 		try
 		{
 			var result = await packagingService.MergeAsync(sourcePaths[0], candidatePaths[0], outputDirectory, requireAllExternalMaterials, onlyReferencedAssets, replaceExistingMaterials, cancellationToken).ConfigureAwait(false);
-			return ToResult(result);
+			var mapped = ToResult(result);
+			if (mapped.IsSuccessful)
+			{
+				var sourceDir = ModProvenanceService.ResolveOwningModDirectory(sourcePaths[0]);
+				var candidateDir = ModProvenanceService.ResolveOwningModDirectory(candidatePaths[0]);
+				foreach (var outDir in mapped.OutputDirectories)
+				{
+					await ModProvenanceService.InheritAndWriteDerivedAsync(
+						[sourceDir, candidateDir],
+						outDir,
+						ModProvenanceOperation.MaterialMerge,
+						$"合并主体「{source.Metadata.Name}」与材质包「{candidate.Metadata.Name}」",
+						modsRootDirectory: modsRootDirectory,
+						writeCreditsFile: true,
+						cancellationToken: cancellationToken).ConfigureAwait(false);
+				}
+			}
+			return mapped;
 		}
 		catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
 		{

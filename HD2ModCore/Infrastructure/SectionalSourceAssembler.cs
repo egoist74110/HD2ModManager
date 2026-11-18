@@ -88,6 +88,8 @@ public static class SectionalSourceAssembler
 		var entries = new List<SectionalSourceEntry>(sources.Count);
 		// 每个来源的 unit id（先收集，全部拷完再一次性查件表，省掉 N 次开库）。
 		var unitIdsByOrder = new Dictionary<int, List<string>>();
+		var collectedProvenanceSources = new List<ProvenanceSourceRecord>();
+		var provenanceIdsByOrder = new Dictionary<int, IReadOnlyList<string>>();
 
 		// 跨来源连续累加：序号即叠加顺序，后来源的数字更大、在转换器里覆盖前来源的同 key unit。
 		var nextIndex = 0;
@@ -148,6 +150,17 @@ public static class SectionalSourceAssembler
 				continue;
 			}
 
+			var (parentProvenance, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(source.Directory, paths?.ModsDirectory, cancellationToken)
+				.ConfigureAwait(false);
+			if (parentProvenance is { ActiveSources.Count: > 0 })
+			{
+				provenanceIdsByOrder[order] = parentProvenance.ActiveSources.Select(item => item.SourceId).ToArray();
+				collectedProvenanceSources = ModProvenanceService
+					.MergeSources(collectedProvenanceSources, parentProvenance.ActiveSources)
+					.ToList();
+			}
+
 			entries.Add(new SectionalSourceEntry(source.NodeId, source.Name, order, source.Directory, patchFiles));
 		}
 
@@ -175,10 +188,22 @@ public static class SectionalSourceAssembler
 			var units = ids
 				.Select(id => cells.TryGetValue(id, out var cell) ? cell : SectionalSourceUnitCell.Unknown(id))
 				.ToArray();
-			withCells.Add(entry with { Units = units });
+			provenanceIdsByOrder.TryGetValue(entry.Order, out var provIds);
+			withCells.Add(entry with { Units = units, ProvenanceSourceIds = provIds });
 			var unknown = units.Count(unit => unit.Slot < 0);
 			if (unknown != 0)
 				notes.Add($"来源「{entry.Name}」有 {unknown} 个 unit 在游戏件表里查不到坐标（索引未建或不是原版护甲件）。");
+		}
+
+		if (collectedProvenanceSources.Count > 0)
+		{
+			ModProvenanceFile.TryWrite(
+				modDirectory,
+				new ModProvenanceDocument(
+					ModProvenanceSchema.Current,
+					DateTimeOffset.UtcNow,
+					collectedProvenanceSources,
+					Array.Empty<ProvenanceStepRecord>()));
 		}
 
 		var document = new SectionalSourceDocument(

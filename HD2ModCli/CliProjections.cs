@@ -334,10 +334,62 @@ public static class CliProjections
 			},
 			// 材质选项表：每个选项一个 patch，用户可以任意启用几个。
 			materialOptions = ReadMaterialOptions(node, workspace),
+			provenance = ReadProvenanceProjection(node, workspace),
 			helmetsMergedIntoArmor = node.Metadata.HelmetToArmorMerged,
 			contentFingerprint = node.ContentFingerprint,
 			createdUtc = node.Metadata.CreatedUtc,
 			modifiedUtc = node.Metadata.ModifiedUtc,
+		};
+	}
+
+	private static object? ReadProvenanceProjection(ModNode node, CliWorkspace workspace)
+	{
+		var nodeDir = ResolveNodePath(workspace.LibraryRoot, node.RelativePath);
+		if (string.IsNullOrWhiteSpace(nodeDir) || !Directory.Exists(nodeDir))
+			return null;
+
+		var (doc, fromDisk) = ModProvenanceService
+			.ReadOrBackfillInMemoryAsync(nodeDir, workspace.LibraryRoot)
+			.AsTask()
+			.GetAwaiter()
+			.GetResult();
+		if (doc is null || !doc.HasExportableAttribution)
+			return null;
+
+		return new
+		{
+			schema = doc.Schema,
+			persistedOnDisk = fromDisk,
+			activeSourceCount = doc.ActiveSources.Count,
+			historicalSourceCount = doc.HistoricalSources.Count,
+			stepCount = doc.Steps.Count,
+			activeSources = doc.ActiveSources.Select(source => new
+			{
+				sourceId = source.SourceId,
+				sourceGame = source.SourceGame,
+				sourceKind = source.SourceKind,
+				role = source.Role,
+				originalFileName = source.OriginalFileName,
+				originalTitle = source.OriginalTitle,
+				originalAuthor = source.OriginalAuthor,
+				authorEvidence = source.AuthorEvidence,
+				workshopId = source.WorkshopId,
+				workshopEvidence = source.WorkshopEvidence,
+				candidateWorkshopId = source.CandidateWorkshopId,
+				sourceUrl = source.SourceUrl,
+				urlEvidence = source.UrlEvidence,
+			}).ToArray(),
+			steps = doc.Steps.Select(step => new
+			{
+				stepIndex = step.StepIndex,
+				operation = step.Operation,
+				toolName = step.ToolName,
+				toolVersion = step.ToolVersion,
+				contributor = step.Contributor,
+				summary = step.Summary,
+				runCount = step.RunCount,
+				lastExecutedUtc = step.LastExecutedUtc,
+			}).ToArray(),
 		};
 	}
 

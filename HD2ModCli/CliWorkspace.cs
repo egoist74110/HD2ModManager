@@ -40,6 +40,11 @@ public sealed record CliManagerSettings(
 	/// 物理骨骼模式（<see cref="Domain.PhysicsMode"/> 的整数值）。null = 尚未设置 ⇒ 按默认值。
 	/// </summary>
 	public int? PhysicsMode { get; init; }
+
+	/// <summary>
+	/// 可选的转换者自定义昵称（不读取系统用户名；未设置时仅记录工具自动转换）。
+	/// </summary>
+	public string? ConverterNickname { get; init; }
 }
 
 public sealed record CliLibraryState(
@@ -150,6 +155,7 @@ public sealed class CliWorkspace
 				? storedPhysics
 				: (int)PhysicsModes.Default,
 			builtInLuaEnabled);
+		ModProvenanceService.ContributorNickname = settings?.ConverterNickname;
 		return new CliWorkspace(managerRoot, settingsPath, settings, libraryRoot, gameDataRoot, issues);
 	}
 

@@ -22,6 +22,7 @@ public enum CardKind
     SectionalActions,
     VpkComponents,
     UserStatus,
+    ModProvenance,
     AssetTags,
     ModelCompatibility,
     KitPollution,

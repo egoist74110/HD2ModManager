@@ -7,14 +7,15 @@ namespace UiSnapshot;
 
 internal static class ModDetailsScenario
 {
-    public static Scenario Build(string name, bool vpk, bool materials = false, bool filteredEmpty = false)
+    public static Scenario Build(string name, bool vpk, bool materials = false, bool filteredEmpty = false, bool provenanceFocus = false)
     {
         var stub = new ModDetailsStub
         {
             IsVpkMod = vpk,
-            ShowVpkComponentCard = vpk,
+            ShowVpkComponentCard = vpk && !provenanceFocus,
             ShowPatchSettingsCard = !vpk,
             ShowUserStatusCard = true,
+            ShowProvenanceCard = vpk || provenanceFocus,
             ShowOutdatedCompatibility = true,
             IsModelOutdated = false,
             IsDecoration = false,

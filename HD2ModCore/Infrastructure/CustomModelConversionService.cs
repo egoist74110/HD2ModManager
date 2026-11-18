@@ -260,6 +260,20 @@ public sealed class CustomModelConversionService(StoragePaths paths, IModInforma
 			var definitions = replaced ? merged : [.. merged, plan.Model];
 			await registry.SaveWorkspaceAsync(latest.Document with { ModelDefinitions = definitions }, token);
 			registered = true;
+			var parentDirs = facts.SourcePatchTocPaths
+				.Select(ModProvenanceService.ResolveOwningModDirectory)
+				.Where(dir => !string.IsNullOrWhiteSpace(dir))
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToArray();
+			await ModProvenanceService.InheritAndWriteDerivedAsync(
+				parentDirs,
+				output,
+				ModProvenanceOperation.CustomModelConvert,
+				$"从 {Math.Max(1, parentDirs.Length)} 个来源生成自定义素体「{name.Trim()}」",
+				outputDisplayName: name.Trim(),
+				modsRootDirectory: paths.ModsDirectory,
+				writeCreditsFile: false,
+				cancellationToken: token).ConfigureAwait(false);
 			return new(plan.Model, output, definition);
 		}
 		finally

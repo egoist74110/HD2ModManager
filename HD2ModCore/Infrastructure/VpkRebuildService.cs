@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 
 namespace HD2ModCore.Infrastructure;
@@ -129,7 +130,8 @@ public static class VpkRebuildService
 		CancellationToken cancellationToken = default,
 		string? idNamespaceOverride = null,
 		uint? exclusiveItemId = null,
-		IReadOnlyList<uint>? exclusiveItemIds = null)
+		IReadOnlyList<uint>? exclusiveItemIds = null,
+		bool suppressProvenanceStep = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(modSelector);
 		ArgumentException.ThrowIfNullOrWhiteSpace(modDirectory);
@@ -465,6 +467,20 @@ public static class VpkRebuildService
 			if (SectionalPatchManifestFile.Rebuild(modDirectory, DateTimeOffset.UtcNow, previousManifest) is null)
 				notes.Add("没能重写 `patches.json`：材质选项的名字/顺序可能显示不出来。");
 
+			// ⑤d **对账并更新来源追踪记录（`.hd2modmanager-provenance.json`）**。
+			// 必须在换载荷与新报告落盘之后执行：此时能拿到最新报告来区分各 VPK 的角色，
+			// 并把已被用户移出根目录的旧来源 VPK 准确标记为 historical，避免继续错误宣称其参与当前产物。
+			await UpdateProvenanceAfterRebuildAsync(
+				modDirectory,
+				paths.ModsRootDirectory,
+				sources,
+				materialSources,
+				fresh ?? report,
+				hadPreviousBuild: report is not null || previousMap is not null,
+				suppressProvenanceStep,
+				notes,
+				cancellationToken).ConfigureAwait(false);
+
 			// ⑥ 物理参数容器：转换阶段刻意不嵌（会让受管步骤记账错位），这里才是它该来的地方。
 			onStage?.Invoke("正在写入物理参数…");
 			notes.Add(await VpkPhysBoneEmbedder.RunAsync(executable, modDirectory, cancellationToken).ConfigureAwait(false));
@@ -724,6 +740,73 @@ public static class VpkRebuildService
 		return stem.Length > 4
 			&& stem[^4] == '_'
 			&& stem[^3..].All(char.IsAsciiDigit);
+	}
+
+	private static async ValueTask UpdateProvenanceAfterRebuildAsync(
+		string modDirectory,
+		string? modsRootDirectory,
+		IReadOnlyList<string> ownSourceVpks,
+		IReadOnlyList<string> allMaterialSources,
+		VpkConversionReport? effectiveReport,
+		bool hadPreviousBuild,
+		bool suppressProvenanceStep,
+		List<string> notes,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			var (existingDoc, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(modDirectory, modsRootDirectory, cancellationToken)
+				.ConfigureAwait(false);
+
+			var activeInputs = new List<VpkProvenanceInput>(allMaterialSources.Count);
+			var ownSet = ownSourceVpks.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			foreach (var vpk in ownSourceVpks)
+				activeInputs.Add(new VpkProvenanceInput(vpk, ModProvenanceService.InferVpkRoleFromReport(vpk, effectiveReport)));
+			foreach (var siblingVpk in allMaterialSources)
+			{
+				if (ownSet.Contains(siblingVpk))
+					continue;
+				var patch = effectiveReport?.FindPatch(Path.GetFileName(siblingVpk));
+				if (effectiveReport is null || patch is null || patch.MaterialCount > 0 || patch.TextureCount > 0)
+					activeInputs.Add(new VpkProvenanceInput(siblingVpk, ModProvenanceRole.Material));
+			}
+
+			var currentActiveSources = await ModProvenanceService
+				.ExtractFromVpkFilesAsync(activeInputs, cancellationToken: cancellationToken)
+				.ConfigureAwait(false);
+			var reconciled = ModProvenanceService.ReconcileActiveSources(
+				existingDoc?.Sources ?? Array.Empty<ProvenanceSourceRecord>(),
+				currentActiveSources,
+				record => string.Equals(record.SourceKind, ModProvenanceSourceKind.L4d2Vpk, StringComparison.OrdinalIgnoreCase),
+				"重构建时该来源文件已不在输入集中");
+
+			var activeIds = reconciled.Where(source => source.IsActive).Select(source => source.SourceId).ToArray();
+			var steps = existingDoc?.Steps ?? Array.Empty<ProvenanceStepRecord>();
+			if (!suppressProvenanceStep)
+			{
+				steps = ModProvenanceService.AppendOrFoldStep(
+					steps,
+					ModProvenanceOperation.VpkRebuild,
+					$"使用 {activeIds.Length} 个有效来源 VPK 重构建产物",
+					activeIds,
+					isInitialAutoBuildAfterImport: !hadPreviousBuild);
+			}
+
+			var writeError = ModProvenanceFile.TryWrite(
+				modDirectory,
+				new ModProvenanceDocument(ModProvenanceSchema.Current, DateTimeOffset.UtcNow, reconciled, steps));
+			if (writeError is not null)
+				notes.Add($"来源追踪记录未能更新（不影响构建产物）：{writeError}");
+		}
+		catch (OperationCanceledException)
+		{
+			throw;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+		{
+			notes.Add($"来源追踪记录更新跳过（不影响构建产物）：{exception.Message}");
+		}
 	}
 
 	private static void DeleteQuietly(string directory)

@@ -120,6 +120,7 @@ public sealed class ModRepairBatchService : IModRepairBatchService
                 {
                     Report(childOperationId, batchOperationId, OperationKind.RepairBatchItem, OperationStage.Processing, OperationState.Progress, 0, 1, "开始提交", "CommitStarted");
 					ReplacePatchFiles(sourceDirectory, candidate.OutputDirectory);
+					MergeCandidateProvenance(sourceDirectory, candidate.OutputDirectory);
 					// The filesystem commit is authoritative.  Invalidate derived Mod facts
 					// immediately afterwards so a subsequent reader cannot reuse the old
 					// Patch/Unit/graph snapshot.  Use a non-cancelable token: cancellation
@@ -281,6 +282,15 @@ public sealed class ModRepairBatchService : IModRepairBatchService
         commitSeam?.Invoke("AfterDelete");
         foreach (var candidatePath in candidates) File.Copy(candidatePath, Path.Combine(sourceDirectory, Path.GetFileName(candidatePath)), overwrite: false);
         commitSeam?.Invoke("AfterCopy");
+    }
+
+    private static void MergeCandidateProvenance(string sourceDirectory, string candidateDirectory)
+    {
+        var candidateProv = ModProvenanceFile.TryRead(candidateDirectory);
+        if (candidateProv is null) return;
+        var existingProv = ModProvenanceFile.TryRead(sourceDirectory);
+        var merged = ModProvenanceService.MergeDocuments(existingProv, candidateProv, preferIncomingSameWeight: true);
+        ModProvenanceFile.TryWrite(sourceDirectory, merged);
     }
 
     private void RestorePatchFiles(string sourceDirectory, string backupDirectory)

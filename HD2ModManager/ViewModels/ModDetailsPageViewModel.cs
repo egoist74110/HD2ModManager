@@ -761,6 +761,7 @@ namespace HD2ModManager.ViewModels
             RefreshHostDecorations();
             RefreshVpk();
             RefreshMaterialOptions();
+            RefreshProvenance();
             OnPropertyChanged(nameof(ProfileStatus));
             OnPropertyChanged(nameof(FileIntegritySummary));
             OnPropertyChanged(nameof(ConflictSummary));

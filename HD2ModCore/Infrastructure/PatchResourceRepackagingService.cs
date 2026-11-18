@@ -199,6 +199,25 @@ public sealed class PatchResourceRepackagingService : IPatchResourceRepackagingS
             selection.Occurrence.PatchTocPath,
             new AdaptationAssetKey(selection.Occurrence.AssetKey.TypeId, selection.Occurrence.AssetKey.FileId))).ToArray();
         var written = await subsetWriter.WriteSelectedAsync(header, outputDirectory, adaptations, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var contributingDirectories = ordered
+            .Select(selection => ModProvenanceService.ResolveOwningModDirectory(selection.Occurrence.PatchTocPath))
+            .Where(dir => !string.IsNullOrWhiteSpace(dir))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var contributingNames = ordered
+            .Select(selection => selection.Occurrence.ModName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        await ModProvenanceService.InheritAndWriteDerivedAsync(
+            contributingDirectories,
+            written.OutputDirectoryPath,
+            ModProvenanceOperation.PatchRepackage,
+            contributingNames.Length > 0
+                ? $"从 {contributingNames.Length} 个有效来源 Mod 重打包选定资源（{string.Join("、", contributingNames.Take(4))}{(contributingNames.Length > 4 ? "…" : string.Empty)}）"
+                : $"从 {contributingDirectories.Length} 个有效来源目录重打包选定资源",
+            writeCreditsFile: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         return written.OutputDirectoryPath;
     }
 

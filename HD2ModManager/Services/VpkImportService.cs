@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 
 namespace HD2ModManager.Services;
@@ -159,7 +160,9 @@ public sealed class VpkImportService
 	{
 		if (File.Exists(path) && Path.GetExtension(path).Equals(".vpk", StringComparison.OrdinalIgnoreCase))
 		{
-			return new VpkImportSource(path, CreateStaging(), [Path.GetFullPath(path)], ownsStaging: true);
+			var full = Path.GetFullPath(path);
+			var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [full] = full };
+			return new VpkImportSource(path, CreateStaging(), [full], ownsStaging: true, map);
 		}
 
 		if (Directory.Exists(path))
@@ -171,7 +174,9 @@ public sealed class VpkImportService
 
 			onStage?.Invoke($"正在查找文件夹里的 VPK：{Path.GetFileName(path)}");
 			var vpks = EnumerateVpkFiles(path);
-			return vpks.Count == 0 ? null : new VpkImportSource(path, CreateStaging(), vpks, ownsStaging: true);
+			if (vpks.Count == 0) return null;
+			var map = vpks.ToDictionary(item => item, item => item, StringComparer.OrdinalIgnoreCase);
+			return new VpkImportSource(path, CreateStaging(), vpks, ownsStaging: true, map);
 		}
 
 		if (!File.Exists(path) || !ArchiveExtensions.Contains(Path.GetExtension(path)))
@@ -220,7 +225,8 @@ public sealed class VpkImportService
 				return null;
 			}
 
-			return new VpkImportSource(path, staging, vpks, ownsStaging: true);
+			var originalPaths = BuildArchiveOriginalPathMap(extracted, vpks, entries, flatten);
+			return new VpkImportSource(path, staging, vpks, ownsStaging: true, originalPaths);
 		}
 		catch
 		{
@@ -335,8 +341,18 @@ public sealed class VpkImportService
 					usedDirectoryNames);
 				var target = Path.Combine(source.StagingRoot, "pkg", directoryName);
 				Directory.CreateDirectory(target);
+				var provInputs = new List<VpkProvenanceInput>(convertible.Length);
 				foreach (var item in convertible)
-					File.Copy(item.VpkPath, Path.Combine(target, Path.GetFileName(item.VpkPath)), overwrite: true);
+				{
+					var copiedPath = Path.Combine(target, Path.GetFileName(item.VpkPath));
+					File.Copy(item.VpkPath, copiedPath, overwrite: true);
+					provInputs.Add(new VpkProvenanceInput(copiedPath, ModProvenanceRole.Material, source.TryGetOriginalContextPath(item.VpkPath)));
+				}
+				await WriteInitialVpkProvenanceAsync(
+					target,
+					provInputs,
+					$"从 {convertible.Length} 个 L4D2 材质 VPK 导入",
+					cancellationToken).ConfigureAwait(false);
 				produced.Add(new VpkProducedPackage(target, "（整批）", IsModel: false));
 				foreach (var item in convertible)
 					items.Add(new VpkImportItem(item.VpkPath, VpkImportOutcome.Converted, directoryName, null, 0, 0, 0, []));
@@ -355,8 +371,16 @@ public sealed class VpkImportService
 				var directoryName = MakeUniqueDirectoryName(SafeDirectoryName(group.DisplayName), usedDirectoryNames);
 				var target = Path.Combine(source.StagingRoot, "pkg", directoryName);
 				Directory.CreateDirectory(target);
+				var provInputs = new List<VpkProvenanceInput>(sources.Length + 4);
 				foreach (var vpk in sources)
-					File.Copy(vpk, Path.Combine(target, Path.GetFileName(vpk)), overwrite: true);
+				{
+					var copiedPath = Path.Combine(target, Path.GetFileName(vpk));
+					File.Copy(vpk, copiedPath, overwrite: true);
+					var role = string.Equals(vpk, group.ModelVpkPath, StringComparison.OrdinalIgnoreCase)
+						? ModProvenanceRole.Model
+						: ModProvenanceRole.Material;
+					provInputs.Add(new VpkProvenanceInput(copiedPath, role, source.TryGetOriginalContextPath(vpk)));
+				}
 
 				// 这个主体（模型 + 它的材质包）拥有的 VMT 裸名 → 求出属于它的开关包。
 				var ownedStems = sources.SelectMany(MaterialsOf).ToArray();
@@ -365,9 +389,20 @@ public sealed class VpkImportService
 					ownedStems);
 				foreach (var pack in packs)
 				{
-					File.Copy(pack.VpkPath, Path.Combine(target, Path.GetFileName(pack.VpkPath)), overwrite: true);
+					var copiedSwitchPath = Path.Combine(target, Path.GetFileName(pack.VpkPath));
+					File.Copy(pack.VpkPath, copiedSwitchPath, overwrite: true);
 					hostedSwitchPaths.Add(pack.VpkPath);
+					provInputs.Add(new VpkProvenanceInput(copiedSwitchPath, ModProvenanceRole.ComponentSwitch, source.TryGetOriginalContextPath(pack.VpkPath)));
 				}
+
+				var summaryParts = new List<string> { "1 个模型包" };
+				if (group.Materials.Count > 0) summaryParts.Add($"{group.Materials.Count} 个材质包");
+				if (packs.Count > 0) summaryParts.Add($"{packs.Count} 个组件开关包");
+				await WriteInitialVpkProvenanceAsync(
+					target,
+					provInputs,
+					$"从 {provInputs.Count} 个 L4D2 VPK 导入并转换为自定义素体（{string.Join("、", summaryParts)}）",
+					cancellationToken).ConfigureAwait(false);
 
 				if (packs.Count != 0)
 				{
@@ -844,15 +879,80 @@ public sealed class VpkImportService
 		}
 	}
 
+	private static async ValueTask WriteInitialVpkProvenanceAsync(
+		string targetDirectory,
+		IReadOnlyList<VpkProvenanceInput> inputs,
+		string summary,
+		CancellationToken cancellationToken)
+	{
+		var extracted = await ModProvenanceService
+			.ExtractFromVpkFilesAsync(inputs, cancellationToken: cancellationToken)
+			.ConfigureAwait(false);
+		var steps = ModProvenanceService.AppendOrFoldStep(
+			Array.Empty<ProvenanceStepRecord>(),
+			ModProvenanceOperation.L4d2VpkImport,
+			summary,
+			extracted.Select(item => item.SourceId).ToArray());
+		ModProvenanceFile.TryWrite(
+			targetDirectory,
+			new ModProvenanceDocument(ModProvenanceSchema.Current, DateTimeOffset.UtcNow, extracted, steps));
+	}
+
+	private static IReadOnlyDictionary<string, string> BuildArchiveOriginalPathMap(
+		string extractedRoot,
+		IReadOnlyList<string> extractedVpks,
+		IReadOnlyList<string> archiveEntries,
+		bool flattened)
+	{
+		var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		var byFileName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var entry in archiveEntries)
+		{
+			if (!entry.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))
+				continue;
+			var normalizedEntry = entry.Replace('\\', '/');
+			var name = Path.GetFileName(normalizedEntry);
+			if (!string.IsNullOrWhiteSpace(name))
+				byFileName.TryAdd(name, normalizedEntry);
+		}
+
+		foreach (var vpk in extractedVpks)
+		{
+			if (flattened)
+			{
+				if (byFileName.TryGetValue(Path.GetFileName(vpk), out var originalEntry))
+					map[vpk] = originalEntry;
+			}
+			else
+			{
+				var rel = Path.GetRelativePath(extractedRoot, vpk).Replace('\\', '/');
+				map[vpk] = rel;
+			}
+		}
+
+		return map;
+	}
+
 }
 
 /// <summary>一个已摊开的 VPK 来源：临时根目录 + 这批 VPK。</summary>
-public sealed class VpkImportSource(string sourcePath, string stagingRoot, IReadOnlyList<string> vpkPaths, bool ownsStaging)
+public sealed class VpkImportSource(
+	string sourcePath,
+	string stagingRoot,
+	IReadOnlyList<string> vpkPaths,
+	bool ownsStaging,
+	IReadOnlyDictionary<string, string>? originalContextPaths = null)
 {
 	public string SourcePath { get; } = sourcePath;
 	public string StagingRoot { get; } = stagingRoot;
 	public IReadOnlyList<string> VpkPaths { get; } = vpkPaths;
 	public bool OwnsStaging { get; } = ownsStaging;
+	public IReadOnlyDictionary<string, string>? OriginalContextPaths { get; } = originalContextPaths;
+
+	public string? TryGetOriginalContextPath(string vpkPath)
+		=> OriginalContextPaths is not null && OriginalContextPaths.TryGetValue(vpkPath, out var original)
+			? original
+			: vpkPath;
 
 	public void Dispose()
 	{

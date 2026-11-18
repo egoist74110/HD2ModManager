@@ -149,6 +149,23 @@ namespace HD2ModManager.ViewModels
                 }
 
                 bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Completed, OperationState.Completed, message: presentation.StatusText, sequence: sequence++));
+                if (!string.IsNullOrWhiteSpace(result.OutputDirectory) && Directory.Exists(result.OutputDirectory))
+                {
+                    var targetNames = plan.SelectedTargets
+                        .Select(item => item.DisplayName)
+                        .Where(name => !string.IsNullOrWhiteSpace(name))
+                        .ToArray();
+                    await ModProvenanceService.InheritAndWriteDerivedAsync(
+                        [ModProvenanceService.ResolveOwningModDirectory(_plan.SourcePatchTocPath)],
+                        result.OutputDirectory,
+                        ModProvenanceOperation.CrossArmorTransfer,
+                        targetNames.Length > 0
+                            ? $"跨护甲迁移至目标装备（{string.Join("、", targetNames.Take(3))}{(targetNames.Length > 3 ? "…" : string.Empty)}）"
+                            : "跨护甲模型迁移",
+                        modsRootDirectory: _plan.Paths.ModsDirectory,
+                        writeCreditsFile: true,
+                        cancellationToken: task.CancellationToken).ConfigureAwait(true);
+                }
                 task.SetOutputArtifacts(result.OutputDirectory, result.ReportPath);
                 task.MarkCompleted();
 				const string routeName = "快速来源 Unit 验证候选";

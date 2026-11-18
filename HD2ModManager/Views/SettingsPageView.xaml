@@ -48,6 +48,21 @@
                     </Grid>
                     <TextBlock Text="{Binding HeadScaleHint}" Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
                     <TextBlock Text="改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="150,3,0,0" TextWrapping="Wrap"/>
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="转换署名昵称（可选）" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}"
+                                 MaxLength="64"
+                                 Text="{Binding ConverterNickname, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                 ToolTip="可选。用于在跨游戏转换、克隆与派生记录中标记转换者昵称；留空则仅记录 HD2ModManager 自动转换。"/>
+                        <Button Grid.Column="2" Style="{StaticResource AppSecondaryButton}" Content="清空"
+                                Command="{Binding ClearConverterNicknameCommand}" Margin="8,0,0,0"/>
+                    </Grid>
+                    <TextBlock Text="留空则仅记录“HD2ModManager 自动转换”，绝不读取操作系统用户名。" Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
                     <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

@@ -47,7 +47,32 @@ public sealed class ModExporter : IModExporter
 		var packagePaths = exportTree.Nodes.ToDictionary(
 			node => node.Id,
 			node => GetPackagePath(rootNodeId, node.Id));
-		var manifest = CreateManifest(root, exportTree, packagePaths);
+
+		// 只在内存中读取或按需补全溯源信息，绝不回写修改库内目录（防止改变导出前后的库文件指纹）。
+		var provenanceByNode = new Dictionary<ModNodeId, ModProvenanceDocument>();
+		foreach (var node in exportTree.Nodes)
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			var sourceDirectory = ResolveNodeDirectory(node);
+			var (provDoc, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(sourceDirectory, _paths.ModsDirectory, cancellationToken)
+				.ConfigureAwait(false);
+			if (provDoc is { HasExportableAttribution: true })
+				provenanceByNode[node.Id] = provDoc;
+		}
+
+		provenanceByNode.TryGetValue(root.Id, out var rootProvenance);
+		var optionSummaries = exportTree.Nodes
+			.Where(node => node.Id != root.Id && provenanceByNode.ContainsKey(node.Id))
+			.Select(node => new ExportNodeProvenanceSummary(node.Metadata.Name, provenanceByNode[node.Id]))
+			.ToArray();
+
+		var manifest = CreateManifest(root, exportTree, packagePaths, rootProvenance);
+		var creditsText = ModProvenanceService.FormatCreditsText(
+			root.Metadata.Name,
+			rootProvenance,
+			optionSummaries,
+			manifest.ExportedUtc);
 		var manifestJson = JsonSerializer.Serialize(manifest, ManifestSerializerOptions);
 
 		Directory.CreateDirectory(destinationDirectory);
@@ -66,6 +91,12 @@ public sealed class ModExporter : IModExporter
 			}
 
 			var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "manifest.json" };
+			if (!string.IsNullOrWhiteSpace(creditsText))
+			{
+				entries.Add(ModProvenanceFile.CreditsFileName);
+				await WriteUtf8ZipEntryAsync(zip, ModProvenanceFile.CreditsFileName, creditsText, cancellationToken).ConfigureAwait(false);
+			}
+
 			foreach (var node in exportTree.Nodes)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
@@ -74,9 +105,28 @@ public sealed class ModExporter : IModExporter
 				foreach (var payload in EnumeratePayloadFiles(sourceDirectory, cancellationToken))
 				{
 					var entryPath = CombineZipPath(packageDirectory, payload.RelativePath);
+					if (string.Equals(entryPath, ModProvenanceFile.CreditsFileName, StringComparison.OrdinalIgnoreCase)
+						&& !string.IsNullOrWhiteSpace(creditsText))
+					{
+						continue;
+					}
 					if (!entries.Add(entryPath))
 						throw new InvalidDataException($"导出内容产生重复的 zip 条目：{entryPath}");
 					zip.CreateEntryFromFile(payload.FullPath, entryPath, CompressionLevel.Optimal);
+				}
+
+				// 历史存量转换 Mod 磁盘上尚无 .hd2modmanager-provenance.json 时，将内存补全结果直接写进导出压缩包对应节点路径。
+				if (provenanceByNode.TryGetValue(node.Id, out var nodeProvenance))
+				{
+					var provEntryPath = CombineZipPath(packageDirectory, ModProvenanceFile.FileName);
+					if (entries.Add(provEntryPath))
+					{
+						await WriteUtf8ZipEntryAsync(
+							zip,
+							provEntryPath,
+							ModProvenanceFile.Serialize(nodeProvenance),
+							cancellationToken).ConfigureAwait(false);
+					}
 				}
 			}
 		}
@@ -84,10 +134,23 @@ public sealed class ModExporter : IModExporter
 		return zipPath;
 	}
 
+	private static async ValueTask WriteUtf8ZipEntryAsync(
+		ZipArchive zip,
+		string entryPath,
+		string content,
+		CancellationToken cancellationToken)
+	{
+		var entry = zip.CreateEntry(entryPath, CompressionLevel.Optimal);
+		await using var stream = entry.Open();
+		await using var writer = new StreamWriter(stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+		await writer.WriteAsync(content.AsMemory(), cancellationToken).ConfigureAwait(false);
+	}
+
 	private ExportManifest CreateManifest(
 		ModNode root,
 		ExportTree tree,
-		IReadOnlyDictionary<ModNodeId, string> packagePaths)
+		IReadOnlyDictionary<ModNodeId, string> packagePaths,
+		ModProvenanceDocument? rootProvenance = null)
 	{
 		var nodeEntries = tree.Nodes
 			.Select(node => new ExportManifestNode(
@@ -116,7 +179,8 @@ public sealed class ModExporter : IModExporter
 			Name: root.Metadata.Name,
 			Description: root.Metadata.Notes,
 			IconPath: rootIcon is null ? null : CombineZipPath(packagePaths[root.Id], rootIcon),
-			Options: options);
+			Options: options,
+			Provenance: rootProvenance);
 	}
 
 	private ExportManifestOption CreateManifestOption(

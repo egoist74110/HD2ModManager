@@ -153,6 +153,10 @@ public sealed class ModFamilyMerger
 				continue;
 			}
 
+			// ⓪ 搬走材质包 VPK 之前，先把各材质包目录的来源追踪记录收集起来并入模型主体，防止文件挪走后丢失其原始线索。
+			var preMergeProvenance = await CollectFamilyProvenanceBeforeMoveAsync(
+				modsRootDirectory, modelDirectory, family, cancellationToken).ConfigureAwait(false);
+
 			// ① 搬来源 VPK。同名同大小 = 同一份，直接跳过；同名不同大小 = 拒绝，不猜。
 			var failed = false;
 			foreach (var material in family.Materials)
@@ -194,6 +198,9 @@ public sealed class ModFamilyMerger
 
 			if (failed) continue;
 
+			if (preMergeProvenance is not null)
+				ModProvenanceFile.TryWrite(modelDirectory, preMergeProvenance);
+
 			// ② 重构建：根上有几个 VPK，就转出几组 patch，产物平铺进 sectional/。
 			var reason = await rebuild(family.Model.DirectoryName, modelDirectory, cancellationToken)
 				.ConfigureAwait(false);
@@ -203,6 +210,7 @@ public sealed class ModFamilyMerger
 				continue;
 			}
 
+			RecordFamilyMergeStep(modelDirectory, family);
 			rebuilt.Add(family.Model.DirectoryName);
 			merged++;
 			notes.Add($"{family.Model.DirectoryName}：并进 {family.Materials.Count} 个材质包、"
@@ -210,6 +218,58 @@ public sealed class ModFamilyMerger
 		}
 
 		return new ModFamilyMergeOutcome(merged, moved, rebuilt, notes, errors);
+	}
+
+	private static async ValueTask<Domain.ModProvenanceDocument?> CollectFamilyProvenanceBeforeMoveAsync(
+		string modsRootDirectory,
+		string modelDirectory,
+		ModFamily family,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			var (merged, _) = await ModProvenanceService
+				.ReadOrBackfillInMemoryAsync(modelDirectory, modsRootDirectory, cancellationToken)
+				.ConfigureAwait(false);
+			foreach (var material in family.Materials)
+			{
+				var materialDirectory = Path.Combine(modsRootDirectory, material.DirectoryName);
+				var (matDoc, _) = await ModProvenanceService
+					.ReadOrBackfillInMemoryAsync(materialDirectory, modsRootDirectory, cancellationToken)
+					.ConfigureAwait(false);
+				if (matDoc is not null)
+					merged = ModProvenanceService.MergeDocuments(merged, matDoc);
+			}
+
+			return merged;
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
+
+	private static void RecordFamilyMergeStep(string modelDirectory, ModFamily family)
+	{
+		var doc = ModProvenanceFile.TryRead(modelDirectory) ?? Domain.ModProvenanceDocument.Empty;
+		var steps = doc.Steps.ToList();
+		// 若刚刚由 rebuild 回调追加了一条单次 vpk_rebuild，将本次操作的语义明确收敛为 family_merge 独立记录。
+		if (steps.Count > 0
+			&& string.Equals(steps[^1].Operation, Domain.ModProvenanceOperation.VpkRebuild, StringComparison.OrdinalIgnoreCase)
+			&& steps[^1].RunCount == 1
+			&& (DateTimeOffset.UtcNow - steps[^1].LastExecutedUtc).TotalSeconds < 60)
+		{
+			steps.RemoveAt(steps.Count - 1);
+		}
+
+		var updatedSteps = ModProvenanceService.AppendOrFoldStep(
+			steps,
+			Domain.ModProvenanceOperation.FamilyMerge,
+			$"同族归拢并入 {family.Materials.Count} 个材质包（{family.Materials.Sum(item => item.SourceVpks.Count)} 个来源 VPK）",
+			doc.ActiveSources.Select(source => source.SourceId).ToArray());
+		ModProvenanceFile.TryWrite(
+			modelDirectory,
+			new Domain.ModProvenanceDocument(Domain.ModProvenanceSchema.Current, DateTimeOffset.UtcNow, doc.Sources, updatedSteps));
 	}
 
 	/// <summary>纯数字分卷（<c>xxx_001.vpk</c>）：由 <c>_dir.vpk</c> 引用，单列出来会被重复转换。</summary>

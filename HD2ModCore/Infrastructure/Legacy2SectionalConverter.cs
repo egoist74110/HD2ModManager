@@ -318,6 +318,17 @@ public static class Legacy2SectionalConverter
 				notes.Add("拆件计划里没有可识别的槽位，跳过写 custom-model.json。");
 			}
 
+			// ⑦b 对账并更新来源追踪记录：仅保留实际命中拆件白名单（至少提供 1 个选中 Unit 或材质条目）的父来源为 active，
+			// 未被取用任何资产的候选来源标记为 historical，杜绝多来源合包时对未参与产物的来源错误挂名。
+			await UpdateProvenanceAfterSectionalAsync(
+				modDirectory,
+				document!,
+				plan,
+				isFirstConversion: string.IsNullOrWhiteSpace(existingModelKey),
+				context.Paths.ModsDirectory,
+				notes,
+				cancellationToken).ConfigureAwait(false);
+
 			// ⑥ 编译：与 vpk2patch 完全同一段。
 			onStage?.Invoke("正在编译生效层…");
 			var compile = await ModCompileService
@@ -517,6 +528,130 @@ public static class Legacy2SectionalConverter
 	{
 		foreach (var suffix in new[] { "", ".gpu_resources", ".stream" })
 			if (File.Exists(source + suffix)) File.Move(source + suffix, destination + suffix, overwrite: true);
+	}
+
+	private static async ValueTask UpdateProvenanceAfterSectionalAsync(
+		string modDirectory,
+		SectionalSourceDocument sourceDocument,
+		SectionalConversionPlan conversionPlan,
+		bool isFirstConversion,
+		string? modsRootDirectory,
+		List<string> notes,
+		CancellationToken cancellationToken)
+	{
+		try
+		{
+			var selectedPatchNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			if (conversionPlan.Unit is not null)
+			{
+				foreach (var sel in conversionPlan.Unit.Selections)
+					selectedPatchNames.Add(Path.GetFileName(sel.SourcePatch));
+			}
+
+			foreach (var patchGroup in conversionPlan.Patches.Where(p => p.Role == SectionalPatchRole.Material))
+			{
+				foreach (var sel in patchGroup.Selections)
+					selectedPatchNames.Add(Path.GetFileName(sel.SourcePatch));
+			}
+
+			var existingDoc = ModProvenanceFile.TryRead(modDirectory);
+			var allKnownSources = (existingDoc?.Sources ?? Array.Empty<ProvenanceSourceRecord>()).ToList();
+
+			var activeIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var excludedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			var contributingEntryCount = 0;
+
+			foreach (var entry in sourceDocument.Sources)
+			{
+				var entryPatches = entry.PatchFiles ?? Array.Empty<string>();
+				var contributed = entryPatches.Count == 0
+					|| entryPatches.Any(patchFile => selectedPatchNames.Contains(Path.GetFileName(patchFile)));
+				if (contributed)
+					contributingEntryCount++;
+
+				var entrySourceIds = new List<string>();
+				if (entry.ProvenanceSourceIds is { Count: > 0 })
+					entrySourceIds.AddRange(entry.ProvenanceSourceIds);
+
+				// 若父节点仍在库内，补充读取最新内存溯源（兼容旧版 sectional-source.json 未写 ProvenanceSourceIds 的情形）。
+				if (!string.IsNullOrWhiteSpace(entry.RelativePath))
+				{
+					var parentDir = Path.IsPathRooted(entry.RelativePath)
+						? entry.RelativePath
+						: (!string.IsNullOrWhiteSpace(modsRootDirectory) ? Path.Combine(modsRootDirectory, entry.RelativePath) : string.Empty);
+					if (!string.IsNullOrWhiteSpace(parentDir) && Directory.Exists(parentDir))
+					{
+						var (parentDoc, _) = await ModProvenanceService
+							.ReadOrBackfillInMemoryAsync(parentDir, modsRootDirectory, cancellationToken)
+							.ConfigureAwait(false);
+						if (parentDoc is not null)
+						{
+							allKnownSources = ModProvenanceService.MergeSources(allKnownSources, parentDoc.ActiveSources).ToList();
+							foreach (var src in parentDoc.ActiveSources)
+								entrySourceIds.Add(src.SourceId);
+						}
+					}
+				}
+
+				foreach (var id in entrySourceIds)
+				{
+					if (contributed) activeIds.Add(id);
+					else excludedIds.Add(id);
+				}
+			}
+
+			var now = DateTimeOffset.UtcNow;
+			var reconciled = new List<ProvenanceSourceRecord>(allKnownSources.Count);
+			foreach (var record in allKnownSources)
+			{
+				if (activeIds.Contains(record.SourceId))
+				{
+					reconciled.Add(record with
+					{
+						Participation = ModProvenanceParticipation.Active,
+						DeactivatedUtc = null,
+						DeactivatedReason = null,
+					});
+				}
+				else if (excludedIds.Contains(record.SourceId))
+				{
+					reconciled.Add(record with
+					{
+						Participation = ModProvenanceParticipation.Historical,
+						DeactivatedUtc = record.DeactivatedUtc ?? now,
+						DeactivatedReason = record.DeactivatedReason ?? "Sectional 拆件白名单未选用该来源的任何资产",
+					});
+				}
+				else
+				{
+					reconciled.Add(record);
+				}
+			}
+
+			var operation = isFirstConversion
+				? ModProvenanceOperation.LegacyToSectional
+				: ModProvenanceOperation.SectionalRebuild;
+			var summary = isFirstConversion
+				? $"从 {Math.Max(1, contributingEntryCount)} 个有效来源转换为 Sectional 分件模组"
+				: $"重跑 Sectional 分件构建（{Math.Max(1, contributingEntryCount)} 个有效来源参与）";
+			var finalActiveIds = reconciled.Where(item => item.IsActive).Select(item => item.SourceId).ToArray();
+			var steps = ModProvenanceService.AppendOrFoldStep(
+				existingDoc?.Steps ?? Array.Empty<ProvenanceStepRecord>(),
+				operation,
+				summary,
+				finalActiveIds,
+				now);
+
+			var error = ModProvenanceFile.TryWrite(
+				modDirectory,
+				new ModProvenanceDocument(ModProvenanceSchema.Current, now, reconciled, steps));
+			if (error is not null)
+				notes.Add($"来源追踪记录写回失败（不影响转换产物）：{error}");
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+		{
+			notes.Add($"来源追踪记录更新跳过：{exception.Message}");
+		}
 	}
 
 	private static void CopyIfExists(string fromDirectory, string toDirectory, string fileName)
