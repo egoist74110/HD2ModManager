@@ -373,16 +373,17 @@ def build_domain_package(
             zf.writestr(f"HD2IndependentRig/{diff_doc['file_name']}", diff_doc["text"].encode("utf-8"))
         zf.writestr(iso_name, isolation_doc["text"].encode("utf-8"))
 
-    if jiggle_rows:
+    auto_chains = domain_meta.get("autoChains", [])
+    if jiggle_rows or auto_chains:
         all_domain_weighted = set().union(*weighted_by_part.values()) if weighted_by_part else set()
         fixed_dt = float(authoring_project.get("fixed_dt", IAS_DEFAULT_FIXED_DT))
-        dom_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(), fixed_dt)
+        dom_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(), fixed_dt) + auto_chains
         if dom_chains:
             phys_authoring = copy.deepcopy(authoring_project)
             phys_authoring["fixed_dt"] = fixed_dt
             phys_authoring["chains"] = dom_chains
-            phys_authoring["colliders"] = []
-            phys_authoring["chain_links"] = []
+            phys_authoring["colliders"] = domain_meta.get("autoColliders", [])
+            phys_authoring["chain_links"] = domain_meta.get("autoChainLinks", [])
 
             solver_scope = "shared_body_v2" if domain_kind == "BODY" else "single_unit"
             req_phys_by_unit = physics_packaging.required_profile_bones_by_unit(

@@ -76,6 +76,10 @@ public static class CliApplication
 	private static async Task<int> DispatchAsync(CliInvocation invocation)
 	{
 		var command = invocation.Command.Select(value => value.Trim().ToLowerInvariant()).ToArray();
+		if (command.Length >= 2 && command[0] == "physics" && command[1] == "analyze")
+			return await CliPhysicsAnalysis.RunAsync(invocation).ConfigureAwait(false);
+		if (command.Length >= 2 && command[0] == "physics" && command[1] == "apply")
+			return await CliPhysicsAnalysis.ApplyAsync(invocation).ConfigureAwait(false);
 		if (command.Length >= 2 && command[0] == "ias" && command[1] is "install" or "uninstall" or "enable" or "disable" or "role" or "reshade" or "dlss" or "add" or "remove" or "list" or "to-standard" or "recover")
 		{
 			using var timing = HD2ModCore.Ias.IasTiming.Begin("命令行 ias " + string.Join(' ', command.Skip(1)));
@@ -3352,7 +3356,7 @@ public static class CliApplication
 	private static readonly string[] KnownCommands =
 	[
 		"agent", "armor-registry", "assets", "capabilities", "context", "custom-model", "deploy", "doctor",
-		"equipment", "game", "gamedata", "help", "ias", "import", "library", "mod", "option", "patch", "physbone",
+		"equipment", "game", "gamedata", "help", "ias", "import", "library", "mod", "option", "patch", "physbone", "physics",
 		"profile", "repair", "settings", "source", "status", "unit", "version", "vpk", "vpk2patch", "wardrobe",
 	];
 
@@ -8893,6 +8897,9 @@ public static class CliApplication
 	}
 
 	private const string HelpText = """
+		hd2mod physics analyze <Mod 目录、VPK 或 Patch 路径...> [--json] [--output <JSON 文件>]
+		hd2mod physics apply <Mod 目录> --output <新目录> [--parts auto | <部位ID,...>] [--overwrite]
+
 HD2 Mod Manager 命令行
 
 用法：
@@ -8911,7 +8918,7 @@ HD2 Mod Manager 命令行
 	  hd2mod ias reshade on|off --manager-root <目录> --game-root <目录> [--json]
 	  hd2mod ias dlss off|fg|nr --manager-root <目录> --game-root <目录> [--json]
 	  hd2mod ias recover --manager-root <目录> --game-root <目录> [--json]
-	    [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--json]
+	    [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--json]
 	  hd2mod custom-model inspect <Mod GUID> --manager-root <管理器目录> --library <Mod库目录> --game-data <游戏data目录> --json
 	  hd2mod custom-model convert <Mod GUID> <来源Archive[,头盔Archive]> <素体名称> --manager-root <管理器目录> --library <Mod库目录> --game-data <游戏data目录> --output <输出根目录> --confirm --json
 	  hd2mod armor-registry status [--registry-root <协议目录>] --json

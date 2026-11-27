@@ -6,6 +6,8 @@ namespace HD2SourceMigration.IasConversion;
 internal sealed record IasRigNode(string Name, int Parent, int SourceIndex, int Slot, uint Flags, Mat4 World);
 internal sealed record IasRigProfile(IReadOnlyList<string> SourceNames, IReadOnlyList<IasRigNode> Nodes)
 {
+	internal int PaletteSlots { get; init; }
+
 	internal int ResolveSemanticNode(int node)
 	{
 		for (var current = node; current >= 0; current = Nodes[current].Parent)
@@ -72,7 +74,7 @@ internal static class IasRigReader
 			}
 			if (payload.ReadBytes(needleLength).Length != needleLength)
 				throw new EndOfStreamException("Truncated rig profile needle.");
-			profiles.Add(unit, new(sourceNames, nodes));
+			profiles.Add(unit, new(sourceNames, nodes) { PaletteSlots = slots });
 		}
 		if ((extensions & 1) != 0)
 		{

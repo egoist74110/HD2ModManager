@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
 using HD2ModAdaptation.PatchReconstruction;
 using HD2SourceMigration.IasConversion;
@@ -37,10 +38,96 @@ public sealed class IasPhysicsTests
 		Assert.Equal("Back.001", chain.Name);
 		Assert.Equal(new Vec3(0, 0, -4), chain.Gravity);
 		Assert.Equal("head", chain.Joints[0].Name);
+		Assert.False(chain.RootSwing);
 		Assert.Equal(IasLimit.Cone, chain.Joints[1].Limit);
 		Assert.Equal(0.025f, chain.Joints[1].Radius);
 		bytes[^1] ^= 1;
 		Assert.Throws<InvalidDataException>(() => IasPhysicsReader.Read(bytes));
+	}
+
+	[Fact]
+	public void ReadsRootSwingFlagFromThePhysicalChain()
+	{
+		var bytes = Fixture();
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(80 + 112), 4);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(80)));
+		Assert.True(Assert.Single(IasPhysicsReader.Read(bytes).Chains).RootSwing);
+	}
+
+	[Fact]
+	public void ReadsDualEndpointColliderAndChainLayer()
+	{
+		var bytes = Fixture();
+		var offset = bytes.Length;
+		Array.Resize(ref bytes, offset + 188);
+		const uint layer = 1u << 29;
+		BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), bytes.Length);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(56), 1);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(184), layer);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(188), layer);
+		"body"u8.CopyTo(bytes.AsSpan(offset));
+		"head"u8.CopyTo(bytes.AsSpan(offset + 64));
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 140), 1);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 144), layer);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 148), layer);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 152), 4);
+		BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(offset + 180), 0.12f);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset + 184), 2);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(80)));
+		var source = IasPhysicsReader.Read(bytes);
+		var chain = Assert.Single(source.Chains);
+		var collider = Assert.Single(source.Colliders);
+		Assert.Equal("head", collider.Bone);
+		Assert.Equal(0, collider.Slot);
+		Assert.Equal(1, collider.SlotB);
+		Assert.Equal(0.12f, collider.Radius);
+		Assert.Equal(layer, chain.GroupMask & collider.CollisionMask);
+		Assert.Equal(layer, chain.CollisionMask & collider.GroupMask);
+	}
+
+	[Fact]
+	public void ReadsGeneratedCompanionsWhenFixtureDirectoryIsProvided()
+	{
+		var directory = Environment.GetEnvironmentVariable("HD2_IAS_AUTO_PHYSICS_PACKAGES");
+		if (string.IsNullOrWhiteSpace(directory)) return;
+		var paths = Directory.GetFiles(directory, "IAS_Companion.hd2irpack.zip", SearchOption.AllDirectories);
+		Assert.NotEmpty(paths);
+		foreach (var path in paths)
+		{
+			using var zip = ZipFile.OpenRead(path);
+			var profiles = new Dictionary<ulong, IasRigProfile>();
+			foreach (var entry in zip.Entries.Where(entry => entry.Name.EndsWith(".rigbin", StringComparison.Ordinal)
+				&& !entry.Name.Contains(".requires-shared-", StringComparison.Ordinal)))
+			{
+				using var stream = entry.Open();
+				foreach (var (id, profile) in IasRigReader.Read(stream))
+					profiles.Add(id, profile);
+			}
+			var physics = zip.Entries.Where(entry => entry.Name.EndsWith(".hd2phys", StringComparison.Ordinal)).ToArray();
+			Assert.NotEmpty(physics);
+			foreach (var entry in physics)
+			{
+				using var stream = entry.Open();
+				using var data = new MemoryStream();
+				stream.CopyTo(data);
+				var source = IasPhysicsReader.Read(data.ToArray());
+				var profile = profiles[source.UnitId];
+				var slots = profile.Nodes.ToDictionary(node => node.Slot);
+				foreach (var chain in source.Chains)
+				{
+					foreach (var joint in chain.Joints) Assert.Equal(joint.Name, slots[joint.Slot].Name);
+					foreach (var (parent, child) in chain.Joints.Zip(chain.Joints.Skip(1)))
+						Assert.Equal(parent.Name, profile.Nodes[slots[child.Slot].Parent].Name);
+					Assert.Contains(source.Colliders, shape => (shape.GroupMask & chain.CollisionMask) != 0 &&
+						(shape.CollisionMask & chain.GroupMask) != 0);
+				}
+				foreach (var collider in source.Colliders)
+				{
+					Assert.Equal(collider.Bone, slots[collider.Slot].Name);
+					if (collider.SlotB is { } b) Assert.Contains(b, slots.Keys);
+				}
+			}
+		}
 	}
 
 	[Fact]

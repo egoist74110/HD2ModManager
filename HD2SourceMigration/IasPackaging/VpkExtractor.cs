@@ -672,7 +672,7 @@ internal static class VpkExtractor
 	}
 
 	// 将回读的 Unit 表映射到 AQSDK 预览编译器读取的字段，无需 Blender。
-	private static object BuildPreviewModel(UnitMeshModel model) => new
+	internal static object BuildPreviewModel(UnitMeshModel model) => new
 	{
 		TransformInfo = new
 		{

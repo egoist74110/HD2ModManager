@@ -32,6 +32,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HD2SourceMigration.Tests" />
     <InternalsVisibleTo Include="HD2ModCli.Tests" />
+    <InternalsVisibleTo Include="hd2mod" />
   </ItemGroup>
 
   <!--

@@ -1,0 +1,75 @@
+namespace HD2SourceMigration.AutoPhysics;
+
+// 识别参数按骨架长度或比例计量。正权重的安全核对不使用识别权重门。
+internal static class AutoPhysicsPolicy
+{
+	internal const float MinScale = 0.00001f; // 防止退化坐标系除零，源模型原单位。
+	internal const int MinVertices = 8; // 识别候选至少需要的不同顶点。
+	internal const float SemanticWeight = 0.20f; // 识别部位时有效的语义锚权重。
+	internal const float SeamNormalDot = 0.55f; // 同位置接缝法线相容度。
+	internal const float SeamWeightDelta = 0.40f; // 同位置接缝语义权重最大总变化。
+	internal const float SeamDistance = 0.0005f; // 骨架尺度的 0.05%，只用于缝顶点。
+	internal const float WaistAbove = 0.13f;
+	internal const float WaistBelow = 0.13f;
+	internal const float SkirtMinDrop = 0.30f;
+	internal const float SkirtMaxDrop = 1.23f;
+	internal const float SkirtExtendedMaxDrop = 2.80f;
+	internal const float SkirtExtendedHemClearFraction = 0.75f;
+	internal const float SkirtLegWeightedMinClearance = 0.12f;
+	internal const float SkirtLegWeightedFraction = 0.50f;
+	internal const float SkirtLegWeightedClearFraction = 0.72f;
+	internal const float SkirtLowerSideReach = 0.32f;
+	internal const float SkirtLowerBandStart = 0.55f; // 下摆从腰到最低点的比例。
+	internal const float SkirtMinWidth = 0.69f;
+	internal const float SkirtMinDepth = 0.29f;
+	internal const float SkirtCenter = 0.19f;
+	internal const float SkirtMinClearance = 0.22f;
+	internal const float SkirtClearFraction = 0.58f;
+	internal const float SkirtPelvisFraction = 0.46f;
+	internal const float SkirtMaxLegFraction = 0.35f;
+	internal const float SkirtHemStart = 0.24f;
+	internal const float RegionAnchorFraction = 0.62f; // 头、胸、背等区域的锚权比例。
+	internal const float HairRootAbove = 1.7f; // 头颈长。
+	internal const float HairMinFall = 1.60f;
+	internal const float HairHighFall = 2.05f;
+	internal const float HairRootReach = 1.85f;
+	internal const float HairMaxWidth = 3.40f;
+	internal const float HairMinSlenderness = 1.10f;
+	internal const float HairRootBand = 0.55f;
+	internal const float HairMaxRootWidth = 2.35f;
+	internal const float ShortHairMinFall = 0.72f; // 头颈长。超过头壳下缘才考虑垂束。
+	internal const float ShortHairMaxWidth = 1.10f; // 头颈长。独立鬓发或发梢。
+	internal const float ShortHairMinSlenderness = 1.45f;
+	internal const float CoatMinDrop = 0.42f; // 骨盆至膝。贴腰及短夹克下缘排除。
+	internal const float CoatMinClearFraction = 0.78f;
+	internal const float VeilMinWidth = 2.20f; // 头颈长。
+	internal const float VeilMinFall = 2.05f;
+	internal const float VeilMinWidthToFall = 0.30f;
+	internal const float VeilMaxDepthToWidth = 0.70f;
+	internal const float MergeFreeGap = 0.13f; // 骨架尺度。
+	internal const float MergeFreeHeightGap = 0.065f;
+	internal const float HairMergeFreeGap = 0.85f; // 头颈长。
+	internal const float LayerMinOverlap = 0.15f; // 候选自由段两个投影轴较小跨度的比例。
+	internal const float ChestMinForward = 0.13f; // 骨盆到膝。
+	internal const float ChestMaxWidth = 0.83f;
+	internal const float ChestMaxHeight = 0.64f;
+	internal const float ChestMinWidth = 0.24f;
+	internal const float ChestMaxHeightFromAnchor = 0.58f;
+	internal const float CapeMinDrop = 0.55f;
+	internal const float CapeMinBehind = 0.30f;
+	internal const float CapeMinThinness = 1.65f;
+	internal const float TailMinReach = 0.75f;
+	internal const float TailMinBehind = 0.55f;
+	internal const float TailRootReach = 0.50f;
+	internal const float TailMaxWidth = 0.37f;
+	internal const float AccessoryMinDrop = 0.12f;
+	internal const float AccessoryMaxDrop = 0.36f;
+	internal const float AccessoryMaxWidth = 0.16f;
+	internal const float AccessoryRootFraction = 0.22f;
+	internal const float LodCenterTolerance = 0.30f; // 相对骨架尺度。
+	internal const float LodSpanTolerance = 0.35f;
+	internal const float LodMatchMargin = 0.025f; // 次选匹配至少多出这段骨架尺度的误差。
+	internal const float FreeRegionFraction = 0.30f; // 固定边以下的候选自由段。
+	internal const float LongHairSegmentScale = 0.30f; // 悬垂链目标段长，单位为骨架尺度。
+	internal const float LongHairEdgesPerSegment = 3; // 网格较稀时至少跨过若干参考边。
+}
