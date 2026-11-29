@@ -8,11 +8,12 @@ namespace HD2SourceMigration.IasConversion;
 
 internal static class IasNativeMesh
 {
-	internal static UnitMeshModel UseFourWeightStreams(UnitMeshModel donor, bool onlyPacked = false)
+	internal static UnitMeshModel UseFourWeightStreams(UnitMeshModel donor, bool onlyPacked = false, bool singleIndexGroup = false)
 	{
 		var format = UnitStreamAbiProfiles.GetCanonicalWriterProfile(donor) == UnitStreamAbiProfileKind.LegacyPre10800438
 			? 31u : 35u;
-		var visualStreams = donor.Meshes.Where(mesh => mesh.LodIndex >= 0).Select(mesh => (int)mesh.StreamIndex).ToHashSet();
+		var visualStreams = donor.Meshes.Where(mesh => mesh.LodIndex >= 0 && !mesh.SemanticInfo.IsCullingBody)
+			.Select(mesh => (int)mesh.StreamIndex).ToHashSet();
 		return donor with
 		{
 			Streams = donor.Streams.Select(stream =>
@@ -23,9 +24,11 @@ internal static class IasNativeMesh
 				// 只接管会被原样保留的 10:10:10:2 权重，避免改变那些流的 UV 格式。
 				if (onlyPacked && !stream.Components.Any(component => component.Type == 7 && component.FormatName == "vec4_1010102"))
 					return stream;
-				var components = stream.Components.Select(component => component.Type == 7
-					? component with { Format = format, FormatName = "vec4_half", Size = 8 }
-					: component).ToArray();
+				// IAS 原生转换只解码并重建第 0 组骨骼索引。目标外壳的额外槽会重复写入这组索引。
+				var components = stream.Components.Where(component => !singleIndexGroup || component.Type != 6 || component.Index == 0)
+					.Select(component => component.Type == 7
+						? component with { Format = format, FormatName = "vec4_half", Size = 8 }
+						: component).ToArray();
 				return stream with { Components = components, VertexStride = checked((uint)components.Sum(component => component.Size)) };
 			}).ToArray(),
 		};
@@ -74,37 +77,44 @@ internal static class IasNativeMesh
 			var buckets = new Dictionary<int, List<(int A, int B, int C)>>();
 			foreach (var mesh in lod)
 			{
-				var visibleSections = mesh.Sections.Where(section => section.Triangles.Count > 0).ToArray();
+				var meshInfo = FindUnique(model.Meshes, info => info.Index == mesh.MeshInfoIndex, "网格索引");
+				if (mesh.Sections.Count != meshInfo.Sections.Count)
+					throw new InvalidDataException($"IAS 网格 {mesh.MeshInfoIndex}（LOD {mesh.LodIndex}）的段记录与几何段数量不一致。");
+				var visibleSections = mesh.Sections.Zip(meshInfo.Sections, (raw, header) => (Raw: raw, header.GroupIndex))
+					.Where(section => section.Raw.Triangles.Count > 0).ToArray();
 				var materialBindings = CanonicalMaterialBindingResolver.Resolve(model, mesh, mesh);
-				// SDK 的 LOD4 阴影代理可只有一个未绑定的默认槽位。
-				if (mesh.LodIndex == 4 && materialBindings.IsValid && materialBindings.ResolvedSectionBindings.Count == 0)
+				// 剔除代理可出现在不同 LOD。只有全部段使用未绑定的默认槽时，材质解析才会成功且返回空绑定。
+				if (meshInfo.SemanticInfo.IsCullingBody && materialBindings.IsValid && materialBindings.ResolvedSectionBindings.Count == 0)
 					continue;
 				if (!materialBindings.IsValid || materialBindings.ResolvedSectionBindings.Count != visibleSections.Length)
-					throw new InvalidDataException($"Unbound IAS visual material in mesh {mesh.MeshInfoIndex}, LOD {mesh.LodIndex}: {string.Join("; ", materialBindings.Diagnostics)}");
-				var meshInfo = FindUnique(model.Meshes, info => info.Index == mesh.MeshInfoIndex, "网格索引");
+					throw new InvalidDataException($"IAS 网格 {mesh.MeshInfoIndex}（LOD {mesh.LodIndex}）的 {visibleSections.Length} 个可见段只有 "
+						+ $"{materialBindings.ResolvedSectionBindings.Count} 个材质绑定。{string.Join(" / ", materialBindings.Diagnostics)}");
 				var toWorld = Hd2RigReader.FromHd2RowVector(transform.Matrices[(int)meshInfo.TransformIndex].Values);
 				var normalToWorld = toWorld.Inverse().Transposed();
-				var materialMap = CanonicalVertexMaterialResolver.Resolve(mesh);
-				if (!materialMap.IsValid)
-					throw new InvalidDataException(string.Join("; ", materialMap.Diagnostics));
-				var weightsByVertex = materialMap.MaterialByVertex.ToDictionary(pair => pair.Key,
-					pair => DecodeWeights(model, mesh, mesh.Vertices[(int)pair.Key], pair.Value));
-				FillUnweightedVertices(mesh, materialMap.MaterialByVertex, weightsByVertex);
-				var vertices = new Dictionary<uint, int>();
-				foreach (var index in materialMap.MaterialByVertex.Keys)
+				var boneInfo = FindUnique(model.BoneInfos, info => info.Index == mesh.LodIndex, $"LOD {mesh.LodIndex} 骨骼表");
+				var verticesByGroup = new Dictionary<uint, Dictionary<uint, int>>();
+				// 叠层材质可以复用骨骼组。同一顶点下标也可以在不同组里按不同骨骼解码。
+				foreach (var boneGroup in visibleSections.GroupBy(section => section.GroupIndex, section => section.Raw))
 				{
-					var vertex = mesh.Vertices[(int)index];
-					var position = Vector(Component(vertex, 0).FloatValues);
-					var normal = Vector(Component(vertex, 1).FloatValues);
-					var uv = Component(vertex, 4).FloatValues;
-					vertices.Add(index, sourceVertices.Count);
-					var worldPos = toWorld.TransformPoint(position);
-					sourceVertices.Add(new(worldPos,
-						(normalToWorld.TransformPoint(normal) - normalToWorld.Origin).Normalized(), uv[0], uv[1], default, default, default));
-					surfaceComponents.Add(vertex.Components.Where(item => item.Type is 4 or 5).ToArray());
-					var weights = weightsByVertex[index];
-					rawWeights?.Add(weights);
-					sourceWeights.Add(FoldVertexWeights(weights, byPaletteSlot, semanticBySlot, profile));
+					var triangles = boneGroup.SelectMany(section => section.Triangles);
+					var weightsByVertex = ReadGroupWeights(mesh, boneInfo, boneGroup.Key, triangles,
+						Math.Min(transform.Matrices.Count, transform.NameHashes.Count));
+					var vertices = new Dictionary<uint, int>(weightsByVertex.Count);
+					verticesByGroup.Add(boneGroup.Key, vertices);
+					foreach (var (index, weights) in weightsByVertex)
+					{
+						var vertex = mesh.Vertices[(int)index];
+						var position = Vector(Component(vertex, 0).FloatValues);
+						var normal = Vector(Component(vertex, 1).FloatValues);
+						var uv = Component(vertex, 4).FloatValues;
+						vertices.Add(index, sourceVertices.Count);
+						var worldPos = toWorld.TransformPoint(position);
+						sourceVertices.Add(new(worldPos,
+							(normalToWorld.TransformPoint(normal) - normalToWorld.Origin).Normalized(), uv[0], uv[1], default, default, default));
+						surfaceComponents.Add(vertex.Components.Where(item => item.Type is 4 or 5).ToArray());
+						rawWeights?.Add(weights);
+						sourceWeights.Add(FoldVertexWeights(weights, byPaletteSlot, semanticBySlot, profile));
+					}
 				}
 				foreach (var binding in materialBindings.ResolvedSectionBindings)
 				{
@@ -118,7 +128,8 @@ internal static class IasNativeMesh
 					}
 					if (!buckets.TryGetValue(materialIndex, out var triangles))
 						buckets[materialIndex] = triangles = [];
-					triangles.AddRange(section.Triangles.Select(face => (vertices[face.A], vertices[face.B], vertices[face.C])));
+					var vertices = verticesByGroup[section.GroupIndex];
+					triangles.AddRange(section.Raw.Triangles.Select(face => (vertices[face.A], vertices[face.B], vertices[face.C])));
 				}
 			}
 
@@ -166,27 +177,60 @@ internal static class IasNativeMesh
 		return (meshes, materials.Select((id, index) => (id, index)).ToDictionary(pair => pair.index, pair => pair.id));
 	}
 
-	internal static IReadOnlyList<(int Slot, float Weight)> DecodeWeights(UnitMeshModel model, UnitRawMeshData mesh,
-		UnitRawVertexRecord vertex, uint material)
+	private static Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>> ReadGroupWeights(UnitRawMeshData mesh,
+		UnitBoneInfo info, uint group, IEnumerable<UnitTriangleIndices> triangles, int transformCount)
+	{
+		var context = $"网格 {mesh.MeshInfoIndex}（LOD {mesh.LodIndex}）骨骼组 {group}";
+		var remap = FindUnique(info.Remaps, item => item.MaterialIndex == group, $"{context} 的映射");
+		var weights = new Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>>();
+		foreach (var triangle in triangles)
+		{
+			AddVertex(triangle.A);
+			AddVertex(triangle.B);
+			AddVertex(triangle.C);
+		}
+		FillUnweightedVertices(mesh, triangles, weights, context);
+		return weights;
+
+		void AddVertex(uint index)
+		{
+			if (weights.ContainsKey(index))
+				return;
+			if (index >= mesh.Vertices.Count)
+				throw new InvalidDataException($"IAS {context} 引用了越界顶点 {index}。");
+			weights.Add(index, DecodeWeights(mesh.Vertices[(int)index], info, remap, transformCount, context));
+		}
+	}
+
+	private static IReadOnlyList<(int Slot, float Weight)> DecodeWeights(UnitRawVertexRecord vertex,
+		UnitBoneInfo info, UnitBoneRemap remap, int transformCount, string context)
 	{
 		var indices = Component(vertex, 6).UIntValues;
 		var component = Component(vertex, 7);
 		var weights = component.FloatValues.Length > 0 ? component.FloatValues : component.UIntValues.Select(weight => weight / 255f).ToArray();
-		if ((weights.Length != indices.Length && weights.Length != 1) || weights.Length > 4)
-			throw new InvalidDataException($"Invalid skin weight arity in mesh {mesh.MeshInfoIndex}.");
-		var info = FindUnique(model.BoneInfos, bone => bone.Index == mesh.LodIndex, "LOD 骨骼表");
-		var remap = FindUnique(info.Remaps, item => item.MaterialIndex == material, "材质骨骼映射");
+		if ((weights.Length != indices.Length && weights.Length != 1) || weights.Length > 4 || weights.Length > indices.Length)
+			throw new InvalidDataException($"IAS {context} 的顶点 {vertex.Index} 权重数量与索引数量不匹配。");
 		var result = new List<(int Slot, float Weight)>(weights.Length);
 		for (var i = 0; i < weights.Length; i++)
 		{
-			if (weights[i] > 0 && float.IsFinite(weights[i]))
-				result.Add((checked((int)info.RealIndices[(int)remap.FakeIndices[(int)indices[i]]]), weights[i]));
+			if (weights[i] <= 0 || !float.IsFinite(weights[i]))
+				continue;
+			var index = indices[i];
+			if (index >= remap.FakeIndices.Count)
+				throw new InvalidDataException($"IAS {context} 的顶点 {vertex.Index} 引用了越界骨骼索引 {index}。");
+			var paletteIndex = remap.FakeIndices[(int)index];
+			if (paletteIndex >= info.RealIndices.Count)
+				throw new InvalidDataException($"IAS {context} 的顶点 {vertex.Index} 引用了越界调色板索引 {paletteIndex}。");
+			var slot = info.RealIndices[(int)paletteIndex];
+			if (slot >= transformCount)
+				throw new InvalidDataException($"IAS {context} 的顶点 {vertex.Index} 引用了越界骨骼变换 {slot}。");
+			result.Add(((int)slot, weights[i]));
 		}
 		return result;
 	}
 
-	private static void FillUnweightedVertices(UnitRawMeshData mesh, IReadOnlyDictionary<uint, uint> materialByVertex,
-		Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>> weights)
+	private static void FillUnweightedVertices(UnitRawMeshData mesh, IEnumerable<UnitTriangleIndices> triangles,
+		Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>> weights, string context)
 	{
 		var empty = weights.Where(pair => pair.Value.Count == 0).Select(pair => pair.Key).ToHashSet();
 		if (empty.Count == 0)
@@ -194,8 +238,8 @@ internal static class IasNativeMesh
 		var nearest = new Dictionary<uint, (uint Neighbor, double Distance)>();
 		var positions = weights.Keys.ToDictionary(index => index,
 			index => Vector(Component(mesh.Vertices[(int)index], 0).FloatValues));
-		var weightedByMaterial = weights.Keys.Where(index => !empty.Contains(index)).ToLookup(index => materialByVertex[index]);
-		foreach (var triangle in mesh.Sections.SelectMany(section => section.Triangles))
+		var weighted = weights.Keys.Where(index => !empty.Contains(index)).ToArray();
+		foreach (var triangle in triangles)
 		{
 			Consider(triangle.A, triangle.B);
 			Consider(triangle.A, triangle.C);
@@ -208,10 +252,10 @@ internal static class IasNativeMesh
 		{
 			if (!nearest.TryGetValue(index, out var best))
 			{
-				foreach (var candidate in weightedByMaterial[materialByVertex[index]])
+				foreach (var candidate in weighted)
 					Consider(index, candidate);
 				if (!nearest.TryGetValue(index, out best))
-					throw new InvalidDataException($"Unweighted IAS vertex {index} has no weighted vertex in its material in mesh {mesh.MeshInfoIndex}.");
+					throw new InvalidDataException($"IAS {context} 的顶点 {index} 缺少可用于补足权重的同组顶点。");
 			}
 			weights[index] = weights[best.Neighbor];
 		}

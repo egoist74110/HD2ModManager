@@ -7,6 +7,7 @@ using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
+using HD2ModCore.Ias;
 using AssetKey = HD2ModCore.Domain.AssetKey;
 
 namespace HD2ModCore.Infrastructure;
@@ -25,6 +26,11 @@ public sealed class CustomModelConversionService(StoragePaths paths, IModInforma
 	{
 		ArgumentNullException.ThrowIfNull(factsList);
 		if (factsList.Count == 0) return [];
+		var merged = MergeCatalogEntries(factsList.SelectMany(facts => facts.SourceCandidates));
+		if (factsList[0].SourcePatchTocPaths.Any(path =>
+			Path.GetDirectoryName(path) is { } directory && IasSectionalSource.IsMarkedPackage(directory)))
+			return SelectIasSources(merged, factsList);
+
 		var keys = factsList
 			.SelectMany(facts => facts.PreparedEntries.Values)
 			.SelectMany(entries => entries)
@@ -32,8 +38,36 @@ public sealed class CustomModelConversionService(StoragePaths paths, IModInforma
 			.Select(entry => new AssetKey(entry.AssetKey.TypeId, entry.AssetKey.FileId))
 			.ToHashSet();
 		var ownership = await CoreServices.CreateAssetArchiveIndexService(paths).FindAssetArchivesAsync(keys, token);
-		var merged = MergeCatalogEntries(factsList.SelectMany(facts => facts.SourceCandidates));
 		return SelectSources(merged, ownership);
+	}
+
+	private static IReadOnlyList<EquipmentUnitCatalogEntry> SelectIasSources(
+		IReadOnlyList<EquipmentUnitCatalogEntry> candidates, IReadOnlyList<ModEquipmentSourceFacts> factsList)
+	{
+		// IAS 转换器把 Unit 写进选定装备的归档。共用 Unit 可以证明该 Patch 的来源，
+		// 但不能让同样使用它、却没有收到该 Patch 的其他装备也成为候选。
+		var parser = new PatchFileNameParser();
+		var unitsByArchive = new Dictionary<string, HashSet<AssetKey>>(StringComparer.OrdinalIgnoreCase);
+		foreach (var (path, entries) in factsList.SelectMany(facts => facts.PreparedEntries))
+		{
+			if (!parser.TryParse(path, out var patch) || patch is null || patch.SidecarKind != PatchSidecarKind.Base)
+				continue;
+			if (!unitsByArchive.TryGetValue(patch.ArchiveHex16, out var units))
+				unitsByArchive[patch.ArchiveHex16] = units = [];
+			units.UnionWith(entries.Where(entry => entry.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId)
+				.Select(entry => new AssetKey(entry.AssetKey.TypeId, entry.AssetKey.FileId)));
+		}
+
+		var sources = new List<EquipmentUnitCatalogEntry>();
+		foreach (var candidate in candidates.Where(IsArmorOrHelmet))
+		{
+			if (!unitsByArchive.TryGetValue(candidate.ArchiveId, out var units))
+				continue;
+			var parts = candidate.Parts.Where(part => units.Contains(part.UnitAssetKey)).ToArray();
+			if (parts.Length > 0)
+				sources.Add(candidate with { Parts = parts });
+		}
+		return sources.OrderBy(candidate => candidate.DisplayName).ToArray();
 	}
 
 	public static IReadOnlyList<EquipmentUnitCatalogEntry> SelectSources(
@@ -42,11 +76,13 @@ public sealed class CustomModelConversionService(StoragePaths paths, IModInforma
 		// Shared Units alone cannot establish that a Mod replaces an archive.
 		var exclusive = ownership.Where(match => match.Archives.Select(a => a.ArchiveId).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
 			.Select(match => match.Archives[0].ArchiveId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		return candidates.Where(candidate => exclusive.Contains(candidate.ArchiveId)
-			&& (candidate.Category.Equals("Armor", StringComparison.OrdinalIgnoreCase)
-				|| candidate.Category.Equals("Helmet", StringComparison.OrdinalIgnoreCase)))
+		return candidates.Where(candidate => exclusive.Contains(candidate.ArchiveId) && IsArmorOrHelmet(candidate))
 			.OrderBy(candidate => candidate.DisplayName).ToArray();
 	}
+
+	private static bool IsArmorOrHelmet(EquipmentUnitCatalogEntry candidate)
+		=> candidate.Category.Equals("Armor", StringComparison.OrdinalIgnoreCase)
+			|| candidate.Category.Equals("Helmet", StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>
 	/// 合并多条来源节点读出的装备目录：同一个 <c>ArchiveId</c> 在不同子级（如本体、上衣、裙子）里各自只占一部分部件，

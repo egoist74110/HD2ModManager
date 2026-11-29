@@ -80,8 +80,9 @@ public sealed class UnitAuthor
 		// 不归一的话这个矩阵会被游戏再作用一次：躯干再上移 1.17 m、手臂再外移 0.57 m、左右腿再镜像。
 		target = NormalizeMeshTransforms(target);
 
-		var visualLods = target.Meshes.Where(mesh => mesh.LodIndex >= 0).OrderBy(mesh => mesh.LodIndex).ToArray();
-		if (visualLods.Length == 0)
+		bool IsCullingMesh(UnitMeshInfo mesh) =>
+			mesh.LodIndex < 0 || (nativeLods is not null && mesh.SemanticInfo.IsCullingBody);
+		if (!target.Meshes.Any(mesh => !IsCullingMesh(mesh)))
 		{
 			diagnostics.Add("外壳没有任何可视 LOD 网格。");
 			return new(null, null, null, diagnostics);
@@ -102,9 +103,10 @@ public sealed class UnitAuthor
 				return new(null, null, null, diagnostics);
 			}
 
-			if (mesh.LodIndex < 0)
+			if (IsCullingMesh(mesh))
 			{
-				// 剔除网格（LodIndex = -1）不参与 LOD 调色板，按外壳原有内容极小化即可。
+				// IAS 的原版外壳也可能把剔除代理标在非负 LOD。保留代理的用途和未绑定槽，
+				// 避免给它装上会参与深度剔除的完整人物网格。
 				var existing = target.RawMeshData.FirstOrDefault(raw => raw.MeshInfoIndex == mesh.Index);
 				if (existing is null)
 				{
@@ -113,8 +115,12 @@ public sealed class UnitAuthor
 				}
 
 				var hidden = minifier.TryMinify(existing, stream);
-				if (hidden.Mesh is not null)
-					finalMeshes.Add(hidden.Mesh);
+				if (hidden.Mesh is not { } placeholder)
+				{
+					diagnostics.AddRange(hidden.Diagnostics.Select(diagnostic => $"[{diagnostic.Code}] {diagnostic.Message}"));
+					return new(null, null, null, diagnostics);
+				}
+				finalMeshes.Add(placeholder);
 				continue;
 			}
 
@@ -157,9 +163,9 @@ public sealed class UnitAuthor
 		// 所以"MeshInfo 里有 slot"绝不等于"材质已绑好"；SameKey 路径也只把这种情况记成
 		// observation、不算失败。这里把它变成硬失败——否则又会退化成"外观正常但贴图不对"。
 		//
-		// 只查**可视 LOD**：剔除网格（LodIndex < 0）按规范落在 SDK 默认槽
+		// 只查成功写入人物几何的网格：剔除代理按规范落在 SDK 默认槽
 		// （155175220 / Lambert1），那是游戏自带的资源，本来就允许不在本包内。
-		foreach (var raw in finalMeshes.Where(item => item.LodIndex >= 0))
+		foreach (var raw in finalMeshes.Where(item => boneInfoByMesh.ContainsKey(item.MeshInfoIndex)))
 		{
 			foreach (var slot in raw.Sections.Where(section => section.Triangles.Count != 0).Select(section => section.MaterialSlotId).Distinct())
 			{
@@ -286,7 +292,7 @@ public sealed class UnitAuthor
 	/// <summary>
 	/// 重算网格包围盒（<c>MeshInfo</c> 里那 7 个 float：min xyz、max xyz、最大原点到顶点的距离）。
 	/// <para>
-	/// <c>CanonicalUnitRebuilder</c> 不动这几个字段，所以不重算的话留下的是<b>外壳的</b>包围盒；
+	/// 重建器会写出这里提供的数据。沿用外壳的包围盒时，新模型可能跑出范围；
 	/// Python 的 <c>review_unit_contract.py</c> 会断言 <c>vertices_outside == 0</c>——
 	/// 顶点跑到包围盒外，游戏的剔除就会把网格丢掉。
 	/// </para>
@@ -457,7 +463,7 @@ public sealed class UnitAuthor
 	}
 
 	/// <summary>
-	/// 按<b>目标流的组件表</b>逐项造源组件：目标要什么就给什么，没见过的类型给零。
+	/// 按目标流的组件表构造顶点，同时保留源材质用到的额外通道，由流编译器扩展声明。
 	/// 这样做的好处是编码器永远找得到同名同序号的来源，不需要为每种 ABI 写一份特例。
 	/// </summary>
 	private static UnitVertexComponentValue[] BuildComponents(
@@ -514,7 +520,10 @@ public sealed class UnitAuthor
 				target.Type, target.TypeName, target.Format, target.FormatName, target.Index, floats, uints, []);
 		}
 
-		return components;
+		if (vertex.NativeSurfaceComponents is not { } nativeSurface)
+			return components;
+		return [.. components, .. nativeSurface.Where(native =>
+			!stream.Components.Any(target => target.Type == native.Type && target.Index == native.Index))];
 	}
 
 	private static int IndexOfHash(IReadOnlyList<uint> hashes, uint hash)

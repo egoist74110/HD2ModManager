@@ -410,7 +410,8 @@ public static class SectionalSplitter
 				avatar,
 				cullingBounds: CanonicalCullingBoundsMode.UnionWithComputed,
 				uniqueSlotPerSection: true,
-				allowTargetOwnedBones: allowSourceOwnedBones);
+				allowTargetOwnedBones: allowSourceOwnedBones,
+				maxTransformNodes: allowSourceOwnedBones ? 256 : null);
 			if (!appended.IsValid || appended.Edit is null)
 			{
 				foreach (var diagnostic in appended.Diagnostics)

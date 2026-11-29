@@ -65,7 +65,8 @@ public sealed class CanonicalDecorationUnitAppender
 		bool replaceTargetGeometry = false,
 		CanonicalCullingBoundsMode cullingBounds = CanonicalCullingBoundsMode.Preserve,
 		bool uniqueSlotPerSection = false,
-		bool allowTargetOwnedBones = false)
+		bool allowTargetOwnedBones = false,
+		int? maxTransformNodes = null)
     {
         ArgumentNullException.ThrowIfNull(targetUnit);
 		ArgumentNullException.ThrowIfNull(inputsByTargetMesh);
@@ -185,11 +186,20 @@ public sealed class CanonicalDecorationUnitAppender
             if (result.Mesh is not null) prepared.Add(result.Mesh);
         }
         if (diagnostics.Count != 0 || prepared.Count != finalRaw.Length) return new(null, diagnostics);
-		// 追加几何之后必须重算包围盒：CanonicalUnitRebuilder 不动 MeshInfo 里那 7 个 float，
-		// 留下的会是**外壳的**盒，顶点跑出盒外就被游戏剔除（表现是"整块几何消失但游戏不崩"）。
-		// 默认 Preserve 保持三条在役路径的产物字节不变；实验 / 拆件路径显式传 UnionWithComputed。
 		expanded = CanonicalCullingBounds.Apply(expanded, prepared, cullingBounds);
 		var rebuiltBones = expanded.BoneInfos.Select((bone, index) => new CanonicalBoneInfoRebuild(index, rebuiltBonesByLod.GetValueOrDefault(index) ?? bone)).ToArray();
+		if (maxTransformNodes is int limit && expanded.TransformInfo.NameHashes.Count > limit)
+		{
+			try
+			{
+				(expanded, rebuiltBones) = CanonicalTransformInfoExpander.CompactUnusedAvatarNodes(
+					expanded, rebuiltBones, avatarTransformInfo, limit);
+			}
+			catch (InvalidDataException exception)
+			{
+				return new(null, [new("DecorationTransformBudgetExceeded", exception.Message)]);
+			}
+		}
         var rebuilt = new CanonicalUnitRebuilder().TryRebuild(expanded, targetUnit.Payload.TocData, prepared, rebuiltBones, material.Bindings);
         diagnostics.AddRange(rebuilt.Diagnostics);
         if (!rebuilt.IsValid) return new(null, diagnostics);

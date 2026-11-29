@@ -544,6 +544,14 @@ public sealed class CanonicalUnitRebuilder
 			var raw = rawByIndex[mesh.Index];
 			var recordOffset = checked((uint)output.Count);
 			var header = tocData.AsSpan(checked((int)mesh.Offset), MeshInfoHeaderSize).ToArray();
+			var bounds = mesh.CullingBounds.Values;
+			if (bounds.Count != 0)
+			{
+				if (bounds.Count != CanonicalCullingBounds.ValueCount)
+					throw new InvalidDataException($"MeshInfo {mesh.Index} culling bounds do not contain seven floats.");
+				for (var bound = 0; bound < bounds.Count; bound++)
+					WriteSingle(header, 8 + bound * sizeof(float), bounds[bound]);
+			}
 			output.AddRange(header);
 			var slots = raw.Sections.Select(section => section.MaterialSlotId).Distinct().ToArray();
 			var materialOffset = MeshInfoHeaderSize;

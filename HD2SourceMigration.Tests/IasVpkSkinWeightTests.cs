@@ -16,6 +16,11 @@ public sealed class IasVpkSkinWeightTests
 		var packed = new UnitStreamInfo(0, 0, 0, 2, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
 			[new(6, "bone_index", indexFormat, "vec4_uint8", 0, 0, 4),
 			 new(7, "bone_weight", packedFormat, "vec4_1010102", 0, 0, 4)]);
+		var multiIndex = packed with
+		{
+			Index = 4, VertexStride = 16,
+			Components = [.. packed.Components, packed.Components[0] with { Index = 1 }, packed.Components[0] with { Index = 2 }],
+		};
 		var half = packed with
 		{
 			Index = 1, VertexStride = 12,
@@ -30,12 +35,18 @@ public sealed class IasVpkSkinWeightTests
 		UnitMeshInfo Mesh(int index, int lod) => new(index, 0, 0, lod, 0, (uint)index, 0, 0, 0, 0,
 			UnitMeshSemanticInfo.Empty(lod, index), [], []);
 		var donor = new UnitMeshModel(version, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-			UnitCustomizationInfo.Empty, [], [packed, half, culling, scalar], [Mesh(0, 0), Mesh(1, 0), Mesh(2, -1), Mesh(3, 0)], [], [], []);
+			UnitCustomizationInfo.Empty, [], [packed, half, culling, scalar, multiIndex],
+			[Mesh(0, 0), Mesh(1, 0), Mesh(2, -1), Mesh(3, 0), Mesh(4, 0)], [], [], []);
 		var streams = IasNativeMesh.UseFourWeightStreams(donor, onlyPacked: true).Streams;
 		Assert.Same(half, streams[1]);
 		Assert.Same(culling, streams[2]);
 		Assert.Same(scalar, streams[3]);
 		Assert.Equal(halfFormat, streams[0].Components[1].Format);
+		Assert.Equal(new uint[] { 0, 1, 2 }, streams[4].Components.Where(component => component.Type == 6).Select(component => component.Index));
+		var native = IasNativeMesh.UseFourWeightStreams(donor, singleIndexGroup: true).Streams;
+		Assert.Equal(0u, Assert.Single(native[4].Components, component => component.Type == 6).Index);
+		Assert.Equal(12u, native[4].VertexStride);
+		Assert.Same(culling, native[2]);
 
 		// 同一接缝两侧的调色板槽号可以不同。第四槽代表随布料摆动的物理骨。
 		UnitRawVertexRecord Vertex(uint i, uint[] indices, float[] weights) => new(i, [],

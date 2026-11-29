@@ -250,7 +250,7 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 						.SelectMany(vertex => vertex.Influences).Select(influence => influence.BoneHash).ToHashSet(),
 						avatar.NameHashes.Count);
 					var unitRig = physics?.Append(avatar, lods.Values, compact: kit.Helmet) ?? avatar;
-					var shell = IasNativeMesh.UseFourWeightStreams(donor.Model);
+					var shell = IasNativeMesh.UseFourWeightStreams(donor.Model, singleIndexGroup: true);
 					var result = new UnitAuthor().Author(new UnitAuthorRequest(shell, donor.Payload.TocData, unitRig,
 						lods[0], donor.Model.CustomizationInfo, slot.Unit, materials), lods, preserveAbsentCustomization: true);
 					if (!result.IsValid || result.Model!.TransformNameHashes.Count > 256)

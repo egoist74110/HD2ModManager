@@ -4,6 +4,7 @@ using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh.Canonical;
 using HD2SourceMigration.IasConversion;
+using HD2SourceMigration.VpkConversion;
 using HD2SourceModel;
 
 namespace HD2SourceMigration.Tests;
@@ -83,6 +84,135 @@ public sealed class IasConversionTests
 		var folded = IasNativeMesh.FoldVertexWeights([(1, .25f), (4, .25f), (7, .5f)],
 			new Dictionary<int, int> { [1] = 0, [4] = 1, [7] = 2 }, new Dictionary<int, int>(), profile);
 		Assert.Equal(new SourceVertexWeight(0, 1), Assert.Single(folded));
+	}
+
+	[Fact]
+	public void MeshConversionPreservesMaterialsThatShareABoneGroup()
+	{
+		var (meshes, materials) = ConvertMeshWithBoneGroups([0, 1, 0]);
+		var mesh = meshes[0];
+
+		Assert.Equal(new ulong[] { 101, 102, 103 }, materials.OrderBy(pair => pair.Key).Select(pair => pair.Value));
+		Assert.Equal(6, mesh.Vertices.Count);
+		Assert.Equal(new[] { 0, 1, 2 }, mesh.Sections.Select(section => section.SourceMaterialIndex));
+		var first = Assert.Single(mesh.Sections[0].Triangles);
+		var second = Assert.Single(mesh.Sections[1].Triangles);
+		Assert.Equal(first, Assert.Single(mesh.Sections[2].Triangles));
+		Assert.All(new[] { first.A, first.B, first.C },
+			index => Assert.Equal(11u, Assert.Single(mesh.Vertices[index].Influences).BoneHash));
+		Assert.All(new[] { second.A, second.B, second.C },
+			index => Assert.Equal(22u, Assert.Single(mesh.Vertices[index].Influences).BoneHash));
+	}
+
+	[Fact]
+	public void MeshConversionDoesNotUseAnExistingMaterialOrdinalForDifferentBoneGroup()
+	{
+		var (meshes, _) = ConvertMeshWithBoneGroups([1, 0]);
+		var mesh = meshes[0];
+
+		var first = Assert.Single(mesh.Sections[0].Triangles);
+		var second = Assert.Single(mesh.Sections[1].Triangles);
+		Assert.Equal(22u, Assert.Single(mesh.Vertices[first.A].Influences).BoneHash);
+		Assert.Equal(11u, Assert.Single(mesh.Vertices[second.A].Influences).BoneHash);
+	}
+
+	[Fact]
+	public void MeshConversionReportsMissingBoneGroupEvenWhenMaterialOrdinalExists()
+	{
+		var error = Assert.Throws<InvalidDataException>(() => ConvertMeshWithBoneGroups([7]));
+
+		Assert.Contains("LOD 0", error.Message);
+		Assert.Contains("骨骼组 7", error.Message);
+	}
+
+	[Fact]
+	public void MeshConversionReportsOutOfRangeActiveBoneIndex()
+	{
+		var error = Assert.Throws<InvalidDataException>(() => ConvertMeshWithBoneGroups([0], boneIndex: 1));
+
+		Assert.Contains("LOD 0", error.Message);
+		Assert.Contains("顶点 0", error.Message);
+		Assert.Contains("骨骼组 0", error.Message);
+	}
+
+	[Theory]
+	[InlineData(4)]
+	[InlineData(5)]
+	[InlineData(7)]
+	public void MeshConversionSkipsUnboundDefaultCullingProxyAtAnyLod(int lod)
+	{
+		const uint defaultMaterialSlot = 155175220;
+		var (meshes, _) = ConvertMeshWithBoneGroups([0], extraMesh: (lod, defaultMaterialSlot, false));
+
+		Assert.Equal(0, Assert.Single(meshes).Key);
+	}
+
+	[Fact]
+	public void MeshConversionStillRequiresMaterialsOnVisualLods()
+	{
+		var (meshes, _) = ConvertMeshWithBoneGroups([0], extraMesh: (5, 99, true));
+		Assert.True(meshes.ContainsKey(5));
+
+		var error = Assert.Throws<InvalidDataException>(() =>
+			ConvertMeshWithBoneGroups([0], extraMesh: (5, 99, false)));
+		Assert.Contains("LOD 5", error.Message);
+		Assert.Contains("SourceMaterialBindingMissing", error.Message);
+	}
+
+	private static (IReadOnlyDictionary<int, RetargetedMesh> Meshes, IReadOnlyDictionary<int, ulong> Materials)
+		ConvertMeshWithBoneGroups(uint[] groups, uint boneIndex = 0, (int Lod, uint Slot, bool Bound)? extraMesh = null)
+	{
+		var names = new[] { "head", "chest" };
+		uint Hash(string name) => name == "head" ? 11u : 22u;
+		var transform = TestRig.TransformInfo([TestRig.RowVectorAt(0, 0, 0), TestRig.RowVectorAt(0, 0, 0)],
+			names.Select(Hash).ToArray());
+		var profile = new IasRigProfile(names, [new("head", -1, 0, 0, 1, Mat4.Identity),
+			new("chest", -1, 1, 1, 1, Mat4.Identity)]);
+		var target = new Hd2Rig([TestRig.Hd2Bone(0, "head"), TestRig.Hd2Bone(1, "chest")]);
+		var triangle = new UnitTriangleIndices(0, 1, 2);
+		var vertices = new[] { Vertex(0, 0, 0), Vertex(1, 1, 0), Vertex(2, 0, 1) };
+		var slots = groups.Select((_, index) => 10u + (uint)index).ToArray();
+		var sections = slots.Select((slot, index) => new UnitRawMeshSectionData((uint)index, slot, [triangle])).ToArray();
+		var headers = sections.Select((section, index) =>
+			new UnitMeshSectionInfo(0, section.MaterialIndex, section.MaterialSlotId, 0, 3, 0, 3, groups[index])).ToArray();
+		var raw = new UnitRawMeshData(0, 0, 0, 0, sections, [triangle], vertices);
+		var mesh = new UnitMeshInfo(0, 0, 0, 0, 0, 0, (uint)slots.Length, 0, (uint)sections.Length, 0,
+			UnitMeshSemanticInfo.Empty(0, 0), slots, headers);
+		var boneInfo = new UnitBoneInfo(0, 0, 2, 0, 0, 0, [0, 1], [new(0, 0, [0]), new(1, 0, [1])]);
+		var materials = slots.Select((slot, index) => new UnitMaterialBinding(slot, 101UL + (ulong)index)).ToArray();
+		var model = new UnitMeshModel(10800438, 0, 0, 0, 0, 0, 0, 0, 0, 0, UnitCustomizationInfo.Empty,
+			[boneInfo], [], [mesh], materials, [], [raw]) { TransformInfo = transform };
+		if (extraMesh is { } extra)
+		{
+			var extraRaw = new UnitRawMeshData(1, 1, extra.Lod, 0, [new(0, extra.Slot, [triangle])], [triangle], vertices);
+			var extraInfo = mesh with
+			{
+				Index = 1,
+				MeshId = 1,
+				LodIndex = extra.Lod,
+				SemanticInfo = UnitMeshSemanticInfo.Empty(extra.Lod, 1) with { IsCullingBody = !extra.Bound },
+				NumMaterials = 1,
+				NumSections = 1,
+				MaterialSlotIds = [extra.Slot],
+				Sections = [headers[0] with { MaterialSlotId = extra.Slot }],
+			};
+			model = model with
+			{
+				BoneInfos = [boneInfo, boneInfo with { Index = extra.Lod }],
+				Meshes = [mesh, extraInfo],
+				Materials = extra.Bound ? [.. materials, new(extra.Slot, 201)] : materials,
+				RawMeshData = [raw, extraRaw],
+			};
+		}
+
+		return IasNativeMesh.Convert(model, profile, target, transform, Hash, alignArms: false);
+
+		UnitRawVertexRecord Vertex(uint index, float x, float y) => new(index, [],
+			[new(0, "position", 0, "", 0, [x, y, 0], [], []),
+			 new(1, "normal", 0, "", 0, [0, 0, 1], [], []),
+			 new(4, "texcoord", 0, "", 0, [x, y], [], []),
+			 new(6, "bone_index", 0, "", 0, [], [boneIndex], []),
+			 new(7, "bone_weight", 0, "", 0, [1], [], [])]);
 	}
 
 	[Fact]
