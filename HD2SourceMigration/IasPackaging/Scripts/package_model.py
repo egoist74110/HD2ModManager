@@ -385,6 +385,10 @@ def build_domain_package(
             phys_authoring["colliders"] = domain_meta.get("autoColliders", [])
             phys_authoring["chain_links"] = domain_meta.get("autoChainLinks", [])
 
+            if domain_meta.get("autoPoseRules"):
+                pose = phys_authoring.setdefault("clothing_pose", {"schema": clothing_pose.CAPABILITY, "rules": []})
+                pose["rules"].extend(domain_meta["autoPoseRules"][:max(0, 64 - len(pose["rules"]))])
+
             solver_scope = "shared_body_v2" if domain_kind == "BODY" else "single_unit"
             req_phys_by_unit = physics_packaging.required_profile_bones_by_unit(
                 plan,

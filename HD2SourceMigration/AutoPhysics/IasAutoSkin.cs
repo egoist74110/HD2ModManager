@@ -9,18 +9,24 @@ internal sealed record IasAutoChain(string PartId, PartCategory Category, string
 	internal int Anchor { get; init; }
 	internal int Column { get; init; }
 	internal Vector3[] StripPoints { get; init; } = [];
+	internal Vector3[] GuidePoints { get; init; } = [];
+	internal Vector3[] GuideDirections { get; init; } = [];
+	internal bool HeadGuide { get; init; }
+	internal bool FittedGuide { get; init; }
+	internal bool UpperHair { get; init; }
+	internal bool SupportedHair { get; init; }
 }
 internal sealed record IasAutoEdit(UnitMeshWriteResult Write, IasAutoChain[] Chains, AutoPhysicsPartResult[] Parts);
 
 public static partial class PatchAutoPhysics
 {
 	internal static IasAutoEdit? EditForIas(string identity, AnalyzedUnit analysis, PatchPhysicsInput input,
-		List<AutoPhysicsSkip> skipped, HashSet<uint> reservedNodes)
+		List<AutoPhysicsSkip> skipped, HashSet<uint> reservedNodes, int sharedGuideBudget)
 	{
 		var selected = SelectForIas(analysis, skipped);
 		if (selected.Count == 0) return null;
 		var chains = new List<IasAutoChain>();
-		var edit = EditUnit(identity, analysis with { PatchInput = input }, selected, skipped, reservedNodes, [], chains);
+		var edit = EditUnit(identity, analysis with { PatchInput = input }, selected, skipped, reservedNodes, [], chains, sharedGuideBudget);
 		return edit is null ? null : new(edit.Write, chains.ToArray(), edit.Parts);
 	}
 
@@ -40,10 +46,11 @@ public static partial class PatchAutoPhysics
 	}
 
 	private static IasAutoChain[] DescribeIasChains(AnalyzedUnit unit, PartCandidate part,
-		GeometryChainBuilder.Result topology, Retarget.RetargetExtraBone[] extras, DonorChains[] donors, int first)
+		GeometryChainBuilder.Result topology, Retarget.RetargetExtraBone[] extras, DonorChains[] donors, int first, bool guide)
 	{
 		var scale = PartAnalysis.Frame.Create(unit.PatchInput!.Geometry.Bones)!.Scale;
 		var strip = IsIasHairStrip(part, topology);
+		var fitted = guide && topology.Meshes.Any(plan => plan.Skin.Values.Any(point => point.GuideTakeover.HasValue));
 		var radii = SectionRadii(topology, strip || part.Category is not (PartCategory.LongHair or PartCategory.Tail), scale);
 		return donors.SelectMany(donor => donor.Driven.Select((nodes, column) =>
 			new IasAutoChain(part.Id, part.Category, extras.Skip(nodes[0] - first).Take(nodes.Length + 1).Select(extra => extra.Name).ToArray(),
@@ -53,11 +60,101 @@ public static partial class PatchAutoPhysics
 				Anchor = donor.Bone,
 				Column = column,
 				StripPoints = strip ? topology.Chains[column].Points : [],
+				GuidePoints = guide ? topology.Chains[column].Points : [],
+				GuideDirections = guide ? BraidDirections(topology.Chains[column].Points,
+					unit.PatchInput!.Model.TransformInfo.Matrices[donor.Bone].Values, fitted) : [],
+				HeadGuide = guide && unit.PatchInput!.Geometry.Bones[donor.Bone].Name is "head" or "neck",
+				FittedGuide = fitted,
+				UpperHair = topology.HasUpperHair && column > 0,
+				SupportedHair = topology.HasUpperHair,
 			})).ToArray();
 	}
 
+	private static Vector3[] BraidDirections(Vector3[] points, IReadOnlyList<float> anchorWorld, bool fitted)
+	{
+		var basis = Matrix(anchorWorld);
+		if (!Matrix4x4.Invert(basis, out var toLocal))
+			throw new InvalidDataException("发辫锚骨的静止坐标不可逆。");
+		var directions = new Vector3[points.Length];
+		for (var i = 1; i < points.Length; i++)
+		{
+			var initial = Vector3.Normalize(points[i] - points[i - 1]);
+			// Keep the root profile at the scalp and lead the free length downward.
+			var down = Vector3.Lerp(initial, -Vector3.UnitZ, Math.Min(1f, i / 4f));
+			if (down.LengthSquared() < 1e-8f) down = -Vector3.UnitZ;
+			if (fitted) down = Vector3.Lerp(initial, Vector3.Normalize(down), 0.25f);
+			directions[i] = Vector3.Normalize(Vector3.TransformNormal(down, toLocal));
+		}
+		return directions;
+	}
+
 	private static bool IsIasHairStrip(PartCandidate part, GeometryChainBuilder.Result topology)
-		=> part.Category == PartCategory.LongHair && topology.Chains.Length > 1;
+		=> part.Category == PartCategory.LongHair && topology.Chains.Length > 1 && !topology.HasUpperHair;
+
+	internal static GeometryChainBuilder.Result FitBraidGuide(GeometryChainBuilder.Result topology, Vector3 anchor)
+	{
+		var chain = topology.Chains.Single();
+		var axis = chain.Points[^1] - chain.Points[0];
+		var lengthSquared = axis.LengthSquared();
+		if (lengthSquared <= topology.SeamTolerance * topology.SeamTolerance || chain.Points.Length < 5) return topology;
+		var firstLod = topology.Meshes.Min(plan => plan.Mesh.Lod);
+		var samples = topology.Meshes.Where(plan => plan.Mesh.Lod == firstLod)
+			.SelectMany(plan => plan.Skin.Where(row => AutoSkinWeights.GuideTakeover(row.Value.Progress, row.Value.Takeover) > 0.05f)
+				.Select(row => plan.Mesh.Vertices[row.Key].Position)).Distinct()
+			.Select(p => (Point: p, Along: Vector3.Dot(p - chain.Points[0], axis) / lengthSquared))
+			.OrderBy(s => s.Along).ToArray();
+		if (samples.Length < 8) return topology;
+		// Ignore isolated wisps at either end when locating the mobile cross-sections.
+		var firstSection = Math.Clamp(samples[samples.Length / 50].Along, 0f, 0.5f);
+		var start = Math.Clamp(Vector3.Dot(anchor - chain.Points[0], axis) / lengthSquared, 0f, firstSection);
+		var end = Math.Clamp(samples[^(1 + samples.Length / 100)].Along, start + 0.1f, 1f);
+		var segments = Math.Max(2, (int)MathF.Ceiling((chain.Points.Length - 1) * (end - start) / 2));
+		var step = (end - start) / segments;
+		var points = new Vector3[segments + 1];
+		for (var i = 0; i <= segments; i++)
+		{
+			var t = Math.Max(firstSection, start + step * i);
+			var slice = samples.Where(s => Math.Abs(s.Along - t) <= step * 0.6f).ToArray();
+			if (slice.Length == 0) return topology;
+			var offsets = slice.Select(s => s.Point - (chain.Points[0] + axis * s.Along)).ToArray();
+			var middle = new Vector3(Median(p => p.X), Median(p => p.Y), Median(p => p.Z));
+			var center = chain.Points[0] + axis * t + middle - axis * (Vector3.Dot(middle, axis) / lengthSquared);
+			var root = new Vector3((anchor.X + center.X) * 0.5f, (anchor.Y + center.Y) * 0.5f, anchor.Z);
+			points[i] = t <= start + step * i ? center : Vector3.Lerp(root, center, step * i / (t - start));
+			float Median(Func<Vector3, float> coordinate) => offsets.Select(coordinate).Order().ElementAt(offsets.Length / 2);
+		}
+		var smooth = points.Select((p, i) => i == 0 || i == segments ? p :
+			(points[i - 1] + 2f * p + points[i + 1]) / 4f).ToArray();
+		var fittedAxis = smooth[^1] - smooth[0];
+		if (fittedAxis.LengthSquared() <= topology.SeamTolerance * topology.SeamTolerance) return topology;
+		var fractions = smooth.Select(p => Vector3.Dot(p - smooth[0], fittedAxis) / fittedAxis.LengthSquared()).ToArray();
+		fractions[0] = 0;
+		fractions[^1] = 1;
+		if (fractions.Zip(fractions.Skip(1)).Any(pair => pair.Second - pair.First < 1e-5f)) return topology;
+		var fitted = chain with { Points = smooth, Fractions = fractions };
+		var width = Vector3.Distance(smooth[0], smooth[1]);
+		// The first populated braid section is below the hair draped over the
+		// shoulders. Let the original weights carry that contact area through a head turn.
+		var release = Math.Max(0, (firstSection - start) / (end - start) - 0.5f / segments);
+		var plans = topology.Meshes.Select(plan => plan with
+		{
+			Skin = plan.Skin.ToDictionary(row => row.Key, row =>
+			{
+				var p = plan.Mesh.Vertices[row.Key].Position;
+				var t = Longitudinal(fitted, p);
+				var endIndex = Array.FindIndex(fractions, 1, f => f >= t);
+				var segment = endIndex - 1;
+				var mix = (t - fractions[segment]) / (fractions[endIndex] - fractions[segment]);
+				var center = Vector3.Lerp(smooth[segment], smooth[endIndex], mix);
+				var core = AutoSkinWeights.Smooth(Math.Clamp((1.5f * width - Vector3.Distance(p, center)) / width, 0, 1));
+				var scalp = AutoSkinWeights.Smooth(Math.Clamp(row.Value.Progress / 0.10f, 0, 1));
+				var weight = scalp * AutoSkinWeights.Smooth(Math.Clamp((t - release) * segments / 2f, 0, 1)) *
+					Math.Max(core, AutoSkinWeights.GuideTakeover(row.Value.Progress, row.Value.Takeover));
+				return row.Value with { GuideTakeover = weight };
+			})
+		}).ToArray();
+		return topology with { Chains = [fitted], Meshes = plans };
+	}
 
 	internal static GeometryChainBuilder.Result AlignIasStrip(GeometryChainBuilder.Result topology)
 	{

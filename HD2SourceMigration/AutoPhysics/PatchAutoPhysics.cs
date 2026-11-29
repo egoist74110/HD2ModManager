@@ -45,7 +45,7 @@ public static partial class PatchAutoPhysics
 
 	private static UnitEdit? EditUnit(string sourceIdentity, AnalyzedUnit unit, IEnumerable<PartCandidate> selected,
 		List<AutoPhysicsSkip> skipped, HashSet<uint> reservedNodes,
-		BodyCollision.Capsule[] contacts, List<IasAutoChain>? iasChains = null)
+		BodyCollision.Capsule[] contacts, List<IasAutoChain>? iasChains = null, int sharedGuideBudget = BoneCapacity)
 	{
 		var input = unit.PatchInput!;
 		var model = input.Model;
@@ -73,6 +73,29 @@ public static partial class PatchAutoPhysics
 					System.Globalization.CultureInfo.InvariantCulture), i)));
 				if (need.Any(modified.Contains)) throw new InvalidDataException("与本次另一部位的改写顶点重叠。");
 				var donors = SelectDonors(input.Geometry, topology, model, capacity);
+				// Skin-weight totals describe the hanging length, not where the hair grows.
+				var braidAnchor = donors.Where(row => row.Name is "head" or "neck" or "chest" or "spine1")
+					.OrderBy(row => row.Name switch { "head" => 0, "neck" => 1, "chest" => 2, _ => 3 })
+					.FirstOrDefault();
+				var iasGuide = iasChains is not null && candidate.Category == PartCategory.LongHair &&
+					topology.Chains.Length == 1 && donors.Length > 1 && braidAnchor.Name is not null;
+				// A broad drape can span several animated supports. Fit the shared
+				// path once, then preserve their original skin contributions.
+				if (iasGuide)
+				{
+					if (braidAnchor.Name is "head" or "neck")
+					{
+						topology = FitBraidGuide(topology, input.Geometry.Bones[braidAnchor.Bone].Origin);
+						topology = FitUpperHair(topology, input.Geometry, capacity);
+					}
+					if (topology.HasUpperHair && sharedGuideBudget < topology.Chains.Sum(c => c.Points.Length))
+						throw new InvalidDataException("共享骨架剩余空间不足，无法容纳完整披发链。");
+					donors = topology.HasUpperHair
+						? SelectDonors(input.Geometry, topology, model, capacity, minimumShare: 0.01f).Prepend(braidAnchor)
+							.Distinct().Take(Math.Min(capacity, sharedGuideBudget) /
+							topology.Chains.Sum(c => c.Points.Length)).ToArray()
+						: [braidAnchor];
+				}
 				var hasContact = AutoPhysicsPresets.UsesSuspendedCenterline(candidate.Category) && contacts.Length > 0;
 				var (extras, facts, driven) = BuildNodes(sourceIdentity, candidate, topology, model, donors, hasContact,
 					buildLuaFacts: iasChains is null);
@@ -81,15 +104,15 @@ public static partial class PatchAutoPhysics
 					throw new InvalidDataException("新节点名称哈希与本 Mod 的节点冲突。");
 				var transform = UnitTransformInfoAppender.Append(model.TransformInfo, extras)!;
 				UnitTransformInfoAppender.AssertLocalAndWorldAgree(transform, model.TransformInfo.NameHashes.Count);
-				var (next, counts, touched) = Rewrite(model, transform, topology, driven,
-					hasContact || (iasChains is not null && candidate.Category == PartCategory.LongHair), iasStrip);
+				var (next, counts, touched, reskinned) = Rewrite(model, transform, topology, driven,
+					hasContact || (iasChains is not null && candidate.Category == PartCategory.LongHair), iasStrip, iasGuide);
 				var write = writer.Write(next, last?.TocData ?? input.Payload.TocData);
 				var read = new UnitMeshReader().Read(write.TocData, write.GpuData);
 				var first = model.TransformInfo.NameHashes.Count;
 				var metrics = VerifyUnit(model, next, read, counts, extras.Select((bone, i) => (Node: first + i, bone.AnchorIndex))
-					.ToDictionary(row => row.Node, row => row.AnchorIndex));
+					.ToDictionary(row => row.Node, row => row.AnchorIndex), iasGuide && !topology.HasUpperHair, reskinned);
 				var partCollision = new List<BodyCollision.Chain>();
-				var partIasChains = iasChains is null ? [] : DescribeIasChains(unit, candidate, topology, extras, driven, first);
+				var partIasChains = iasChains is null ? [] : DescribeIasChains(unit, candidate, topology, extras, driven, first, iasGuide);
 				if (hasContact)
 				{
 					var scale = PartAnalysis.Frame.Create(input.Geometry.Bones)!.Scale;
@@ -140,6 +163,7 @@ public static partial class PatchAutoPhysics
 		{
 			var p = plan.Mesh.Vertices[index].Position;
 			var column = skin.Mix <= 0.5f ? skin.Chain : skin.Neighbor;
+			if (skin.Span is { } span) column = span.Mix <= 0.5f ? span.ChainA : span.ChainB;
 			var points = topology.Chains[column].Points;
 			var segment = Enumerable.Range(0, points.Length - 1)
 				.MinBy(i => BodyCollision.DistanceToSegment(p, points[i], points[i + 1]));
@@ -199,20 +223,21 @@ public static partial class PatchAutoPhysics
 	}
 
 	private static (int Bone, string Name)[] SelectDonors(AnalysisUnit unit, GeometryChainBuilder.Result geometry,
-		UnitMeshModel model, int capacity)
+		UnitMeshModel model, int capacity, float minimumShare = 0)
 	{
 		var lods = geometry.Meshes.GroupBy(plan => plan.Mesh.Lod).ToArray();
 		var counts = lods.Select(lod => lod.SelectMany(plan => plan.Skin.Where(point => point.Value.Takeover > 0)
 				.SelectMany(point => plan.Mesh.Vertices[point.Key].Weights))
 			.GroupBy(weight => weight.Bone).ToDictionary(group => group.Key, group => group.Sum(weight => weight.Weight))).ToArray();
 		var maxDonors = capacity / geometry.Chains.Sum(chain => chain.Points.Length);
-		var donors = counts[0].Where(row => row.Value >= 1 &&
+		var minimumWeight = Math.Max(1, counts[0].Values.Sum() * minimumShare);
+		var donors = counts[0].Where(row => row.Value >= minimumWeight &&
 				Hd2NameHash.Of(unit.Bones[row.Key].Name) == model.TransformInfo.NameHashes[row.Key] &&
 				lods.All(lod => model.BoneInfos[lod.Key].RealIndices.Count(index => index == (uint)row.Key) == 1) &&
 				counts.All(count => count.ContainsKey(row.Key)))
 			.OrderByDescending(row => row.Value).ThenBy(row => row.Key).Take(maxDonors)
 			.Select(row => (row.Key, unit.Bones[row.Key].Name)).ToArray();
-		if (donors.Length == 0) throw new InvalidDataException("没有可命名绑定且在各 LOD 都带权的原骨，无法保留原件动画。");
+		if (donors.Length == 0 && minimumShare == 0) throw new InvalidDataException("没有可命名绑定且在各 LOD 都带权的原骨，无法保留原件动画。");
 		return donors;
 	}
 
@@ -263,14 +288,18 @@ public static partial class PatchAutoPhysics
 		return (extras.ToArray(), facts.ToArray(), driven.ToArray());
 	}
 
-	private static (UnitMeshModel Model, Dictionary<int, AutoPhysicsLodResult> Counts, HashSet<(int Mesh, int Vertex)> Touched)
+	private static (UnitMeshModel Model, Dictionary<int, AutoPhysicsLodResult> Counts, HashSet<(int Mesh, int Vertex)> Touched, HashSet<(int Mesh, int Vertex)> Reskinned)
 		Rewrite(UnitMeshModel model, UnitTransformInfo transform, GeometryChainBuilder.Result topology, DonorChains[] donors,
-			bool contact, bool iasStrip)
+			bool contact, bool iasStrip, bool iasGuide)
 	{
 		var plans = topology.Meshes.ToDictionary(plan => int.Parse(plan.Mesh.Mesh, System.Globalization.CultureInfo.InvariantCulture));
 		var palettes = model.BoneInfos.ToArray();
 		var counts = new Dictionary<int, AutoPhysicsLodResult>();
 		var touched = new HashSet<(int Mesh, int Vertex)>();
+		var reskinned = new HashSet<(int Mesh, int Vertex)>();
+		int[][]? Guides(string name) => donors.FirstOrDefault(d => model.TransformInfo.NameHashes[d.Bone] == Hd2NameHash.Of(name))?.Driven;
+		var head = topology.HasUpperHair ? Guides("head") : null;
+		var chest = topology.HasUpperHair ? Guides("chest") : null;
 		var flat = donors.SelectMany(donor => donor.Driven.SelectMany(indices => indices).Select(index => (Index: index, donor.Bone))).ToArray();
 		var position = flat.Select((bone, index) => (bone.Index, Slot: index)).ToDictionary(pair => pair.Index, pair => pair.Slot);
 		var edits = new Dictionary<int, UnitRawMeshData>();
@@ -326,13 +355,13 @@ public static partial class PatchAutoPhysics
 			}).ToArray();
 			counts.Add(lod, RewriteLod(meshes, topology, donors.ToDictionary(donor => donor.Bone, donor => donor.Driven),
 				bone => checked((uint)(fakeStart + position[bone])),
-				fakeStart, edits, touched, iasStrip));
+				fakeStart, edits, touched, iasStrip, iasGuide ? donors[0].Driven : null, head, chest, reskinned));
 		}
 		return (model with
 		{
 			TransformInfo = transform, TransformNameHashes = transform.NameHashes, BoneInfos = palettes,
 			RawMeshData = model.RawMeshData.Select(raw => edits.GetValueOrDefault(raw.MeshInfoIndex, raw)).ToArray()
-		}, counts, touched);
+		}, counts, touched, reskinned);
 	}
 
 	private static float Longitudinal(GeometryChainBuilder.Chain chain, Vector3 point)
@@ -343,7 +372,8 @@ public static partial class PatchAutoPhysics
 
 	private static AutoPhysicsLodResult RewriteLod(MeshWeights[] meshes, GeometryChainBuilder.Result topology,
 		IReadOnlyDictionary<int, int[][]> driven, Func<int, uint> fake, int fakeStart,
-		Dictionary<int, UnitRawMeshData> output, HashSet<(int Mesh, int Vertex)> touched, bool iasStrip)
+		Dictionary<int, UnitRawMeshData> output, HashSet<(int Mesh, int Vertex)> touched, bool iasStrip, int[][]? guide,
+		int[][]? head, int[][]? chest, HashSet<(int Mesh, int Vertex)> reskinned)
 	{
 		var seams = new SeamLookup<(int Mesh, int Vertex)>(topology.SeamTolerance);
 		foreach (var (mesh, m) in meshes.Select((mesh, m) => (mesh, m)))
@@ -373,6 +403,10 @@ public static partial class PatchAutoPhysics
 		{
 			var point = Target(group[0]).Point;
 			var amount = group.Min(key => Target(key).Point.Takeover);
+			var progress = point.Progress + (point.NeighborProgress - point.Progress) * point.Mix;
+			if (guide is not null)
+				amount = point.GuideTakeover.HasValue ? group.Min(key => Target(key).Point.GuideTakeover!.Value) :
+					AutoSkinWeights.GuideTakeover(progress, amount);
 			foreach (var key in group)
 			{
 				var mesh = meshes[key.Mesh];
@@ -381,13 +415,32 @@ public static partial class PatchAutoPhysics
 				if (original.Length != bones.Count)
 					throw new InvalidDataException("顶点真实骨与原权重槽数量不一致。");
 				// 逐原骨转移权重。在无物理旋转时，新链沿各自原骨施加完全相同的动画。
-				var result = amount == 0 ? original : AutoSkinWeights.Donate(original, bones.Select(weight =>
-					driven.TryGetValue(weight.Bone, out var chains) ? SkinBasis(topology, chains, fake, point with { Takeover = amount }, iasStrip) : []).ToArray(),
-					amount, mesh.Encoding);
+				AutoSkinWeights.Influence[] result;
+				if (point.Span is { } span)
+				{
+					var pairs = bones.Select((w, i) => driven.TryGetValue(w.Bone, out var g)
+						? (fake(g[span.ChainA][span.NodeA]), fake(g[span.ChainB][span.NodeB]))
+						: (original[i].Index, original[i].Index)).ToArray();
+					result = AutoSkinWeights.InterpolateSupports(original, pairs, span.Mix, mesh.Encoding);
+					if (point.SupportBlend > 0 && head is not null && chest is not null)
+					{
+						var h = point.HeadShare;
+						var t = span.Mix;
+						AutoSkinWeights.Influence[] upper = [
+							new(fake(head[span.ChainA][span.NodeA]), h * (1 - t)), new(fake(head[span.ChainB][span.NodeB]), h * t),
+							new(fake(chest[span.ChainA][span.NodeA]), (1 - h) * (1 - t)), new(fake(chest[span.ChainB][span.NodeB]), (1 - h) * t)];
+						result = AutoSkinWeights.BlendGuide(result, upper, point.SupportBlend, mesh.Encoding);
+						reskinned.Add((mesh.Raw.MeshInfoIndex, key.Vertex));
+					}
+				}
+				else result = guide is not null
+					? AutoSkinWeights.BlendGuide(original, SkinBasis(topology, guide, fake, point, false), amount, mesh.Encoding)
+					: amount == 0 ? original : AutoSkinWeights.Donate(original, bones.Select(weight =>
+						driven.TryGetValue(weight.Bone, out var chains) ? SkinBasis(topology, chains, fake, point with { Takeover = amount }, iasStrip) : []).ToArray(),
+						amount, mesh.Encoding);
 				var newWeights = result.Where(slot => slot.Index >= fakeStart).ToArray();
 				var actual = newWeights.Sum(slot => (double)slot.Weight);
-				var progress = point.Progress + (point.NeighborProgress - point.Progress) * point.Mix;
-				observations.Add((progress, amount, actual));
+				observations.Add((progress, point.Span.HasValue ? 1f : amount, actual));
 				if (actual == 0) continue;
 				used.UnionWith(newWeights.Select(slot => slot.Index));
 				var vertex = written[key.Mesh][key.Vertex];
@@ -424,9 +477,9 @@ public static partial class PatchAutoPhysics
 	{
 		var left = driven[point.Chain];
 		var leftFractions = topology.Chains[point.Chain].Fractions;
-		if (topology.Chains.Length == 1)
+		if (topology.Chains.Length == 1 || topology.HasUpperHair)
 		{
-			var (a, b, mix) = Basis(leftFractions, point.GeometricProgress ?? point.Progress);
+			var (a, b, mix) = Basis(leftFractions, point.GeometricProgress ?? point.Progress, linear: point.GuideTakeover.HasValue);
 			return mix == 0 ? [new(fake(left[a]), 1)] : [new(fake(left[a]), 1 - mix), new(fake(left[b]), mix)];
 		}
 		var right = driven[point.Neighbor];
@@ -488,13 +541,14 @@ public static partial class PatchAutoPhysics
 		return [new(left[^1], 1 - end), new(right[^1], end)];
 	}
 
-	private static (int Left, int Right, float Mix) Basis(float[] fractions, float progress)
+	private static (int Left, int Right, float Mix) Basis(float[] fractions, float progress, bool linear = false)
 	{
 		var last = fractions.Length - 2;
 		for (var i = 1; i <= last; i++)
 		{
 			if (progress >= fractions[i]) continue;
-			return (i - 1, i, AutoSkinWeights.Smooth(Math.Clamp((progress - fractions[i - 1]) / (fractions[i] - fractions[i - 1]), 0, 1)));
+			var mix = Math.Clamp((progress - fractions[i - 1]) / (fractions[i] - fractions[i - 1]), 0, 1);
+			return (i - 1, i, linear ? mix : AutoSkinWeights.Smooth(mix));
 		}
 		return (last, last, 0);
 	}

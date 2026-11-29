@@ -51,6 +51,27 @@ internal static class AutoSkinWeights
 
 	internal static float Smooth(float t) => t * t * (3 - 2 * t);
 
+	internal static float GuideTakeover(float geodesicProgress, float originalTakeover)
+		=> originalTakeover * Smooth(Math.Clamp((geodesicProgress - 0.10f) / 0.22f, 0, 1));
+
+	internal static Influence[] BlendGuide(Influence[] original, Influence[] guide, float amount, Layout encoding)
+	{
+		if (amount <= 0) return original;
+		var total = original.Sum(slot => (double)slot.Weight);
+		var combined = original.Select(slot => (slot.Index, Weight: (1d - amount) * slot.Weight))
+			.Concat(guide.Select(slot => (slot.Index, Weight: amount * total * slot.Weight)))
+			.Where(slot => slot.Weight > 0).GroupBy(slot => slot.Index)
+			.Select(g => (Index: g.Key, Weight: g.Sum(slot => slot.Weight)))
+			.OrderByDescending(slot => slot.Weight).ThenBy(slot => slot.Index).Take(4).ToArray();
+		var selectedTotal = combined.Sum(slot => slot.Weight);
+		var slots = combined.Select(slot => new Influence(slot.Index, 0)).ToList();
+		var weights = combined.Select(slot => slot.Weight * total / selectedTotal).ToList();
+		return Quantize(slots, weights, total, encoding) ?? slots.Select((slot, i) => slot with
+		{
+			Weight = encoding.WeightSize == 2 ? (float)(Half)weights[i] : (float)weights[i],
+		}).Where(slot => slot.Weight > 0).ToArray();
+	}
+
 	internal static Influence[] Donate(Influence[] original, Influence[][] bases, float amount, Layout encoding)
 	{
 		var spare = 4 - original.Length;
@@ -80,6 +101,61 @@ internal static class AutoSkinWeights
 			spare -= replacement.Length - 1;
 		}
 		return output.SelectMany(slots => slots).ToArray();
+	}
+
+	// Preserve each animation anchor's encoded mass. Coordinate the choice of
+	// adjacent joints across all four slots instead of rounding every donor to
+	// the same joint at the midpoint of a segment.
+	internal static Influence[] InterpolateSupports(Influence[] source, (uint A, uint B)[] pairs, float mix, Layout encoding)
+	{
+		var moving = Enumerable.Range(0, source.Length).Where(i => pairs[i].A != pairs[i].B)
+			.OrderBy(i => pairs[i].A).ToArray();
+		var blend = new double[source.Length];
+		var spare = 4 - source.Length;
+		if (moving.Length <= spare || mix is 0 or 1)
+		{
+			foreach (var i in moving) blend[i] = mix;
+		}
+		else
+		{
+			var target = moving.Sum(i => (double)source[i].Weight) * mix;
+			if (spare > 0)
+			{
+				foreach (var i in moving)
+				{
+					var portion = Math.Clamp(target, 0, source[i].Weight);
+					blend[i] = portion / source[i].Weight;
+					target -= portion;
+				}
+			}
+			else
+			{
+				var best = 0;
+				var error = double.PositiveInfinity;
+				for (var mask = 0; mask < 1 << moving.Length; mask++)
+				{
+					double weight = 0;
+					for (var j = 0; j < moving.Length; j++)
+						if ((mask & (1 << j)) != 0) weight += source[moving[j]].Weight;
+					if (Math.Abs(target - weight) >= error) continue;
+					error = Math.Abs(target - weight);
+					best = mask;
+				}
+				for (var j = 0; j < moving.Length; j++) blend[moving[j]] = (best >> j) & 1;
+			}
+		}
+		var result = new List<Influence>(4);
+		for (var i = 0; i < source.Length; i++)
+		{
+			var weight = source[i].Weight;
+			if (blend[i] is 0 or 1)
+				result.Add(new(blend[i] == 0 ? pairs[i].A : pairs[i].B, weight));
+			else
+				result.AddRange(Quantize([new(pairs[i].A, 0), new(pairs[i].B, 0)],
+					[weight * (1 - blend[i]), weight * blend[i]], weight, encoding) ??
+					[new(blend[i] < 0.5 ? pairs[i].A : pairs[i].B, weight)]);
+		}
+		return result.ToArray();
 	}
 
 	private static Influence[]? Quantize(List<Influence> slots, List<double> weights, double total, Layout encoding)

@@ -433,7 +433,7 @@ public static class PartAnalysis
 		}
 	}
 
-	private static IEnumerable<int[]> Components(AnalysisMesh mesh, Func<int, bool> include, float scale)
+	internal static IEnumerable<int[]> Components(AnalysisMesh mesh, Func<int, bool> include, float scale)
 	{
 		var parent = new int[mesh.Vertices.Count];
 		Array.Fill(parent, -1);

@@ -9,7 +9,8 @@ namespace HD2SourceMigration.AutoPhysics;
 public static partial class PatchAutoPhysics
 {
 	private static AutoPhysicsLodResult[] VerifyUnit(UnitMeshModel before, UnitMeshModel expected, UnitMeshModel after,
-		Dictionary<int, AutoPhysicsLodResult> counts, IReadOnlyDictionary<int, int> donorByNewBone)
+		Dictionary<int, AutoPhysicsLodResult> counts, IReadOnlyDictionary<int, int> donorByNewBone, bool iasGuide,
+		HashSet<(int Mesh, int Vertex)> reskinned)
 	{
 		if (!after.TransformInfo.NameHashes.SequenceEqual(expected.TransformInfo.NameHashes) ||
 			!after.TransformInfo.Entries.SequenceEqual(expected.TransformInfo.Entries) ||
@@ -50,6 +51,7 @@ public static partial class PatchAutoPhysics
 				var final = result.Vertices[i];
 				var xyz = original.Components.First(component => component.Type == 0).FloatValues;
 				var position = new Vector3(xyz[0], xyz[1], xyz[2]);
+				var changedSupport = iasGuide || reskinned.Contains((raw.MeshInfoIndex, i));
 				var originalWeights = AutoSkinWeights.Read(original);
 				var finalWeights = AutoSkinWeights.Read(final);
 				if (!final.Data.AsSpan().SequenceEqual(original.Data))
@@ -58,14 +60,15 @@ public static partial class PatchAutoPhysics
 					if (!skinOnly.AsSpan().SequenceEqual(final.Data))
 						throw new InvalidDataException($"LOD {lod} 顶点 {i} 的 UV、坐标或其他非蒙皮分量发生改变。");
 					var error = Math.Abs((float)finalWeights.Sum(slot => (double)slot.Weight) - 1f);
-					if (finalWeights.Sum(slot => (double)slot.Weight) != originalWeights.Sum(slot => (double)slot.Weight))
+					var weightDelta = Math.Abs(finalWeights.Sum(slot => (double)slot.Weight) - originalWeights.Sum(slot => (double)slot.Weight));
+					if (weightDelta > (changedSupport ? encoding.SumTolerance : 0))
 						throw new InvalidDataException($"LOD {lod} 顶点 {i} 的权重总量在回读后发生改变。");
 					stat = stat with { MaxWeightSumError = Math.Max(stat.MaxWeightSumError, error) };
 				}
 				foreach (var material in materials)
 				{
 					if (originalWeights.Length == 0 && finalWeights.Length == 0) continue;
-					if (!final.Data.AsSpan().SequenceEqual(original.Data))
+					if (!changedSupport && !final.Data.AsSpan().SequenceEqual(original.Data))
 					{
 						var oldDonors = DonorTotals(originalWeights, originalPalette, oldRemaps[material]);
 						var newDonors = DonorTotals(finalWeights, palette, newRemaps[material]);
@@ -77,6 +80,14 @@ public static partial class PatchAutoPhysics
 					var delta = Vector3.Distance(oldPoint, newPoint);
 					// 捐赠总量精确守恒，残差只来自 float 矩阵和顶点累加。
 					var bound = RestTolerance(position, oldPoint, newPoint);
+					if (changedSupport)
+					{
+						// Rendering normalizes half-precision weights. Compare the resulting
+						// pose here so permitted encoding roundoff does not look like drift.
+						oldPoint /= (float)originalWeights.Sum(slot => (double)slot.Weight);
+						newPoint /= (float)finalWeights.Sum(slot => (double)slot.Weight);
+						delta = Vector3.Distance(oldPoint, newPoint);
+					}
 					if (!float.IsFinite(delta) || delta > bound)
 						throw new InvalidDataException($"LOD {lod} 顶点 {i} 的静止蒙皮位移 {delta:G9} 超出浮点误差 {bound:G9}。");
 					stat = stat with { MaxRestDisplacement = Math.Max(stat.MaxRestDisplacement, delta) };

@@ -111,10 +111,11 @@ internal static class IasAutoPhysics
 		foreach (var (domain, rows) in units)
 		{
 			var edits = new List<Edit>();
+			var guideBudget = domain == "body" ? SharedGuideBudget(rows, shared) : 256;
 			foreach (var unit in rows)
 			{
 				ct.ThrowIfCancellationRequested();
-				var result = PatchAutoPhysics.EditForIas(unit.Identity, unit.Analysis, unit.Input, skipped, new(reserved));
+				var result = PatchAutoPhysics.EditForIas(unit.Identity, unit.Analysis, unit.Input, skipped, new(reserved), guideBudget);
 				if (result is null) continue;
 				var updated = new UnitMeshReader().Read(result.Write.TocData, result.Write.GpuData);
 				var names = unit.Input.Geometry.Bones.ToDictionary(b => b.Hash!.Value, b => b.Name);
@@ -140,7 +141,9 @@ internal static class IasAutoPhysics
 			}
 			var chains = edits.SelectMany(edit => edit.Result.Chains).DistinctBy(chain => chain.Bones[0]).ToArray();
 			var colliders = IasAutoPhysicsPresets.BodyColliders(units["body"].Select(u => (u.Input.Geometry, u.Analysis)).ToArray(),
-				edits.Select(e => e.Unit.Input.Geometry).ToArray(), chains.Any(chain => chain.StripPoints.Length != 0));
+				edits.Select(e => e.Unit.Input.Geometry).ToArray(),
+				chains.Any(chain => chain.StripPoints.Length != 0 || chain.GuidePoints.Length != 0),
+				chains.All(chain => chain.GuidePoints.Length != 0), chains.Any(c => c.UpperHair));
 			if (colliders.Length == 0)
 			{
 				skipped.Add(new(domain, "缺少所有消费者都能绑定的身体碰撞骨，跳过自动补链。"));
@@ -149,6 +152,16 @@ internal static class IasAutoPhysics
 			manifest[domain]!["autoChains"] = JsonSerializer.SerializeToNode(chains.Select(chain => IasAutoPhysicsPresets.Chain(chain, colliders)));
 			manifest[domain]!["autoColliders"] = JsonSerializer.SerializeToNode(colliders.Select(collider => collider.Authoring()));
 			manifest[domain]!["autoChainLinks"] = JsonSerializer.SerializeToNode(IasAutoPhysicsPresets.StripLinks(chains));
+			if (domain == "body")
+			{
+				var poseTargets = new HashSet<string>(StringComparer.Ordinal);
+				manifest[domain]!["autoPoseRules"] = JsonSerializer.SerializeToNode(edits.SelectMany(edit =>
+				{
+					var weighted = WeightedNames(edit.Geometry);
+					return IasAutoPhysicsPresets.HairPoseRules(edit.Result.Chains.Where(c => c.SupportedHair && !c.HeadGuide && weighted.Contains(c.Bones[0]) && poseTargets.Add(c.Bones[0])).ToArray(),
+						edit.Unit.Input.Geometry, edit.Unit.Input.Model.TransformInfo);
+				}).Take(64));
+			}
 			var published = shared.OfType<JsonObject>().Select(b => String(b, "name")).ToHashSet(StringComparer.Ordinal);
 			foreach (var edit in edits)
 			{
@@ -202,6 +215,24 @@ internal static class IasAutoPhysics
 
 	private static HashSet<string> WeightedNames(AnalysisUnit geometry) => geometry.Meshes.SelectMany(mesh => mesh.Vertices)
 		.SelectMany(vertex => vertex.Weights).Select(weight => geometry.Bones[weight.Bone].Name).ToHashSet(StringComparer.Ordinal);
+
+	private static int SharedGuideBudget(List<Unit> units, JsonArray shared)
+	{
+		var parts = units.Sum(u => PatchAutoPhysics.SelectForIas(u.Analysis, []).Count);
+		if (parts == 0) return 0;
+		var parents = shared.OfType<JsonObject>().ToDictionary(b => String(b, "name"), b => b["parent"]?.GetValue<string>());
+		var needed = new HashSet<string>(StringComparer.Ordinal);
+		var targets = units.SelectMany(u => u.Row["weightedBones"]!.AsArray()).Select(v => v!.GetValue<string>())
+			.Concat(["hips", "spine", "spine1", "chest", "neck", "l_thigh", "l_knee", "r_thigh", "r_knee",
+				"l_clavicle", "r_clavicle", "l_shoulder", "r_shoulder"]);
+		foreach (var name in targets)
+		{
+			var bone = name;
+			while (bone is not null && parents.TryGetValue(bone, out var parent) && needed.Add(bone))
+				bone = parent;
+		}
+		return Math.Max(0, 256 - needed.Count) / parts;
+	}
 
 	private static string String(JsonNode row, string key) => row[key]!.GetValue<string>();
 

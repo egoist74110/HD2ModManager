@@ -10,9 +10,17 @@ internal static class GeometryChainBuilder
 		float TransitionEnd, float Takeover)
 	{
 		internal float? GeometricProgress { get; init; }
+		internal float? GuideTakeover { get; init; }
+		internal HairSpan? Span { get; init; }
+		internal float HeadShare { get; init; }
+		internal float SupportBlend { get; init; }
 	}
+	internal readonly record struct HairSpan(int ChainA, int NodeA, int ChainB, int NodeB, float Mix);
 	internal sealed record MeshPlan(AnalysisMesh Mesh, IReadOnlyDictionary<int, SkinPoint> Skin);
-	internal sealed record Result(Chain[] Chains, MeshPlan[] Meshes, float SeamTolerance);
+	internal sealed record Result(Chain[] Chains, MeshPlan[] Meshes, float SeamTolerance)
+	{
+		internal bool HasUpperHair { get; init; }
+	}
 
 	private sealed record Sample(int Mesh, int Vertex, AnalysisVertex Value, Vector3 Projected, bool Free);
 	private sealed record Surface(AnalysisMesh[] Meshes, Sample[] Samples, float[] Distances, float Resolution);
