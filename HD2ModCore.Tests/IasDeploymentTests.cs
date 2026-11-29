@@ -80,6 +80,56 @@ public sealed class IasDeploymentTests
 	private const string RetargetOther = "74bc9cf98d65b1bf";
 	private const string RetargetRejected = "27d61c15acfeaa0e";
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task LinkedManagerSettingsReuseIasRegistrationWithoutChangingProfileOrRoleState(bool enabled)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var devRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "dev")).FullName;
+		var settings = Path.Combine(fixture.Paths.AppRootDirectory, Hd2ModCliLocator.SettingsFileName);
+		var linkedSettings = Path.Combine(devRoot, Hd2ModCliLocator.SettingsFileName);
+		File.WriteAllText(settings, "{}");
+		try
+		{
+			File.CreateSymbolicLink(linkedSettings, settings);
+		}
+		catch (Exception error) when (error is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+		{
+			return; // Creating symlinks may require Windows Developer Mode.
+		}
+
+		try
+		{
+			var role = (await fixture.AddDirectAsync()).Role;
+			if (!enabled)
+				await fixture.Service.SetCharacterEnabledAsync(role.Id, false, default);
+			var profilesBefore = File.ReadAllBytes(fixture.Paths.ProfilesPath);
+			var rolesPath = Path.Combine(fixture.IasLibrary, "roles.json");
+			var rolesBefore = File.ReadAllBytes(rolesPath);
+			var devPaths = new StoragePaths(devRoot, fixture.Paths.ModsDirectory);
+			var staleLibrary = Directory.CreateDirectory(Path.Combine(devRoot, "ias", "library")).FullName;
+			var staleRegistration = Path.Combine(staleLibrary, "managed-mod.json");
+			var staleId = JsonSerializer.Serialize(Guid.NewGuid());
+			File.WriteAllText(staleRegistration, staleId);
+			var dev = new IasDeploymentService(devPaths, fixture.Game, fixture.Http, fixture.Worker, () => false);
+
+			Assert.Equal(fixture.ManagedId, dev.ManagedModId);
+			Assert.Equal("1.6.4", dev.GetInstalled()?.Version);
+			Assert.True(dev.HasManagedMod(IasDeploymentService.Active(await dev.LoadModsAsync(default))));
+			var reopenedRole = Assert.Single(await dev.GetRolesWithStateAsync(default));
+			Assert.Equal(role.Id, reopenedRole.Role.Id);
+			Assert.Equal(enabled, reopenedRole.Enabled);
+			Assert.Equal(profilesBefore, File.ReadAllBytes(fixture.Paths.ProfilesPath));
+			Assert.Equal(rolesBefore, File.ReadAllBytes(rolesPath));
+			Assert.Equal(staleId, File.ReadAllText(staleRegistration));
+		}
+		finally
+		{
+			File.Delete(linkedSettings);
+		}
+	}
+
 	[Fact]
 	public async Task DroppedPairRetargetsBodyAndRedropUsesOriginalIdentityAndContent()
 	{

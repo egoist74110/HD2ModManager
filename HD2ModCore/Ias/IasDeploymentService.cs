@@ -55,7 +55,7 @@ public sealed partial class IasDeploymentService
 		_paths = paths;
 		_game = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameRoot));
 		_data = Path.Combine(_game, "data");
-		_root = Path.Combine(Path.GetFullPath(paths.AppRootDirectory), "ias");
+		_root = paths.IasDirectory;
 		_components = new(paths, http, _game);
 		_feed = new(http);
 		_worker = worker;

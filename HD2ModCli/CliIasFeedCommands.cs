@@ -40,7 +40,7 @@ internal static class CliIasFeedCommands
 			{
 				if (HD2ModManager.Services.GameProcessProbe.IsGameRunning()) throw new IasGameRunningException();
 				var paths = ResolvePaths(options);
-				if (Directory.Exists(Path.Combine(paths.AppRootDirectory, "ias", "snapshots", "previous")))
+				if (Directory.Exists(Path.Combine(paths.IasDirectory, "snapshots", "previous")))
 				{
 					var workspace = CliWorkspace.Open(options);
 					var game = workspace.GameDataRoot is { } data ? Directory.GetParent(data)?.FullName : null;

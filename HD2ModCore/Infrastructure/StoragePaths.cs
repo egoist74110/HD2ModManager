@@ -9,6 +9,22 @@ public sealed record StoragePaths(string AppRootDirectory, string? ModsRootDirec
 	public string ImportTempDirectory => Path.Combine(Directory.GetParent(ModsDirectory)?.FullName ?? AppRootDirectory, "tmp");
 	public string ModsDirectory => string.IsNullOrWhiteSpace(ModsRootDirectory) ? Path.Combine(AppRootDirectory, "mods") : Path.GetFullPath(ModsRootDirectory);
 	public string LibraryPath => Path.Combine(ModsDirectory, "library.json");
+	public string IasDirectory
+	{
+		get
+		{
+			var root = Path.GetFullPath(AppRootDirectory);
+			var settings = new FileInfo(Path.Combine(root, Hd2ModCliLocator.SettingsFileName));
+			if (settings.LinkTarget is null)
+				return Path.Combine(root, "ias");
+
+			// Dev 与原版通过 settings.json 链接共享 Mod 库时，IAS 登记和事务锁也由同一安装持有。
+			if (settings.ResolveLinkTarget(returnFinalTarget: true) is not FileInfo { Exists: true } ownerSettings)
+				throw new IOException($"IAS 无法读取共享设置文件：{settings.FullName}");
+			return Path.Combine(ownerSettings.DirectoryName!, "ias");
+		}
+	}
+
 	// Decoration activation is library-local because decoration and host IDs both
 	// belong to this library snapshot.
 	// Pending deletion metadata belongs to the library because it describes physical roots under this library.

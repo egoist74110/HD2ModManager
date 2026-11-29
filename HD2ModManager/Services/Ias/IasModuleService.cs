@@ -50,10 +50,10 @@ public sealed class IasModuleService(
         if (string.IsNullOrWhiteSpace(game))
         {
             if (requireGame) throw new InvalidOperationException("请先在设置中选择游戏目录。");
-            game = Path.Combine(paths.AppRootDirectory, "ias", "missing-game");
+            game = Path.Combine(paths.IasDirectory, "missing-game");
         }
         var worker = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory),
-            Path.Combine(paths.AppRootDirectory, "ias", "worker"), http);
+            Path.Combine(paths.IasDirectory, "worker"), http);
 #if WINDOWS
         return new(paths, game, http, worker, IsGameRunning, optionActivations: optionActivations,
             retargeter: new IasBodyRetargeter(paths, game, http));
@@ -790,7 +790,7 @@ public sealed class IasModuleService(
     }
 
     private static string ConversionStage(StoragePaths paths) =>
-        IasFileTree.Under(Path.Combine(Path.GetFullPath(paths.AppRootDirectory), "ias"), "temp/convert-" + Guid.NewGuid().ToString("N"));
+        IasFileTree.Under(paths.IasDirectory, "temp/convert-" + Guid.NewGuid().ToString("N"));
 
     private async Task<IReadOnlyList<string>> ConvertAndAddAsync(IasDeploymentService service, StoragePaths paths,
         string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct, string? name = null,
