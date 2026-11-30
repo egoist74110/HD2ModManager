@@ -48,7 +48,8 @@ internal static class IasNativeMesh
 
 	internal static (IReadOnlyDictionary<int, RetargetedMesh> Meshes, IReadOnlyDictionary<int, ulong> Materials)
 		Convert(UnitMeshModel model, IasRigProfile profile, Hd2Rig target, UnitTransformInfo avatar,
-			Func<string, uint> hash, IasPhysicsMigration? physics = null, bool alignArms = true)
+			Func<string, uint> hash, IasPhysicsMigration? physics = null, bool alignArms = true, double modelScale = 1, double headScale = 1,
+			IReadOnlyDictionary<uint, Mat4>? standing = null)
 	{
 		var transform = model.TransformInfo;
 		var byPaletteSlot = profile.Nodes.Select((node, index) => (node.Slot, index)).ToDictionary(item => item.Slot, item => item.index);
@@ -58,13 +59,16 @@ internal static class IasNativeMesh
 			if (transform.NameHashes[node.Slot] != hash(node.Name) ||
 				(stored.Origin - node.World.Origin).Length > 0.0001)
 				throw new InvalidDataException($"Rig profile and Unit bind differ at {node.Name} ({node.Slot}).");
-			return new Hd2RigBone(index, node.Name, node.Parent, stored);
+			return new Hd2RigBone(index, node.Name, node.Parent, IasModelFit.ScaleBind(stored, modelScale));
 		}).ToArray();
+		var headFit = new IasHeadFit(sourceBones, headScale);
+		sourceBones = sourceBones.Select(headFit.MoveBone).ToArray();
 		var semanticBySlot = new Dictionary<int, int>();
 		var resolved = sourceBones.Where(bone => target.Find(bone.DisplayName) is not null)
 			.ToDictionary(bone => bone.Index, bone => target.Find(bone.DisplayName)!.Index);
 		physics?.Plan(sourceBones, target, resolved);
-		var armAlignment = alignArms ? new IasArmBindAlignment(profile, sourceBones, target, physics) : null;
+		var armAlignment = alignArms ? new IasArmBindAlignment(profile, sourceBones, target, physics,
+			standing is null ? null : name => standing.TryGetValue(hash(name), out var pose) ? pose : null) : null;
 		var materials = new List<ulong>();
 		var meshes = new Dictionary<int, RetargetedMesh>();
 		foreach (var lod in model.RawMeshData.Where(mesh => mesh.LodIndex >= 0 &&
@@ -108,7 +112,12 @@ internal static class IasNativeMesh
 						var normal = Vector(Component(vertex, 1).FloatValues);
 						var uv = Component(vertex, 4).FloatValues;
 						vertices.Add(index, sourceVertices.Count);
-						var worldPos = toWorld.TransformPoint(position);
+						var worldPos = toWorld.TransformPoint(position) * modelScale;
+						if (headFit.Active)
+						{
+							var dominant = weights.MaxBy(item => item.Weight);
+							worldPos = headFit.Position(worldPos, byPaletteSlot[dominant.Slot]);
+						}
 						sourceVertices.Add(new(worldPos,
 							(normalToWorld.TransformPoint(normal) - normalToWorld.Origin).Normalized(), uv[0], uv[1], default, default, default));
 						surfaceComponents.Add(vertex.Components.Where(item => item.Type is 4 or 5).ToArray());
@@ -162,7 +171,7 @@ internal static class IasNativeMesh
 					influences = MergeInfluences(physical.Concat(FoldVertexWeights(remaining, byPaletteSlot,
 						semanticBySlot, profile).Select(NativeInfluence)));
 				}
-				// 用折叠前的调色板权重，避免把自定义链的权重当作手臂骨的绑定差值。
+				// 使用原始槽位区分随手臂变形的袖子和保留独立绑定的物理链。
 				var (position, normal) = armAlignment?.Transform(positions[i], normals[i], rawWeights![i])
 					?? (positions[i], normals[i]);
 				output[i] = new(position, normal, sourceVertices[i].U, sourceVertices[i].V, influences)
@@ -177,7 +186,7 @@ internal static class IasNativeMesh
 		return (meshes, materials.Select((id, index) => (id, index)).ToDictionary(pair => pair.index, pair => pair.id));
 	}
 
-	private static Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>> ReadGroupWeights(UnitRawMeshData mesh,
+	internal static Dictionary<uint, IReadOnlyList<(int Slot, float Weight)>> ReadGroupWeights(UnitRawMeshData mesh,
 		UnitBoneInfo info, uint group, IEnumerable<UnitTriangleIndices> triangles, int transformCount)
 	{
 		var context = $"网格 {mesh.MeshInfoIndex}（LOD {mesh.LodIndex}）骨骼组 {group}";
@@ -208,7 +217,7 @@ internal static class IasNativeMesh
 		var indices = Component(vertex, 6).UIntValues;
 		var component = Component(vertex, 7);
 		var weights = component.FloatValues.Length > 0 ? component.FloatValues : component.UIntValues.Select(weight => weight / 255f).ToArray();
-		if ((weights.Length != indices.Length && weights.Length != 1) || weights.Length > 4 || weights.Length > indices.Length)
+		if (weights.Length is 0 or > 4 || weights.Length > indices.Length)
 			throw new InvalidDataException($"IAS {context} 的顶点 {vertex.Index} 权重数量与索引数量不匹配。");
 		var result = new List<(int Slot, float Weight)>(weights.Length);
 		for (var i = 0; i < weights.Length; i++)

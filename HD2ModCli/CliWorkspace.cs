@@ -40,6 +40,7 @@ public sealed record CliManagerSettings(
 	/// 物理骨骼模式（<see cref="Domain.PhysicsMode"/> 的整数值）。null = 尚未设置 ⇒ 按默认值。
 	/// </summary>
 	public int? PhysicsMode { get; init; }
+	public double? HeadScale { get; init; }
 }
 
 public sealed record CliLibraryState(

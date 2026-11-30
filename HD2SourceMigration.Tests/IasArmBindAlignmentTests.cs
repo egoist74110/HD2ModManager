@@ -87,6 +87,38 @@ public sealed class IasArmBindAlignmentTests
 			alignment.Transform(Vec3.Zero, normal, [(2, .25f), (7, .25f), (11, .25f), (24, .25f)]));
 	}
 
+	[Theory]
+	[InlineData("l_", -1, true)]
+	[InlineData("r_", 1, true)]
+	[InlineData("l_", -1, false)]
+	public void NarrowShoulderFollowsCollarWhileSleeveAndSkinReachTheSameElbow(string side, int sign, bool hasStandingClip)
+	{
+		var names = new[] { side + "clavicle", side + "shoulder", side + "shoulder_twist", side + "elbow", side + "hand" };
+		int[] sourceOffsets = [0, 1, 2, 3, 5];
+		int[] targetOffsets = [0, 2, 4, 5, 8];
+		var nodes = names.Select((name, i) => new IasRigNode(name, i - 1, i, i, 0,
+			Translation(sign * sourceOffsets[i], 0, 0))).Append(
+				new("sleeve", 2, -1, 5, 256, Translation(sign * 2, 0, 0))).ToArray();
+		var source = nodes.Select((n, i) => new Hd2RigBone(i, n.Name, n.Parent, n.World)).ToArray();
+		var target = new Hd2Rig(names.Select((name, i) => new Hd2RigBone(i, name, i - 1,
+			Translation(sign * targetOffsets[i], 0, 0))).ToArray());
+		var shoulderPose = new Mat4(0, -1, 0, sign * 2, 1, 0, 0, -sign * 2, 0, 0, 1, 0, 0, 0, 0, 1);
+		var alignment = new IasArmBindAlignment(new(names, nodes), source, target,
+			standing: hasStandingClip ? name => name == side + "shoulder" ? shoulderPose : Mat4.Identity : null);
+		var normal = new Vec3(0, 0, 1);
+		Vec3 Point(Vec3 p, int slot) => alignment.Transform(p, normal, [(slot, 1)]).Position;
+
+		var seam = Point(source[1].WorldOrigin, 1);
+		AssertNear(source[1].WorldOrigin, hasStandingClip ? shoulderPose.TransformPoint(seam) : seam);
+		var midpoint = (seam + target.Bones[3].WorldOrigin) * .5;
+		foreach (var slot in new[] { 1, 2, 5 })
+			AssertNear(midpoint + normal * .2, Point(source[2].WorldOrigin + normal * .2, slot));
+		foreach (var slot in new[] { 1, 3 })
+			AssertNear(target.Bones[3].WorldOrigin, Point(source[3].WorldOrigin, slot));
+		foreach (var slot in new[] { 3, 4 })
+			AssertNear(target.Bones[4].WorldOrigin, Point(source[4].WorldOrigin, slot));
+	}
+
 	private static IasArmBindAlignment Create(string name, Mat4 source, Mat4 avatar) =>
 		new(new([name], [new(name, -1, 0, 7, 0, source)]),
 			[new(0, name, -1, source)], new([new(0, name, -1, avatar)]));

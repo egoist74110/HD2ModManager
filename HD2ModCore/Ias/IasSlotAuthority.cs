@@ -190,6 +190,12 @@ public sealed class IasSlotAuthority
 		catalog.Items.Where(item => item.KitType == (helmet ? CustomizationKitType.Helmet : CustomizationKitType.Armor) &&
 			item.ArchiveHash != 0).ToArray();
 
+	public GameItemAssetRecord? FindPreviewKit(bool helmet, IReadOnlySet<ulong> units, uint? preferredSet = null) =>
+		GetKits(helmet).Select(kit => (Kit: kit, Matches: kit.Pieces.Select(piece => piece.UnitAsset.NameHash)
+			.Distinct().Count(units.Contains))).Where(pair => pair.Matches > 0)
+			.OrderByDescending(pair => pair.Matches).ThenByDescending(pair => pair.Kit.SetId == preferredSet)
+			.ThenBy(pair => pair.Kit.Id).FirstOrDefault().Kit;
+
 	private static GameItemAssetRecord? FindOriginal(GameItemAssetRecord[] kits, ulong archive, uint equipment,
 		IReadOnlyCollection<ulong> units)
 	{

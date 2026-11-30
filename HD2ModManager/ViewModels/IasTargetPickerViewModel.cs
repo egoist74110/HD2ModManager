@@ -155,6 +155,18 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
             (picker.Selected?.Primary?.ItemId ?? domain?.OriginalId) is { } id ? $"0x{id:x8}" : null;
     }
 
+    internal void SelectPreviewTargets()
+    {
+        SelectFirstCompatible(Armor, _catalog?.Armor);
+        SelectFirstCompatible(Helmet, _catalog?.Helmet);
+
+        static void SelectFirstCompatible(IasTargetPickerViewModel picker, IasStandardTargetDomain? domain)
+        {
+            if (picker.NeedsSelection && domain?.Choices.FirstOrDefault() is { } choice)
+                picker.SelectCommand.Execute(choice);
+        }
+    }
+
     private void UpdateMessage() => Message = MissingCompatibleTarget() ?? (Armor.NeedsSelection ? _catalog?.Armor?.OriginalConflict : null);
 
     private string? MissingCompatibleTarget()

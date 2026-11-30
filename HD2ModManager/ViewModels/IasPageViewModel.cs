@@ -99,6 +99,15 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         ConvertCharacterCommand = new(character => ConvertAsync(character as IasCharacterRow), CanQueueConversion);
         CloseConversionCommand = new(_ => CloseConversion());
         StartConversionCommand = new(character => StartConversionAsync(character as IasCharacterRow), CanQueueConversion);
+        ModelFitCommand = new(async value =>
+        {
+            if (value is not IasCharacterRow row || _service is not IIasModelFitService fit) return;
+            if (row.Conversion is null) await ConvertAsync(row);
+            if (row.Conversion is not { } panel) return;
+            panel.SelectPreviewTargets();
+            if (panel.TryGetTargets(out var armor, out var helmet))
+                _dialogs.EditModelFit(fit, row.Id, row.Name, armor, helmet, panel.MergeHelmet);
+        }, value => _service is IIasModelFitService && CanQueueConversion(value));
         RetargetCharacterCommand = new(value => ToggleArmorAsync(value as IasCharacterRow ??
             Characters.FirstOrDefault(row => row.Id == _result?.RetargetRoleId)), value =>
             value is IasCharacterRow row ? CanQueueConversion(row) && row.CanRetarget : CanRetargetResult);
@@ -136,6 +145,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ConvertCharacterCommand { get; }
     public RelayCommand CloseConversionCommand { get; }
     public AsyncRelayCommand StartConversionCommand { get; }
+    public AsyncRelayCommand ModelFitCommand { get; }
     public AsyncRelayCommand RetargetCharacterCommand { get; }
     public RelayCommand CloseArmorCommand { get; }
     public AsyncRelayCommand ApplyArmorCommand { get; }
@@ -1075,6 +1085,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RetargetCharacterCommand.RaiseCanExecuteChanged();
         ApplyArmorCommand.RaiseCanExecuteChanged();
         StartConversionCommand.RaiseCanExecuteChanged();
+        ModelFitCommand.RaiseCanExecuteChanged();
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         OpenOfficialPageCommand.RaiseCanExecuteChanged();

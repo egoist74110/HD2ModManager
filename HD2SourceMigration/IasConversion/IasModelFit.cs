@@ -1,0 +1,182 @@
+using HD2ModAdaptation.PatchReconstruction;
+using HD2ModAdaptation.PatchReconstruction.UnitMesh;
+using HD2SourceModel;
+using System.Text.Json;
+
+namespace HD2SourceMigration.IasConversion;
+
+public sealed record IasFitMesh(Vec3[] Points, int[] Indices)
+{
+	internal IasFitSkin? SkinData { get; init; }
+}
+public sealed record IasFitModel(string Name, IReadOnlyList<IasFitMesh> Meshes, Vec3 Min, Vec3 Max)
+{
+	public double Height => Max.Z - Min.Z;
+	public double Width => Max.X - Min.X;
+
+	internal static IasFitModel Create(string name, List<IasFitMesh> meshes)
+	{
+		var points = meshes.SelectMany(mesh => mesh.Points);
+		if (meshes.Count == 0) throw new InvalidDataException($"{name}没有可比较的可见网格。");
+		var min = new Vec3(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+		var max = min * -1;
+		foreach (var p in points)
+		{
+			min = new(Math.Min(min.X, p.X), Math.Min(min.Y, p.Y), Math.Min(min.Z, p.Z));
+			max = new(Math.Max(max.X, p.X), Math.Max(max.Y, p.Y), Math.Max(max.Z, p.Z));
+		}
+		return new(name, meshes, min, max);
+	}
+}
+
+public sealed record IasFitKit(string Name, ulong Archive, IReadOnlyList<ulong> Units);
+public sealed record IasFitSelection(IReadOnlySet<ulong> SourceUnits, IasFitKit Target);
+public sealed record IasModelFit(IasFitModel Source, IasFitModel Reference)
+{
+	public IasFitMotion? Motion { get; init; }
+	public string? MotionError { get; init; }
+	public const double MinimumScale = 0.01;
+	public const double MaximumScale = 100;
+	public double? RecommendedScale => Source.Height > 0.0001 && Reference.Height / Source.Height is
+		>= MinimumScale and <= MaximumScale ? Reference.Height / Source.Height : null;
+
+	public static void ValidateScale(double scale)
+	{
+		if (!(scale is >= MinimumScale and <= MaximumScale))
+			throw new ArgumentOutOfRangeException(nameof(scale), "模型倍率须在 1% 到 10000% 之间。");
+	}
+
+	internal static Mat4 ScaleBind(Mat4 m, double s) => s == 1 ? m : new(
+		m.M11, m.M12, m.M13, m.M14 * s, m.M21, m.M22, m.M23, m.M24 * s,
+		m.M31, m.M32, m.M33, m.M34 * s, m.M41, m.M42, m.M43, m.M44);
+}
+
+public sealed partial class IasStandardConverter
+{
+	public static async Task<IasFitModel> ReadGeneratedFitAsync(string directory, IReadOnlySet<ulong> visibleSlots, CancellationToken ct)
+	{
+		using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "manifest.json"), ct).ConfigureAwait(false));
+		var defaults = manifest.RootElement.GetProperty("options").EnumerateArray()
+			.SelectMany(group => group.GetProperty("include").EnumerateArray())
+			.Select(folder => Path.Combine(directory, folder.GetString()!)).Prepend(directory);
+		var units = new Dictionary<AssetKey, (PatchTocEntry Entry, IReadOnlyList<PatchTocEntry> Entries)>();
+		foreach (var folder in defaults)
+		foreach (var path in Directory.EnumerateFiles(folder, "*.patch_*").Where(path =>
+			int.TryParse(Path.GetFileName(path).Split(".patch_").Last(), out _)).Order(StringComparer.Ordinal))
+		{
+			var entries = await scanner.ScanEntriesAsync(path, ct).ConfigureAwait(false);
+			foreach (var entry in entries.Where(e => e.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId && visibleSlots.Contains(e.AssetKey.FileId)))
+				units[entry.AssetKey] = (entry, entries);
+		}
+		var meshes = new List<IasFitMesh>();
+		var reader = new PatchUnitMeshReader();
+		foreach (var (entry, entries) in units.Values)
+		{
+			var unit = await reader.ReadPreviewAsync(entry, entries, ct).ConfigureAwait(false);
+			if (!UnitSourceVisibilityClassifier.Classify(unit).IsHidden) AddSurface(unit.Model, meshes, ct);
+		}
+		return IasFitModel.Create("生成后的普通 Mod", meshes);
+	}
+
+	public static async Task<IasModelFit> ReadFitAsync(string source, string gameData,
+		Func<IasEquipment, IReadOnlyCollection<ulong>, IasFitSelection> select, CancellationToken ct, bool includePoses = true)
+	{
+		var plans = IasPackageRoutes.Read(Path.Combine(source, "companion", "HD2IndependentRig"));
+		var patches = await ReadPatchesAsync(Path.Combine(source, "main"), ct).ConfigureAwait(false);
+		var units = new PatchUnitMeshReader();
+		var resolver = new GameDataPackageResolver(gameData);
+		var game = new GameDataUnitMeshReader(resolver);
+		var profiles = includePoses ? ReadProfiles(Path.Combine(source, "companion", "HD2IndependentRig"), plans.Select(p => p.Equipment).ToArray()) : null;
+		var left = new List<IasFitMesh>();
+		var right = new List<IasFitMesh>();
+		var names = new List<string>();
+		foreach (var plan in plans)
+		{
+			var routes = plan.Base.Concat(plan.Groups.SelectMany(group => group.Options[0].Routes)).ToArray();
+			var selection = select(plan.Equipment, routes.Select(route => route.Source).Distinct().ToArray());
+			var ids = routes.Where(route => selection.SourceUnits.Contains(route.Source)).Select(route => route.Published).Distinct();
+			var inputs = await ReadPublishedUnitsAsync(plan.Equipment, ids, patches, ct).ConfigureAwait(false);
+			foreach (var (published, input) in inputs.Where(pair => !pair.Value.Hidden))
+			{
+				var unit = await units.ReadPreviewAsync(input.Entry, input.Patch.Entries, ct).ConfigureAwait(false);
+				AddSurface(unit.Model, left, ct, profiles?[published], includePoses);
+			}
+			var target = selection.Target;
+			names.Add(target.Name);
+			foreach (var id in target.Units)
+			{
+				var model = await game.ReadAsync(target.Archive.ToString("x16"), new(PatchUnitMeshReader.UnitTypeId, id),
+					cancellationToken: ct, options: UnitMeshReadOptions.Preview).ConfigureAwait(false);
+				try { AddSurface(model.Model, right, ct, includeSkin: includePoses); }
+				catch (InvalidDataException e) { throw new InvalidDataException($"原版 {target.Name}/{id:x16}: {e.Message}", e); }
+			}
+		}
+		var fit = new IasModelFit(IasFitModel.Create("IAS 默认外观", left), IasFitModel.Create(string.Join(" / ", names), right));
+		if (!includePoses) return fit;
+		try { return fit with { Motion = await IasFitMotion.ReadAsync(resolver, ct).ConfigureAwait(false) }; }
+		catch (Exception e) when (e is InvalidDataException or IOException or KeyNotFoundException)
+		{ return fit with { MotionError = $"动作读取失败，显示绑定姿势。{e.Message}" }; }
+	}
+
+	public static async Task<IasFitModel> ReadFitReferenceAsync(string patch,
+		Func<IReadOnlySet<ulong>, IReadOnlyList<IasFitKit>> select, CancellationToken ct)
+	{
+		var entries = await scanner.ScanEntriesAsync(patch, ct).ConfigureAwait(false);
+		var units = entries.Where(e => e.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId).ToDictionary(e => e.AssetKey.FileId);
+		var kits = select(units.Keys.ToHashSet());
+		var reader = new PatchUnitMeshReader();
+		var meshes = new List<IasFitMesh>();
+		foreach (var id in kits.SelectMany(kit => kit.Units).Distinct().Where(units.ContainsKey))
+		{
+			var unit = await reader.ReadPreviewAsync(units[id], entries, ct).ConfigureAwait(false);
+			if (!UnitSourceVisibilityClassifier.Classify(unit).IsHidden) AddSurface(unit.Model, meshes, ct);
+		}
+		return IasFitModel.Create(string.Join(" / ", kits.Select(kit => kit.Name)), meshes);
+	}
+
+	private static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
+		IasRigProfile? profile = null, bool includeSkin = true)
+	{
+		var rig = includeSkin ? new IasFitRig(model.TransformInfo, profile) : null;
+		foreach (var mesh in model.RawMeshData.Where(raw => raw.LodIndex == 0))
+		{
+			ct.ThrowIfCancellationRequested();
+			var info = model.Meshes.Single(item => item.Index == mesh.MeshInfoIndex);
+			if (info.SemanticInfo.IsCullingBody) continue;
+			var world = Hd2RigReader.FromHd2RowVector(model.TransformInfo.Matrices[(int)info.TransformIndex].Values);
+			var points = new List<Vec3>();
+			var skin = new List<IReadOnlyList<(int Slot, float Weight)>>();
+			var indices = new List<int>();
+			var hasWeights = includeSkin && mesh.Vertices.FirstOrDefault()?.Components.Any(c => c.Type == 7) == true;
+			var rigid = new[] { ((int)info.TransformIndex, 1f) };
+			foreach (var group in mesh.Sections.Zip(info.Sections).GroupBy(s => s.Second.GroupIndex))
+			{
+				var faces = group.SelectMany(s => s.First.Triangles).Where(f => f.A != f.B && f.B != f.C && f.A != f.C).ToArray();
+				var weights = hasWeights ? IasNativeMesh.ReadGroupWeights(mesh, model.BoneInfos.Single(b => b.Index == mesh.LodIndex),
+					group.Key, faces, model.TransformInfo.Matrices.Count) : null;
+				var remap = new Dictionary<uint, int>();
+				foreach (var face in faces)
+				{
+					indices.Add(Vertex(face.A));
+					indices.Add(Vertex(face.B));
+					indices.Add(Vertex(face.C));
+				}
+
+				int Vertex(uint i)
+				{
+					if (remap.TryGetValue(i, out var index)) return index;
+					if (i >= mesh.Vertices.Count) throw new InvalidDataException($"网格 {mesh.MeshInfoIndex} 顶点 {i} 越界。");
+					var pos = IasNativeMesh.Component(mesh.Vertices[(int)i], 0).FloatValues;
+					var point = world.TransformPoint(new(pos[0], pos[1], pos[2]));
+					if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || !double.IsFinite(point.Z))
+						throw new InvalidDataException("模型包含无效的顶点坐标。");
+					remap.Add(i, index = points.Count);
+					points.Add(point);
+					if (includeSkin) skin.Add(weights is null ? rigid : weights[i]);
+					return index;
+				}
+			}
+			if (indices.Count > 0) surfaces.Add(new(points.ToArray(), indices.ToArray()) { SkinData = rig is null ? null : new(rig, skin.ToArray()) });
+		}
+	}
+}

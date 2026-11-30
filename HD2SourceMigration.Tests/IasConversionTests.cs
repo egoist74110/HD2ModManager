@@ -159,8 +159,25 @@ public sealed class IasConversionTests
 		Assert.Contains("SourceMaterialBindingMissing", error.Message);
 	}
 
+	[Theory]
+	[InlineData(0.8, 1.5)]
+	[InlineData(1.2, 0.75)]
+	public void ModelAndHeadScaleReachTheAuthoredVerticesOnEveryLod(double scale, double head)
+	{
+		var (meshes, _) = ConvertMeshWithBoneGroups([0, 1], extraMesh: (2, 99, true), scale: scale, head: head);
+		Assert.Equal(2, meshes.Count);
+		foreach (var mesh in meshes.Values)
+		foreach (var vertex in mesh.Vertices)
+		{
+			var expected = scale * (vertex.Influences.Single().BoneHash == 11 ? head : 1);
+			Assert.Equal(vertex.U * expected, vertex.Position.X, 6);
+			Assert.Equal(vertex.V * expected, vertex.Position.Y, 6);
+		}
+	}
+
 	private static (IReadOnlyDictionary<int, RetargetedMesh> Meshes, IReadOnlyDictionary<int, ulong> Materials)
-		ConvertMeshWithBoneGroups(uint[] groups, uint boneIndex = 0, (int Lod, uint Slot, bool Bound)? extraMesh = null)
+		ConvertMeshWithBoneGroups(uint[] groups, uint boneIndex = 0, (int Lod, uint Slot, bool Bound)? extraMesh = null,
+			double scale = 1, double head = 1)
 	{
 		var names = new[] { "head", "chest" };
 		uint Hash(string name) => name == "head" ? 11u : 22u;
@@ -205,7 +222,7 @@ public sealed class IasConversionTests
 			};
 		}
 
-		return IasNativeMesh.Convert(model, profile, target, transform, Hash, alignArms: false);
+		return IasNativeMesh.Convert(model, profile, target, transform, Hash, alignArms: false, modelScale: scale, headScale: head);
 
 		UnitRawVertexRecord Vertex(uint index, float x, float y) => new(index, [],
 			[new(0, "position", 0, "", 0, [x, y, 0], [], []),

@@ -1717,6 +1717,8 @@ public sealed class IasPageViewModelTests
 
     private sealed class DialogStub(bool? answer) : IIasPageDialogs
     {
+        public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet, bool mergeHelmet) =>
+            throw new NotSupportedException();
         public IReadOnlyList<IasLibraryCandidate>? Selected { get; init; }
         public int LibraryDialogs { get; private set; }
         public bool? Answer { get; set; } = answer;

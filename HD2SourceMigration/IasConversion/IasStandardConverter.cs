@@ -12,7 +12,7 @@ public sealed record IasDependency(ulong Id, string? GameArchive);
 public sealed record IasStandardResult(string ModDirectory, int BaseUnits, int OptionUnits,
 	IReadOnlyList<IasDependency> ExternalTextures, IReadOnlyList<IasDependency> ExternalMaterials);
 
-public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetResolver resolveTarget,
+public sealed partial class IasStandardConverter(Func<string, uint> boneHash, IasTargetResolver resolveTarget,
 	IReadOnlyDictionary<ulong, byte[]> materialTemplates)
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -20,8 +20,10 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 	private readonly PatchEntryPayloadReader payloadReader = new();
 
 	public async Task<IasStandardResult> ConvertAsync(string sampleDirectory, string gameData, string outputDirectory,
-		CancellationToken cancellationToken = default, bool mergeHelmet = false, string? displayName = null)
+		CancellationToken cancellationToken = default, bool mergeHelmet = false, string? displayName = null, double modelScale = 1, double headScale = 1)
 	{
+		IasModelFit.ValidateScale(modelScale);
+		if (headScale is not (>= 0.5 and <= 2)) throw new ArgumentOutOfRangeException(nameof(headScale));
 		var sample = Path.GetFullPath(sampleDirectory);
 		var output = Path.GetFullPath(outputDirectory);
 		var game = Path.GetFullPath(gameData);
@@ -97,6 +99,7 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 		var avatar = await new CanonicalAvatarRigReader(resolver).ReadTransformInfoAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 		var names = profiles.Values.SelectMany(profile => profile.SourceNames).Distinct(StringComparer.Ordinal).ToArray();
 		var targetRig = Hd2RigReader.FromTransformInfo(avatar, new UnitBoneNames(names.Select(boneHash).ToArray(), names));
+		var standing = await IasFitMotion.TryReadStandingAsync(resolver, avatar, cancellationToken).ConfigureAwait(false);
 		var vanilla = new GameDataUnitMeshReader(resolver);
 		var units = new Dictionary<ulong, GameDataUnitMesh>();
 		var usedMaterials = new HashSet<ulong>();
@@ -288,7 +291,7 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 			{
 				try
 				{
-					return IasNativeMesh.Convert(model, profile, targetRig, avatar, boneHash, physics);
+					return IasNativeMesh.Convert(model, profile, targetRig, avatar, boneHash, physics, modelScale: modelScale, headScale: headScale, standing: standing);
 				}
 				catch (Exception error) when (error is InvalidDataException or InvalidOperationException or ArgumentException)
 				{

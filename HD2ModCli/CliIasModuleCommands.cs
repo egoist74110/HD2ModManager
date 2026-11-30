@@ -40,7 +40,8 @@ internal static class CliIasModuleCommands
 		var game = workspace.GameDataRoot is { } data
 			? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(data))) : null;
 		using var http = IasUpdateHttp.Create(() => IasUpdateHttp.ReadSettings(manager));
-		var service = new IasModuleService(() => paths, () => game, http);
+		var service = new IasModuleService(() => paths, () => game, http, getHeadScale:
+			workspace.Settings?.HeadScale is { } head && double.IsFinite(head) ? () => Math.Clamp(head, 0.5, 2) : null);
 		using var cancellation = new CancellationTokenSource();
 		ConsoleCancelEventHandler cancel = (_, args) => { args.Cancel = true; cancellation.Cancel(); };
 		Console.CancelKeyPress += cancel;

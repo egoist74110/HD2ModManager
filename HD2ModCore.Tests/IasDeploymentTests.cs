@@ -548,6 +548,30 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task ModelFitSettingsBelongToTheRoleAndHeadCanFollowGlobalAgain()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var role = await fixture.Service.AddAsync(fixture.Pair, IasRoleSource.IasPackage, default);
+		Assert.Equal(1, role.StandardModelScale);
+		Assert.Null(role.ModelScaleOverride);
+		Assert.Equal(1.2, (role with { StandardModelScale = 1.2 }).ModelScaleOverride);
+		Assert.Null(role.StandardHeadScale);
+		await fixture.Service.SaveStandardModelScaleAsync(role.Id, 1.03, 0.9, default);
+		var saved = Assert.Single(fixture.Service.GetRoles());
+		Assert.Equal(1.03, saved.StandardModelScale);
+		Assert.Equal(1.03, saved.ModelScaleOverride);
+		Assert.Equal(0.9, saved.StandardHeadScale);
+		await fixture.Service.SaveStandardModelScaleAsync(role.Id, 1.03, null, default);
+		Assert.Null(Assert.Single(fixture.Service.GetRoles()).StandardHeadScale);
+		await fixture.Service.SaveStandardModelScaleAsync(role.Id, 1, null, default);
+		Assert.Equal(1, Assert.Single(fixture.Service.GetRoles()).ModelScaleOverride);
+		await fixture.Service.SaveStandardModelScaleAsync(role.Id, null, 0.95, default);
+		var headOnly = Assert.Single(fixture.Service.GetRoles());
+		Assert.Null(headOnly.ModelScaleOverride);
+		Assert.Equal(0.95, headOnly.StandardHeadScale);
+	}
+
+	[Fact]
 	public async Task TotalToggleRestoresOnlyEnabledRolesAndKeepsFiles()
 	{
 		using var fixture = await Fixture.CreateAsync();

@@ -7,7 +7,7 @@ internal sealed class IasArmBindAlignment
 	private readonly Dictionary<int, (Mat4 Position, Mat4 Normal)> framesBySlot = [];
 
 	internal IasArmBindAlignment(IasRigProfile profile, IReadOnlyList<Hd2RigBone> source, Hd2Rig avatar,
-		IasPhysicsMigration? physics = null)
+		IasPhysicsMigration? physics = null, Func<string, Mat4?>? standing = null)
 	{
 		for (var i = 0; i < profile.Nodes.Count; i++)
 		{
@@ -19,6 +19,61 @@ internal sealed class IasArmBindAlignment
 				framesBySlot.Add(node.Slot, (delta, delta.Inverse().Transposed()));
 			}
 		}
+		foreach (var side in new[] { "l_", "r_" })
+		{
+			var shoulder = source.FirstOrDefault(b => b.Name == side + "shoulder");
+			var elbow = source.FirstOrDefault(b => b.Name == side + "elbow");
+			var hand = source.FirstOrDefault(b => b.Name == side + "hand");
+			if (shoulder is null || elbow is null || hand is null ||
+				avatar.Find(elbow.DisplayName) is not { } nativeElbow || avatar.Find(hand.DisplayName) is not { } nativeHand ||
+				!framesBySlot.TryGetValue(profile.Nodes[shoulder.Index].Slot, out var upper) ||
+				!framesBySlot.TryGetValue(profile.Nodes[hand.Index].Slot, out var wrist))
+				continue;
+
+			// In idle the shoulder seam must follow the model's clavicle, while the wrist
+			// must still reach the avatar grip. Undo the arm pose to bake that seam into bind space.
+			var anchor = shoulder.WorldOrigin;
+			if (standing?.Invoke(side + "clavicle") is { } collarPose && standing(shoulder.DisplayName) is { } armPose &&
+				armPose.TryInvert(out var undoArm))
+				anchor = undoArm.TransformPoint(collarPose.TransformPoint(anchor));
+
+			FitSegment(profile, shoulder, elbow, side + "shoulder_twist", anchor, nativeElbow.WorldOrigin, upper.Position);
+			FitSegment(profile, elbow, hand, side + "hand_twist", nativeElbow.WorldOrigin, nativeHand.WorldOrigin, wrist.Position);
+		}
+		foreach (var node in profile.Nodes)
+		{
+			if (node.Parent < 0 || profile.IsSemantic(node) || physics?.WeightTarget(node.Slot) is not null ||
+				framesBySlot.ContainsKey(node.Slot))
+				continue;
+			if (framesBySlot.TryGetValue(profile.Nodes[node.Parent].Slot, out var inherited))
+				framesBySlot[node.Slot] = inherited;
+		}
+	}
+
+	private void FitSegment(IasRigProfile profile, Hd2RigBone start, Hd2RigBone end, string twistName,
+		Vec3 targetStart, Vec3 targetEnd, Mat4 bindDelta)
+	{
+		var axis = end.WorldOrigin - start.WorldOrigin;
+		var lengthSquared = Vec3.Dot(axis, axis);
+		if (lengthSquared < 1e-10) return;
+		// Add just enough lengthwise displacement to hit both endpoints. Offsets
+		// perpendicular to the bone retain their rotated cross-section (skin and sleeves).
+		var rotatedAxis = bindDelta.TransformPoint(axis) - bindDelta.Origin;
+		var targetAxis = targetEnd - targetStart;
+		if (Vec3.Dot(rotatedAxis, targetAxis) <= 0) return;
+		var correction = targetAxis - rotatedAxis;
+		var gradient = axis / lengthSquared;
+		var origin = targetStart - (bindDelta.TransformPoint(start.WorldOrigin) - bindDelta.Origin)
+			- correction * Vec3.Dot(gradient, start.WorldOrigin);
+		var frame = new Mat4(
+			bindDelta.M11 + correction.X * gradient.X, bindDelta.M12 + correction.X * gradient.Y, bindDelta.M13 + correction.X * gradient.Z, origin.X,
+			bindDelta.M21 + correction.Y * gradient.X, bindDelta.M22 + correction.Y * gradient.Y, bindDelta.M23 + correction.Y * gradient.Z, origin.Y,
+			bindDelta.M31 + correction.Z * gradient.X, bindDelta.M32 + correction.Z * gradient.Y, bindDelta.M33 + correction.Z * gradient.Z, origin.Z,
+			0, 0, 0, 1);
+		if (!frame.TryInvert(out var inverse)) return;
+		foreach (var node in profile.Nodes)
+			if ((node.Name == start.Name || node.Name == twistName) && framesBySlot.ContainsKey(node.Slot))
+				framesBySlot[node.Slot] = (frame, inverse.Transposed());
 	}
 
 	internal (Vec3 Position, Vec3 Normal) Transform(Vec3 position, Vec3 normal,

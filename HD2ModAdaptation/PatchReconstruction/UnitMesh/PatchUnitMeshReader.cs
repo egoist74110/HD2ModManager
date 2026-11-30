@@ -44,6 +44,10 @@ public sealed class PatchUnitMeshReader
 		CancellationToken cancellationToken = default)
 		=> await ReadCoreAsync(entry, patchEntries, dependencyPolicy, UnitMeshReadOptions.CanonicalSource, retainPayloads: false, cancellationToken).ConfigureAwait(false);
 
+	public ValueTask<PatchUnitMesh> ReadPreviewAsync(PatchTocEntry entry, IReadOnlyList<PatchTocEntry> patchEntries,
+		CancellationToken cancellationToken) => ReadCoreAsync(entry, patchEntries,
+			PatchUnitDependencyPolicy.RequirePatchLocalComposite, UnitMeshReadOptions.Preview, retainPayloads: false, cancellationToken);
+
 	// 只要结构：mesh / section / material 的 TOC 事实，完全不解顶点。
 	// 只问"有几个 section、每个多少索引"的调用方（section 映射表、衣柜编辑器）走这条，
 	// 12 万顶点的头盔 unit 从秒级降到几十毫秒。

@@ -8,13 +8,15 @@ internal sealed record IasRigProfile(IReadOnlyList<string> SourceNames, IReadOnl
 {
 	internal int PaletteSlots { get; init; }
 
+	internal bool IsSemantic(IasRigNode node) => (node.Flags & 256) == 0 && node.SourceIndex >= 0 &&
+		node.Name == SourceNames[node.SourceIndex];
+
 	internal int ResolveSemanticNode(int node)
 	{
 		for (var current = node; current >= 0; current = Nodes[current].Parent)
 		{
 			var candidate = Nodes[current];
-			if ((candidate.Flags & 256) == 0 && candidate.SourceIndex >= 0 &&
-				candidate.Name == SourceNames[candidate.SourceIndex])
+			if (IsSemantic(candidate))
 				return current;
 		}
 		throw new InvalidDataException($"IAS bone {Nodes[node].Name} has no mapped ancestor.");

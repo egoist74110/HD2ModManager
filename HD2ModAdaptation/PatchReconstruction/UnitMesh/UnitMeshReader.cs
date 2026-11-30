@@ -12,7 +12,8 @@ public sealed record UnitMeshReadOptions(
 	// 而"某 mesh 有几个 section、每个 section 多少索引"全在 TOC 里，根本不需要它。
 	// Skipping raw mesh data is safe whenever only the structural facts are wanted: the
 	// per-vertex decode is seconds on a 120k-vertex helmet, while section counts live in the TOC.
-	bool BuildRawMeshData = true)
+	bool BuildRawMeshData = true,
+	bool IncludeReferencedVertices = false)
 {
 	public static UnitMeshReadOptions CanonicalSource { get; } = new(
 		PreserveVertexData: false,
@@ -25,6 +26,8 @@ public sealed record UnitMeshReadOptions(
 		PreserveComponentRawData: false,
 		BuildTriangleMirror: false,
 		BuildRawMeshData: false);
+
+	public static UnitMeshReadOptions Preview { get; } = CanonicalSource with { IncludeReferencedVertices = true };
 }
 
 // 浣滅敤锛氱Щ妞?HD2SDK StingrayMeshFile 鐨勫彧璇荤粨鏋勮В鏋愰儴鍒嗭紝璇诲彇 Unit mesh/stream/material 鎽樿銆?
@@ -969,7 +972,12 @@ public sealed class UnitMeshReader
 			var triangles = options.BuildTriangleMirror
 				? sections.SelectMany(section => section.Triangles).ToArray()
 				: Array.Empty<UnitTriangleIndices>();
-			var vertices = ReadVertexRecords(mesh, stream, gpuData, options);
+			var referencedCount = 0u;
+			if (options.IncludeReferencedVertices)
+				foreach (var section in sections)
+				foreach (var face in section.Triangles)
+					referencedCount = Math.Max(referencedCount, checked(1 + Math.Max(face.A, Math.Max(face.B, face.C))));
+			var vertices = ReadVertexRecords(mesh, stream, gpuData, options, referencedCount);
 			result.Add(new UnitRawMeshData(mesh.Index, mesh.MeshId, mesh.LodIndex, mesh.StreamIndex, sections, triangles, vertices));
 		}
 
@@ -1009,7 +1017,7 @@ public sealed class UnitMeshReader
 	private static uint NormalizeVertexIndex(uint index, uint baseVertexOffset)
 		=> index >= baseVertexOffset ? index - baseVertexOffset : index;
 
-	private static IReadOnlyList<UnitRawVertexRecord> ReadVertexRecords(UnitMeshInfo mesh, UnitStreamInfo stream, ReadOnlySpan<byte> gpuData, UnitMeshReadOptions options)
+	private static IReadOnlyList<UnitRawVertexRecord> ReadVertexRecords(UnitMeshInfo mesh, UnitStreamInfo stream, ReadOnlySpan<byte> gpuData, UnitMeshReadOptions options, uint referencedCount)
 	{
 		if (mesh.Sections.Count == 0 || stream.VertexStride == 0)
 		{
@@ -1018,6 +1026,9 @@ public sealed class UnitMeshReader
 
 		var baseVertexOffset = mesh.Sections.Min(section => section.VertexOffset);
 		var vertexCount = mesh.Sections.Max(section => section.VertexOffset + section.NumVertices) - baseVertexOffset;
+		// Some vanilla sections declare fewer vertices than their triangles use (AD-11).
+		if (referencedCount > vertexCount && checked(baseVertexOffset + referencedCount) <= stream.NumVertices)
+			vertexCount = referencedCount;
 		var vertexOffset = checked(stream.VertexBufferOffset + baseVertexOffset * stream.VertexStride);
 		var vertexBytes = checked((int)(vertexCount * stream.VertexStride));
 		EnsureGpuRange(gpuData, vertexOffset, vertexBytes, $"mesh {mesh.Index} vertex section");

@@ -12,6 +12,14 @@ public sealed record IasRole(string Id, string Name, IasRoleSource Source, DateT
 	Guid[]? OwnedModIds = null, string? PackageIdentity = null, string? LibraryRevision = null)
 {
 	public IasRoleArmor? Armor { get; init; }
+	public double StandardModelScale { get; init; } = 1;
+	public double? StandardHeadScale { get; init; }
+	public bool? HasCustomModelScale { get; init; }
+
+	// Older role files wrote 1 even when the user never opened model settings.
+	[System.Text.Json.Serialization.JsonIgnore]
+	public double? ModelScaleOverride =>
+		(HasCustomModelScale ?? (StandardModelScale != 1 || StandardHeadScale.HasValue)) ? StandardModelScale : null;
 }
 
 public enum IasAddDisposition { Installed, InstalledDisabled, Identical, Updated }
@@ -77,6 +85,20 @@ public sealed partial class IasDeploymentService
 		await _store.TryLoadReadOnlyAsync(token).ConfigureAwait(false) ?? new(1, DateTimeOffset.UtcNow,
 			new Dictionary<ModNodeId, ModNode>(), []);
 	public IReadOnlyList<IasRole> GetRoles() => Read<IasRole[]>(At("library/roles.json")) ?? [];
+	public async Task SaveStandardModelScaleAsync(string id, double? scale, double? headScale, CancellationToken token)
+	{
+		if (scale is { } value && (!double.IsFinite(value) || value <= 0)) throw new ArgumentOutOfRangeException(nameof(scale));
+		if (headScale.HasValue && headScale is not (>= 0.5 and <= 2)) throw new ArgumentOutOfRangeException(nameof(headScale));
+		using var lease = AcquireIasLease();
+		await RecoverUnderIasLeaseAsync(token).ConfigureAwait(false);
+		var roles = GetRoles().ToArray();
+		var index = Array.FindIndex(roles, role => role.Id == id);
+		if (index < 0) throw new InvalidOperationException("该 IAS 角色已卸载。");
+		roles[index] = roles[index] with { StandardModelScale = scale ?? 1, HasCustomModelScale = scale.HasValue, StandardHeadScale = headScale };
+		var path = At("library/roles.json");
+		try { Write(path, roles); }
+		finally { File.Delete(path + ".tmp"); }
+	}
 	public string Sources(string id)
 	{
 		if (string.IsNullOrWhiteSpace(id) || id.Contains('/') || id.Contains('\\'))
@@ -556,6 +578,8 @@ public sealed partial class IasDeploymentService
 					tx.Revision(imported.Snapshot, imported.All, token)) { Armor = selected?.Armor };
 				next = imported.Snapshot;
 			}
+			role = role with { StandardModelScale = previous?.StandardModelScale ?? 1, HasCustomModelScale = previous?.HasCustomModelScale,
+				StandardHeadScale = previous?.StandardHeadScale };
 			Write(At("library/roles.json"), previous is null ? roles.Append(role).ToArray() :
 				roles.Select(item => item.Id == previous.Id ? role : item).ToArray());
 			var disposition = previous is not null ? IasAddDisposition.Updated :

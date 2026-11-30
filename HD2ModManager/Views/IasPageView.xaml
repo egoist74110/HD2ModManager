@@ -442,6 +442,9 @@
                                                 Command="{Binding DataContext.OpenLibraryCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="模型设置" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="对比模型尺寸、头部倍率与动作"
+                                                    Command="{Binding DataContext.ModelFitCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="换护甲 ▾" Style="{StaticResource AppQuietButton}" Margin="0,0,8,0"
                                                     Visibility="{Binding CanRetarget, Converter={StaticResource BoolToVis}}"
                                                     Command="{Binding DataContext.RetargetCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"

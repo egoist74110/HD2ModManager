@@ -1,6 +1,19 @@
 using HD2ModCore.Ias;
+using HD2SourceMigration.IasConversion;
 
 namespace HD2ModManager.Services.Ias;
+
+public sealed record IasFitSettings(IasModelFit Models, double? ScaleOverride, double? HeadScale, double GlobalHeadScale,
+    string LibraryPath, IReadOnlySet<ulong> TargetSlots);
+
+public interface IIasModelFitService
+{
+    Task<IasFitSettings> ReadFitAsync(string characterId, string? armor, string? helmet, CancellationToken ct);
+    Task<IasFitModel> ReadFitReferenceAsync(string patch, CancellationToken ct);
+    Task SaveFitScaleAsync(string characterId, double? scale, double? headScale, CancellationToken ct);
+    Task<IasFitModel> GenerateFitAsync(string characterId, string? armor, string? helmet, bool mergeHelmet,
+        double scale, double headScale, IReadOnlySet<ulong> slots, CancellationToken ct);
+}
 
 public interface IIasModuleService
 {

@@ -2552,6 +2552,7 @@ namespace HD2ModManager.ViewModels
                 return string.IsNullOrWhiteSpace(data) ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(data)));
             }, _iasHttp, () => _libraryService.LoadAsync(buildDerivedData: true, _lifetimeCancellation.Token),
                 getPhysicsMode: SettingsService.GetPhysicsMode,
+                  getHeadScale: SettingsService.GetHeadScale,
                 getMappingMode: () => LuaDeploymentService.EffectiveMappingMode,
                 getBuiltInLuaEnabled: SettingsService.GetBuiltInLuaEnabled,
                 turnOffManagerFeatures: TurnOffIasConflictingFeaturesAsync,

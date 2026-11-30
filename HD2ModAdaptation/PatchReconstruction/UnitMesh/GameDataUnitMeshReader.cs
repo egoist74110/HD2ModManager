@@ -40,7 +40,8 @@ public sealed class GameDataUnitMeshReader
 		AssetKey unitAssetKey,
 		IReadOnlyCollection<string>? dependencyArchiveNames = null,
 		bool allowGlobalDependencySearch = false,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		UnitMeshReadOptions? options = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(archiveName);
 		if (unitAssetKey.TypeId != PatchUnitMeshReader.UnitTypeId)
@@ -77,8 +78,8 @@ public sealed class GameDataUnitMeshReader
 			cancellationToken).ConfigureAwait(false);
 		var boneNames = bonePayload is null ? UnitBoneNames.Empty : new UnitBoneNamesReader().Read(bonePayload.TocData);
 		var model = compositePayload is null
-			? unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, boneNames: boneNames)
-			: unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames);
+			? unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, boneNames: boneNames, options: options)
+			: unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames, options);
 		return new GameDataUnitMesh(unitAssetKey, archiveName, unitPayload, model, compositePayload);
 	}
 
