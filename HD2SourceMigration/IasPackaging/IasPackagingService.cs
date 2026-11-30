@@ -50,6 +50,7 @@ public sealed class IasPackagingService
 		string? name = null;
 		Guid? id = null;
 		IReadOnlyList<string> errors = [];
+		IasAutoPhysicsResult? autoPhysics = null;
 		var timing = new PackagingTiming(options?.RecordTiming);
 		using var total = timing.Start("IAS 打包总计");
 		try
@@ -68,6 +69,8 @@ public sealed class IasPackagingService
 				throw new ArgumentException("模型名称不能为空或包含控制字符。");
 			if (!Enum.IsDefined(options.RigGender))
 				throw new ArgumentException("骨架性别必须是 Female 或 Male。");
+			if (options.AutoIasPhysics && !options.WithIasPhys)
+				throw new ArgumentException("自动补 IAS 物理需要启用 IAS 物理配套。");
 			if (options.ModelId == Guid.Empty)
 				throw new ArgumentException("复用的模型 UUID 不能是全零。");
 
@@ -147,6 +150,10 @@ public sealed class IasPackagingService
 					raw, SearchOption.TopDirectoryOnly, ct).ConfigureAwait(false);
 			}
 
+			if (options.AutoIasPhysics)
+				autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
+					() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
+
 			id = options.ModelId ?? Guid.NewGuid();
 			progress?.Report("正在生成 IAS 主包与配套包。");
 			warnings.AddRange(await timing.MeasureAsync("Python 打包",
@@ -178,7 +185,7 @@ public sealed class IasPackagingService
 
 		return new(output is null ? null : Path.Combine(output, MainFileName),
 			output is null ? null : Path.Combine(output, CompanionFileName),
-			output is null ? null : id, name, warnings.ToArray(), errors);
+			output is null ? null : id, name, warnings.ToArray(), errors) { AutoPhysics = autoPhysics };
 	}
 
 	private static async Task<IReadOnlyList<string>> PackageAsync(IasPackagingDependencies tools, string script,

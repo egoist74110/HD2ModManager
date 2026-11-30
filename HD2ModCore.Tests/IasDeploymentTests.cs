@@ -80,6 +80,56 @@ public sealed class IasDeploymentTests
 	private const string RetargetOther = "74bc9cf98d65b1bf";
 	private const string RetargetRejected = "27d61c15acfeaa0e";
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task LinkedManagerSettingsReuseIasRegistrationWithoutChangingProfileOrRoleState(bool enabled)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var devRoot = Directory.CreateDirectory(Path.Combine(fixture.Root, "dev")).FullName;
+		var settings = Path.Combine(fixture.Paths.AppRootDirectory, Hd2ModCliLocator.SettingsFileName);
+		var linkedSettings = Path.Combine(devRoot, Hd2ModCliLocator.SettingsFileName);
+		File.WriteAllText(settings, "{}");
+		try
+		{
+			File.CreateSymbolicLink(linkedSettings, settings);
+		}
+		catch (Exception error) when (error is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+		{
+			return; // Creating symlinks may require Windows Developer Mode.
+		}
+
+		try
+		{
+			var role = (await fixture.AddDirectAsync()).Role;
+			if (!enabled)
+				await fixture.Service.SetCharacterEnabledAsync(role.Id, false, default);
+			var profilesBefore = File.ReadAllBytes(fixture.Paths.ProfilesPath);
+			var rolesPath = Path.Combine(fixture.IasLibrary, "roles.json");
+			var rolesBefore = File.ReadAllBytes(rolesPath);
+			var devPaths = new StoragePaths(devRoot, fixture.Paths.ModsDirectory);
+			var staleLibrary = Directory.CreateDirectory(Path.Combine(devRoot, "ias", "library")).FullName;
+			var staleRegistration = Path.Combine(staleLibrary, "managed-mod.json");
+			var staleId = JsonSerializer.Serialize(Guid.NewGuid());
+			File.WriteAllText(staleRegistration, staleId);
+			var dev = new IasDeploymentService(devPaths, fixture.Game, fixture.Http, fixture.Worker, () => false);
+
+			Assert.Equal(fixture.ManagedId, dev.ManagedModId);
+			Assert.Equal("1.6.4", dev.GetInstalled()?.Version);
+			Assert.True(dev.HasManagedMod(IasDeploymentService.Active(await dev.LoadModsAsync(default))));
+			var reopenedRole = Assert.Single(await dev.GetRolesWithStateAsync(default));
+			Assert.Equal(role.Id, reopenedRole.Role.Id);
+			Assert.Equal(enabled, reopenedRole.Enabled);
+			Assert.Equal(profilesBefore, File.ReadAllBytes(fixture.Paths.ProfilesPath));
+			Assert.Equal(rolesBefore, File.ReadAllBytes(rolesPath));
+			Assert.Equal(staleId, File.ReadAllText(staleRegistration));
+		}
+		finally
+		{
+			File.Delete(linkedSettings);
+		}
+	}
+
 	[Fact]
 	public async Task DroppedPairRetargetsBodyAndRedropUsesOriginalIdentityAndContent()
 	{
@@ -1029,6 +1079,70 @@ public sealed class IasDeploymentTests
 		Assert.False(saved.HasState(optionKey, hostKey));
 		Assert.True(saved.HasState(standardOptionKey, standardHostKey));
 		Assert.False(saved.IsEnabled(standardOptionKey, standardHostKey));
+	}
+
+	[Fact]
+	public async Task StandardConversionRetriesPublishingAfterTemporaryWindowsFileLock()
+	{
+		if (!OperatingSystem.IsWindows()) return;
+		using var fixture = await Fixture.CreateAsync(shareOptionActivations: true);
+		var role = await fixture.Service.AddAsync([WriteManifestRole(fixture.Root), fixture.Pair[1]], IasRoleSource.IasPackage, default);
+		var optionsPath = Path.Combine(fixture.Paths.ModsDirectory, "option-activations.json");
+		var prepared = 0;
+		var deployments = fixture.DeployCalls;
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+		var rolledBack = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var watcher = new FileSystemWatcher(Path.GetDirectoryName(fixture.Snapshot)!) { NotifyFilter = NotifyFilters.DirectoryName };
+		watcher.Renamed += (_, change) =>
+		{
+			if (string.Equals(change.OldFullPath, fixture.Snapshot, StringComparison.OrdinalIgnoreCase))
+				rolledBack.TrySetResult();
+		};
+		watcher.EnableRaisingEvents = true;
+		Task<Guid> conversion;
+		using (File.Open(optionsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			conversion = fixture.Service.ToStandardAsync(role.Id, (_, output, token) =>
+			{
+				prepared++;
+				IasFileTree.Extract(WriteManifestRole(fixture.Root, "Standard.zip", Guid.NewGuid()), output, token);
+				return Task.FromResult(output);
+			}, timeout.Token);
+			await rolledBack.Task.WaitAsync(timeout.Token);
+		}
+
+		var imported = new ModNodeId(await conversion.WaitAsync(timeout.Token));
+		Assert.Equal(1, prepared);
+		Assert.Equal(deployments, fixture.DeployCalls);
+		Assert.Contains(imported, (await fixture.Service.LoadModsAsync(default)).Nodes.Keys);
+		Assert.False(Directory.Exists(fixture.Snapshot));
+		Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(fixture.Ias, "temp")));
+	}
+
+	[Fact]
+	public async Task StandardConversionReportsPersistentlyLockedPublishFileAndKeepsLibraryIntact()
+	{
+		if (!OperatingSystem.IsWindows()) return;
+		using var fixture = await Fixture.CreateAsync(shareOptionActivations: true);
+		var role = await fixture.Service.AddAsync([WriteManifestRole(fixture.Root), fixture.Pair[1]], IasRoleSource.IasPackage, default);
+		var optionsPath = Path.Combine(fixture.Paths.ModsDirectory, "option-activations.json");
+		var before = Inventory(fixture.Paths.ModsDirectory);
+		var prepared = 0;
+		using (File.Open(optionsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			var error = await Assert.ThrowsAnyAsync<IOException>(() => fixture.Service.ToStandardAsync(role.Id, (_, output, token) =>
+			{
+				prepared++;
+				IasFileTree.Extract(WriteManifestRole(fixture.Root, "Standard.zip", Guid.NewGuid()), output, token);
+				return Task.FromResult(output);
+			}, default));
+			Assert.Contains(optionsPath, error.Message);
+			Assert.Contains("备份", error.Message);
+		}
+		Assert.Equal(1, prepared);
+		Assert.Equal(before, Inventory(fixture.Paths.ModsDirectory));
+		Assert.False(Directory.Exists(fixture.Snapshot));
+		Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(fixture.Ias, "temp")));
 	}
 
 	[Fact]

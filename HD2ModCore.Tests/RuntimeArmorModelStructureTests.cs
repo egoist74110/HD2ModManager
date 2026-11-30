@@ -1,7 +1,9 @@
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModAdaptation.Analysis;
+using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using Xunit;
+using AdaptationPatchTocEntry = HD2ModAdaptation.PatchReconstruction.PatchTocEntry;
 
 namespace HD2ModCore.Tests;
 
@@ -77,6 +79,63 @@ public sealed class RuntimeArmorModelStructureTests
 		Assert.Empty(CustomModelConversionService.SelectSources([a, b], [shared]));
 		var exclusive = new AssetArchiveMatch(new(1, 2), [new("b", "Helmet", "B")]);
 		Assert.Equal("b", Assert.Single(CustomModelConversionService.SelectSources([a, b], [shared, exclusive])).ArchiveId);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task SourceSelection_UsesActualPatchArchiveForSharedIasUnits(bool iasPackage)
+	{
+		const string bodyArchive = "000000000000000a";
+		const string helmetArchive = "000000000000000b";
+		const string sharedArmorArchive = "000000000000000c";
+		const ulong unitType = PatchUnitMeshReader.UnitTypeId;
+		var folder = Directory.CreateTempSubdirectory("ias-sectional-source-");
+		try
+		{
+			if (iasPackage)
+				File.WriteAllText(Path.Combine(folder.FullName, "manifest.json"), """{"sectionalPatchNumbering":"ias-per-archive-v1"}""");
+			var patchEntries = new Dictionary<string, IReadOnlyList<AdaptationPatchTocEntry>>();
+			AddPatch(bodyArchive, 1);
+			AddPatch(helmetArchive, 2);
+			AddPatch("9ba626afa44a3aa3", 3);
+			EquipmentUnitPart Part(ulong id, UnitMeshPartKind kind) => new(new(unitType, id), 0, 1, kind,
+				UnitMeshPartLayer.Armor, UnitMeshBodyVariant.Any, kind.ToString(), 100, []);
+			var body = Part(1, UnitMeshPartKind.LeftLeg);
+			var helmet = Part(2, UnitMeshPartKind.Helmet);
+			var candidates = new EquipmentUnitCatalogEntry[]
+			{
+				new(bodyArchive, "Armor", "Body", [body, Part(3, UnitMeshPartKind.Torso)]),
+				new(helmetArchive, "Helmet", "Head", [helmet]),
+				new(sharedArmorArchive, "Armor", "Also uses the same leg", [body]),
+			};
+			var facts = new ModEquipmentSourceFacts(ModNodeId.New(), null, patchEntries.Keys.ToArray(),
+				candidates, [], patchEntries, [], []);
+			await using var reader = CoreServices.CreateModInformationReader();
+			var selected = await new CustomModelConversionService(new(folder.FullName), reader).InspectAsync(facts);
+
+			if (iasPackage)
+			{
+				Assert.Equal(new[] { bodyArchive, helmetArchive }, selected.Select(entry => entry.ArchiveId));
+				Assert.Equal(body, Assert.Single(selected[0].Parts));
+				Assert.Equal(helmet, Assert.Single(selected[1].Parts));
+			}
+			else
+			{
+				Assert.Empty(selected);
+			}
+
+			void AddPatch(string archive, ulong id)
+			{
+				var name = archive + ".patch_0";
+				var path = Path.Combine(folder.FullName, name);
+				patchEntries.Add(path, [new(new(unitType, id), path, name)]);
+			}
+		}
+		finally
+		{
+			folder.Delete(recursive: true);
+		}
 	}
 
 	[Fact]

@@ -183,7 +183,7 @@ internal static class PatchExtractor
 				continue;
 
 			// AQSDK 会展开槽位的所有变体。Mod 若只提供一种体型，补齐缺失变体并沿用各自的原版定制数据。
-			var fallbackVariant = realModUnits.OrderBy(kv => kv.Key).First().Value;
+			var fallbackVariant = realModUnits.OrderBy(kv => kv.Key).First();
 			foreach (var nativeId in matchingNatives)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
@@ -206,7 +206,7 @@ internal static class PatchExtractor
 						cancellationToken: cancellationToken).ConfigureAwait(false);
 					(finalToc, finalGpu, finalModel) = hasExact
 						? (exact.FixedToc!, exact.Gpu!, exact.Model!)
-						: CloneVariantWithDonorCustomization(fallbackVariant.Model, fallbackVariant.FixedToc, stockDonor.Model.CustomizationInfo);
+						: CloneVariantWithDonorCustomization(fallbackVariant.Value.Model, fallbackVariant.Value.FixedToc, stockDonor.Model.CustomizationInfo);
 					if (finalModel.CustomizationInfoOffset == 0)
 					{
 						finalToc = CopyStockCustomization(finalToc, stockDonor.Payload.TocData, stockDonor.Model.CustomizationInfoOffset);
@@ -233,6 +233,7 @@ internal static class PatchExtractor
 					partSlot = slotName,
 					nativeUnitIdDecimal = decId,
 					nativeUnitIdHex = nativeId.ToString("x16", CultureInfo.InvariantCulture),
+					sourceUnitIdHex = (hasExact ? nativeId : fallbackVariant.Key).ToString("x16", CultureInfo.InvariantCulture),
 					tocPath = tocFile,
 					gpuPath = gpuFile,
 					vertexCount = totalVerts,

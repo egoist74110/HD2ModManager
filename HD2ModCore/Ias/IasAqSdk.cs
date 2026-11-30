@@ -15,8 +15,7 @@ public static class IasAqSdk
 		var configured = Environment.GetEnvironmentVariable("HD2_AQSDK_DIR");
 		if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
 
-		var root = Path.Combine(Path.GetFullPath(paths.AppRootDirectory), "ias");
-		var cached = IasFileTree.Under(root, $"dependencies/aqsdk-{Revision}");
+		var cached = IasFileTree.Under(paths.IasDirectory, $"dependencies/aqsdk-{Revision}");
 		if (Directory.Exists(cached)) return cached;
 		Directory.CreateDirectory(work);
 		var package = Path.Combine(work, "aqsdk.zip");

@@ -162,6 +162,14 @@ public sealed class CanonicalUnitRebuilderTests
 	{
 		var target = Target(meshCount: 1);
 		var toc = Toc(target);
+		float[] oldBounds = [-2, -2, -2, 2, 2, 2, 4];
+		float[] newBounds = [-3, -4, -5, 6, 7, 8, 13];
+		target = target with
+		{
+			Meshes = [target.Meshes[0] with { Offset = 768, CullingBounds = new(newBounds) }],
+		};
+		for (var i = 0; i < oldBounds.Length; i++)
+			WriteUInt32(toc, (int)target.Meshes[0].Offset + 8 + i * sizeof(float), BitConverter.SingleToUInt32Bits(oldBounds[i]));
 		WriteUInt32(toc, 0x2c, 1);
 		WriteUInt32(toc, 0x5c, target.StreamInfoOffset);
 		WriteUInt32(toc, checked((int)target.StreamInfoOffset), 1);
@@ -176,6 +184,7 @@ public sealed class CanonicalUnitRebuilderTests
 		Assert.Equal(new uint[] { 10 }, mesh.MaterialSlotIds);
 		Assert.Single(mesh.Sections);
 		Assert.Equal(2u, mesh.Sections[0].NumVertices);
+		Assert.Equal(newBounds, mesh.CullingBounds.Values);
 	}
 
 	[Fact]

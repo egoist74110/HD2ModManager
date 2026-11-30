@@ -10,9 +10,21 @@ internal sealed record IasPhysicsJoint(string Name, int Slot, float Radius, IasL
 	float Angle, float SecondAngle, float StiffnessScale, float DampingScale);
 
 internal sealed record IasPhysicsChain(string Name, float Stiffness, float Damping, Vec3 Gravity,
-	IReadOnlyList<IasPhysicsJoint> Joints);
+	IReadOnlyList<IasPhysicsJoint> Joints)
+{
+	internal bool RootSwing { get; init; }
+	internal uint GroupMask { get; init; }
+	internal uint CollisionMask { get; init; }
+}
 
-internal sealed record IasPhysicsSource(ulong UnitId, float FixedStep, IReadOnlyList<IasPhysicsChain> Chains);
+internal sealed record IasPhysicsCollider(string Name, string? Bone, int Slot, int? SlotB, uint Kind,
+	uint GroupMask, uint CollisionMask, Vec3 A, Vec3 B, float Radius);
+
+internal sealed record IasPhysicsSource(ulong UnitId, float FixedStep, IReadOnlyList<IasPhysicsChain> Chains)
+{
+	internal ulong SkeletonFingerprint { get; init; }
+	internal IReadOnlyList<IasPhysicsCollider> Colliders { get; init; } = [];
+}
 
 /// <summary>Reads the HD2PHY1 v1 wire layout. Only fields used by the migration are interpreted.</summary>
 internal static class IasPhysicsReader
@@ -78,11 +90,35 @@ internal static class IasPhysicsReader
 					Real(joint, 104, 0, 100), Real(joint, 108, 0, 100)));
 			}
 			chains.Add(new(name, Real(record, 72, 0, 1000), Real(record, 76, 0, 1),
-				new(Real(record, 80), Real(record, 84), Real(record, 88)), joints));
+				new(Real(record, 80), Real(record, 84), Real(record, 88)), joints)
+			{
+				RootSwing = (U32(record, 112) & 4) != 0,
+				GroupMask = U32(record, 104),
+				CollisionMask = U32(record, 108),
+			});
 		}
 		if (cursor != jointCount || drivers.Overlaps(simulated))
 			throw new InvalidDataException("Invalid HD2PHY1 driver or joint coverage.");
-		return new(unit, step, chains);
+		var shapes = new List<IasPhysicsCollider>((int)colliders);
+		var colliderOffset = jointOffset + (int)jointCount * JointSize;
+		for (var i = 0; i < colliders; i++)
+		{
+			var shape = bytes.Slice(colliderOffset + i * 188, 188);
+			var slot = BinaryPrimitives.ReadInt32LittleEndian(shape[136..]);
+			var kind = U32(shape, 140);
+			var slotB = U32(shape, 184);
+			if (slot < -1 || slot >= palette || kind > 2 || slotB > palette)
+				throw new InvalidDataException("Invalid HD2PHY1 collider binding.");
+			shapes.Add(new(Name(shape), shape[64] == 0 ? null : Name(shape[64..]), slot,
+				slotB == 0 ? null : (int)slotB - 1, kind, U32(shape, 144), U32(shape, 148),
+				new(Real(shape, 156), Real(shape, 160), Real(shape, 164)),
+				new(Real(shape, 168), Real(shape, 172), Real(shape, 176)), Real(shape, 180, 0, 10)));
+		}
+		return new(unit, step, chains)
+		{
+			SkeletonFingerprint = BinaryPrimitives.ReadUInt64LittleEndian(bytes[32..]),
+			Colliders = shapes,
+		};
 	}
 
 	private static uint U32(ReadOnlySpan<byte> data, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(data[offset..]);

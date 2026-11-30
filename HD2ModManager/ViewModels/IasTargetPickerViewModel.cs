@@ -95,8 +95,8 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
 
     public IasConversionPanelViewModel()
     {
-        Armor = new("护甲", _ => Message = null);
-        Helmet = new("头盔", _ => Message = null);
+        Armor = new("护甲", _ => UpdateMessage());
+        Helmet = new("头盔", _ => UpdateMessage());
     }
 
     public IasTargetPickerViewModel Armor { get; }
@@ -122,7 +122,7 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
         _catalog = catalog;
         SetDomain(Armor, catalog.Armor);
         SetDomain(Helmet, catalog.Helmet);
-        Message = MissingCompatibleTarget();
+        UpdateMessage();
         OnPropertyChanged(nameof(HasArmor));
         OnPropertyChanged(nameof(HasHelmet));
         OnPropertyChanged(nameof(CanMerge));
@@ -131,6 +131,11 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
     private static void SetDomain(IasTargetPickerViewModel picker, IasStandardTargetDomain? domain)
     {
         if (domain is null) return;
+        if (domain.OriginalConflict is not null)
+        {
+            picker.SetChoices(domain.Choices, null, true);
+            return;
+        }
         var follow = new IasTargetChoice(domain.OriginalName is null ? "跟随原来那套（默认）" : $"原来那套：{domain.OriginalName}", "", []);
         picker.SetChoices([follow, .. domain.Choices], domain.OriginalId is null ? null : follow,
             domain.OriginalId is null, domain.OriginalName);
@@ -142,16 +147,22 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
         helmet = Format(Helmet, _catalog?.Helmet);
         if (!IsLoaded) return false;
         if (!Armor.NeedsSelection && !Helmet.NeedsSelection) return true;
-        Message = MissingCompatibleTarget() ?? (Armor.NeedsSelection ? "请先选择目标护甲。" : "请先选择目标头盔。");
+        Message = MissingCompatibleTarget() ?? (Armor.NeedsSelection
+            ? _catalog?.Armor?.OriginalConflict ?? "请先选择目标护甲。" : "请先选择目标头盔。");
         return false;
 
         static string? Format(IasTargetPickerViewModel picker, IasStandardTargetDomain? domain) =>
             (picker.Selected?.Primary?.ItemId ?? domain?.OriginalId) is { } id ? $"0x{id:x8}" : null;
     }
+
+    private void UpdateMessage() => Message = MissingCompatibleTarget() ?? (Armor.NeedsSelection ? _catalog?.Armor?.OriginalConflict : null);
+
     private string? MissingCompatibleTarget()
     {
         if (_catalog?.Armor is { OriginalId: null, Choices.Count: 0 })
-            return "找不到与包内原版格子兼容的目标护甲。";
+            return _catalog.Armor.OriginalConflict is { } conflict
+                ? $"{conflict} 找不到槽位兼容的独占护甲。"
+                : "找不到与包内原版格子兼容的目标护甲。";
         if (_catalog?.Helmet is { OriginalId: null, Choices.Count: 0 })
             return "找不到与包内原版格子兼容的目标头盔。";
         return null;

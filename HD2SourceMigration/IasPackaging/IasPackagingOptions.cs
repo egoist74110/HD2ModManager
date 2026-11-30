@@ -10,6 +10,7 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public string? Name { get; init; }
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
+	public bool AutoIasPhysics { get; init; }
 	public Guid? ModelId { get; init; }
 	public string? BoneHashPath { get; init; }
 	public string? L4d2Directory { get; init; }
@@ -28,4 +29,9 @@ public sealed record IasPackagingResult(
 	IReadOnlyList<string> Warnings, IReadOnlyList<string> Errors)
 {
 	public bool IsSuccess => MainModZip is not null && CompanionZip is not null && Errors.Count == 0;
+	public IasAutoPhysicsResult? AutoPhysics { get; init; }
 }
+
+public sealed record IasAutoPhysicsResult(
+	IReadOnlyList<AutoPhysics.AutoPhysicsPartResult> Added,
+	IReadOnlyList<AutoPhysics.AutoPhysicsSkip> Skipped);

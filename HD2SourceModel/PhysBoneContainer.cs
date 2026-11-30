@@ -35,6 +35,44 @@ public static class PhysBoneSpringRig
 	/// <summary>每根骨的定长记录：5×u32 + 3×f32 + 29×f32 = 148 字节（v2）。</summary>
 	private const int RecordSize = 148;
 
+	public sealed record BoneBinding(int Index, int ParentIndex, string Name, string ParentName);
+
+	/// <summary>只读运行时 v2 的绑定字段，拒绝不完整的骨名表。</summary>
+	public static IReadOnlyList<BoneBinding> ReadBindings(ReadOnlySpan<byte> data)
+	{
+		if (data.Length < HeaderSize || !data[..8].SequenceEqual(Magic) ||
+			BinaryPrimitives.ReadUInt32LittleEndian(data[8..]) != Version)
+			throw new InvalidDataException("HD2SRG01 v2 文件头无效。");
+		var count = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data[12..]));
+		var names = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data[16..]));
+		var namesSize = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data[20..]));
+		var stride = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(data[24..]));
+		if (stride < RecordSize || names != HeaderSize + (long)count * stride || names + (long)namesSize != data.Length)
+			throw new InvalidDataException("HD2SRG01 骨记录或名称表不完整。");
+		var bindings = new BoneBinding[count];
+		for (var i = 0; i < count; i++)
+		{
+			var record = data.Slice(HeaderSize + i * stride, stride);
+			var index = BinaryPrimitives.ReadInt32LittleEndian(record);
+			var parent = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
+			var name = BindingName(data[names..], checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record[8..])));
+			var parentName = BindingName(data[names..], checked((int)BinaryPrimitives.ReadUInt32LittleEndian(record[12..])));
+			if (index < 0 || name.Length == 0)
+				throw new InvalidDataException("HD2SRG01 骨名称或下标无效。");
+			bindings[i] = new(index, parent, name, parentName);
+		}
+		return bindings;
+	}
+
+	private static string BindingName(ReadOnlySpan<byte> table, int start)
+	{
+		if (start >= table.Length)
+			throw new InvalidDataException("HD2SRG01 骨名称越界。");
+		var end = table[start..].IndexOf((byte)0);
+		if (end < 0) throw new InvalidDataException("HD2SRG01 骨名称没有终止符。");
+		return Encoding.UTF8.GetString(table.Slice(start, end));
+	}
+
 	/// <summary>序列化整个弹簧 rig。</summary>
 	public static byte[] Serialize(IReadOnlyList<SourceJiggleBoneFact> bones)
 	{
@@ -133,6 +171,53 @@ public static class PhysBoneContainer
 
 	/// <summary>一条命名数据。</summary>
 	public readonly record struct Entry(string Name, byte[] Data);
+
+	/// <summary>从已经定位的容器中读单个命名记录，并核对其摘要。</summary>
+	public static byte[]? ReadRecord(ReadOnlySpan<byte> container, string name)
+		=> ReadRecords(container, name).SingleOrDefault().Data;
+
+	/// <summary>按原顺序读出容器记录，并逐条核对摘要。</summary>
+	public static IReadOnlyList<Entry> ReadRecords(ReadOnlySpan<byte> container)
+		=> ReadRecords(container, null);
+
+	private static IReadOnlyList<Entry> ReadRecords(ReadOnlySpan<byte> container, string? name)
+	{
+		if (container.Length < HeaderSize + FooterSize || !container[..8].SequenceEqual(Magic) ||
+			BinaryPrimitives.ReadUInt32LittleEndian(container[8..]) != Version ||
+			BinaryPrimitives.ReadUInt64LittleEndian(container[16..]) != (ulong)container.Length)
+			throw new InvalidDataException("HD2PBX01 文件头无效。");
+		var offset = checked((int)BinaryPrimitives.ReadUInt64LittleEndian(container[24..]));
+		var length = checked((int)BinaryPrimitives.ReadUInt64LittleEndian(container[32..]));
+		var end = checked(offset + length);
+		var payloadEnd = container.Length - FooterSize;
+		if (offset < HeaderSize || end > payloadEnd || !container.Slice(payloadEnd, 8).SequenceEqual(FooterMagic))
+			throw new InvalidDataException("HD2PBX01 记录表范围无效。");
+		var count = BinaryPrimitives.ReadUInt32LittleEndian(container[40..]);
+		var found = new List<Entry>();
+		var names = new HashSet<string>(StringComparer.Ordinal);
+		for (var i = 0; i < count; i++)
+		{
+			const int recordSize = 0x38;
+			if (end - offset < recordSize) throw new InvalidDataException("HD2PBX01 记录表截断。");
+			var record = container[offset..end];
+			var nameLength = BinaryPrimitives.ReadUInt16LittleEndian(record);
+			var dataOffset = checked((int)BinaryPrimitives.ReadUInt64LittleEndian(record[4..]));
+			var dataLength = checked((int)BinaryPrimitives.ReadUInt64LittleEndian(record[12..]));
+			if (record.Length - recordSize < nameLength || dataOffset < end || dataOffset + (long)dataLength > payloadEnd)
+				throw new InvalidDataException("HD2PBX01 记录内容越界。");
+			var recordName = Encoding.UTF8.GetString(record.Slice(recordSize, nameLength));
+			if (name is null || recordName == name)
+			{
+				var bytes = container.Slice(dataOffset, dataLength);
+				if (!names.Add(recordName) || !SHA256.HashData(bytes).AsSpan().SequenceEqual(record.Slice(20, DigestSize)))
+					throw new InvalidDataException("HD2PBX01 记录重复或摘要不符。");
+				found.Add(new(recordName, bytes.ToArray()));
+			}
+			offset += recordSize + nameLength;
+		}
+		if (offset != end) throw new InvalidDataException("HD2PBX01 记录表长度不符。");
+		return found;
+	}
 
 	/// <summary>
 	/// 组装一个完整容器（header + 索引 + 数据 + footer）。

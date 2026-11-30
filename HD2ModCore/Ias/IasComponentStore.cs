@@ -12,8 +12,7 @@ public sealed record IasActivationResult(IasInstalled Installed, string? Cleanup
 
 public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient, string? gameRootDirectory = null)
 {
-	private readonly string _root = IasRoot(paths);
-	private static string IasRoot(StoragePaths paths) => Path.Combine(Path.GetFullPath(paths.AppRootDirectory), "ias");
+	private readonly string _root = paths.IasDirectory;
 	private string CacheDirectory => Path.Combine(_root, "cache");
 	private string ComponentsDirectory => ComponentsAt(_root);
 	private string CurrentPath => CurrentAt(ComponentsDirectory);
@@ -303,7 +302,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 
 	public IasInstalled? GetInstalled() => ReadInstalled(_root);
 
-	public static IasInstalled? GetInstalled(StoragePaths paths) => ReadInstalled(IasRoot(paths));
+	public static IasInstalled? GetInstalled(StoragePaths paths) => ReadInstalled(paths.IasDirectory);
 
 	private static IasInstalled? ReadInstalled(string root)
 	{

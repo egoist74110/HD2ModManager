@@ -30,8 +30,8 @@ public enum CanonicalCullingBoundsMode
 /// <summary>
 /// 重算网格包围盒。
 /// <para>
-/// <b>为什么必须有这一步。</b><c>CanonicalUnitRebuilder</c> 不动 <c>MeshInfo</c> 里那 7 个 float，
-/// 所以追加几何之后留下的是<b>外壳的</b>包围盒。顶点跑到盒外，游戏的剔除就会把整块网格丢掉 ——
+/// <b>为什么必须有这一步。</b>追加几何会改变 <c>MeshInfo</c> 包围盒应覆盖的范围。
+/// 顶点跑到外壳的旧盒外，游戏的剔除就可能把整块网格丢掉 ——
 /// 表现为"几何整块消失但游戏不崩"。`UnitAuthor.cs` 的注释与 Python 契约检查
 /// （断言 <c>vertices_outside == 0</c>）都写明了这一点。
 /// </para>

@@ -15,6 +15,7 @@ public sealed record IasPackArguments
 	public string? BodyArchive { get; init; }
 	public string? HelmetArchive { get; init; }
 	public bool WithPhysics { get; init; } = true;
+	public bool AutoPhysics { get; init; }
 
 	internal IasPackArguments WithValue(string option, string value)
 	{
@@ -39,7 +40,7 @@ internal static class CliIasPackaging
 {
 	internal static async Task<int> RunAsync(string[] command, CliInvocation invocation)
 	{
-		const string usage = "hd2mod ias pack hd2|l4d2 <输入> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--bone-hash <文件>] [--l4d2-root <目录>] [--material-vpk <文件>（l4d2，可重复）] [--model-stem <路径>] [--body-archive <归档> --helmet-archive <归档>（l4d2）] [--json]";
+		const string usage = "hd2mod ias pack hd2|l4d2 <输入> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>] [--material-vpk <文件>（l4d2，可重复）] [--model-stem <路径>] [--body-archive <归档> --helmet-archive <归档>（l4d2）] [--json]";
 		if (command.Length == 3 && command[2] == "help")
 		{
 			if (invocation.Options.Json) CliOutput.WriteJson(new { help = usage });
@@ -77,6 +78,7 @@ internal static class CliIasPackaging
 			Name = global.Name,
 			RigGender = gender,
 			WithIasPhys = pack.WithPhysics,
+			AutoIasPhysics = pack.AutoPhysics,
 			ModelId = modelId,
 			BoneHashPath = global.BoneHash,
 			L4d2Directory = pack.L4d2Directory,
@@ -111,6 +113,13 @@ internal static class CliIasPackaging
 			}
 			foreach (var warning in result.Warnings)
 				Console.Error.WriteLine($"警告：{warning}");
+			if (result.AutoPhysics is { } physics)
+			{
+				foreach (var part in physics.Added)
+					Console.WriteLine($"自动补物理：{part.Id}（{part.Category}，{part.Chains} 条链）");
+				foreach (var skip in physics.Skipped)
+					Console.WriteLine($"自动补物理跳过：{skip.Id} {skip.Reason}");
+			}
 			foreach (var error in result.Errors)
 				Console.Error.WriteLine($"错误：{error}");
 		}

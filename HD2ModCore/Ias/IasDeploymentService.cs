@@ -55,7 +55,7 @@ public sealed partial class IasDeploymentService
 		_paths = paths;
 		_game = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gameRoot));
 		_data = Path.Combine(_game, "data");
-		_root = Path.Combine(Path.GetFullPath(paths.AppRootDirectory), "ias");
+		_root = paths.IasDirectory;
 		_components = new(paths, http, _game);
 		_feed = new(http);
 		_worker = worker;
@@ -639,7 +639,17 @@ public sealed partial class IasDeploymentService
 			var stamp = await IasSourceStamp.CaptureAsync(source, "IAS 角色源文件", token).ConfigureAwait(false);
 			var folder = await IasTiming.MeasureAsync("锁外转换普通 Mod",
 				() => convert(source, Path.Combine(work, "standard"), token)).ConfigureAwait(false);
-			return await ChangeAsync<Guid>(async (tx, snapshot) =>
+			try { return await ImportAsync().ConfigureAwait(false); }
+			catch (IasLibraryPublishException error) when (error.MayBeTransient)
+			{
+				// ChangeAsync rethrows this error only after rollback succeeds. Reuse the converted package
+				// with a fresh write lease and transaction so a partial publish is never replayed in place.
+				IasTiming.Record($"写模组库失败，已回滚并将重试一次。{error.Message}", TimeSpan.Zero);
+				await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false);
+				return await ImportAsync().ConfigureAwait(false);
+			}
+
+			Task<Guid> ImportAsync() => ChangeAsync<Guid>(async (tx, snapshot) =>
 			{
 				var imported = await IasTiming.MeasureAsync("导入模组库", () => tx.ImportAsync(snapshot, folder, null, null, null, token)).ConfigureAwait(false);
 				return (imported.Snapshot, false, imported.Roots.First().Value);
@@ -650,7 +660,7 @@ public sealed partial class IasDeploymentService
 				if (current.AddedAt != role.AddedAt || !current.ModIds.SequenceEqual(role.ModIds) || GetInstalled() != installed)
 					throw new InvalidOperationException("转换期间 IAS 角色或已安装组件发生变化，请重新转换。");
 				await stamp.VerifyAsync(ct).ConfigureAwait(false);
-			}).ConfigureAwait(false);
+			});
 		}
 		finally { IasFileTree.Delete(work); }
 	}

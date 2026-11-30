@@ -132,6 +132,56 @@ public sealed class CanonicalTransformInfoExpander
 		return -1;
 	}
 
+	internal static (UnitMeshModel Model, CanonicalBoneInfoRebuild[] Bones) CompactUnusedAvatarNodes(
+		UnitMeshModel model, CanonicalBoneInfoRebuild[] bones, UnitTransformInfo avatar, int limit)
+	{
+		var info = model.TransformInfo;
+		var avatarHashes = avatar.NameHashes.ToHashSet();
+		// Preserve the original mesh-node indices, every custom node (including physics),
+		// and the entire parent chain of every retained transform.
+		var meshNodeCount = checked((int)model.Meshes.Max(mesh => mesh.TransformIndex) + 1);
+		var required = Enumerable.Range(0, info.NameHashes.Count)
+			.Where(index => index < meshNodeCount || !avatarHashes.Contains(info.NameHashes[index]))
+			.Concat(bones.SelectMany(rebuild => rebuild.BoneInfo.RealIndices).Select(index => checked((int)index)));
+		var keep = new HashSet<int>();
+		foreach (var start in required)
+		{
+			var index = start;
+			while (keep.Add(index))
+			{
+				if ((uint)index >= info.Entries.Count)
+					throw new InvalidDataException($"TransformInfo references a missing node at index {index}.");
+				index = info.Entries[index].ParentIndex;
+			}
+		}
+		if (keep.Count > limit)
+			throw new InvalidDataException($"Merged Unit requires {keep.Count} transform nodes; limit is {limit}.");
+
+		var retained = keep.Order().ToArray();
+		var remap = new int[info.NameHashes.Count];
+		for (var index = 0; index < retained.Length; index++)
+			remap[retained[index]] = index;
+		var compact = info with
+		{
+			NameHashes = retained.Select(index => info.NameHashes[index]).ToArray(),
+			LocalTransforms = retained.Select(index => info.LocalTransforms[index]).ToArray(),
+			Matrices = retained.Select(index => info.Matrices[index]).ToArray(),
+			Entries = retained.Select(index => info.Entries[index] with
+			{
+				ParentIndex = checked((ushort)remap[info.Entries[index].ParentIndex]),
+			}).ToArray(),
+		};
+		// The GPU vertices address the existing palette, whose order stays intact.
+		var compactBones = bones.Select(rebuild => rebuild with
+		{
+			BoneInfo = rebuild.BoneInfo with
+			{
+				RealIndices = rebuild.BoneInfo.RealIndices.Select(index => (uint)remap[index]).ToArray(),
+			},
+		}).ToArray();
+		return (model with { TransformInfo = compact, TransformNameHashes = compact.NameHashes }, compactBones);
+	}
+
 	private static IReadOnlyList<uint> CollectSourcePaletteBoneHashes(UnitMeshModel source, UnitRawMeshData mesh)
 	{
 		if (mesh.LodIndex < 0 || mesh.LodIndex >= source.BoneInfos.Count) return Array.Empty<uint>();

@@ -219,31 +219,48 @@ internal sealed class IasModTransaction : IDisposable
 
 	internal async Task PublishAsync(LibrarySnapshot next, JsonModLibraryStore store, CancellationToken token)
 	{
-		Capture("manager/library.json");
-		Capture("manager/profiles.json");
-		var optionsPath = Path.Combine(_paths.ModsDirectory, "option-activations.json");
-		if (_optionChanges.Count != 0) Capture("manager/option-activations.json");
-
-		foreach (var (target, source) in _writes)
+		var step = $"备份模组库文件 {_paths.LibraryPath}";
+		try
 		{
-			token.ThrowIfCancellationRequested();
-			Capture("manager/nodes/" + _manifest.Entries.Count, Path.GetRelativePath(_paths.ModsDirectory, target));
-			IasFileTree.Delete(target);
-			if (source is not null) IasFileTree.Copy(source, target);
-		}
-		if (_optionChanges.Count != 0)
-		{
-			var previous = await OptionActivationStore.TryLoadReadOnlySnapshotAsync(optionsPath, token).ConfigureAwait(false);
-			var options = previous.Options.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
-			foreach (var (key, value) in _optionChanges)
+			Capture("manager/library.json");
+			step = $"备份配置文件 {_paths.ProfilesPath}";
+			Capture("manager/profiles.json");
+			var optionsPath = Path.Combine(_paths.ModsDirectory, "option-activations.json");
+			if (_optionChanges.Count != 0)
 			{
-				if (value.Count == 0) options.Remove(key);
-				else options[key] = value;
+				step = $"备份选项文件 {optionsPath}";
+				Capture("manager/option-activations.json");
 			}
-			var optionStore = _optionActivations ?? CoreServices.CreateOptionActivationStore(_paths);
-			await optionStore.RestoreSnapshotAsync(new(options), token).ConfigureAwait(false);
+
+			foreach (var (target, source) in _writes)
+			{
+				token.ThrowIfCancellationRequested();
+				step = $"备份模组目录 {target}";
+				Capture("manager/nodes/" + _manifest.Entries.Count, Path.GetRelativePath(_paths.ModsDirectory, target));
+				step = source is null ? $"移除模组目录 {target}" : $"写入模组目录 {target}（来源 {source}）";
+				IasFileTree.Delete(target);
+				if (source is not null) IasFileTree.Copy(source, target);
+			}
+			if (_optionChanges.Count != 0)
+			{
+				step = $"更新选项文件 {optionsPath}";
+				var previous = await OptionActivationStore.TryLoadReadOnlySnapshotAsync(optionsPath, token).ConfigureAwait(false);
+				var options = previous.Options.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+				foreach (var (key, value) in _optionChanges)
+				{
+					if (value.Count == 0) options.Remove(key);
+					else options[key] = value;
+				}
+				var optionStore = _optionActivations ?? CoreServices.CreateOptionActivationStore(_paths);
+				await optionStore.RestoreSnapshotAsync(new(options), token).ConfigureAwait(false);
+			}
+			step = $"提交模组库清单 {_paths.LibraryPath} 和 {_paths.ProfilesPath}";
+			await store.SaveAsync(next, token).ConfigureAwait(false);
 		}
-		await store.SaveAsync(next, token).ConfigureAwait(false);
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			throw new IasLibraryPublishException(step, error);
+		}
 	}
 
 	private void Capture(string relative, string? node = null)
@@ -324,5 +341,14 @@ internal sealed class IasModTransaction : IDisposable
 		label is null ? notes : string.IsNullOrEmpty(notes) ? $"[{label}]" : $"[{label}] {notes}";
 	private static string? EnsureLabel(string? notes, string? label) =>
 		label is not null && notes?.StartsWith($"[{label}]", StringComparison.Ordinal) == true ? notes : Label(notes, label);
+}
+
+internal sealed class IasLibraryPublishException(string step, Exception cause)
+	: IOException($"{step}失败（0x{cause.HResult:x8}）。{cause.Message}", cause)
+{
+	internal bool MayBeTransient { get; } = OperatingSystem.IsWindows() && cause.HResult is (
+		unchecked((int)0x80070005) or // ERROR_ACCESS_DENIED
+		unchecked((int)0x80070020) or // ERROR_SHARING_VIOLATION
+		unchecked((int)0x80070021));  // ERROR_LOCK_VIOLATION
 }
 

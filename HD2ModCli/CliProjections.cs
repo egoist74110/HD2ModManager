@@ -20,6 +20,7 @@ public static class CliProjections
 			supports = new[]
 			{
 				new { name = "version", safety = "read-only", description = "读取 CLI 与协议版本" },
+				new { name = "physics analyze", safety = "read-only", description = "分析 Mod 或 VPK 的部位与已有物理覆盖，支持显式导出 JSON" },
 				new { name = "capabilities", safety = "read-only", description = "读取当前可用命令与安全边界" },
 				new { name = "status", safety = "read-only", description = "读取管理器、Mod 库与 GameData 路径状态" },
 				new { name = "game locate", safety = "read-only", description = "自动查找本机《绝地潜兵 2》的 data 目录（Steam 注册表 → libraryfolders.vdf → 常见 Steam 库根目录），并报告与管理器当前配置是否一致；不写任何文件" },

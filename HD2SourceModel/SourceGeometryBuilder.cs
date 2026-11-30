@@ -31,6 +31,18 @@ public static class SourceGeometryBuilder
 		SourceModelDocument model,
 		IReadOnlyList<SourceVertex> vertices,
 		IReadOnlyList<SourceIndexBodyPart> indexBodyParts)
+		=> BuildCore(model, vertices, indexBodyParts, 0);
+
+	/// <summary>指定 VTX LOD 的原始顶点号仍从 VVD 的 LOD0 顶点表解析。</summary>
+	public static SourceGeometry BuildLod(SourceModelDocument model, IReadOnlyList<SourceVertex> vertices,
+		IReadOnlyList<SourceIndexBodyPart> indexBodyParts, int lod)
+	{
+		ArgumentOutOfRangeException.ThrowIfNegative(lod);
+		return BuildCore(model, vertices, indexBodyParts, lod);
+	}
+
+	private static SourceGeometry BuildCore(SourceModelDocument model, IReadOnlyList<SourceVertex> vertices,
+		IReadOnlyList<SourceIndexBodyPart> indexBodyParts, int lod)
 	{
 		ArgumentNullException.ThrowIfNull(model);
 		ArgumentNullException.ThrowIfNull(vertices);
@@ -69,7 +81,8 @@ public static class SourceGeometryBuilder
 				if (vtxModel.Lods.Count == 0)
 					throw new InvalidDataException($"model {mdlModel.Name} 在 VTX 里没有 LOD。");
 
-				var lod0 = vtxModel.Lods[0];
+				if (lod >= vtxModel.Lods.Count) continue;
+				var lod0 = vtxModel.Lods[lod];
 				if (lod0.Meshes.Count != mdlModel.Meshes.Count)
 				{
 					throw new InvalidDataException(
