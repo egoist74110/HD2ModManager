@@ -9,6 +9,7 @@ internal sealed class IasHeadFit
 	private readonly Vec3 pivot;
 	private readonly double scale;
 	internal bool Active => subtree.Count != 0;
+	internal double LengthScale(int index) => subtree.Contains(index) ? scale : 1;
 
 	internal IasHeadFit(IReadOnlyList<Hd2RigBone> bones, double scale)
 	{

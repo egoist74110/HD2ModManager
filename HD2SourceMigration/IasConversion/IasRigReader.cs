@@ -7,6 +7,7 @@ internal sealed record IasRigNode(string Name, int Parent, int SourceIndex, int 
 internal sealed record IasRigProfile(IReadOnlyList<string> SourceNames, IReadOnlyList<IasRigNode> Nodes)
 {
 	internal int PaletteSlots { get; init; }
+	internal byte[] PoseDigest { get; init; } = [];
 
 	internal bool IsSemantic(IasRigNode node) => (node.Flags & 256) == 0 && node.SourceIndex >= 0 &&
 		node.Name == SourceNames[node.SourceIndex];
@@ -58,8 +59,9 @@ internal static class IasRigReader
 			var needleLength = ReadCount(payload, checked((int)data.Length));
 			_ = payload.ReadInt32();
 			var slots = ReadCount(payload, 256);
-			_ = payload.ReadUInt32();
+			var profileFlags = payload.ReadUInt32();
 			var nodes = new IasRigNode[count];
+			var nodeStart = checked((int)data.Position);
 			var usedSlots = new HashSet<int>();
 			for (var i = 0; i < count; i++)
 			{
@@ -74,9 +76,16 @@ internal static class IasRigReader
 					throw new InvalidDataException($"Invalid IAS target node {name} in {unit:x16}.");
 				nodes[i] = new(name, parent, sourceIndex, slot, flags, parent < 0 ? local : nodes[parent].World * local);
 			}
+			using var identity = new MemoryStream();
+			using var key = new BinaryWriter(identity, Encoding.UTF8, leaveOpen: true);
+			key.Write(unit);
+			key.Write(slots);
+			key.Write(profileFlags);
+			key.Write(count);
+			key.Write(data.GetBuffer().AsSpan(nodeStart, checked((int)data.Position - nodeStart)));
 			if (payload.ReadBytes(needleLength).Length != needleLength)
 				throw new EndOfStreamException("Truncated rig profile needle.");
-			profiles.Add(unit, new(sourceNames, nodes) { PaletteSlots = slots });
+			profiles.Add(unit, new(sourceNames, nodes) { PaletteSlots = slots, PoseDigest = System.Security.Cryptography.SHA256.HashData(identity.ToArray()) });
 		}
 		if ((extensions & 1) != 0)
 		{

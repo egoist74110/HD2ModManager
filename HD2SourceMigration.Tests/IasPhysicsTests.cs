@@ -144,6 +144,90 @@ public sealed class IasPhysicsTests
 			spring.Flags);
 	}
 
+	[Fact]
+	public void CarriesWindAndJointOverridesAndRejectsUnknownReferenceModes()
+	{
+		var bytes = Fixture();
+		Array.Resize(ref bytes, bytes.Length + 16);
+		BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), bytes.Length);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(72), 1024);
+		BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(80 + 92), 3);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(bytes.Length - 8), 1u << 31);
+		Checksum();
+		var chain = Assert.Single(IasPhysicsReader.Read(bytes).Chains);
+		Assert.Equal(new Vec3(3, 0, 0), chain.Wind);
+		Assert.Equal(1u << 31, chain.Joints[1].GroupMask);
+		Assert.Equal(0u, chain.Joints[1].CollisionMask);
+		bytes[364 + 128] = 4;
+		Checksum();
+		Assert.Throws<InvalidDataException>(() => IasPhysicsReader.Read(bytes));
+
+		void Checksum() => BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(80)));
+	}
+
+	[Fact]
+	public void PoseOnlyPackageBindsAnArbitrarilyNamedWeightedNode()
+	{
+		var id = Mat4.Identity;
+		var profile = new IasRigProfile(["head"], [new("head", -1, 0, 0, 1, id), new("布_α", 0, -1, 1, 256, id)])
+		{ PaletteSlots = 2, PoseDigest = new byte[32] };
+		using var stream = new MemoryStream();
+		using var w = new BinaryWriter(stream);
+		w.Write("HD2POSE1"u8);
+		foreach (var value in new[] { 1, 120, 0, 0, 1, 0 }) w.Write(value);
+		w.Write(1ul);
+		w.Write(profile.PoseDigest);
+		foreach (var v in new float[] { 1,0,0,0,0,1,0,0,0,0,1,0 }) w.Write(v);
+		foreach (var v in new[] { 0, 1, 0, -1, -1, 0 }) w.Write(v);
+		w.Write(1f);
+		foreach (var v in new float[] { 1,0,0,0,1,0,0,0 }) w.Write(v);
+		for (var i = 0; i < 3; i++)
+		{
+			foreach (var v in new[] { 0, i, 2, 0 }) w.Write(v);
+			foreach (var v in new float[] { -90,0,0,-20,90,0,0,20 }) w.Write(v);
+		}
+		var bytes = stream.ToArray();
+		BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), bytes.Length);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(120)));
+		var pose = IasPoseReader.Read(bytes, profile);
+		Assert.Equal("布_α", Assert.Single(pose.Rules).Target);
+		var migration = new IasPhysicsMigration(new(1, 1f / 60, []), 1, profile, profile, pose: pose);
+		var target = new Hd2Rig([new(0, "head", 0, id)]);
+		migration.Plan([target.Bones[0], new(1, "布_α", 0, id)], target, new Dictionary<int, int> { [0] = 0 });
+		var hash = Assert.IsType<uint>(migration.WeightTarget(1));
+		migration.KeepWeightedChains(new HashSet<uint> { hash }, 1);
+		var program = migration.BuildProgram(target, 1, new HashSet<string>());
+		Assert.True(program.HasValue);
+		Assert.True(program.Value.Data.AsSpan().StartsWith("IASGRF01"u8));
+		var equipment = migration.BuildProgram(target, 2, new HashSet<string>(), equipmentKey: "shared family");
+		using var data = new BinaryReader(new MemoryStream(equipment!.Value.Data));
+		Assert.Equal("IASGRF02"u8.ToArray(), data.ReadBytes(8));
+		string ReadName() => System.Text.Encoding.UTF8.GetString(data.ReadBytes(data.ReadUInt16()));
+		Assert.Equal("shared family", ReadName());
+		Assert.Equal("0000000000000001", ReadName());
+		Assert.Equal("0000000000000002", ReadName());
+		bytes[40] ^= 1;
+		Assert.Throws<InvalidDataException>(() => IasPoseReader.Read(bytes, profile));
+	}
+
+	[Fact]
+	public void WeightedFixedDescendantRetainsItsNearestSpring()
+	{
+		var id = Mat4.Identity;
+		var profile = new IasRigProfile(["head"], [
+			new("head", -1, 0, 0, 1, id), new("動", 0, -1, 1, 256, id), new("末端", 1, -1, 2, 256, id)]);
+		var chain = new IasPhysicsChain("作者任意名", 1, .5f, Vec3.Zero,
+			[new("head", 0, 0, IasLimit.None, 0, 0, 1, 1), new("動", 1, 0, IasLimit.None, 0, 0, 1, 1)]);
+		var migration = new IasPhysicsMigration(new(1, 1f / 60, [chain]), 1, profile, profile);
+		var target = new Hd2Rig([new(0, "head", 0, id)]);
+		migration.Plan(profile.Nodes.Select((n, i) => new Hd2RigBone(i, n.Name, n.Parent, n.World)).ToArray(),
+			target, new Dictionary<int, int> { [0] = 0 });
+		var helper = Assert.IsType<uint>(migration.WeightTarget(2));
+		Assert.Equal(migration.WeightTarget(1), helper);
+		migration.KeepWeightedChains(new HashSet<uint> { helper }, 1);
+		Assert.True(migration.BuildProgram(target, 1, new HashSet<string>()).HasValue);
+	}
+
 	internal static async Task<HashSet<uint>> ReadSpringHashesAsync(string patch)
 	{
 		var container = await PhysBoneCarrier.TryReadContainerFromFileAsync(patch + ".gpu_resources");

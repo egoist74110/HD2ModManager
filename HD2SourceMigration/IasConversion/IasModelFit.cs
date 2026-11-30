@@ -82,7 +82,7 @@ public sealed partial class IasStandardConverter
 		Func<IasEquipment, IReadOnlyCollection<ulong>, IasFitSelection> select, CancellationToken ct, bool includePoses = true)
 	{
 		var plans = IasPackageRoutes.Read(Path.Combine(source, "companion", "HD2IndependentRig"));
-		var patches = await ReadPatchesAsync(Path.Combine(source, "main"), ct).ConfigureAwait(false);
+		var (patches, _) = await ReadPatchesAsync(Path.Combine(source, "main"), ct).ConfigureAwait(false);
 		var units = new PatchUnitMeshReader();
 		var resolver = new GameDataPackageResolver(gameData);
 		var game = new GameDataUnitMeshReader(resolver);

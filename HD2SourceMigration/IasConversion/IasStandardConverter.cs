@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
@@ -38,7 +39,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		var plans = IasPackageRoutes.Read(companion);
 		if (!Directory.Exists(main))
 			throw new InvalidDataException("IAS 包缺少 main 目录。");
-		var patches = await ReadPatchesAsync(main, cancellationToken).ConfigureAwait(false);
+		var (patches, textureOptions) = await ReadPatchesAsync(main, cancellationToken).ConfigureAwait(false);
 
 		// 同一归档由较新的补丁覆盖。跨归档的材质 ID 不可静默选取。
 		var resources = new Dictionary<AssetKey, PatchTocEntry>();
@@ -55,6 +56,20 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		var profiles = ReadProfiles(companion, plans.Select(plan => plan.Equipment).ToArray());
 		var physicsSources = new Dictionary<ulong, IasPhysicsSource>();
 		var sharedPhysics = new Dictionary<ulong, IasPhysicsSource>();
+		var physicsNotes = new SortedSet<string>(StringComparer.Ordinal);
+		var simulatedChains = new HashSet<IasPhysicsChain>();
+		var usedPhysicsSources = new HashSet<ulong>();
+		var poseOutputs = new HashSet<IasPoseRule>();
+		var poses = ReadPosePrograms(companion, profiles);
+		using var equipmentDigest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+		foreach (var file in Directory.EnumerateFiles(companion).Where(file =>
+			Path.GetExtension(file).ToLowerInvariant() is ".rigbin" or ".hd2phys" or ".hd2pose" or ".hd2shared")
+			.OrderBy(Path.GetFileName, StringComparer.Ordinal))
+		{
+			using var input = File.OpenRead(file);
+			equipmentDigest.AppendData(await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false));
+		}
+		var equipmentKey = FormattableString.Invariant($"{Convert.ToHexString(equipmentDigest.GetHashAndReset())}/{modelScale:R}/{headScale:R}");
 		var physicsProfiles = new Dictionary<ulong, IasRigProfile>(profiles);
 		foreach (var path in Directory.EnumerateFiles(companion, "*.hd2phys").Order(StringComparer.Ordinal))
 		{
@@ -158,6 +173,20 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 					.ConfigureAwait(false);
 			}
 			var metadata = await ReadPackageMetadataAsync(sample, main, displayName, cancellationToken).ConfigureAwait(false);
+			var textureIncludes = new List<IasOption>();
+			foreach (var (patch, optionName) in textureOptions)
+			{
+				var folder = $"ias_texture_{textureIncludes.Count + 1:D3}";
+				var directory = Path.Combine(package, folder);
+				Directory.CreateDirectory(directory);
+				var archive = merge?.BodyArchive ?? sharedResourcePatch?.Archive ?? patch.Archive;
+				// Sectional numbering places the selected texture override above its base resources.
+				var file = $"{archive:x16}.patch_{Math.Max(3, patch.Number + 1)}";
+				foreach (var extension in new[] { "", ".gpu_resources", ".stream" })
+					if (File.Exists(patch.Path + extension))
+						File.Copy(patch.Path + extension, Path.Combine(directory, file + extension));
+				textureIncludes.Add(new(optionName, folder, []));
+			}
 			var targets = string.Join(" / ", resolved.Where(item => merge is null || !item.Target.Helmet).Select(item => item.Target.Name).Distinct(StringComparer.Ordinal));
 			var manifestName = string.IsNullOrWhiteSpace(targets)
 				? $"{metadata.Name}（由 IAS 转换）"
@@ -171,7 +200,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				iconPath = iconFileName;
 			}
 			await File.WriteAllTextAsync(Path.Combine(package, "manifest.json"), SerializeManifest(manifestName,
-				manifestGroups, metadata.Description, iconPath), cancellationToken).ConfigureAwait(false);
+				manifestGroups, metadata.Description, iconPath, textureIncludes), cancellationToken).ConfigureAwait(false);
 			await File.WriteAllTextAsync(Path.Combine(output, "dependencies.json"), JsonSerializer.Serialize(new
 			{
 				Materials = usedMaterials.Order().Select(id => id.ToString("x16")),
@@ -182,7 +211,18 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				ExternalTextures = externalTextures.Select(entry => new { Id = entry.Id.ToString("x16"), entry.GameArchive }),
 				ExternalMaterials = externalMaterials.Select(entry => new { Id = entry.Id.ToString("x16"), entry.GameArchive }),
 			}, JsonOptions), cancellationToken).ConfigureAwait(false);
-			Directory.Move(package, mod);
+			if (physicsSources.Count > 0 || poses.Count > 0)
+			{
+				foreach (var source in physicsSources.Values)
+					foreach (var chain in source.Chains.Where(chain => !simulatedChains.Contains(chain)))
+						physicsNotes.Add($"{source.UnitId:x16} / {chain.Name}：{(usedPhysicsSources.Contains(source.UnitId) ? "当前部件的最终权重和模拟依赖均未选中此链" : "当前装备路由没有使用这份物理源的可见部件")}，未生成此链。");
+				foreach (var group in poses.GroupBy(pair => pair.Value))
+					foreach (var rule in group.Key.Rules.Where(rule => !poseOutputs.Contains(rule)))
+						physicsNotes.Add($"{string.Join("、", group.Select(pair => pair.Key.ToString("x16")))} / {rule.Target}：所有已转换部件均无独立姿态输出骨，规则至多作为其他骨的输入。");
+				physicsNotes.Add("头盔与身体保留独立 Unit。同包、归属明确的分件共享权威链和碰撞体。归属不明时单件求解。不同时间步、接触投影和普通骨架绑定可能产生轨迹差异。");
+				await File.WriteAllLinesAsync(Path.Combine(package, "ias-physics-report.txt"), physicsNotes, cancellationToken).ConfigureAwait(false);
+			}
+			await PublishPackageAsync(package, mod, cancellationToken).ConfigureAwait(false);
 			return new(mod, baseCount, optionCount, externalTextures, externalMaterials);
 
 			async Task<int> WriteRoutesAsync(IReadOnlyList<IasRoute> routes, IasTargetKit target,
@@ -193,8 +233,10 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				var entries = new List<PatchArchiveAdditionalEntry>();
 				var facts = new List<SourceJiggleBoneFact>();
 				var writtenPhysics = new HashSet<ulong>();
+				var programs = new List<PhysBoneContainer.Entry>();
 				var mapped = MapRoutes(routes, target, inputs);
 				var attachments = new List<(IasRoute Route, PatchUnitMesh Mesh)>();
+				var mergeNodes = new Dictionary<ulong, uint[]>();
 				if (merge is not null && helmetRoutes is not null && mapped.Keys.Any(merge.Hosts.Contains))
 				{
 					foreach (var (route, slot) in MapRoutes(helmetRoutes, merge.HelmetTarget, merge.HelmetUnits).Values)
@@ -222,7 +264,9 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 					var gpu = model.Payload.GpuResourceData;
 					if (hasAttachments && (!input.Hidden || attachments.Count > 1))
 					{
-						var edit = AppendHelmet(model, attachments.Skip(input.Hidden ? 1 : 0).Select(item => item.Mesh).ToArray(), avatar);
+						var required = attachments.SelectMany(item => mergeNodes.GetValueOrDefault(item.Route.Published) ?? [])
+							.Concat(mergeNodes.GetValueOrDefault(route.Published) ?? []).ToHashSet();
+						var edit = AppendHelmet(model, attachments.Skip(input.Hidden ? 1 : 0).Select(item => item.Mesh).ToArray(), avatar, required);
 						toc = edit.TocData;
 						gpu = edit.GpuResourceData;
 					}
@@ -237,7 +281,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				var inputPath = templateUnit.Patch.Path;
 				await WritePatchAsync(inputPath, archive + ".patch_0", template, directory, entries, cancellationToken).ConfigureAwait(false);
 				if (facts.Count > 0)
-					await EmbedPhysicsAsync(Path.Combine(directory, archive + ".patch_0"), facts, cancellationToken).ConfigureAwait(false);
+					await EmbedPhysicsAsync(Path.Combine(directory, archive + ".patch_0"), facts, programs, cancellationToken).ConfigureAwait(false);
 				return entries.Count;
 
 				void WriteHidden(GameDataUnitMesh donor)
@@ -256,22 +300,33 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 						cancellationToken: cancellationToken).ConfigureAwait(false);
 					var profile = profiles[route.Published];
 					var physicsSource = physicsSources.GetValueOrDefault(route.Published) ?? sharedPhysics.GetValueOrDefault(route.Published);
+					if (physicsSource is not null) usedPhysicsSources.Add(physicsSource.UnitId);
+					var pose = poses.GetValueOrDefault(route.Published);
+					if (physicsSource is null && pose is not null)
+						physicsSource = new(route.Published, 1f / 60, []);
 					var physics = physicsSource is null ? null :
-						new IasPhysicsMigration(physicsSource, route.Published, profile, physicsProfiles[physicsSource.UnitId]);
+						new IasPhysicsMigration(physicsSource, route.Published, profile, physicsProfiles[physicsSource.UnitId], modelScale, headScale, pose);
 					if (physics is { HasBones: false })
 						physics = null;
 					var (lods, materials) = ConvertMesh(sourceUnit.Model, profile, physics, route.Published);
 					physics?.KeepWeightedChains(lods.Values.SelectMany(mesh => mesh.Vertices)
 						.SelectMany(vertex => vertex.Influences).Select(influence => influence.BoneHash).ToHashSet(),
 						avatar.NameHashes.Count);
-					var unitRig = physics?.Append(avatar, lods.Values, compact: kit.Helmet) ?? avatar;
+					var program = physics?.BuildProgram(targetRig, route.Published, physicsNotes, simulatedChains, poseOutputs, equipmentKey);
+					var mergePart = merge is not null && (kit.Helmet || merge.Hosts.Contains(slot.Unit));
+					if (mergePart && physics is not null) mergeNodes[route.Published] = physics.RequiredPhysicsNodes.ToArray();
+					var unitRig = physics?.Append(avatar, lods.Values, compact: kit.Helmet || mergePart) ??
+						(mergePart ? IasPhysicsMigration.Compact(avatar, lods.Values, []) : avatar);
 					var shell = IasNativeMesh.UseFourWeightStreams(donor.Model, singleIndexGroup: true);
 					var result = new UnitAuthor().Author(new UnitAuthorRequest(shell, donor.Payload.TocData, unitRig,
 						lods[0], donor.Model.CustomizationInfo, slot.Unit, materials), lods, preserveAbsentCustomization: true);
 					if (!result.IsValid || result.Model!.TransformNameHashes.Count > 256)
 						throw new InvalidDataException($"IAS Unit {slot.Cell}/{slot.Body} -> {slot.Unit:x16} ({result.Model?.TransformNameHashes.Count} nodes): {string.Join("; ", result.Diagnostics)}");
 					if (physics is not null && writtenPhysics.Add(route.Published))
+					{
 						physics.AddFacts(facts, targetRig);
+						if (program is { } data) programs.Add(data);
+					}
 					usedMaterials.UnionWith(materials.Values);
 					return new(entry, new(entry, result.TocData!, [], result.GpuData!), result.Model!);
 				}
@@ -366,7 +421,8 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		return mapped;
 	}
 
-	private static PatchUnitMeshEditResult AppendHelmet(PatchUnitMesh body, IReadOnlyList<PatchUnitMesh> helmets, UnitTransformInfo avatar)
+	private static PatchUnitMeshEditResult AppendHelmet(PatchUnitMesh body, IReadOnlyList<PatchUnitMesh> helmets,
+		UnitTransformInfo avatar, IReadOnlySet<uint> requiredPhysicsNodes)
 	{
 		var anchor = UnitLodFamilySource.ResolveAnchor(body.Model)
 			?? throw new InvalidDataException("头盔并进护甲失败：胸部 Unit 没有可见网格。");
@@ -384,7 +440,11 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			}
 			inputs.Add(mesh.Index, fragments);
 		}
-		var append = new CanonicalDecorationUnitAppender().TryAppendLodFamily(body, inputs, avatar, allowTargetOwnedBones: true);
+		if (requiredPhysicsNodes.Count > 256)
+			throw new InvalidDataException($"头盔并进护甲至少需要 {requiredPhysicsNodes.Count} 个物理骨与挂点，超过单个 Unit 的 256 节点上限。可将头盔与护甲分别转换。");
+
+		var append = new CanonicalDecorationUnitAppender().TryAppendLodFamily(body, inputs, avatar,
+			allowTargetOwnedBones: true, maxTransformNodes: 256, requiredPhysicsNodes: requiredPhysicsNodes);
 		return append.IsValid && append.Edit is { } edit ? edit :
 			throw new InvalidDataException($"头盔并进护甲失败：{string.Join("；", append.Diagnostics.Select(item => item.Message))}");
 	}
@@ -392,7 +452,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 	public static async Task<IReadOnlyList<IasOriginalEquipment>> ReadOriginalEquipmentAsync(string source, CancellationToken ct)
 	{
 		var plans = IasPackageRoutes.Read(Path.Combine(source, "companion", "HD2IndependentRig"));
-		var patches = await ReadPatchesAsync(Path.Combine(source, "main"), ct).ConfigureAwait(false);
+		var (patches, _) = await ReadPatchesAsync(Path.Combine(source, "main"), ct).ConfigureAwait(false);
 		var equipment = new List<IasOriginalEquipment>();
 		foreach (var plan in plans)
 		{
@@ -405,7 +465,27 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		return equipment;
 	}
 
-	private static async Task<IReadOnlyList<InputPatch>> ReadPatchesAsync(string main, CancellationToken cancellationToken)
+	private static async Task PublishPackageAsync(string package, string destination, CancellationToken token)
+	{
+		// A Windows scanner may briefly keep the last written file open without delete sharing.
+		for (var attempt = 0; ; attempt++)
+		{
+			token.ThrowIfCancellationRequested();
+			try
+			{
+				Directory.Move(package, destination);
+				return;
+			}
+			catch (Exception e) when (OperatingSystem.IsWindows() && attempt < 6 && !Path.Exists(destination) &&
+				e is IOException or UnauthorizedAccessException && (e.HResult & 0xffff) is 5 or 32 or 33)
+			{
+				await Task.Delay(50 << attempt, token).ConfigureAwait(false);
+			}
+		}
+	}
+
+	private static async Task<(List<InputPatch> Patches, List<(InputPatch Patch, string Name)> TextureOptions)> ReadPatchesAsync(
+		string main, CancellationToken cancellationToken)
 	{
 		if (!Directory.Exists(main))
 			throw new InvalidDataException("IAS 包缺少 main 目录。");
@@ -417,14 +497,54 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				!ulong.TryParse(split[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var archive) ||
 				!int.TryParse(split[1], NumberStyles.None, CultureInfo.InvariantCulture, out var number))
 				continue;
-			if (patches.Any(patch => patch.Archive == archive && patch.Number == number))
-				throw new InvalidDataException($"IAS 主包包含多个同名补丁 {archive:x16}.patch_{number}。");
 			patches.Add(new(path, archive, number, await scanner.ScanEntriesAsync(path, cancellationToken).ConfigureAwait(false)));
 		}
 		if (patches.Count == 0)
 			throw new InvalidDataException("IAS 主包内没有可读的补丁。");
 
-		return patches;
+		var variants = new List<(InputPatch, string)>();
+		foreach (var group in patches.GroupBy(p => (p.Archive, p.Number)).Where(g => g.Count() > 1).ToArray())
+		{
+			var bases = group.Where(p => p.Entries.Any(e => e.AssetKey.TypeId == MaterialDependencyResolver.MaterialTypeId)).ToArray();
+			var names = await ReadFlatOptionNamesAsync(main, cancellationToken).ConfigureAwait(false);
+			var keys = bases.FirstOrDefault()?.Entries.Select(e => e.AssetKey).ToHashSet();
+			foreach (var patch in group)
+			{
+				if (bases.Length == 1 && patch == bases[0]) continue;
+				var folder = Path.GetRelativePath(main, Path.GetDirectoryName(patch.Path)!).Replace('\\', '/');
+				if (bases.Length != 1 || patch.Entries.Count == 0 ||
+					!patch.Entries.All(e => e.AssetKey.TypeId == MaterialDependencyResolver.TextureTypeId && keys!.Contains(e.AssetKey)) ||
+					!names.TryGetValue(folder, out var optionName) ||
+					patches.Count(other => Path.GetDirectoryName(other.Path) == Path.GetDirectoryName(patch.Path)) != 1)
+					throw new InvalidDataException($"IAS 主包包含无法唯一解析的同名补丁 {group.Key.Archive:x16}.patch_{group.Key.Number}（{folder}）。");
+				variants.Add((patch, optionName));
+			}
+		}
+		foreach (var (patch, _) in variants) patches.Remove(patch);
+		return (patches, variants);
+	}
+
+	private static async Task<Dictionary<string, string>> ReadFlatOptionNamesAsync(string main, CancellationToken token)
+	{
+		var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		var path = Path.Combine(main, "manifest.json");
+		if (!File.Exists(path)) return names;
+		using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(path, token).ConfigureAwait(false));
+		var options = Property(manifest.RootElement, "options");
+		if (options.ValueKind != JsonValueKind.Array) return names;
+		foreach (var option in options.EnumerateArray())
+		{
+			if (option.ValueKind != JsonValueKind.Object || Property(option, "subOptions").ValueKind == JsonValueKind.Array) continue;
+			var include = Property(option, "include");
+			if (include.ValueKind == JsonValueKind.Array && include.GetArrayLength() == 1 &&
+				include[0].ValueKind == JsonValueKind.String && include[0].GetString() is { } folder &&
+				TryGetStringProperty(option, "name") is { } name)
+				names.Add(folder.Replace('\\', '/').TrimEnd('/'), name);
+		}
+		return names;
+
+		static JsonElement Property(JsonElement item, string name) => item.EnumerateObject()
+			.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).Value;
 	}
 
 	private static async Task<Dictionary<ulong, PublishedUnit>> ReadPublishedUnitsAsync(IasEquipment equipment,
@@ -459,12 +579,12 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 	}
 
 	private static async Task EmbedPhysicsAsync(string patchPath, IReadOnlyList<SourceJiggleBoneFact> facts,
-		CancellationToken cancellationToken)
+		IReadOnlyList<PhysBoneContainer.Entry> programs, CancellationToken cancellationToken)
 	{
 		var gpuPath = patchPath + ".gpu_resources";
 		var prefixLength = new FileInfo(gpuPath).Length;
 		var rig = PhysBoneSpringRig.Serialize(facts);
-		var container = PhysBoneContainer.Build([new(PhysBoneContainerEmbedder.RigRecordName, rig)], checked((ulong)prefixLength));
+		var container = PhysBoneContainer.Build([new(PhysBoneContainerEmbedder.RigRecordName, rig), .. programs], checked((ulong)prefixLength));
 		await PhysBoneCarrier.AppendContainerToFileAsync(gpuPath, container, cancellationToken).ConfigureAwait(false);
 		var written = await PhysBoneCarrier.TryReadContainerFromFileAsync(gpuPath, cancellationToken).ConfigureAwait(false);
 		if (written is null || !written.AsSpan().SequenceEqual(container))
@@ -472,7 +592,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 	}
 
 	internal static string SerializeManifest(string name, IEnumerable<IasOptionGroup> groups,
-		string? description = null, string? iconPath = null)
+		string? description = null, string? iconPath = null, IReadOnlyList<IasOption>? textureOptions = null)
 	{
 		var manifest = new Dictionary<string, object?>
 		{
@@ -483,7 +603,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			manifest["description"] = description;
 		if (!string.IsNullOrWhiteSpace(iconPath))
 			manifest["iconPath"] = iconPath;
-		manifest["options"] = groups.Select(group =>
+		manifest["options"] = groups.Select<IasOptionGroup, object>(group =>
 		{
 			var primary = group.Options[0];
 			var subs = new List<object> { new { name = primary.Name } };
@@ -495,7 +615,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 				include = new[] { primary.Folder },
 				subOptions = subs,
 			};
-		});
+		}).Concat((textureOptions ?? []).Select(option => new { name = option.Name, include = new[] { option.Folder } }));
 		return JsonSerializer.Serialize(manifest, JsonOptions);
 	}
 
@@ -638,6 +758,31 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 					throw new InvalidDataException($"IAS 骨骼资料重复定义 Unit {id:x16}。");
 		}
 		return profiles;
+	}
+
+	private static Dictionary<ulong, IasPoseSource> ReadPosePrograms(string directory, Dictionary<ulong, IasRigProfile> profiles)
+	{
+		var local = new Dictionary<ulong, IasPoseSource>();
+		var shared = new Dictionary<ulong, IasPoseSource>();
+		foreach (var path in Directory.EnumerateFiles(directory, "*.hd2pose").Order(StringComparer.Ordinal))
+		{
+			var data = File.ReadAllBytes(path);
+			var unit = IasPoseReader.ReadUnit(data);
+			if (path.EndsWith(".canonical.hd2pose", StringComparison.OrdinalIgnoreCase))
+			{
+				using var rig = File.OpenRead(Path.ChangeExtension(path, ".rigbin"));
+				using var consumer = File.OpenRead(path[..^".canonical.hd2pose".Length] + ".consumers.rigbin");
+				if (!IasRigReader.Read(rig).TryGetValue(unit, out var canonical))
+					throw new InvalidDataException($"Missing HD2POSE1 canonical {unit:x16}.");
+				var pose = IasPoseReader.Read(data, canonical);
+				foreach (var key in IasRigReader.Read(consumer).Keys)
+					if (!shared.TryAdd(key, pose)) throw new InvalidDataException($"Duplicate shared HD2POSE1 for {key:x16}.");
+			}
+			else if (!profiles.TryGetValue(unit, out var profile) || !local.TryAdd(unit, IasPoseReader.Read(data, profile)))
+				throw new InvalidDataException($"Missing or duplicated HD2POSE1 profile {unit:x16}.");
+		}
+		foreach (var (unit, pose) in local) shared[unit] = pose;
+		return shared;
 	}
 
 	private static string ArchiveName(PatchTocEntry entry) => Path.GetFileNameWithoutExtension(entry.SourceFilePath).ToLowerInvariant();

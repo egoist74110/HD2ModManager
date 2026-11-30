@@ -5,7 +5,7 @@ using HD2SourceModel;
 
 namespace HD2SourceMigration.IasConversion;
 
-internal sealed class IasPhysicsMigration
+internal sealed partial class IasPhysicsMigration
 {
 	private const float SourceUnit = 0.01905f;
 
@@ -13,13 +13,25 @@ internal sealed class IasPhysicsMigration
 	private readonly Dictionary<int, Joint> joints = [];
 	private readonly string prefix;
 	private readonly IasRigProfile profile;
+	private readonly IasRigProfile canonical;
+	private readonly IasPhysicsSource source;
+	private readonly IasPoseSource? pose;
+	private readonly Dictionary<int, int> drivenSlots = [];
 	private readonly float step;
 	private RetargetExtraBone[] extras = [];
 	private Dictionary<int, (int Index, RetargetExtraBone Bone)> bySlot = [];
 
-	internal IasPhysicsMigration(IasPhysicsSource source, ulong published, IasRigProfile profile, IasRigProfile canonical)
+	internal IasPhysicsMigration(IasPhysicsSource source, ulong published, IasRigProfile profile, IasRigProfile canonical,
+		double modelScale = 1, double headScale = 1, IasPoseSource? pose = null)
 	{
 		this.profile = profile;
+		this.canonical = canonical;
+		this.source = source;
+		this.pose = pose;
+		if (source.SkeletonFingerprint != 0 && source.SkeletonFingerprint != AutoPhysics.IasCoverage.Fingerprint(canonical))
+			throw new InvalidDataException($"IAS physics skeleton fingerprint differs for {source.UnitId:x16}.");
+		this.modelScale = modelScale;
+		this.headScale = headScale;
 		step = source.FixedStep;
 		// 每个发布 Unit 单独命名模拟骨，避免运行时按名字匹配到另一件护甲的链。
 		prefix = $"jiggle_{published:x16}_";
@@ -33,13 +45,33 @@ internal sealed class IasPhysicsMigration
 				var joint = chain.Joints[i];
 				if (!canonicalBySlot.TryGetValue(joint.Slot, out var node) || node.Name != joint.Name)
 					throw new InvalidDataException($"IAS physics slot {joint.Slot} does not identify {joint.Name} in {source.UnitId:x16}.");
-				if (i > 0 && consumerByName.TryGetValue(joint.Name, out var index))
+				if ((i > 0 || chain.RootSwing) && consumerByName.TryGetValue(joint.Name, out var index))
 					joints.Add(index, new(chain, joint, i));
 			}
+		}
+		if (pose is not null)
+		{
+			foreach (var rule in pose.Rules)
+			{
+				if (!consumerByName.TryGetValue(rule.Target, out var index)) continue;
+				var node = profile.Nodes[index];
+				var binding = new IasPhysicsJoint(node.Name, node.Slot, 0, IasLimit.None, 0, 0, 0, 0);
+				if (!joints.TryAdd(index, new(new(node.Name, 0, 0, Vec3.Zero, [binding]), binding, 0)))
+					throw new InvalidDataException($"IAS pose and spring both drive {node.Name}.");
+			}
+		}
+		// IAS fixed helpers inherit their parent's motion, including when only the helper is weighted.
+		for (var i = 0; i < profile.Nodes.Count; i++)
+		{
+			var node = profile.Nodes[i];
+			if (joints.ContainsKey(i)) drivenSlots[node.Slot] = node.Slot;
+			else if (!profile.IsSemantic(node) && node.Parent >= 0 &&
+				drivenSlots.TryGetValue(profile.Nodes[node.Parent].Slot, out var parent)) drivenSlots[node.Slot] = parent;
 		}
 	}
 
 	internal bool HasBones => joints.Count > 0;
+	internal IEnumerable<uint> RequiredPhysicsNodes => extras.Select(bone => bone.NameHash).Concat(colliderBoneHashes);
 
 	internal void Plan(IReadOnlyList<Hd2RigBone> sourceBones, Hd2Rig target, IReadOnlyDictionary<int, int> mapped)
 	{
@@ -51,7 +83,7 @@ internal sealed class IasPhysicsMigration
 				continue;
 			var anchor = Native(bone.Index);
 			var parent = bone.ParentIndex < 0 ? anchor :
-				bySlot.TryGetValue(profile.Nodes[bone.ParentIndex].Slot, out var extraParent)
+				bySlot.TryGetValue(drivenSlots.GetValueOrDefault(profile.Nodes[bone.ParentIndex].Slot, profile.Nodes[bone.ParentIndex].Slot), out var extraParent)
 					? extraParent.Index : Native(bone.ParentIndex);
 			var name = BoneName(joints[bone.Index]);
 			var extra = new RetargetExtraBone(name, Hd2NameHash.Of(name), parent, bone.WorldOrigin, anchor);
@@ -68,7 +100,7 @@ internal sealed class IasPhysicsMigration
 		}
 	}
 
-	internal uint? WeightTarget(int slot) => bySlot.TryGetValue(slot, out var target) ? target.Bone.NameHash : null;
+	internal uint? WeightTarget(int slot) => bySlot.TryGetValue(drivenSlots.GetValueOrDefault(slot, slot), out var target) ? target.Bone.NameHash : null;
 
 	/// <summary>保留有最终顶点权重的整条模拟链，以及它依赖的父链。</summary>
 	internal void KeepWeightedChains(IReadOnlySet<uint> weighted, int nativeCount)
@@ -107,13 +139,18 @@ internal sealed class IasPhysicsMigration
 	internal UnitTransformInfo Append(UnitTransformInfo rig, IEnumerable<RetargetedMesh> lods, bool compact)
 	{
 		var combined = UnitTransformInfoAppender.Append(rig, extras)!;
-		if (!compact || extras.Length == 0)
+		if (!compact && combined.NameHashes.Count <= 256)
 			return combined;
+		return Compact(combined, lods, RequiredPhysicsNodes);
+	}
 
-		// 头盔只保留蒙皮、模拟骨和它们的原版祖先，以满足 Unit 的 256 节点上限。
+	internal static UnitTransformInfo Compact(UnitTransformInfo combined, IEnumerable<RetargetedMesh> lods,
+		IEnumerable<uint> physicsNodes)
+	{
+		// The host and each joined helmet contribute only their actual skin, simulation and anchor nodes.
 		var used = lods.SelectMany(mesh => mesh.Vertices)
 			.SelectMany(vertex => vertex.Influences).Select(weight => weight.BoneHash)
-			.Concat(extras.Select(bone => bone.NameHash)).ToHashSet();
+			.Concat(physicsNodes).ToHashSet();
 		var keep = new HashSet<int>();
 		for (var i = 0; i < combined.NameHashes.Count; i++)
 		{

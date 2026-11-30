@@ -162,6 +162,44 @@ rawset(_G, "stingray", S)
 local Runtime = assert(assert(loadfile(runtimePath))())
 local logPath = (os.getenv("LOCALAPPDATA") or ".") .. "\\hd2pbx_runtime.txt"
 
+do
+	local helmet=newUnit("ias compact",28,false)
+	dress(helmet)
+	fillers[#fillers+1]=helmet
+	local joints={}
+	for i=1,2 do
+		joints[i]={name=BONE_NAMES[i],slot=i-1,rest={0,(i-1)*.1,0},radius=.01,group=1,mask=1,
+			stiffness=1,damping=1,limit=0,angle=0,angle2=0,mode=0,ref={0,1,0},axis={1,0,0},driver=""}
+	end
+	local chain={anchor="head",swing=false,bend=true,force={0,0,-4},stiffness=6,damping=.25,joints=joints}
+	local graph={pack="p",source="src",consumer="u",step=1/60,chains={chain},links={},shapes={},poses={}}
+	local rig={bones=RIG.bones,iasGraphs={graph}}
+	local sidecar="data/12345678abcdef01.patch_111.gpu_resources"
+	local open,loadRig=io.open,Compat.load_rig
+	io.open=function(path,mode)
+		if path=="data/activation-state.json" then
+			local record='{"targetPath":"data/12345678abcdef01.patch_111.gpu_resources","sourcePath":"old/aaaaaaaaaaaaaaaa.patch_0.gpu_resources"}'
+			return {lines=function()return record:gmatch("[^\n]+") end,close=function()end}
+		elseif path==sidecar then return {close=function()end} end
+		return open(path,mode)
+	end
+	local reads=0
+	Compat.load_rig=function(paths)
+		if paths[1]==sidecar then reads=reads+1;return rig end
+		return loadRig(paths)
+	end
+	rawset(_G,"render",function()end)
+	local runtime=Runtime.install(S,{compat=Compat,logPath=logPath,settleFrames=2,pollFrames=1,snapshot=false})
+	for _=1,80 do engine.time=engine.time+1/72;render() end
+	local found=false
+	for _,session in ipairs(runtime.sessions or {}) do if session.unit==helmet and session.iasStates then found=true end end
+	check("稀疏的独立装备归档从部署记录读回一次", reads==1)
+	check("小于普通护甲节点门槛的 IAS 头盔按输出骨挂载", found)
+	Runtime.uninstall()
+	io.open,Compat.load_rig=open,loadRig
+	fillers[#fillers]=nil
+end
+
 print("T1 install 后能自己发现并挂上")
 do
 	local originalRender = function() end

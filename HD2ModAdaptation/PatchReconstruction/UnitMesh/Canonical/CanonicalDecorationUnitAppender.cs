@@ -66,7 +66,8 @@ public sealed class CanonicalDecorationUnitAppender
 		CanonicalCullingBoundsMode cullingBounds = CanonicalCullingBoundsMode.Preserve,
 		bool uniqueSlotPerSection = false,
 		bool allowTargetOwnedBones = false,
-		int? maxTransformNodes = null)
+		int? maxTransformNodes = null,
+		IReadOnlySet<uint>? requiredPhysicsNodes = null)
     {
         ArgumentNullException.ThrowIfNull(targetUnit);
 		ArgumentNullException.ThrowIfNull(inputsByTargetMesh);
@@ -98,7 +99,7 @@ public sealed class CanonicalDecorationUnitAppender
         {
             expanded = new CanonicalTransformInfoExpander().Expand(targetUnit.Model,
                 sourceModels.Select((model, index) => (model, allInputs[index].Fragment.RawMesh)), avatarTransformInfo,
-                allowTargetOwnedBones: allowTargetOwnedBones);
+                allowTargetOwnedBones: allowTargetOwnedBones, additionalSourceNodes: requiredPhysicsNodes);
         }
         catch (InvalidDataException exception) { return new(null, [new("DecorationTransformExpansionFailed", exception.Message)]); }
 
@@ -193,7 +194,7 @@ public sealed class CanonicalDecorationUnitAppender
 			try
 			{
 				(expanded, rebuiltBones) = CanonicalTransformInfoExpander.CompactUnusedAvatarNodes(
-					expanded, rebuiltBones, avatarTransformInfo, limit);
+					expanded, rebuiltBones, avatarTransformInfo, limit, requiredPhysicsNodes);
 			}
 			catch (InvalidDataException exception)
 			{

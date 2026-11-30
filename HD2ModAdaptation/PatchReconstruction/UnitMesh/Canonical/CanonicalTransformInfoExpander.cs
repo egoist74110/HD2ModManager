@@ -11,7 +11,8 @@ public sealed class CanonicalTransformInfoExpander
 		UnitTransformInfo avatar,
 		bool includeAvatarSkeleton = false,
 		// P4b 合并 VPK Mod 的多个部位 unit：它们的 skin palette 带原版 Avatar 没有的自定义骨——宿主已有就复用，宿主没有就从 donor 自己的 TransformInfo 连同父链搬进来。默认关闭＝旧行为。
-		bool allowTargetOwnedBones = false)
+		bool allowTargetOwnedBones = false,
+		IReadOnlyCollection<uint>? additionalSourceNodes = null)
 	{
 		ArgumentNullException.ThrowIfNull(target);
 		ArgumentNullException.ThrowIfNull(sources);
@@ -23,6 +24,7 @@ public sealed class CanonicalTransformInfoExpander
 		var requiredHashes = (includeAvatarSkeleton
 			? avatar.NameHashes
 			: sourceList.SelectMany(source => CollectSourcePaletteBoneHashes(source.Source, source.SourceMesh)))
+			.Concat(additionalSourceNodes ?? [])
 			.Distinct()
 			.OrderBy(hash => hash)
 			.ToArray();
@@ -133,7 +135,8 @@ public sealed class CanonicalTransformInfoExpander
 	}
 
 	internal static (UnitMeshModel Model, CanonicalBoneInfoRebuild[] Bones) CompactUnusedAvatarNodes(
-		UnitMeshModel model, CanonicalBoneInfoRebuild[] bones, UnitTransformInfo avatar, int limit)
+		UnitMeshModel model, CanonicalBoneInfoRebuild[] bones, UnitTransformInfo avatar, int limit,
+		IReadOnlySet<uint>? requiredAnchors = null)
 	{
 		var info = model.TransformInfo;
 		var avatarHashes = avatar.NameHashes.ToHashSet();
@@ -141,7 +144,7 @@ public sealed class CanonicalTransformInfoExpander
 		// and the entire parent chain of every retained transform.
 		var meshNodeCount = checked((int)model.Meshes.Max(mesh => mesh.TransformIndex) + 1);
 		var required = Enumerable.Range(0, info.NameHashes.Count)
-			.Where(index => index < meshNodeCount || !avatarHashes.Contains(info.NameHashes[index]))
+			.Where(index => index < meshNodeCount || !avatarHashes.Contains(info.NameHashes[index]) || requiredAnchors?.Contains(info.NameHashes[index]) == true)
 			.Concat(bones.SelectMany(rebuild => rebuild.BoneInfo.RealIndices).Select(index => checked((int)index)));
 		var keep = new HashSet<int>();
 		foreach (var start in required)

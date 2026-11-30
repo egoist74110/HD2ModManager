@@ -1080,8 +1080,11 @@ public sealed class IasDeploymentTests
 		var standardId = await fixture.Service.ToStandardAsync(role.Id, (_, output, token) =>
 		{
 			IasFileTree.Extract(WriteManifestRole(fixture.Root, "Standard.zip", Guid.NewGuid()), output, token);
+			File.WriteAllText(Path.Combine(output, "ias-physics-report.txt"), "物理转换差异");
 			return Task.FromResult(output);
 		}, default);
+		var standard = (await fixture.Service.LoadModsAsync(default)).Nodes[new(standardId)];
+		Assert.Equal("物理转换差异", File.ReadAllText(Path.Combine(fixture.Paths.ModsDirectory, standard.RelativePath, "ias-physics-report.txt")));
 		Assert.Equal(deployments, fixture.DeployCalls);
 		var standardOption = Assert.Single(OptionRelationshipGraph.Create(await fixture.Service.LoadModsAsync(default)).GetDirectOptions(new(standardId)));
 		var standardOptionKey = standardOption.Id.Value.ToString("N");

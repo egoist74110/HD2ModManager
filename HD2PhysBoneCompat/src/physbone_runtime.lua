@@ -100,7 +100,8 @@ local M = {}
 --        flags=0x35（yawCon + angleCon，没有 pitchCon）的长发链：pitch 区间留着初值 [0, 0]，
 --        而求解器在 axisLimits 打开时两个分量都夹 ⇒ 前后甩被锁在 0°，长发看着像一根焊丝。
 --        现在没约束的轴按"不限"处理，总偏角仍由锥兜住。
-M.VERSION = "2.1.45"
+-- 2.1.46 reads per-Unit IAS physics and clothing response graphs from the normal patch carrier.
+M.VERSION = "2.1.47"
 
 --- 安装标记用的全局键。只写这一个全局，且值就是模块本身（便于外部检查是否已装）。
 local INSTALL_KEY = "__hd2physbone_runtime"
@@ -410,7 +411,7 @@ end
 --- 一趟扫完：**所有**玩家 avatar + 候选护甲件（存活、节点数够），
 --- 每个护甲件归属到"离它最近的那个玩家"，按玩家顺序排序。
 --- 返回 nil + 原因 表示"还没准备好"（场景在变 / 找不到目标），调用方下一拍再来。
-local function discover(S_, cache, options, logger)
+local function discover(S_, cache, options, logger, loadEquipment)
 	local world, units = pickWorld(S_, cache)
 	if world == nil or units == nil then return nil, "读不到世界或 unit 列表" end
 	local count = #units
@@ -486,7 +487,8 @@ local function discover(S_, cache, options, logger)
 	local avatarUnits = {}
 	for index = 1, #avatars do avatarUnits[avatars[index].unit] = avatars[index] end
 
-	local withMg, withoutMg = {}, {}
+	local probes = loadEquipment()
+	local compact, withMg, withoutMg = {}, {}, {}
 	for index = 1, count do
 		local unit = units[index]
 		if avatarUnits[unit] == nil and Compat.unit_alive(S_, unit) then
@@ -499,10 +501,22 @@ local function discover(S_, cache, options, logger)
 				elseif #withoutMg < maxUnits then
 					withoutMg[#withoutMg + 1] = { unit = unit, nodes = nodes, mg = false }
 				end
+			elseif type(nodes) == "number" and nodes >= 2 and #probes > 0 and #compact < maxUnits then
+				-- A small helmet can omit the entire native body rig. Require an authored output.
+				for _,name in ipairs(probes) do
+					if try(S_.Unit.has_node,unit,name)==true then
+						compact[#compact+1]={unit=unit,nodes=nodes,mg=false,iasCompact=true}
+						break
+					end
+				end
 			end
 		end
 	end
-	local armorList = withMg
+	local armorList = compact
+	for _,candidate in ipairs(withMg) do
+		if #armorList>=maxUnits then break end
+		armorList[#armorList+1]=candidate
+	end
 	for _, candidate in ipairs(withoutMg) do
 		if #armorList >= maxUnits then break end
 		armorList[#armorList + 1] = candidate
@@ -555,7 +569,7 @@ end
 --- 那 +5 是余量：万一部署序列中间出现空洞（理论上不会，管理器每次从 0 连续重编），
 --- 二分可能低估，多探五格兜住。
 local function loadCarriers(S_, cache, options, logger)
-	local archive = options.archiveId or "9ba626afa44a3aa3"
+	local defaultArchive = options.archiveId or "9ba626afa44a3aa3"
 	local carriers = {}
 	local seen = {}
 
@@ -567,6 +581,39 @@ local function loadCarriers(S_, cache, options, logger)
 	local prefixes = { "data/", "data\\", "./data/", "../data/", "..\\data\\" }
 	local poked = {}
 	local scannedTo = -1
+	local function inspect(prefix, relative)
+		if seen[relative] then return end
+		local path = prefix .. relative
+		local handle = io.open(path, "rb")
+		if not handle then return end
+		handle:close()
+		seen[relative] = true
+		poked[#poked + 1] = path
+		local rig = Compat.load_rig({ path })
+		if rig and type(rig.bones) == "table" and #rig.bones > 0 then
+			carriers[#carriers + 1] = { rig = rig, path = path }
+		end
+	end
+	-- Managed armor and helmet archives can have unrelated and sparse patch indices.
+	-- Use only the basename in a targetPath. Source files may belong to inactive options.
+	if not options.archiveId then
+		for _,prefix in ipairs(prefixes) do
+			local record=io.open(prefix.."activation-state.json","rb")
+			if record then
+				for line in record:lines() do
+					for path in line:gmatch('"targetPath"%s*:%s*"([^"]+)"') do
+						local id, index = path:lower():match("([%x]+)%.patch_(%d+)%.gpu_resources$")
+						if id and #id == 16 and (not options.maxPatchIndex or tonumber(index) <= options.maxPatchIndex) then
+							inspect(prefix, id .. ".patch_" .. index .. ".gpu_resources")
+						end
+					end
+				end
+				record:close()
+				break
+			end
+		end
+	end
+	local archive = defaultArchive
 	for _, prefix in ipairs(prefixes) do
 		if not canProbe or Compat.detect_prefix(archive, { prefix }) ~= nil then
 			local maxIndex = options.maxPatchIndex
@@ -582,22 +629,10 @@ local function loadCarriers(S_, cache, options, logger)
 
 			for index = 0, maxIndex do
 				local relative = archive .. ".patch_" .. index .. ".gpu_resources"
-				if seen[relative] == nil then
-					local handle = io.open(prefix .. relative, "rb")
-					if handle ~= nil then
-						handle:close()
-						seen[relative] = true
-						poked[#poked + 1] = prefix .. relative
-						local rig = Compat.load_rig({ prefix .. relative })
-						if rig ~= nil and type(rig.bones) == "table" and #rig.bones > 0 then
-							carriers[#carriers + 1] = { rig = rig, path = prefix .. relative }
-						end
-					end
-				end
+				inspect(prefix, relative)
 			end
 		end
 	end
-
 	if #carriers > 0 then
 		logger(string.format("[physbone] 读到 %d 份物理容器（扫了 patch 0..%d）", #carriers, scannedTo))
 	elseif scannedTo >= 0 then
@@ -1044,7 +1079,34 @@ end
 local function tryAttach(runtime)
 	local options, cache = runtime.options, runtime.cache
 	local frame = runtime.frame
-	local world, units, avatars, armorList, reason = discover(S, cache, options, runtime.logger)
+	local function loadEquipment()
+		local carriers = runtime.carriers or options.carriers
+		if not carriers or (#carriers==0 and not options.carriers) then
+			carriers = loadCarriers(S,cache,options,runtime.logger)
+		end
+		runtime.carriers=carriers
+		if cache.probeCarriers~=carriers then
+			local probes={}
+			for _,carrier in ipairs(carriers) do
+				for _,graph in ipairs(carrier.rig.iasGraphs or {}) do
+					local name
+					for _,chain in ipairs(graph.chains) do
+						for _,joint in ipairs(chain.joints) do
+							if joint.name~="" then name=joint.name;break end
+						end
+						if name then break end
+					end
+					if not name then
+						for _,rule in ipairs(graph.poses or {}) do if rule.output~="" then name=rule.output;break end end
+					end
+					if name then probes[#probes+1]=name end
+				end
+			end
+			cache.probeCarriers,cache.equipmentProbes=carriers,probes
+		end
+		return cache.equipmentProbes
+	end
+	local world, units, avatars, armorList, reason = discover(S, cache, options, runtime.logger,loadEquipment)
 	if world == nil or armorList == nil or avatars == nil then
 		note_wait(runtime, reason or "发现目标失败（未给出原因）")
 		return false
@@ -1066,7 +1128,7 @@ local function tryAttach(runtime)
 	end
 
 	local nodeCount = try(S.Unit.num_scene_graph_items, armor.unit)
-	if type(nodeCount) ~= "number" or nodeCount < 10 then
+	if type(nodeCount) ~= "number" or nodeCount < (armor.iasCompact and 2 or 10) then
 		note_wait(runtime, "主件节点数异常", tostring(nodeCount))
 		return false
 	end
@@ -1090,12 +1152,7 @@ local function tryAttach(runtime)
 
 	-- 逐 unit 选容器：每个 unit 只认"全命中"的那一份，没有就跳过（宁可不驱动也不写错参数）。
 	-- `options.carriers` 可以直接注入（测试 / 由管理器把容器内容传进来时用），省掉扫盘。
-	local carriers = runtime.carriers or {}
-	if #carriers == 0 and options.carriers ~= nil then
-		carriers = options.carriers
-		runtime.carriers = carriers
-	end
-	if #carriers == 0 then carriers = loadCarriers(S, cache, options, runtime.logger); runtime.carriers = carriers end
+	local carriers = runtime.carriers
 	local allowPartial = options.allowPartial == true
 	-- 只挂**离它那个玩家**近的护甲件。为什么必须过滤：阵亡后尸体留在原地、unit 一直活着，
 	-- 而复活点常在别处 ⇒ 不过滤的话会把尸体也一起挂上（既浪费，也让"给尸体关物理"落空）。
@@ -3981,6 +4038,42 @@ local function drive(runtime)
 	local written, skippedSame, engineCalls, staticChains = 0, 0, 0, 0
 	local attempted = 0
 	local dt = runtime.dt or (1 / 60)
+	if Compat.prepare_ias_equipment and (not runtime.driveHoldUntil or frame>=runtime.driveHoldUntil)
+		and (tune_values(runtime).writeOff or 0)==0 then
+		local roots={}
+		local function position(unit)
+			if not unit then return false end
+			if roots[unit]==nil then
+				if Compat.unit_alive(S,unit)~=true then roots[unit]=false;return false end
+				local x,y,z=readVector(S,try(S.Unit.world_position,unit,1))
+				roots[unit]=x and {x,y,z} or false
+			end
+			return roots[unit]
+		end
+		local function confirmedOwner(session)
+			if not session.owner or motion_follows(runtime,session.owner,session.unit)==false then return nil end
+			local p=position(session.unit)
+			if not p then return nil end
+			local nearby
+			for _,avatar in ipairs(runtime.avatars or {}) do
+				local a=position(avatar.unit)
+				if not a then return nil end
+				local d=(p[1]-a[1])^2+(p[2]-a[2])^2+(p[3]-a[3])^2
+				if d<=.3^2 then
+					if nearby or avatar.unit~=session.owner then return nil end
+					nearby=avatar.unit
+				end
+			end
+			return nearby
+		end
+		local shared,reason=Compat.prepare_ias_equipment(runtime.sessions,confirmedOwner,dt,frame)
+		if reason and reason~=runtime.equipmentFallback then logger("[physbone][IAS] 分件退回单件求解：%s",reason) end
+		runtime.equipmentFallback=reason
+		if shared~=(runtime.sharedEquipmentWorlds or 0) then
+			logger("[physbone][IAS] 共享装备求解组 %d",shared)
+			runtime.sharedEquipmentWorlds=shared
+		end
+	end
 	phase(runtime, "写骨 前（" .. tostring(#runtime.sessions) .. " 个会话）")
 	for index = 1, #runtime.sessions do
 		local session = runtime.sessions[index]

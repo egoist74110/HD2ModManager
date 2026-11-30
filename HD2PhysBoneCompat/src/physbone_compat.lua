@@ -361,6 +361,101 @@ function M._read_container_bytes(path)
 	return containerBytes, size
 end
 
+-- Read the bounded, little-endian graph emitted by IasPhysicsMigration.BuildProgram.
+function M.parse_ias_graph(bytes)
+	local version=bytes:sub(1,8)
+	if version ~= "IASGRF01" and version ~= "IASGRF02" then return nil, "unknown IAS graph version" end
+	local at = 9
+	local function take(size)
+		local start = at
+		at = at + size
+		if at > #bytes + 1 then error("truncated IAS graph") end
+		return start
+	end
+	local function integer() return u32(bytes, take(4)) end
+	local function count(max)
+		local n = integer()
+		if n > max then error("IAS graph count out of range") end
+		return n
+	end
+	local function byte(max)
+		local n = u8(bytes, take(1))
+		if n > max then error("invalid IAS graph flag") end
+		return n
+	end
+	local function real()
+		local n = f32(bytes, take(4))
+		if n ~= n or math.abs(n) == math.huge then error("non-finite IAS graph value") end
+		return n
+	end
+	local function vector() return {real(),real(),real()} end
+	local function name()
+		local size = u16(bytes, take(2))
+		local start = take(size)
+		return bytes:sub(start, start + size - 1)
+	end
+	local function endpoint() return {anchor=name(),slot=i32(bytes,take(4)),offset=vector(),driver=name()} end
+	local function quat() return {real(),real(),real(),real()} end
+	local function basis() return {anchor=name(),q=quat()} end
+	local function input()
+		local src=basis()
+		local ref,model
+		if byte(1)==1 then ref=basis() else model=quat() end
+		return {src=src,ref=ref,model=model,neutral=quat()}
+	end
+	local function decode()
+		local pack,source,consumer
+		if version=="IASGRF02" then
+			pack,source,consumer=name(),name(),name()
+			if pack=="" or source=="" or consumer=="" then error("missing IAS equipment identity") end
+		end
+		local g = {step=real(), chains={}, shapes={}, links={},poses={}}
+		g.pack,g.source,g.consumer=pack,source,consumer
+		if g.step < .004 or g.step > .067 then error("invalid IAS fixed timestep") end
+		for i=1,count(1024) do
+			local c = {anchor=name(), swing=byte(1)==1, bend=byte(1)==1, segments=byte(1)==1,
+				selfContact=byte(1)==1, force=vector(), stiffness=real(), damping=real(), joints={}}
+			for j=1,count(64) do
+				c.joints[j] = {name=name(),slot=integer(),rest=vector(),radius=real(),group=integer(),mask=integer(),
+					stiffness=real(),damping=real(),limit=byte(3),angle=real(),angle2=real(),mode=byte(3),ref=vector(),axis=vector(),driver=name()}
+			end
+			if #c.joints < 2 then error("empty IAS graph chain") end
+			g.chains[i] = c
+		end
+		for i=1,count(1024) do
+			g.shapes[i] = {kind=byte(2), flags=byte(7), group=integer(),mask=integer(),radius=real(),
+				a=endpoint(),b=endpoint()}
+		end
+		for i=1,count(1024) do
+			local link = {a=count(#g.chains), b=count(#g.chains), coupling=real(),cap=real(),strip=byte(1)==1, contacts={}}
+			if link.a < 1 or link.b <= link.a then error("invalid IAS chain pair") end
+			for j=1,count(64) do
+				local index = count(math.min(#g.chains[link.a].joints,#g.chains[link.b].joints))
+				if index ~= j+1 then error("invalid IAS contact index") end
+				link.contacts[j] = {index=index,group=integer(),mask=integer(),radius=real()}
+			end
+			g.links[i] = link
+		end
+		for i=1,count(64) do
+			local rule={name=name(),output=name(),parent=name(),anchor=name(),pivot=vector(),basis=quat(),mode=byte(3),weight=real(),axes={}}
+			rule.primary=input()
+			if rule.mode>0 then rule.secondary=input() end
+			for k=1,3 do
+				local axis={flags=byte(3),secondary=byte(2)+1,curve={}}
+				for j=1,count(256) do axis.curve[j]={real(),real(),real(),real()} end
+				if #axis.curve<2 then error("empty IAS response curve") end
+				rule.axes[k]=axis
+			end
+			g.poses[i]=rule
+		end
+		if at ~= #bytes+1 then error("unexpected IAS graph trailer") end
+		return g
+	end
+	local ok, graph = pcall(decode)
+	if ok then return graph end
+	return nil, graph
+end
+
 --- 扫候选路径，返回第一个能解析出弹簧 rig 的结果。
 function M.load_rig(searchPaths, logger)
 	searchPaths = searchPaths or M.default_search_paths()
@@ -398,6 +493,14 @@ function M.load_rig(searchPaths, logger)
 				if record ~= nil then
 					local rig = M.parse_rig(record.data)
 					if rig ~= nil then
+						for _, entry in ipairs(container.records) do
+							if entry.name:match("^ias_graph_%x+%.bin$") then
+								local graph, reason = M.parse_ias_graph(entry.data)
+								if not graph then return nil, reason end
+								rig.iasGraphs = rig.iasGraphs or {}
+								rig.iasGraphs[#rig.iasGraphs+1] = graph
+							end
+						end
 						if logger then
 							logger(string.format("[physbone] 从 %s 读到 %d 根骨（容器 %d 字节）",
 								path, #rig.bones, container.length))
@@ -1254,7 +1357,7 @@ end
 --- 那是把"已经转过的方向"当起点，累下来的总弯曲会偏大（写错过一次，靠
 --- `p2-solver-test.lua` 的"净旋转必须复现目标方向"断言抓出来）。
 --- </para>
-function M.local_rotations(item, qx, qy, qz, qw)
+function M.local_rotations(item, qx, qy, qz, qw, apx, apy, apz)
 	local cqx, cqy, cqz, cqw = qconj(qx, qy, qz, qw)
 	local ax, ay, az, aw = 0, 0, 0, 1
 	-- 复用输出缓冲（见 step_tip 里的说明）：返回的是**同一个**表，调用方只能当帧用。
@@ -1269,9 +1372,25 @@ function M.local_rotations(item, qx, qy, qz, qw)
 		local seg = item.segDirLocal[k]
 		local sx, sy, sz, angle = swing_axis(seg[1], seg[2], seg[3], tlx, tly, tlz)
 		if sx == nil then sx, sy, sz, angle = 0, 0, 1, 0 end
+		local driven=item.ias and item.ias[k]
+		if driven and driven.worldQ then
+			local q=driven.worldQ
+			local x,y,z,w=qmul(cqx,cqy,cqz,cqw,q[1],q[2],q[3],q[4])
+			x,y,z,w=qmul(ax2,ay2,az2,aw2,x,y,z,w)
+			sx,sy,sz,angle=q_to_axis_angle(x,y,z,w)
+		end
 		local slot = out[k]
 		if slot == nil then slot = {}; out[k] = slot end
 		slot[1], slot[2], slot[3], slot[4] = sx, sy, sz, angle
+		local point=item.ias and item.ias[k]
+		if point and point.pos and apx then
+			local parent=k>1 and item.ias[k-1] or nil
+			local origin=parent and (parent.draw or parent.pos)
+			local pos=point.draw or point.pos
+			local x,y,z=qrot(cqx,cqy,cqz,cqw,pos[1]-(origin and origin[1] or apx),
+				pos[2]-(origin and origin[2] or apy),pos[3]-(origin and origin[3] or apz))
+			slot[5],slot[6],slot[7]=qrot(ax2,ay2,az2,aw2,x,y,z)
+		else slot[5],slot[6],slot[7]=nil,nil,nil end
 		local qx3, qy3, qz3, qw3 = q_axis_angle(sx, sy, sz, angle)
 		ax, ay, az, aw = qmul(ax, ay, az, aw, qx3, qy3, qz3, qw3)
 	end
@@ -2388,6 +2507,7 @@ function M.attach(S, unit, rig, options)
 		unit = unit,
 		rig = rig,
 		sessions = sessions,
+		iasStates = M.bind_ias_graphs(rig.iasGraphs,sessions,resolveNode,logger),
 		-- 容器里一共有多少条链（= "这件要是带全量骨会有几条"）。运行时用它把
 		-- `已挂载 … 条链` 与"每件都带全量会是几条"摆在一起，一眼看出按件切骨有没有生效。
 		chainTotal = #chains,
@@ -2408,7 +2528,7 @@ function M.attach(S, unit, rig, options)
 		-- 保留 `solver` 字段只为了那条**已废弃的角度振子核**（`options.solver = "angle"`）还能做 A/B。
 		-- 生产只有 `tip` 一个核：粒子链（`chain`）2026-11-03 实机验证后**已移除**——
 		-- 摆幅只剩一半（"头发焊在头上"）、且没有性能优势。
-		solver = options.solver or "tip",
+		solver = rig.iasGraphs and #rig.iasGraphs > 0 and "tip" or options.solver or "tip",
 	}
 end   -- M.attach 的收尾（缺它会连 M.update 一起吞掉，§24 踩过）
 
@@ -2754,7 +2874,7 @@ end
 --- 位置不需要写：我们从不改平移，`set_local_rotation` 会保留它。
 --- </para>
 local function write_pose(S, unit, node, rotation, base)
-	if M._fastWrite == true then
+	if M._fastWrite == true and rotation[5] == nil then
 		local qx, qy, qz, qw = q_axis_angle(rotation[1], rotation[2], rotation[3], rotation[4])
 		local q = S.Quaternion.from_elements(qx, qy, qz, qw)
 		if q == nil then return false end
@@ -2763,7 +2883,7 @@ local function write_pose(S, unit, node, rotation, base)
 	end
 	local q = S.Quaternion.axis_angle(S.Vector3(rotation[1], rotation[2], rotation[3]), rotation[4])
 	if q == nil then return false end
-	local pose = S.Matrix4x4.from_quaternion_position(q, S.Vector3(base.px, base.py, base.pz))
+	local pose = S.Matrix4x4.from_quaternion_position(q, S.Vector3(rotation[5] or base.px, rotation[6] or base.py, rotation[7] or base.pz))
 	if pose == nil then return false end
 	S.Unit.set_local_pose(unit, node, pose)
 	return true
@@ -2867,7 +2987,7 @@ end
 local function write_pose_checked(S, unit, node, rotation, base)
 	local q = S.Quaternion.axis_angle(S.Vector3(rotation[1], rotation[2], rotation[3]), rotation[4])
 	if q == nil then return false end
-	local pose = S.Matrix4x4.from_quaternion_position(q, S.Vector3(base.px, base.py, base.pz))
+	local pose = S.Matrix4x4.from_quaternion_position(q, S.Vector3(rotation[5] or base.px, rotation[6] or base.py, rotation[7] or base.pz))
 	if pose == nil then return false end
 	if not S.Matrix4x4.is_valid(pose) then return false end
 	if not pose_sane(S, pose) then return false end
@@ -2889,10 +3009,692 @@ local function rotation_sane(rotation, base)
 	if ax ~= ax or ay ~= ay or az ~= az then return false end
 	local norm = ax * ax + ay * ay + az * az
 	if norm < 0.5 or norm > 1.5 then return false end       -- 轴必须接近单位长度
-	local px, py, pz = base.px, base.py, base.pz
+	local px, py, pz = rotation[5] or base.px, rotation[6] or base.py, rotation[7] or base.pz
 	if px ~= px or py ~= py or pz ~= pz then return false end
 	if math.abs(px) > 1e4 or math.abs(py) > 1e4 or math.abs(pz) > 1e4 then return false end
 	return true
+end
+
+-- IAS particle programs contain plain data. Program state belongs to one attached Unit.
+do
+	local sqrt, abs, min, max = math.sqrt, math.abs, math.min, math.max
+	local function add(a,b) return {a[1]+b[1],a[2]+b[2],a[3]+b[3]} end
+	local function sub(a,b) return {a[1]-b[1],a[2]-b[2],a[3]-b[3]} end
+	local function mul(v,s) return {v[1]*s,v[2]*s,v[3]*s} end
+	local function dot(a,b) return a[1]*b[1]+a[2]*b[2]+a[3]*b[3] end
+	local function cross(a,b) return {a[2]*b[3]-a[3]*b[2],a[3]*b[1]-a[1]*b[3],a[1]*b[2]-a[2]*b[1]} end
+	local function length(v) return sqrt(dot(v,v)) end
+	local function unit(v,fallback)
+		local d=length(v)
+		if d<1e-8 then return fallback end
+		return mul(v,1/d)
+	end
+	local function normal(v)
+		local axis=abs(v[1])<0.8 and {1,0,0} or {0,1,0}
+		return unit(cross(v,axis),{0,0,1})
+	end
+	local function rotate(p,v) return {qrot(p[4],p[5],p[6],p[7],v[1],v[2],v[3])} end
+	local function world(p,v) return add(p,rotate(p,v)) end
+	local function product(a,b) return {qmul(a[1],a[2],a[3],a[4],b[1],b[2],b[3],b[4])} end
+	local function inverse(q) return {-q[1],-q[2],-q[3],q[4]} end
+	local function spin(q,v) return {qrot(q[1],q[2],q[3],q[4],v[1],v[2],v[3])} end
+	local function orientation(p) return {p[4],p[5],p[6],p[7]} end
+	local function moved(driver,v,normalOnly)
+		if not driver then return v end
+		if normalOnly then return spin(driver.delta,v) end
+		return add(driver.pos,spin(driver.delta,sub(v,driver.pivot)))
+	end
+	local function euler(q)
+		local x,y,z,w=q[1],q[2],q[3],q[4]
+		return {math.deg(math.atan2(2*(w*x+y*z),1-2*(x*x+y*y))),
+			math.deg(math.asin(max(-1,min(1,2*(w*y-z*x))))),
+			math.deg(math.atan2(2*(w*z+x*y),1-2*(y*y+z*z)))}
+	end
+	local function curve(points,x)
+		local lo,hi=1,#points
+		while hi-lo>1 do
+			local mid=math.floor((hi+lo)/2)
+			if points[mid][1]<x then lo=mid else hi=mid end
+		end
+		local a,b=points[lo],points[hi]
+		local t=max(0,min(1,(x-a[1])/(b[1]-a[1])))
+		return {(1-t)*a[2]+t*b[2],(1-t)*a[3]+t*b[3],(1-t)*a[4]+t*b[4]}
+	end
+	local function evaluatePose(state,pr,pose)
+		local r=pr.rule
+		local function angles(input)
+			local source=pose(pr.nodes[input.src.anchor])
+			local frame=pose(input.ref and pr.nodes[input.ref.anchor] or 1)
+			if not source or not frame then return nil end
+			local current=product(orientation(source),input.src.q)
+			if input.ref then
+				current=product(inverse(product(orientation(frame),input.ref.q)),current)
+			else
+				current=product(input.model,product(inverse(orientation(frame)),current))
+			end
+			return euler(product(inverse(input.neutral),current))
+		end
+		local primary=angles(r.primary)
+		local secondary=r.secondary and angles(r.secondary)
+		local anchor=pose(pr.node)
+		if not primary or (r.secondary and not secondary) or not anchor then return false end
+		local result={0,0,0}
+		for i,axis in ipairs(r.axes) do
+			local a=curve(axis.curve,primary[i]*(axis.flags%2==1 and -1 or 1))
+			local b=secondary and curve(axis.curve,secondary[axis.secondary]*(axis.flags>=2 and -1 or 1))
+			for k=1,3 do
+				local v=a[k]
+				if r.mode==1 then v=max(v,b[k])
+				elseif r.mode==2 then v=min(v,b[k])
+				elseif r.mode==3 then v=max(-180,min(180,v+b[k])) end
+				result[k]=result[k]+v
+			end
+		end
+		local x={q_axis_angle(1,0,0,math.rad(result[1]))}
+		local y={q_axis_angle(0,1,0,math.rad(result[2]))}
+		local z={q_axis_angle(0,0,1,math.rad(result[3]))}
+		local offset=product(z,product(y,x))
+		local ax,ay,az,angle=q_to_axis_angle(offset[1],offset[2],offset[3],offset[4])
+		offset={q_axis_angle(ax,ay,az,angle*r.weight)}
+		local native=orientation(anchor)
+		local basis=product(native,r.basis)
+		local delta=product(basis,product(offset,inverse(basis)))
+		local parent=state.drivers[r.parent]
+		pr.pivot=world(anchor,r.pivot)
+		pr.pos=moved(parent,pr.pivot)
+		pr.delta=parent and product(parent.delta,delta) or delta
+		pr.worldQ=product(pr.delta,native)
+		return true
+	end
+	local function between(from,to,v)
+		local ax,ay,az,angle=swing_axis(from[1],from[2],from[3],to[1],to[2],to[3])
+		if not ax then
+			if dot(from,to)>0 then return v end
+			local n=normal(from)
+			return sub(mul(n,2*dot(n,v)),v)
+		end
+		local x,y,z,w=q_axis_angle(ax,ay,az,angle)
+		return {qrot(x,y,z,w,v[1],v[2],v[3])}
+	end
+	local function overlaps(a,b)
+		while a>0 and b>0 do
+			if a%2==1 and b%2==1 then return true end
+			a,b=math.floor(a/2),math.floor(b/2)
+		end
+		return false
+	end
+	local function hits(a,b) return overlaps(a.group,b.mask) and overlaps(b.group,a.mask) end
+	local function closest(a,b,p)
+		local edge=sub(b,a)
+		local t=max(0,min(1,dot(sub(p,a),edge)/max(1e-16,dot(edge,edge))))
+		return add(a,mul(edge,t)),t
+	end
+	local function project(p,radius,s,a,b)
+		local inside=s.flags%2==1
+		if s.kind==2 then
+			local n=inside and mul(b,-1) or b
+			local penetration=radius-dot(sub(p,a),n)
+			return penetration>0 and add(p,mul(n,penetration)) or p
+		end
+		local center=s.kind==1 and closest(a,b,p) or a
+		local delta=sub(p,center)
+		local distance=length(delta)
+		local boundary=inside and max(0,s.radius-radius) or s.radius+radius
+		if (inside and distance>boundary) or (not inside and distance<boundary) then
+			return add(center,mul(unit(delta,{1,0,0}),boundary))
+		end
+		return p
+	end
+	local function limit(j,v,forward,axis)
+		if j.limit==0 then return v end
+		local cosine=max(-1,min(1,dot(v,forward)))
+		local angle=math.acos(cosine)
+		if j.limit==1 then
+			if angle<=j.angle then return v end
+			local side=unit(sub(v,mul(forward,cosine)),normal(forward))
+			return add(mul(forward,math.cos(j.angle)),mul(side,math.sin(j.angle)))
+		end
+		local right=unit(sub(axis,mul(forward,dot(axis,forward))),normal(forward))
+		local up=cross(right,forward)
+		if j.limit==2 then
+			local a=math.atan2(dot(v,up),cosine)
+			a=max(-j.angle,min(j.angle,a))
+			return add(mul(forward,math.cos(a)),mul(up,math.sin(a)))
+		end
+		-- Elliptical angular envelope in the authored tangent plane, including zero-width axes.
+		local tx,ty=dot(v,right),dot(v,up)
+		local span=sqrt(tx*tx+ty*ty)
+		if span<1e-8 then
+			if cosine>0 then return forward end
+			tx,ty,span=1,0,1
+		end
+		tx,ty=tx/span,ty/span
+		local bound=1/sqrt(max(1e-16,(tx/max(1e-9,j.angle))^2+(ty/max(1e-9,j.angle2))^2))
+		angle=min(angle,bound)
+		return add(mul(forward,math.cos(angle)),mul(add(mul(right,tx),mul(up,ty)),math.sin(angle)))
+	end
+
+	function M.bind_ias_graphs(graphs,sessions,resolve,logger)
+		if not graphs then return nil end
+		local outputs,states={},{}
+		for _,s in ipairs(sessions) do
+			if s.tip then
+				for i,b in ipairs(s.chain) do outputs[b.name]={tip=s.tip,index=i} end
+			end
+		end
+		for _,g in ipairs(graphs) do
+			local matches=false
+			for _,c in ipairs(g.chains) do
+				for _,j in ipairs(c.joints) do if outputs[j.name] then matches=true end end
+			end
+			for _,r in ipairs(g.poses or {}) do if outputs[r.output] then matches=true end end
+			if matches then
+				local state={g=g, chains={},shapes={},slots={},elapsed=0,poses={},drivers={},byName={}}
+				local valid=true
+				for _,r in ipairs(g.poses or {}) do
+					local pr={rule=r,node=resolve(r.anchor),nodes={},output=outputs[r.output]}
+					if not pr.node then valid=false end
+					for _,input in ipairs({r.primary,r.secondary}) do
+						for _,basis in ipairs({input.src,input.ref}) do
+							local node=resolve(basis.anchor)
+							pr.nodes[basis.anchor]=node
+							if not node then valid=false end
+						end
+					end
+					state.poses[#state.poses+1]=pr
+					state.drivers[r.name]=pr
+					if pr.output then state.byName[r.output]=pr end
+				end
+				for i,c in ipairs(g.chains) do
+					local cs={c=c,node=resolve(c.anchor),points={},drivers=state.drivers}
+					if not cs.node then valid=false end
+					for k,j in ipairs(c.joints) do
+						local point={j=j,shapes={},output=outputs[j.name],cs=cs,k=k}
+						cs.points[k]=point
+						if point.output then state.byName[j.name]=point end
+						if k>1 or c.swing then state.slots[j.slot]=point end
+					end
+					state.chains[i]=cs
+				end
+				for ordinal,s in ipairs(g.shapes) do
+					s.ordinal=ordinal
+					local function bind(ep) return ep.anchor=="" and 1 or resolve(ep.anchor) end
+					local shape={s=s,na=bind(s.a),nb=bind(s.b)}
+					if s.flags%4>=2 then shape.owner=state.slots[s.a.slot] end
+					if shape.na and shape.nb then
+						state.shapes[#state.shapes+1]=shape
+						for _,cs in ipairs(state.chains) do
+							for _,p in ipairs(cs.points) do
+								local dynamic=s.flags%4>=2
+								local owner=dynamic and (state.slots[s.a.slot]==p or state.slots[s.b.slot]==p)
+								if not owner and hits(p.j,s) and (not dynamic or p.j.radius>0) then p.shapes[#p.shapes+1]=shape end
+							end
+						end
+					else
+						logger("[physbone] IAS 碰撞挂点缺失 %s / %s",s.a.anchor,s.b.anchor)
+					end
+				end
+				if valid then
+					states[#states+1]=state
+					for _,s in ipairs(sessions) do
+						if s.tip and state.byName[s.chain[1].name] then s.tip.iasParent=state.byName[s.chain[1].parentName] end
+					end
+					for _,pr in ipairs(state.poses) do
+						local o=pr.output
+						if o then o.tip.ias=o.tip.ias or {}; o.tip.ias[o.index]=pr end
+					end
+					for _,cs in ipairs(state.chains) do
+						for _,p in ipairs(cs.points) do
+							local o=p.output
+							if o then
+								o.tip.ias=o.tip.ias or {}
+								o.tip.ias[o.index]=p
+							end
+						end
+					end
+				else logger("[physbone] IAS 链挂点缺失，回退兼容弹簧") end
+			end
+		end
+		return states
+	end
+
+	local function shapeWorld(shape,state)
+		local s=shape.s
+		local function endpoint(p,ep)
+			local v=moved(state.drivers[ep.driver],world(p,ep.offset))
+			if s.flags%4>=2 then
+				local joint=state.slots[ep.slot]
+				if joint and joint.pos then
+					local offset=sub(v,joint.goal)
+					local prev=joint.cs.points[joint.k-1]
+					if prev then offset=between(joint.restDir,unit(sub(joint.pos,prev.pos),joint.restDir),offset) end
+					return add(joint.pos,offset)
+				end
+			end
+			return v
+		end
+		shape.a=endpoint(shape.pa,s.a)
+		shape.b=s.kind==2 and unit(moved(state.drivers[s.b.driver],rotate(shape.pb,s.b.offset),true),{0,0,1}) or endpoint(shape.pb,s.b)
+	end
+	local function integrate(cs,h)
+		local c=cs.c
+		-- Descending order reads every parent's previous-step position before advancing it.
+		for k=#cs.points,2,-1 do
+			local p,parent=cs.points[k],cs.points[k-1]
+			local j=p.j
+			local damping=min(.999,c.damping*j.damping)
+			local keep=math.exp(-c.stiffness*j.stiffness*h)
+			local delta=add(mul(sub(p.pos,p.last),1-damping),mul(sub(p.goal,p.lastGoal),damping))
+			local target=p.goal
+			if c.bend and k>2 then
+				local previous=cs.points[k-2]
+				local segment=sub(p.goal,parent.goal)
+				local bent=between(parent.restDir,unit(sub(parent.pos,previous.pos),parent.restDir),segment)
+				target=add(add(parent.pos,sub(cs.points[1].goal,cs.points[1].pos)),bent)
+			end
+			p.last,p.pos=p.pos,add(mul(target,1-keep),mul(add(add(p.pos,delta),mul(c.force,h*h)),keep))
+		end
+		cs.points[1].last,cs.points[1].pos=cs.points[1].pos,cs.points[1].goal
+	end
+	local function constrain(cs,contacts)
+		local pp=cs.points
+		for k=2,#pp do
+			local p,parent=pp[k],pp[k-1]
+			local j=p.j
+			local incoming=p.restDir
+			local driver=cs.drivers[j.driver]
+			local ref=j.mode~=0 and unit(moved(driver,rotate(cs.pose,j.ref),true),incoming) or incoming
+			local axis=moved(driver,rotate(cs.pose,j.axis),true)
+			if cs.c.bend and k>2 then
+				local current=unit(sub(parent.pos,pp[k-2].pos),parent.restDir)
+				ref=between(parent.restDir,current,ref)
+				axis=between(parent.restDir,current,axis)
+			end
+			local d=limit(j,unit(sub(p.pos,parent.pos),incoming),ref,axis)
+			p.pos=add(parent.pos,mul(d,p.length))
+			for _,shape in ipairs(contacts and contacts[p] or p.shapes) do
+				local before=p.pos
+				p.pos=project(p.pos,j.radius,shape.s,shape.a,shape.b)
+				if shape.owner and shape.owner.k>1 and p.pos~=before then
+					local recoil=mul(sub(p.pos,before),.5)
+					p.pos=sub(p.pos,recoil)
+					shape.owner.pos=sub(shape.owner.pos,recoil)
+				end
+				if cs.c.segments then
+					local mid=mul(add(parent.pos,p.pos),.5)
+					p.pos=add(p.pos,mul(sub(project(mid,j.radius,shape.s,shape.a,shape.b),mid),2))
+				end
+			end
+			if cs.c.selfContact then
+				for other=2,k-2 do
+					local q=pp[other]
+					if hits(j,q.j) then
+						local center=closest(pp[other-1].pos,q.pos,p.pos)
+						local diff=sub(p.pos,center)
+						local r=j.radius+q.j.radius
+						if length(diff)<r then p.pos=add(center,mul(unit(diff,normal(incoming)),r)) end
+					end
+				end
+			end
+		end
+	end
+	local function linkChains(state)
+		for _,link in ipairs(state.g.links) do
+			local a,b=state.chains[link.a].points,state.chains[link.b].points
+			local n=min(#a,#b)
+			for k=2,n do
+				-- Strip records preserve each crossbar. Group links couple matching normalized chain progress.
+				local ia=link.strip and k or 1+math.floor((k-1)*(#a-1)/(n-1)+.5)
+				local ib=link.strip and k or 1+math.floor((k-1)*(#b-1)/(n-1)+.5)
+				local pa,pb=a[ia],b[ib]
+				local diff=sub(pb.pos,pa.pos)
+				local correction=(length(diff)-length(sub(pb.goal,pa.goal)))*link.coupling*.5
+				local v=mul(unit(diff,{1,0,0}),max(-link.cap,min(link.cap,correction)))
+				pa.pos,pb.pos=add(pa.pos,v),sub(pb.pos,v)
+			end
+			for _,contact in ipairs(link.contacts) do
+				local pa,pb=a[contact.index],b[contact.index]
+				for _,cs in ipairs(state.chains) do
+					for k=2,#cs.points do
+						local p=cs.points[k]
+						if p~=pa and p~=pb and p.j.radius>0 and hits(contact,p.j) then
+							local center,t=closest(pa.pos,pb.pos,p.pos)
+							local delta=sub(p.pos,center)
+							local penetration=p.j.radius+contact.radius-length(delta)
+							if penetration>0 then
+								local wa=pa.k>1 and 1-t or 0
+								local wb=pb.k>1 and t or 0
+								local correction=mul(unit(delta,normal(unit(sub(pb.pos,pa.pos),{0,1,0}))),penetration/(1+wa*wa+wb*wb))
+								p.pos=add(p.pos,correction)
+								pa.pos,pb.pos=sub(pa.pos,mul(correction,wa)),sub(pb.pos,mul(correction,wb))
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	local function sampleState(state,dt,pose,jump)
+		local reset=dt>=.1
+		for _,pr in ipairs(state.poses) do if not evaluatePose(state,pr,pose) then return false end end
+		for _,cs in ipairs(state.chains) do
+			cs.pose=pose(cs.node)
+			if not cs.pose then return false end
+			local first=cs.c.joints[1]
+			local root=moved(state.drivers[first.driver],world(cs.pose,first.rest))
+			if not cs.root or length(sub(root,cs.root))>jump then reset=true end
+			cs.root=root
+		end
+		for _,shape in ipairs(state.shapes) do
+			shape.pa,shape.pb=pose(shape.na),pose(shape.nb)
+			if not shape.pa or not shape.pb then return false end
+		end
+		for _,cs in ipairs(state.chains) do
+			for k,p in ipairs(cs.points) do
+				p.frameGoal=moved(state.drivers[p.j.driver],world(cs.pose,p.j.rest))
+				if reset or not p.pos then
+					p.pos,p.last,p.goal,p.lastFrameGoal=p.frameGoal,p.frameGoal,p.frameGoal,p.frameGoal
+				end
+			end
+		end
+		return true,reset
+	end
+	local function goals(cs,t)
+		for k,p in ipairs(cs.points) do
+			p.lastGoal=p.goal
+			p.goal=add(p.lastFrameGoal,mul(sub(p.frameGoal,p.lastFrameGoal),t))
+			if k>1 then
+				local segment=sub(p.goal,cs.points[k-1].goal)
+				p.length=length(segment)
+				p.restDir=unit(segment,{0,1,0})
+			end
+		end
+	end
+	local function finishChain(cs,alpha,allPoints)
+		local root=cs.points[1]
+		local shift=sub(root.frameGoal,add(root.last,mul(sub(root.pos,root.last),alpha)))
+		local previousRaw,previousGoal,previousTarget
+		for i,p in ipairs(cs.points) do
+			p.lastFrameGoal=p.frameGoal
+			local raw=add(add(p.last,mul(sub(p.pos,p.last),alpha)),shift)
+			local sample=add(p.lastGoal,mul(sub(p.goal,p.lastGoal),alpha))
+			p.draw=raw
+			if previousRaw then
+				-- Fixed-step particles are interpolated in an older animation frame. Express the
+				-- segment in today's bind direction before writing it onto the rendered skeleton.
+				local from,to=sub(sample,previousGoal),sub(p.frameGoal,previousTarget)
+				local offset=sub(raw,previousRaw)
+				local change=sub(from,to)
+				if dot(change,change)>1e-14 then
+					local f,t,r=length(from),length(to),length(offset)
+					if f>1e-8 and t>1e-8 and r>1e-8 then
+						local rotated=between(mul(from,1/f),mul(to,1/t),mul(offset,1/r))
+						offset=mul(rotated,max(0,r+t-f))
+					end
+				end
+				p.draw=add(cs.points[i-1].draw,offset)
+			end
+			previousRaw,previousGoal,previousTarget=raw,sample,p.frameGoal
+		end
+		for i,p in ipairs(cs.points) do
+			if p.output or allPoints then
+				local a=cs.points[i+1] and p or cs.points[i-1]
+				local b=cs.points[i+1] or p
+				p.dir=unit(sub(b.draw,a.draw),b.restDir or {0,1,0})
+				local rest=unit(sub(b.frameGoal,a.frameGoal),p.dir)
+				local ax,ay,az,angle=swing_axis(rest[1],rest[2],rest[3],p.dir[1],p.dir[2],p.dir[3])
+				local q=orientation(cs.pose)
+				local driver=cs.drivers[p.j.driver]
+				if driver then q=product(driver.delta,q) end
+				p.worldQ=ax and product({q_axis_angle(ax,ay,az,angle)},q) or q
+			end
+		end
+	end
+	-- Each member owns its numeric Unit-node indices and samples its own animation.
+	-- Only world-space particles, shapes and explicit source links enter this group.
+	function M.ias_equipment_world(members)
+		local w={members=members,domains={},chains={},followers={},shapes={},contacts={},fresh=true}
+		local bySource={}
+		for _,member in ipairs(members) do
+			local state=member.state
+			local g=state.g
+			local d=bySource[g.source]
+			if not d then
+				d={step=g.step,elapsed=0,bySlot={},slots={},chosen={},links={},pairs={},members={}}
+				bySource[g.source]=d
+				w.domains[#w.domains+1]=d
+			end
+			d.members[#d.members+1]=member
+			for _,cs in ipairs(state.chains) do
+				local key=cs.points[2].j.slot -- first simulated slot is unique even for a shared fixed root
+				local choice=d.bySlot[key]
+				local outputs=0
+				for _,p in ipairs(cs.points) do if p.output then outputs=outputs+1 end end
+				if not choice then
+					choice={cs=cs,outputs=outputs,instances={}}
+					d.bySlot[key]=choice
+					d.chosen[#d.chosen+1]=choice
+				elseif outputs>choice.outputs then choice.cs,choice.outputs=cs,outputs end
+				choice.instances[#choice.instances+1]=cs
+			end
+		end
+		for _,d in ipairs(w.domains) do
+			for _,choice in ipairs(d.chosen) do
+				local cs=choice.cs
+				w.chains[#w.chains+1]=cs
+				choice.index=#w.chains
+				for k,p in ipairs(cs.points) do
+					if k>1 or cs.c.swing then d.slots[p.j.slot]=p end
+				end
+				for _,instance in ipairs(choice.instances) do
+					if instance~=cs then w.followers[#w.followers+1]={instance,cs} end
+				end
+			end
+			local included={}
+			for _,member in ipairs(d.members) do
+				local state=member.state
+				for _,shape in ipairs(state.shapes) do
+					local key=shape.s.ordinal
+					if not included[key] then
+						included[key]=true
+						local proxy={s=shape.s,owner=shape.s.flags%4>=2 and d.slots[shape.s.a.slot] or nil,
+							otherOwner=shape.s.flags%4>=2 and d.slots[shape.s.b.slot] or nil,
+							input=shape,context={slots=d.slots,drivers=state.drivers}}
+						w.shapes[#w.shapes+1]=proxy
+					end
+				end
+				for _,link in ipairs(state.g.links) do
+					local a=d.bySlot[state.chains[link.a].points[2].j.slot].index
+					local b=d.bySlot[state.chains[link.b].points[2].j.slot].index
+					local key=a.."/"..b
+					if not d.pairs[key] then
+						d.pairs[key]=true
+						d.links[#d.links+1]={a=a,b=b,coupling=link.coupling,cap=link.cap,strip=link.strip,contacts=link.contacts}
+					end
+				end
+			end
+			d.linkState={g={links=d.links},chains=w.chains}
+		end
+		for _,cs in ipairs(w.chains) do
+			for _,p in ipairs(cs.points) do
+				local contacts={}
+				for _,shape in ipairs(w.shapes) do
+					if shape.owner~=p and shape.otherOwner~=p and hits(p.j,shape.s) and (shape.s.flags%4<2 or p.j.radius>0) then
+						contacts[#contacts+1]=shape
+					end
+				end
+				w.contacts[p]=contacts
+			end
+		end
+		return w
+	end
+
+	function M.advance_ias_world(w,dt,jump)
+		local reset=w.fresh or dt>=.1
+		for _,member in ipairs(w.members) do
+			local ok,jumped=sampleState(member.state,dt,member.pose,jump)
+			if not ok then w.fresh=true;return false end
+			reset=reset or jumped
+		end
+		w.fresh=false
+		for _,d in ipairs(w.domains) do
+			d.carry=reset and 0 or d.elapsed
+			local total=reset and d.step or d.carry+dt
+			d.steps=math.floor(total/d.step+1e-6)
+			d.elapsed=max(0,total-d.steps*d.step)
+			d.tick=0
+			d.nextTime=reset and 0 or d.step-d.carry
+			if reset then
+				for _,choice in ipairs(d.chosen) do
+					for _,p in ipairs(choice.cs.points) do
+						p.pos,p.last,p.goal,p.lastFrameGoal=p.frameGoal,p.frameGoal,p.frameGoal,p.frameGoal
+					end
+					goals(choice.cs,1)
+				end
+			end
+		end
+		while true do
+			local event=math.huge
+			for _,d in ipairs(w.domains) do if d.tick<d.steps then event=min(event,d.nextTime) end end
+			if event==math.huge then break end
+			for _,d in ipairs(w.domains) do
+				d.due=d.tick<d.steps and d.nextTime<=event+1e-8
+				if d.due then
+					local t=reset and 1 or min(1,max(0,d.nextTime/dt))
+					for _,choice in ipairs(d.chosen) do goals(choice.cs,t);integrate(choice.cs,d.step) end
+					d.tick=d.tick+1
+					d.nextTime=d.nextTime+d.step
+				end
+			end
+			for pass=1,3 do
+				for _,shape in ipairs(w.shapes) do
+					shape.pa,shape.pb=shape.input.pa,shape.input.pb
+					shapeWorld(shape,shape.context)
+				end
+				for _,d in ipairs(w.domains) do if d.due then linkChains(d.linkState) end end
+				for _,d in ipairs(w.domains) do
+					if d.due then for _,choice in ipairs(d.chosen) do constrain(choice.cs,w.contacts) end end
+				end
+			end
+		end
+		for _,d in ipairs(w.domains) do
+			for _,choice in ipairs(d.chosen) do finishChain(choice.cs,reset and 1 or d.elapsed/d.step,true) end
+		end
+		for _,pair in ipairs(w.followers) do
+			local consumer,authority=pair[1],pair[2]
+			local rotation=product(orientation(consumer.pose),inverse(orientation(authority.pose)))
+			for i,p in ipairs(consumer.points) do
+				local src=authority.points[i]
+				local v=sub(src.draw,src.frameGoal)
+				p.draw=add(p.frameGoal,{qrot(rotation[1],rotation[2],rotation[3],rotation[4],v[1],v[2],v[3])})
+				p.pos=p.draw
+				p.lastFrameGoal=p.frameGoal
+				p.worldQ=product(rotation,src.worldQ)
+				p.dir={qrot(rotation[1],rotation[2],rotation[3],rotation[4],src.dir[1],src.dir[2],src.dir[3])}
+			end
+		end
+		return true
+	end
+	function M.advance_ias(state,dt,pose,jump)
+		local ok,reset=sampleState(state,dt,pose,jump)
+		if not ok then return false end
+		local carry=reset and 0 or state.elapsed
+		local total=reset and state.g.step or carry+dt
+		local steps=math.floor(total/state.g.step+1e-6)
+		state.elapsed=max(0,total-steps*state.g.step)
+		for n=1,steps do
+			local t=reset and 1 or min(1,max(0,(n*state.g.step-carry)/dt))
+			for _,cs in ipairs(state.chains) do goals(cs,t) end
+			for _,cs in ipairs(state.chains) do integrate(cs,state.g.step) end
+			for pass=1,3 do
+				for _,shape in ipairs(state.shapes) do shapeWorld(shape,state) end
+				linkChains(state)
+				for _,cs in ipairs(state.chains) do constrain(cs) end
+			end
+		end
+		for _,cs in ipairs(state.chains) do
+			local alpha=reset and 1 or state.elapsed/state.g.step
+			finishChain(cs,alpha)
+		end
+		return true
+	end
+end
+
+-- The scheduler calls this before any Unit writes. Node handles never leave their Unit.
+function M.prepare_ias_equipment(sessions,ownerFor,dt,frame)
+	local groups={}
+	for _,session in ipairs(sessions) do
+		local pose,owner
+		for _,state in ipairs(session.iasStates or {}) do
+			state.worldFrame=nil
+			if state.g.pack and M.session_health(session,frame)=="ok" then
+				if not pose then
+					owner=ownerFor(session)
+					local cache={}
+					pose=function(node)
+						if cache[node] then return cache[node] end
+						local S=session.S
+						local x,y,z=read_vec3(S,S.Unit.world_position(session.unit,node))
+						local a,b,c,d=read_quat4(S,session.unit,node)
+						if not x or not a then return nil end
+						cache[node]={x,y,z,a,b,c,d}
+						return cache[node]
+					end
+				end
+				if owner then
+					local packs=groups[owner] or {}
+					groups[owner]=packs
+					local group=packs[state.g.pack] or {}
+					packs[state.g.pack]=group
+					group[#group+1]={state=state,pose=pose}
+				end
+			end
+		end
+	end
+	local count,reason=0,nil
+	for owner,packs in pairs(groups) do
+		for _,group in pairs(packs) do
+			if #group>1 then
+				table.sort(group,function(a,b) return a.state.g.consumer<b.state.g.consumer end)
+				local previous=group[1].state.equipmentWorld
+				local reuse=previous and previous.owner==owner and #previous.members==#group
+				local distinct=true
+				for i,member in ipairs(group) do
+					if i>1 and member.state.g.consumer==group[i-1].state.g.consumer then distinct=false end
+					reuse=reuse and previous.members[i].state==member.state
+				end
+				if distinct then
+					local world=reuse and previous or M.ias_equipment_world(group)
+					world.owner=owner
+					for i,member in ipairs(group) do world.members[i].pose=member.pose end
+					local ok,advanced=pcall(M.advance_ias_world,world,dt,.25)
+					for _,member in ipairs(world.members) do
+						member.pose=nil
+						member.state.equipmentWorld=world
+						if ok and advanced then member.state.worldFrame=frame end
+					end
+					if ok and advanced then
+						count=count+1
+					else
+						world.fresh=true
+						reason=ok and "缺少动画挂点" or tostring(advanced)
+					end
+				else
+					reason="同一穿戴者下出现重复的装备消费者"
+				end
+			end
+		end
+	end
+	for _,session in ipairs(sessions) do
+		for _,state in ipairs(session.iasStates or {}) do
+			if state.equipmentWorld and state.worldFrame~=frame then
+				state.equipmentWorld=nil
+				state.elapsed=0
+				for _,cs in ipairs(state.chains) do cs.root=nil end
+			end
+		end
+	end
+	return count,reason
 end
 
 function M.update_tip(session, dt, maxWrite)
@@ -3001,6 +3803,23 @@ function M.update_tip(session, dt, maxWrite)
 	local calls = 1
 	local perWrite = (M._fastWrite == true) and 2 or 5
 
+	if session.iasStates then
+		local function pose(node)
+			local cached=anchors[node]
+			if cached and cached[8]==epoch then return cached end
+			local x,y,z=read_vec3(S,S.Unit.world_position(unit,node))
+			local a,b,c,d=read_quat4(S,unit,node)
+			calls=calls+4
+			if not x or not a then return nil end
+			cached={x,y,z,a,b,c,d,epoch}
+			anchors[node]=cached
+			return cached
+		end
+		for _,state in ipairs(session.iasStates) do
+			if (not state.worldFrame or state.worldFrame~=M.frame) and not M.advance_ias(state,dt,pose,jumpThreshold) then return 0 end
+		end
+	end
+
 	for si = 1, itemCount do
 		local item = items[si]
 		local tip = item.tip
@@ -3027,10 +3846,16 @@ function M.update_tip(session, dt, maxWrite)
 			if cached ~= nil then
 				local apx, apy, apz = cached[1], cached[2], cached[3]
 				local qx, qy, qz, qw = cached[4], cached[5], cached[6], cached[7]
+				local parent=tip.iasParent
+				if parent and parent.worldQ then
+					local pos=parent.draw or parent.pos
+					apx,apy,apz=pos[1],pos[2],pos[3]
+					qx,qy,qz,qw=parent.worldQ[1],parent.worldQ[2],parent.worldQ[3],parent.worldQ[4]
+				end
 				-- 与**上次真正求解时**的锚点比：位移平方 + 四元数点积（|dot| 接近 1 = 转得很少）
 				local lastQ = item.lastAnchorQ
 				local static = false
-				if lastQ ~= nil and (tip.maxSpeed2 or 0) < 1e-8
+				if not tip.ias and lastQ ~= nil and (tip.maxSpeed2 or 0) < 1e-8
 					and (item.staticFrames or 0) < staticLimit then
 					local dx, dy, dz = apx - lastQ[1], apy - lastQ[2], apz - lastQ[3]
 					if (dx * dx + dy * dy + dz * dz) < motionEps2 then
@@ -3071,8 +3896,12 @@ function M.update_tip(session, dt, maxWrite)
 				if lastAnchor == nil then lastAnchor = {}; item.lastAnchor = lastAnchor end
 				lastAnchor[1], lastAnchor[2], lastAnchor[3] = apx, apy, apz
 
-				for _ = 1, steps do stepTip(tip, h, apx, apy, apz, qx, qy, qz, qw) end
-				local rotations = localRotations(tip, qx, qy, qz, qw)
+				if tip.ias then
+					for k,p in pairs(tip.ias) do tip.dirs[k]=p.dir end
+				else
+					for _ = 1, steps do stepTip(tip, h, apx, apy, apz, qx, qy, qz, qw) end
+				end
+				local rotations = localRotations(tip, qx, qy, qz, qw, apx, apy, apz)
 				item.lastRotations = rotations   -- 给观测层读（探针按它打"各节转角"）
 
 				local maxAngle = 0
@@ -3091,7 +3920,7 @@ function M.update_tip(session, dt, maxWrite)
 					-- 为什么需要它：如果只转链根而画面毫无变化，分不清是"方向不对"还是
 					-- "这片布根本不跟这些骨"；逐节叠上去时，跟骨的部分一定会明显动，
 					-- 不动就说明那片布蒙皮在别的骨上（那就只能改几何，运行时无解）。
-					if rotation ~= nil and item.pushOut ~= nil and (index == 1 or item.pushOutAll == true) then
+					if not tip.ias and rotation ~= nil and item.pushOut ~= nil and (index == 1 or item.pushOutAll == true) then
 						local po = item.pushOut
 						local pax, pay, paz = po[1], po[2], po[3]
 						local mode = po[5] or 1
@@ -3119,6 +3948,9 @@ function M.update_tip(session, dt, maxWrite)
 										+ prev[3] * rotation[3]) > 0.99999
 								end
 							end
+							if rotation[5] and prev and same then
+								same=prev[5] and math.abs(prev[5]-rotation[5])<.0001 and math.abs(prev[6]-rotation[6])<.0001 and math.abs(prev[7]-rotation[7])<.0001
+							end
 							if same then
 								skippedSame = skippedSame + 1
 							else
@@ -3129,6 +3961,7 @@ function M.update_tip(session, dt, maxWrite)
 									if prev == nil then prev = {}; lastWritten[index] = prev end
 									prev[1], prev[2], prev[3], prev[4] =
 										rotation[1], rotation[2], rotation[3], rotation[4]
+									prev[5],prev[6],prev[7]=rotation[5],rotation[6],rotation[7]
 								else
 									session.skippedWrites = (session.skippedWrites or 0) + 1
 									if session.firstFailReason == nil then
