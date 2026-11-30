@@ -30,6 +30,9 @@ public sealed record Hd2RigBone(int Index, string? Name, int ParentIndex, Mat4 W
 /// </summary>
 public sealed record Hd2Rig(IReadOnlyList<Hd2RigBone> Bones)
 {
+	/// <summary>Native idle skin transforms keyed by bone name hash, when game animation data is available.</summary>
+	public IReadOnlyDictionary<uint, Mat4>? StandingPose { get; init; }
+
 	public static Hd2Rig Empty { get; } = new(Array.Empty<Hd2RigBone>());
 
 	private IReadOnlyDictionary<string, Hd2RigBone>? byName;

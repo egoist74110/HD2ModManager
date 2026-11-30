@@ -98,8 +98,8 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		var resolver = new GameDataPackageResolver(game);
 		var avatar = await new CanonicalAvatarRigReader(resolver).ReadTransformInfoAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 		var names = profiles.Values.SelectMany(profile => profile.SourceNames).Distinct(StringComparer.Ordinal).ToArray();
-		var targetRig = Hd2RigReader.FromTransformInfo(avatar, new UnitBoneNames(names.Select(boneHash).ToArray(), names));
-		var standing = await IasFitMotion.TryReadStandingAsync(resolver, avatar, cancellationToken).ConfigureAwait(false);
+		var targetRig = await Hd2RigReader.FromGameAvatarAsync(avatar, new UnitBoneNames(names.Select(boneHash).ToArray(), names),
+			resolver, cancellationToken).ConfigureAwait(false);
 		var vanilla = new GameDataUnitMeshReader(resolver);
 		var units = new Dictionary<ulong, GameDataUnitMesh>();
 		var usedMaterials = new HashSet<ulong>();
@@ -291,7 +291,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			{
 				try
 				{
-					return IasNativeMesh.Convert(model, profile, targetRig, avatar, boneHash, physics, modelScale: modelScale, headScale: headScale, standing: standing);
+					return IasNativeMesh.Convert(model, profile, targetRig, avatar, boneHash, physics, modelScale: modelScale, headScale: headScale);
 				}
 				catch (Exception error) when (error is InvalidDataException or InvalidOperationException or ArgumentException)
 				{

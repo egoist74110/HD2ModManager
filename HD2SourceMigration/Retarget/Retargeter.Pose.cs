@@ -28,7 +28,61 @@ public sealed partial class Retargeter
 			_deform[index] = parentDeform * rest * basis * rest.Inverse();
 		}
 
+		foreach (var (index, frame) in _nativeArmFrames)
+			_deform[index] = frame;
 		return aligned;
+	}
+
+	// Independent/snap skeletons and explicitly tuned legacy poses use their own bind geometry.
+	private bool UseNativeArmFit => _options.Skeleton == RetargetSkeleton.Native && _options.ArmScratch &&
+		!_options.ArmRefitScratch && _options.ArmForearmGain is null && _options.ArmElbowOpen == 0 &&
+		_options.ArmHandTilt == 0 && _options.ArmAimWrist && _options.ForearmGateHandExempt;
+
+	private readonly Dictionary<int, Mat4> _nativeArmFrames = [];
+
+	private bool TryFitNativeArm(string side)
+	{
+		var prefix = side + "_";
+		var sourcePrefix = side.ToUpperInvariant() + "_";
+		if (!_shortByName.ContainsKey(sourcePrefix + "UpperArm") || !_shortByName.ContainsKey(sourcePrefix + "Forearm") ||
+			!_shortByName.ContainsKey(sourcePrefix + "Hand") || _rig.Find(prefix + "shoulder") is not { } shoulder ||
+			_rig.Find(prefix + "elbow") is not { } elbow || _rig.Find(prefix + "hand") is not { } hand)
+			return false;
+
+		var start = _restWorking[shoulder.Index].Origin;
+		var middle = _restWorking[elbow.Index].Origin;
+		var end = _restWorking[hand.Index].Origin;
+		var lift = new Vec3(0, 0, _options.GroundLift);
+		Mat4? Pose(string name) => _rig.StandingPose?.TryGetValue(Hd2NameHash.Of(name), out var pose) == true ? pose : null;
+		var seam = NativeArmFit.ShoulderAnchor(Post(start) + lift, Pose(prefix + "clavicle"), Pose(shoulder.DisplayName));
+		var targetStart = Unpost(seam - lift);
+		var targetMiddle = Unpost(elbow.WorldOrigin - lift);
+		var targetEnd = Unpost(hand.WorldOrigin - lift);
+		if (Vec3.Distance(start, middle) < 1e-5 || Vec3.Distance(middle, end) < 1e-5 ||
+			Vec3.Distance(targetStart, targetMiddle) < 1e-5 || Vec3.Distance(targetMiddle, targetEnd) < 1e-5)
+			return false;
+
+		// Valve T/A binds use a different arm basis. Swing each segment onto the
+		// native axis before applying the same lengthwise fit as an IAS bind.
+		var upperSwing = RetargetMath.MinArcRotation(middle - start, targetMiddle - targetStart);
+		var lowerSwing = RetargetMath.MinArcRotation(upperSwing.Transform(end - middle), targetEnd - targetMiddle) * upperSwing;
+		var fit = NativeArmFit.Create(start, middle, end, targetStart, targetMiddle, targetEnd, upperSwing.ToMat4(), lowerSwing.ToMat4());
+		if (fit.Upper is not { } upper || fit.Forearm is not { } lower)
+			return false;
+
+		var grip = RetargetMath.Trans(targetEnd - lowerSwing.Transform(end)) * lowerSwing.ToMat4();
+		foreach (var bone in _rig.Bones)
+		{
+			if (bone.Name is not { } name || !name.StartsWith(prefix, StringComparison.Ordinal) || !NativeArmFit.IsArmBone(name))
+				continue;
+			_nativeArmFrames[bone.Index] = name.AsSpan(2) switch
+			{
+				"shoulder" or "shoulder_twist" => upper,
+				"elbow" or "hand_twist" => lower,
+				_ => grip,
+			};
+		}
+		return true;
 	}
 
 	/// <summary>
@@ -48,6 +102,8 @@ public sealed partial class Retargeter
 	{
 		foreach (var side in new[] { "l", "r" })
 		{
+			if (UseNativeArmFit && TryFitNativeArm(side))
+				continue;
 			var upper = side.ToUpperInvariant();
 			var sUpperArm = $"{upper}_UpperArm";
 			var sForearm = $"{upper}_Forearm";

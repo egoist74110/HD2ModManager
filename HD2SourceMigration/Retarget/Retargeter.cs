@@ -346,10 +346,12 @@ public sealed partial class Retargeter
 			var posedExtras = new List<RetargetExtraBone>(extraBones.Count);
 			foreach (var extra in extraBones)
 			{
-				posedExtras.Add(
-					extra.AnchorIndex >= 0 && _deform.TryGetValue(extra.AnchorIndex, out var anchorDeform)
-						? extra with { WorldOrigin = anchorDeform.TransformPoint(extra.WorldOrigin) }
-						: extra);
+				var origin = extra.WorldOrigin;
+				if (_deform.TryGetValue(extra.AnchorIndex, out var anchorDeform))
+					origin = anchorDeform.TransformPoint(origin);
+				if (_nativeArmFrames.ContainsKey(extra.AnchorIndex))
+					origin = Post(origin) + new Vec3(0, 0, _options.GroundLift);
+				posedExtras.Add(extra with { WorldOrigin = origin });
 			}
 
 			extraBones = posedExtras;

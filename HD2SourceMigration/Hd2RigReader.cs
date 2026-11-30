@@ -1,4 +1,6 @@
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
+using HD2ModAdaptation.PatchReconstruction;
+using HD2SourceMigration.IasConversion;
 using HD2SourceModel;
 
 namespace HD2SourceMigration;
@@ -14,6 +16,14 @@ namespace HD2SourceMigration;
 /// </summary>
 public static class Hd2RigReader
 {
+	public static async Task<Hd2Rig> FromGameAvatarAsync(UnitTransformInfo avatar, UnitBoneNames names,
+		GameDataPackageResolver game, CancellationToken ct = default)
+	{
+		var rig = FromTransformInfo(avatar, names);
+		var standing = await IasFitMotion.TryReadStandingAsync(game, avatar, ct).ConfigureAwait(false);
+		return rig with { StandingPose = standing };
+	}
+
 	/// <summary>
 	/// 由 TransformInfo 表构造骨架。<paramref name="names"/> 可为 <c>null</c>——那只是拿不到节点名，
 	/// 变换与父子关系仍然完整（这正是"名字读不到也要能用"的底线）。

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2SourceModel;
 
@@ -81,6 +82,10 @@ public static class SourceRetargetPipeline
 		var names = boneHashPath is null ? null : ReadBoneHash(boneHashPath);
 		return Hd2RigReader.FromTransformInfo(transforms, names);
 	}
+
+	public static Task<Hd2Rig> LoadGameRigAsync(UnitTransformInfo avatar, string boneHashPath, string gameData,
+		CancellationToken cancellationToken = default) => Hd2RigReader.FromGameAvatarAsync(avatar, ReadBoneHash(boneHashPath),
+			new GameDataPackageResolver(gameData), cancellationToken);
 
 	/// <summary>读 <c>hash name</c> 逐行的骨名表。</summary>
 	public static UnitBoneNames ReadBoneHash(string path)

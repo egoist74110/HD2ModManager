@@ -35,6 +35,10 @@ namespace HD2SourceMigration.Tests;
 /// </summary>
 public sealed class RealRetargetTests
 {
+	// These archived Python arrays describe the original scratch pose, without its optional residual refit.
+	// Keep that comparison reproducible. The wrist-surface test below exercises the current default path.
+	private static readonly RetargetOptions PythonReferencePose = new() { ArmRefitScratch = true, ArmFit = 0 };
+
 	private const string DefaultAvatarTocPath =
 		@"E:\Data\source\repos\WpfApp1\tmp\rig-lab\avatar\unit_0x4d1c334d294dfa97.toc";
 
@@ -130,7 +134,7 @@ public sealed class RealRetargetTests
 
 			tested++;
 			var (inputs, rig) = Load(sample, tocPath, boneHashPath);
-			var result = SourceRetargetPipeline.Run(inputs, rig);
+			var result = SourceRetargetPipeline.Run(inputs, rig, options: PythonReferencePose);
 			var reference = NpzFile.Read(referencePath);
 			Assert.Equal(inputs.Geometry.Vertices.Count, result.Output.Count);
 
@@ -191,7 +195,7 @@ public sealed class RealRetargetTests
 
 			var (inputs, rig) = Load(sample, tocPath, boneHashPath);
 			var captured = new Dictionary<string, Vec3[]>(StringComparer.Ordinal);
-			SourceRetargetPipeline.Run(inputs, rig, stageCallback: (name, points) => captured[name] = points);
+			SourceRetargetPipeline.Run(inputs, rig, options: PythonReferencePose, stageCallback: (name, points) => captured[name] = points);
 
 			var masks = ArmVertexMasks(inputs);
 			var exempt = masks.Inherited.Count(flag => flag);
@@ -240,7 +244,7 @@ public sealed class RealRetargetTests
 				continue;
 
 			var (inputs, rig) = Load(sample, tocPath, boneHashPath);
-			var result = SourceRetargetPipeline.Run(inputs, rig);
+			var result = SourceRetargetPipeline.Run(inputs, rig, options: PythonReferencePose);
 			var reference = NpzFile.Read(rigPath);
 
 			foreach (var (key, actual) in new (string, IReadOnlyDictionary<int, Mat4>)[]

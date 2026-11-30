@@ -1,4 +1,5 @@
 using HD2SourceModel;
+using HD2SourceMigration.Retarget;
 
 namespace HD2SourceMigration.IasConversion;
 
@@ -12,7 +13,7 @@ internal sealed class IasArmBindAlignment
 		for (var i = 0; i < profile.Nodes.Count; i++)
 		{
 			var node = profile.Nodes[i];
-			if (IsArmBone(node.Name) && physics?.WeightTarget(node.Slot) is null && avatar.Find(node.Name) is { } target)
+			if (NativeArmFit.IsArmBone(node.Name) && physics?.WeightTarget(node.Slot) is null && avatar.Find(node.Name) is { } target)
 			{
 				var bind = source[i].WorldBind;
 				var delta = target.WorldBind * bind.Inverse();
@@ -32,13 +33,12 @@ internal sealed class IasArmBindAlignment
 
 			// In idle the shoulder seam must follow the model's clavicle, while the wrist
 			// must still reach the avatar grip. Undo the arm pose to bake that seam into bind space.
-			var anchor = shoulder.WorldOrigin;
-			if (standing?.Invoke(side + "clavicle") is { } collarPose && standing(shoulder.DisplayName) is { } armPose &&
-				armPose.TryInvert(out var undoArm))
-				anchor = undoArm.TransformPoint(collarPose.TransformPoint(anchor));
+			var anchor = NativeArmFit.ShoulderAnchor(shoulder.WorldOrigin, standing?.Invoke(side + "clavicle"), standing?.Invoke(shoulder.DisplayName));
 
-			FitSegment(profile, shoulder, elbow, side + "shoulder_twist", anchor, nativeElbow.WorldOrigin, upper.Position);
-			FitSegment(profile, elbow, hand, side + "hand_twist", nativeElbow.WorldOrigin, nativeHand.WorldOrigin, wrist.Position);
+			var fit = NativeArmFit.Create(shoulder.WorldOrigin, elbow.WorldOrigin, hand.WorldOrigin, anchor,
+				nativeElbow.WorldOrigin, nativeHand.WorldOrigin, upper.Position, wrist.Position);
+			SetSegment(profile, shoulder.DisplayName, side + "shoulder_twist", fit.Upper);
+			SetSegment(profile, elbow.DisplayName, side + "hand_twist", fit.Forearm);
 		}
 		foreach (var node in profile.Nodes)
 		{
@@ -50,29 +50,12 @@ internal sealed class IasArmBindAlignment
 		}
 	}
 
-	private void FitSegment(IasRigProfile profile, Hd2RigBone start, Hd2RigBone end, string twistName,
-		Vec3 targetStart, Vec3 targetEnd, Mat4 bindDelta)
+	private void SetSegment(IasRigProfile profile, string name, string twistName, Mat4? segment)
 	{
-		var axis = end.WorldOrigin - start.WorldOrigin;
-		var lengthSquared = Vec3.Dot(axis, axis);
-		if (lengthSquared < 1e-10) return;
-		// Add just enough lengthwise displacement to hit both endpoints. Offsets
-		// perpendicular to the bone retain their rotated cross-section (skin and sleeves).
-		var rotatedAxis = bindDelta.TransformPoint(axis) - bindDelta.Origin;
-		var targetAxis = targetEnd - targetStart;
-		if (Vec3.Dot(rotatedAxis, targetAxis) <= 0) return;
-		var correction = targetAxis - rotatedAxis;
-		var gradient = axis / lengthSquared;
-		var origin = targetStart - (bindDelta.TransformPoint(start.WorldOrigin) - bindDelta.Origin)
-			- correction * Vec3.Dot(gradient, start.WorldOrigin);
-		var frame = new Mat4(
-			bindDelta.M11 + correction.X * gradient.X, bindDelta.M12 + correction.X * gradient.Y, bindDelta.M13 + correction.X * gradient.Z, origin.X,
-			bindDelta.M21 + correction.Y * gradient.X, bindDelta.M22 + correction.Y * gradient.Y, bindDelta.M23 + correction.Y * gradient.Z, origin.Y,
-			bindDelta.M31 + correction.Z * gradient.X, bindDelta.M32 + correction.Z * gradient.Y, bindDelta.M33 + correction.Z * gradient.Z, origin.Z,
-			0, 0, 0, 1);
-		if (!frame.TryInvert(out var inverse)) return;
+		if (segment is not { } frame) return;
+		var inverse = frame.Inverse();
 		foreach (var node in profile.Nodes)
-			if ((node.Name == start.Name || node.Name == twistName) && framesBySlot.ContainsKey(node.Slot))
+			if ((node.Name == name || node.Name == twistName) && framesBySlot.ContainsKey(node.Slot))
 				framesBySlot[node.Slot] = (frame, inverse.Transposed());
 	}
 
@@ -100,14 +83,4 @@ internal sealed class IasArmBindAlignment
 		var blendedNormal = normal + (normalDelta / total);
 		return (position + (positionDelta / total), blendedNormal.Length > 1e-10 ? blendedNormal.Normalized() : normal);
 	}
-
-	// HD2 的 shoulder/elbow 分别是上臂和前臂，hand_twist 隶属 elbow。
-	// 锁骨保留源位置，避免它的混权把绑定差值带到衣身和头颈。
-	internal static bool IsArmBone(string name) => name.Length > 2 && name[..2] is ("l_" or "r_") &&
-		(name.AsSpan(2) is "shoulder" or "shoulder_twist" or "elbow" or "hand_twist" or "hand" or
-		 "thumb_finger1" or "thumb_finger2" or "thumb_finger3" or
-		 "index_finger1" or "index_finger2" or "index_finger3" or
-		 "middle_finger1" or "middle_finger2" or "middle_finger3" or
-		 "ring_finger1" or "ring_finger2" or "ring_finger3" or
-		 "pinky_finger1" or "pinky_finger2" or "pinky_finger3");
 }

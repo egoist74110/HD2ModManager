@@ -48,8 +48,7 @@ internal static class IasNativeMesh
 
 	internal static (IReadOnlyDictionary<int, RetargetedMesh> Meshes, IReadOnlyDictionary<int, ulong> Materials)
 		Convert(UnitMeshModel model, IasRigProfile profile, Hd2Rig target, UnitTransformInfo avatar,
-			Func<string, uint> hash, IasPhysicsMigration? physics = null, bool alignArms = true, double modelScale = 1, double headScale = 1,
-			IReadOnlyDictionary<uint, Mat4>? standing = null)
+			Func<string, uint> hash, IasPhysicsMigration? physics = null, bool alignArms = true, double modelScale = 1, double headScale = 1)
 	{
 		var transform = model.TransformInfo;
 		var byPaletteSlot = profile.Nodes.Select((node, index) => (node.Slot, index)).ToDictionary(item => item.Slot, item => item.index);
@@ -67,6 +66,7 @@ internal static class IasNativeMesh
 		var resolved = sourceBones.Where(bone => target.Find(bone.DisplayName) is not null)
 			.ToDictionary(bone => bone.Index, bone => target.Find(bone.DisplayName)!.Index);
 		physics?.Plan(sourceBones, target, resolved);
+		var standing = target.StandingPose;
 		var armAlignment = alignArms ? new IasArmBindAlignment(profile, sourceBones, target, physics,
 			standing is null ? null : name => standing.TryGetValue(hash(name), out var pose) ? pose : null) : null;
 		var materials = new List<ulong>();

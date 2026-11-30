@@ -4027,7 +4027,7 @@ public static class CliApplication
 
 		var inputs = SourceRetargetPipeline.LoadSource(full, modelStem);
 		var avatar = await ResolveAvatarTransformInfoAsync(options, gameData).ConfigureAwait(false);
-		var rig = SourceRetargetPipeline.LoadRigFromTransformInfo(avatar, ResolveBoneHashPath(options, workspace));
+		var rig = await SourceRetargetPipeline.LoadGameRigAsync(avatar, ResolveBoneHashPath(options, workspace), gameData).ConfigureAwait(false);
 		// 镂空 → 几何（`--cutout-geometry`）。
 		//
 		// **必须在这里**：`Run` 与 `SourceSegmentation.Split` 都会按下标引用这套几何，
