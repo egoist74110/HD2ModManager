@@ -1082,6 +1082,70 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task StandardConversionRetriesPublishingAfterTemporaryWindowsFileLock()
+	{
+		if (!OperatingSystem.IsWindows()) return;
+		using var fixture = await Fixture.CreateAsync(shareOptionActivations: true);
+		var role = await fixture.Service.AddAsync([WriteManifestRole(fixture.Root), fixture.Pair[1]], IasRoleSource.IasPackage, default);
+		var optionsPath = Path.Combine(fixture.Paths.ModsDirectory, "option-activations.json");
+		var prepared = 0;
+		var deployments = fixture.DeployCalls;
+		using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+		var rolledBack = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		using var watcher = new FileSystemWatcher(Path.GetDirectoryName(fixture.Snapshot)!) { NotifyFilter = NotifyFilters.DirectoryName };
+		watcher.Renamed += (_, change) =>
+		{
+			if (string.Equals(change.OldFullPath, fixture.Snapshot, StringComparison.OrdinalIgnoreCase))
+				rolledBack.TrySetResult();
+		};
+		watcher.EnableRaisingEvents = true;
+		Task<Guid> conversion;
+		using (File.Open(optionsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			conversion = fixture.Service.ToStandardAsync(role.Id, (_, output, token) =>
+			{
+				prepared++;
+				IasFileTree.Extract(WriteManifestRole(fixture.Root, "Standard.zip", Guid.NewGuid()), output, token);
+				return Task.FromResult(output);
+			}, timeout.Token);
+			await rolledBack.Task.WaitAsync(timeout.Token);
+		}
+
+		var imported = new ModNodeId(await conversion.WaitAsync(timeout.Token));
+		Assert.Equal(1, prepared);
+		Assert.Equal(deployments, fixture.DeployCalls);
+		Assert.Contains(imported, (await fixture.Service.LoadModsAsync(default)).Nodes.Keys);
+		Assert.False(Directory.Exists(fixture.Snapshot));
+		Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(fixture.Ias, "temp")));
+	}
+
+	[Fact]
+	public async Task StandardConversionReportsPersistentlyLockedPublishFileAndKeepsLibraryIntact()
+	{
+		if (!OperatingSystem.IsWindows()) return;
+		using var fixture = await Fixture.CreateAsync(shareOptionActivations: true);
+		var role = await fixture.Service.AddAsync([WriteManifestRole(fixture.Root), fixture.Pair[1]], IasRoleSource.IasPackage, default);
+		var optionsPath = Path.Combine(fixture.Paths.ModsDirectory, "option-activations.json");
+		var before = Inventory(fixture.Paths.ModsDirectory);
+		var prepared = 0;
+		using (File.Open(optionsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+		{
+			var error = await Assert.ThrowsAnyAsync<IOException>(() => fixture.Service.ToStandardAsync(role.Id, (_, output, token) =>
+			{
+				prepared++;
+				IasFileTree.Extract(WriteManifestRole(fixture.Root, "Standard.zip", Guid.NewGuid()), output, token);
+				return Task.FromResult(output);
+			}, default));
+			Assert.Contains(optionsPath, error.Message);
+			Assert.Contains("备份", error.Message);
+		}
+		Assert.Equal(1, prepared);
+		Assert.Equal(before, Inventory(fixture.Paths.ModsDirectory));
+		Assert.False(Directory.Exists(fixture.Snapshot));
+		Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(fixture.Ias, "temp")));
+	}
+
+	[Fact]
 	public async Task StandardConversionTimingWithTwelveSecondPreparation()
 	{
 		using var fixture = await Fixture.CreateAsync();

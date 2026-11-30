@@ -15,11 +15,12 @@ internal static class CliIasConversion
 		try
 		{
 			var root = managerRoot ?? Hd2ModCliLocator.ResolveManagerRoot();
-			var installed = IasComponentStore.GetInstalled(new StoragePaths(root));
+			var storage = new StoragePaths(root);
+			var installed = IasComponentStore.GetInstalled(storage);
 			if (installed is null)
 				throw new CliUserException("MissingIasComponents", "找不到已安装的官方 IAS 组件，无法读取材质默认模板。请先在管理器安装 IAS，并用 --manager-root <管理器目录> 指向该安装。");
 			result = await IasModuleService.ConvertStandardAsync(sample, gameData, output, installed, CancellationToken.None,
-				targetArmor, targetHelmet, mergeHelmet).ConfigureAwait(false);
+				targetArmor, targetHelmet, mergeHelmet, storage: storage).ConfigureAwait(false);
 		}
 		catch (Exception error) when (error is IOException or InvalidDataException or System.Text.Json.JsonException
 			or InvalidOperationException or ArgumentException)

@@ -233,6 +233,28 @@ public sealed class IasPageViewModelTests
     }
 
     [Fact]
+    public void StandardConversionRequiresAnIndependentSelectionWhenTheOriginalIsShared()
+    {
+        var panel = new IasConversionPanelViewModel();
+        const string conflict = "SA-12 的胸部 Unit 与其他护甲共用。";
+        var armor = new IasTargetChoice("SA-7", "中甲", [new(7, "d895f447d332c331", "SA-7")]);
+        var helmet = new IasTargetChoice("头盔", "", [new(9, "3196ede0c925ba83", "头盔", GameDataEquipmentKitKind.Helmet)]);
+        panel.ShowCatalog(new(new("SA-12", null, [armor]) { OriginalConflict = conflict }, new("头盔", 9, [helmet])));
+
+        Assert.Equal("选择护甲", panel.Armor.SelectionText);
+        Assert.False(panel.TryGetTargets(out _, out _));
+        panel.Helmet.SelectCommand.Execute(helmet);
+        Assert.Equal(conflict, panel.Message);
+        Assert.Same(armor, Assert.Single(panel.Armor.Choices.Cast<IasTargetChoice>()));
+
+        panel.Armor.SelectCommand.Execute(armor);
+        Assert.Null(panel.Message);
+        Assert.True(panel.TryGetTargets(out var selectedArmor, out var selectedHelmet));
+        Assert.Equal("0x00000007", selectedArmor);
+        Assert.Equal("0x00000009", selectedHelmet);
+    }
+
+    [Fact]
     public void RetargetPanelGroupsAndSearchExcludeDisabledChoicesFromSelection()
     {
         var panel = new IasArmorPanelViewModel();

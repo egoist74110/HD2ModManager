@@ -112,7 +112,8 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 			foreach (var (plan, target, inputs) in resolved)
 			{
 				if (merge is not null && target.Helmet) continue;
-				baseCount += await WriteRoutesAsync(plan.Base, target, inputs, package, merge?.HelmetPlan.Base).ConfigureAwait(false);
+				baseCount += await WriteRoutesAsync(plan.Base, target, inputs, package, merge?.HelmetPlan.Base,
+					target.AdditionalHiddenSlots).ConfigureAwait(false);
 				foreach (var group in plan.Groups.Where(group => merge?.BodyGroups.Contains(group) != true))
 				{
 					manifestGroups.Add(group);
@@ -182,7 +183,8 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 			return new(mod, baseCount, optionCount, externalTextures, externalMaterials);
 
 			async Task<int> WriteRoutesAsync(IReadOnlyList<IasRoute> routes, IasTargetKit target,
-				IReadOnlyDictionary<ulong, PublishedUnit> inputs, string directory, IReadOnlyList<IasRoute>? helmetRoutes = null)
+				IReadOnlyDictionary<ulong, PublishedUnit> inputs, string directory, IReadOnlyList<IasRoute>? helmetRoutes = null,
+				IReadOnlyList<IasTargetSlot>? additionalHiddenSlots = null)
 			{
 				var archive = target.Archive.ToString("x16");
 				var entries = new List<PatchArchiveAdditionalEntry>();
@@ -207,9 +209,7 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 					var hasAttachments = attachments.Count > 0 && merge!.Hosts.Contains(slot.Unit);
 					if (input.Hidden && !hasAttachments)
 					{
-						var hidden = new CanonicalHiddenUnitBuilder().Build(donor, avatar, minifyCullingMeshes: true).Entry;
-						entries.Add(new(donor.AssetKey, hidden.EffectiveTocData, [], hidden.EffectiveGpuData,
-							entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4));
+						WriteHidden(donor);
 						continue;
 					}
 					var model = input.Hidden
@@ -225,13 +225,25 @@ public sealed class IasStandardConverter(Func<string, uint> boneHash, IasTargetR
 					}
 					entries.Add(new(donor.AssetKey, toc, [], gpu, entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4));
 				}
+				foreach (var slot in additionalHiddenSlots ?? [])
+					WriteHidden(await GetDonorAsync(target, slot).ConfigureAwait(false));
 				if (entries.Count == 0)
 					return 0;
-				var inputPath = inputs[mapped.Values.First().Route.Published].Patch.Path;
+				// A full-body IAS package can place every authored Unit in options and leave only the filler in base.
+				var templateUnit = mapped.Count == 0 ? inputs.Values.First() : inputs[mapped.Values.First().Route.Published];
+				var inputPath = templateUnit.Patch.Path;
 				await WritePatchAsync(inputPath, archive + ".patch_0", template, directory, entries, cancellationToken).ConfigureAwait(false);
 				if (facts.Count > 0)
 					await EmbedPhysicsAsync(Path.Combine(directory, archive + ".patch_0"), facts, cancellationToken).ConfigureAwait(false);
 				return entries.Count;
+
+				void WriteHidden(GameDataUnitMesh donor)
+				{
+					var entry = donor.Payload.Entry;
+					var hidden = new CanonicalHiddenUnitBuilder().Build(donor, avatar, minifyCullingMeshes: true).Entry;
+					entries.Add(new(donor.AssetKey, hidden.EffectiveTocData, [], hidden.EffectiveGpuData,
+						entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4));
+				}
 
 				async Task<PatchUnitMesh> AuthorAsync(IasTargetKit kit, IasRoute route, IasTargetSlot slot, PublishedUnit source)
 				{

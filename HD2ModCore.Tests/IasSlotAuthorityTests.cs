@@ -44,6 +44,48 @@ public sealed class IasSlotAuthorityTests
 		Assert.Equal(8u, authority.Resolve(true, 0, 0, [11], "0x00000008").Target.Id);
 	}
 
+	[Fact]
+	public void FullBodyAddsOnlyUnmappedTargetBodyUnits()
+	{
+		var source = Kit(7, 0xab, false, Piece(11, 3), Piece(12, 3, slot: 2), Piece(90, 3, slot: 1));
+		var target = Kit(10, 0xcd, false, Piece(21, 0), Piece(22, 1), Piece(23, 3, slot: 2),
+			Piece(24, 3, slot: 7), Piece(91, 3, slot: 1));
+
+		Assert.True(IasSlotAuthority.ReplacesWholeBody(source, [11, 12]));
+		Assert.Equal(24UL, Assert.Single(IasSlotAuthority.GetAdditionalHiddenSlots(source, target, [11, 12])).Unit);
+		Assert.Empty(IasSlotAuthority.GetAdditionalHiddenSlots(source, target, [11]));
+		Assert.Empty(IasSlotAuthority.GetAdditionalHiddenSlots(source, source, [11, 12]));
+		var authority = new IasSlotAuthority(new([source, target]));
+		Assert.Equal([7u, 10u], authority.GetCompatibleTargets(false, 0, 0, new Dictionary<ulong, bool>
+		{
+			[11] = false,
+			[12] = false,
+		}, out var wholeBody));
+		Assert.Equal([7u, 10u], wholeBody.Order());
+	}
+
+	[Fact]
+	public void FullBodyIsolationChecksOtherKitsAndPhysicalArchivesIndependently()
+	{
+		var source = Kit(7, 0xab, false, Piece(11, 3), Piece(12, 3, slot: 2), Piece(13, 3, slot: 6));
+		var shared = Kit(8, 0xcd, false, Piece(11, 3));
+		var independent = Kit(9, 0xef, false, Piece(21, 0), Piece(21, 1), Piece(90, 3, slot: 1));
+		var authority = new IasSlotAuthority(new([source, shared, independent]));
+		var archives = new Dictionary<ulong, IReadOnlyList<string>>
+		{
+			[11] = ["00000000000000ab"],
+			[12] = ["00000000000000ab", "00000000000000ff"],
+			[21] = ["00000000000000ef"],
+		};
+
+		var conflicts = authority.GetBodyIsolationConflicts(archives, new HashSet<uint> { 7, 9 });
+		var conflict = Assert.Single(conflicts);
+		Assert.Equal(7u, conflict.Key);
+		Assert.Contains("000000000000000b", conflict.Value);
+		Assert.Contains("000000000000000c", conflict.Value);
+		Assert.Contains("000000000000000d", conflict.Value);
+	}
+
 	private static GameItemPiece Piece(ulong id, uint body, uint layer = 0, uint slot = 3)
 		=> new(StingrayAssetId.Unit(id), slot, layer, 0, body, 0, []);
 

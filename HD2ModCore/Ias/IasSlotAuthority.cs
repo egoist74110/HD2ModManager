@@ -5,7 +5,10 @@ using HD2ModAdaptation.Analysis;
 using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCore.Domain;
+using HD2ModCore.Infrastructure;
 using AssetKey = HD2ModCore.Domain.AssetKey;
+using GameDataPackageResolver = HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver;
+using PatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
 
 namespace HD2ModCore.Ias;
 
@@ -36,25 +39,125 @@ public sealed class IasSlotAuthority
 	public GameItemAssetRecord? FindOriginal(bool helmet, ulong archive, uint equipment, IReadOnlyCollection<ulong> units) =>
 		FindOriginal(GetKits(helmet), archive, equipment, units);
 
+	public static bool ReplacesWholeBody(GameItemAssetRecord source, IReadOnlyCollection<ulong> units)
+	{
+		var pieces = BodyPieces(source).ToArray();
+		return pieces.Length > 0 && pieces.All(piece => units.Contains(piece.UnitAsset.NameHash));
+	}
+
+	public async Task<IReadOnlyDictionary<ulong, IReadOnlyList<string>>> ReadBodyUnitArchivesAsync(
+		string gameData, StoragePaths? storage, IReadOnlySet<uint> targetIds, CancellationToken token)
+	{
+		var units = GetKits(false).Where(kit => targetIds.Contains(kit.Id)).SelectMany(BodyPieces)
+			.Select(piece => new AssetKey(piece.UnitAsset.TypeHash, piece.UnitAsset.NameHash)).ToHashSet();
+		if (units.Count == 0) return new Dictionary<ulong, IReadOnlyList<string>>();
+		if (storage is not null)
+		{
+			var index = new AssetArchiveIndexService(storage);
+			if (await index.IndexExistsAsync(token).ConfigureAwait(false))
+			{
+				var status = await index.GetIndexStatusAsync(gameData, "{}", token).ConfigureAwait(false);
+				if (status.IsCurrent && status.StoredFingerprint is { } fingerprint &&
+					fingerprint.ArchivesIndexed == fingerprint.ArchivesTotal)
+				{
+					var matches = await index.FindAssetArchivesAsync(units, token).ConfigureAwait(false);
+					return matches.ToDictionary(match => match.AssetKey.FileId,
+						match => (IReadOnlyList<string>)match.Archives.Select(archive => archive.ArchiveId).ToArray());
+				}
+			}
+		}
+
+		// CLI 可以直接使用游戏数据目录，索引缺失或过期时只扫描原版归档目录表。
+		var unitIds = units.Select(unit => unit.FileId).ToHashSet();
+		var archives = unitIds.ToDictionary(unit => unit, _ => new List<string>());
+		var resolver = new GameDataPackageResolver(gameData);
+		var scanner = new PatchTocScanner();
+		foreach (var name in await resolver.GetPackageNamesAsync(token).ConfigureAwait(false))
+		{
+			token.ThrowIfCancellationRequested();
+			if (name.Length != 16 || !ulong.TryParse(name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)) continue;
+			var toc = await resolver.GetPackageTocAsync(name, token).ConfigureAwait(false);
+			if (toc is null) continue;
+			foreach (var id in scanner.ScanEntries(toc.Data, name, toc.UsesSlimEntryOffset)
+				.Where(entry => entry.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId && unitIds.Contains(entry.AssetKey.FileId))
+				.Select(entry => entry.AssetKey.FileId).Distinct())
+				archives[id].Add(name);
+		}
+		return archives.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value);
+	}
+
+	public IReadOnlyDictionary<uint, string> GetBodyIsolationConflicts(
+		IReadOnlyDictionary<ulong, IReadOnlyList<string>> archives, IReadOnlySet<uint> targetIds)
+	{
+		var references = catalog.Items.SelectMany(kit => kit.Pieces.Select(piece =>
+			(Unit: piece.UnitAsset.NameHash, Kit: (kit.Id, kit.KitType)))).Distinct().ToLookup(row => row.Unit, row => row.Kit);
+		var conflicts = new Dictionary<uint, string>();
+		foreach (var target in GetKits(false).Where(kit => targetIds.Contains(kit.Id)))
+		{
+			var targetArchive = target.ArchiveHash.ToString("x16", CultureInfo.InvariantCulture);
+			var slots = new List<string>();
+			foreach (var piece in BodyPieces(target).DistinctBy(piece => piece.UnitAsset.NameHash))
+			{
+				var unit = piece.UnitAsset.NameHash;
+				if (references[unit].Count() > 1 || archives.GetValueOrDefault(unit) is not { Count: 1 } owners ||
+					!string.Equals(owners[0], targetArchive, StringComparison.OrdinalIgnoreCase))
+					slots.Add($"{Cell(piece).Display}/{ArmorStructure.ToBodyVariant(piece.BodyType)} {unit:x16}");
+			}
+			if (slots.Count > 0)
+				conflicts[target.Id] = $"{target.Name} 有共享或归属不明的身体 Unit，无法独立替换。涉及 {string.Join("、", slots)}。";
+		}
+		return conflicts;
+	}
+
+	public static IReadOnlyList<(ulong Unit, string Cell, string Body, int WriteOrder)> GetAdditionalHiddenSlots(
+		GameItemAssetRecord source, GameItemAssetRecord target, IReadOnlyCollection<ulong> units)
+	{
+		if (!ReplacesWholeBody(source, units)) return [];
+		var match = MatchSlots(source, target);
+		var mapped = units.SelectMany(unit => match(unit, true)).Select(slot => slot.Unit).ToHashSet();
+		return BodyPieces(target).Where(piece => !mapped.Contains(piece.UnitAsset.NameHash))
+			.DistinctBy(piece => piece.UnitAsset.NameHash).Select(piece =>
+			{
+				var cell = Cell(piece);
+				var body = ArmorStructure.ToBodyVariant(piece.BodyType);
+				return (piece.UnitAsset.NameHash, cell.Display, body.ToString(), WriteOrder(cell, body, hidden: true));
+			}).ToArray();
+	}
+
+	private static IEnumerable<GameItemPiece> BodyPieces(GameItemAssetRecord kit) => kit.KitType == CustomizationKitType.Armor
+		? kit.Pieces.Where(piece => piece.Slot is >= CustomizationKitSlot.Torso and <= CustomizationKitSlot.RightShoulder &&
+			piece.UnitAsset.NameHash != 0)
+		: [];
+
 	public IReadOnlyList<uint> GetCompatibleTargets(bool helmet, ulong archive, uint equipment,
-		IReadOnlyDictionary<ulong, bool> hiddenByUnit)
+		IReadOnlyDictionary<ulong, bool> hiddenByUnit) => GetCompatibleTargets(helmet, archive, equipment, hiddenByUnit, out _);
+
+	public IReadOnlyList<uint> GetCompatibleTargets(bool helmet, ulong archive, uint equipment,
+		IReadOnlyDictionary<ulong, bool> hiddenByUnit, out IReadOnlySet<uint> wholeBodyTargets)
 	{
 		var kits = GetKits(helmet);
 		var units = hiddenByUnit.Keys.ToArray();
 		var original = FindOriginal(kits, archive, equipment, units);
 		var sources = original is null ? kits.Where(item => ContainsUnits(item, units)).ToArray() : [original];
-		return kits.Where(target =>
+		var completeSources = sources.Where(source => ReplacesWholeBody(source, units)).Select(source => source.Id).ToHashSet();
+		var wholeBody = new HashSet<uint>();
+		var compatible = new List<uint>();
+		foreach (var target in kits)
 		{
 			var source = sources.FirstOrDefault(item => item.Id == target.Id) ?? (sources.Length == 1 ? sources[0] : null);
-			if (source is null) return false;
+			if (source is null) continue;
 			var match = MatchSlots(source, target);
 			try
 			{
 				var mapped = new HashSet<ulong>();
-				return hiddenByUnit.All(pair => match(pair.Key, pair.Value).All(slot => mapped.Add(slot.Unit)));
+				if (!hiddenByUnit.All(pair => match(pair.Key, pair.Value).All(slot => mapped.Add(slot.Unit)))) continue;
+				compatible.Add(target.Id);
+				if (completeSources.Contains(source.Id)) wholeBody.Add(target.Id);
 			}
-			catch (InvalidDataException) { return false; }
-		}).Select(item => item.Id).ToArray();
+			catch (InvalidDataException) { }
+		}
+		wholeBodyTargets = wholeBody;
+		return compatible;
 	}
 
 	public (GameItemAssetRecord Source, GameItemAssetRecord Target) Resolve(bool helmet, ulong archive,
@@ -190,7 +293,7 @@ public sealed class IasSlotAuthority
 		var names = new Dictionary<uint, string>();
 		if (toc is null)
 			return names;
-		foreach (var entry in new HD2ModAdaptation.PatchReconstruction.PatchTocScanner().ScanEntries(toc.Data, stringsArchive, toc.UsesSlimEntryOffset)
+		foreach (var entry in new PatchTocScanner().ScanEntries(toc.Data, stringsArchive, toc.UsesSlimEntryOffset)
 			.Where(entry => entry.AssetKey.TypeId == GameDataStringsReader.AssetTypeId))
 		{
 			if (entry.TocDataSize < 16)

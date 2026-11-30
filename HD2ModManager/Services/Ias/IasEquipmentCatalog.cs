@@ -17,7 +17,10 @@ public sealed record IasTargetChoice(string Name, string Group, IReadOnlyList<Ru
 }
 
 public sealed record IasVpkTargetCatalog(IReadOnlyList<IasTargetChoice> Armor, IReadOnlyList<IasTargetChoice> Helmet);
-public sealed record IasStandardTargetDomain(string? OriginalName, uint? OriginalId, IReadOnlyList<IasTargetChoice> Choices);
+public sealed record IasStandardTargetDomain(string? OriginalName, uint? OriginalId, IReadOnlyList<IasTargetChoice> Choices)
+{
+    public string? OriginalConflict { get; init; }
+}
 public sealed record IasStandardTargetCatalog(IasStandardTargetDomain? Armor, IasStandardTargetDomain? Helmet);
 
 public sealed record IasVpkTargets(string? Body, string? Helmet)
