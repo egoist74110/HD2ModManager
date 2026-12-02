@@ -516,7 +516,7 @@ public sealed class UnitMeshWriter
 		originalTocData[..oldStart].CopyTo(relocated);
 		replacement.CopyTo(relocated, oldStart);
 		originalTocData[alignedOldEnd..].CopyTo(relocated.AsSpan(oldStart + replacement.Count));
-		foreach (var headerOffset in new[] { 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x70 }) ShiftHeaderOffset(relocated, headerOffset, alignedOldEnd, delta, $"header field 0x{headerOffset:x}");
+		foreach (var headerOffset in new[] { 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x70 }) ShiftHeaderOffset(relocated, headerOffset, alignedOldEnd, delta, $"header field 0x{headerOffset:x}");
 		return new MetadataRelocation(relocated, ShiftModelOffsets(model, alignedOldEnd, delta));
 	}
 

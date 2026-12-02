@@ -20,7 +20,8 @@ public partial class IasModelFitDialog : Window
     private readonly string id;
     private readonly string? armor;
     private readonly string? helmet;
-    private readonly bool merge;
+    private readonly bool mergeHelmet;
+    private readonly bool fullBodyOnHelmet;
     private readonly CancellationTokenSource lifetime = new();
     private IasFitSettings? settings;
     private IasFitModel? reference;
@@ -41,9 +42,12 @@ public partial class IasModelFitDialog : Window
     private bool busy;
     private bool closed;
 
-    internal IasModelFitDialog(IIasModelFitService service, string id, string name, string? armor, string? helmet, bool merge)
+    internal IasModelFitDialog(IIasModelFitService service, string id, string name, string? armor, string? helmet,
+        bool mergeHelmet, bool fullBodyOnHelmet)
     {
-        (this.service, this.id, this.armor, this.helmet, this.merge) = (service, id, armor, helmet, merge);
+        (this.service, this.id, this.armor, this.helmet) = (service, id, armor, helmet);
+        this.mergeHelmet = mergeHelmet;
+        this.fullBodyOnHelmet = fullBodyOnHelmet;
         InitializeComponent();
         if (Application.Current?.MainWindow is { IsLoaded: true } owner) Owner = owner;
         RoleName.Text = name;
@@ -167,7 +171,8 @@ public partial class IasModelFitDialog : Window
         if (result is not null) { ShowSource(); Update(); return; }
         await RunAsync("正在生成普通 Mod 并读取默认外观…", async ct =>
         {
-            var model = await service.GenerateFitAsync(id, armor, helmet, merge, scale, EffectiveHead, settings.TargetSlots, ct);
+            var model = await service.GenerateFitAsync(id, armor, helmet, mergeHelmet, fullBodyOnHelmet,
+                scale, EffectiveHead, settings.TargetSlots, ct);
             ct.ThrowIfCancellationRequested();
             result = model;
             Update();

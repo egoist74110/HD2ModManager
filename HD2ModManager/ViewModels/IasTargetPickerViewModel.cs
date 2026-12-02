@@ -92,6 +92,7 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
     private string? _message;
     private IasStandardTargetCatalog? _catalog;
     private bool _mergeHelmet;
+    private bool _fullBodyOnHelmet;
 
     public IasConversionPanelViewModel()
     {
@@ -108,7 +109,21 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
     public bool MergeHelmet
     {
         get => _mergeHelmet;
-        set { _mergeHelmet = value; OnPropertyChanged(); }
+        set
+        {
+            if (value) FullBodyOnHelmet = false;
+            SetField(ref _mergeHelmet, value);
+        }
+    }
+
+    public bool FullBodyOnHelmet
+    {
+        get => _fullBodyOnHelmet;
+        set
+        {
+            if (value) MergeHelmet = false;
+            SetField(ref _fullBodyOnHelmet, value);
+        }
     }
 
     public string? Message

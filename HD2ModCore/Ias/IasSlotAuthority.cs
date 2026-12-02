@@ -115,14 +115,16 @@ public sealed class IasSlotAuthority
 		if (!ReplacesWholeBody(source, units)) return [];
 		var match = MatchSlots(source, target);
 		var mapped = units.SelectMany(unit => match(unit, true)).Select(slot => slot.Unit).ToHashSet();
-		return BodyPieces(target).Where(piece => !mapped.Contains(piece.UnitAsset.NameHash))
-			.DistinctBy(piece => piece.UnitAsset.NameHash).Select(piece =>
-			{
-				var cell = Cell(piece);
-				var body = ArmorStructure.ToBodyVariant(piece.BodyType);
-				return (piece.UnitAsset.NameHash, cell.Display, body.ToString(), WriteOrder(cell, body, hidden: true));
-			}).ToArray();
+		return GetBodySlots(target).Where(slot => !mapped.Contains(slot.Unit)).DistinctBy(slot => slot.Unit).ToArray();
 	}
+
+	public static IReadOnlyList<(ulong Unit, string Cell, string Body, int WriteOrder)> GetBodySlots(GameItemAssetRecord target) =>
+		BodyPieces(target).Select(piece =>
+		{
+			var cell = Cell(piece);
+			var body = ArmorStructure.ToBodyVariant(piece.BodyType);
+			return (piece.UnitAsset.NameHash, cell.Display, body.ToString(), WriteOrder(cell, body, hidden: true));
+		}).Distinct().ToArray();
 
 	private static IEnumerable<GameItemPiece> BodyPieces(GameItemAssetRecord kit) => kit.KitType == CustomizationKitType.Armor
 		? kit.Pieces.Where(piece => piece.Slot is >= CustomizationKitSlot.Torso and <= CustomizationKitSlot.RightShoulder &&

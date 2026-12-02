@@ -12,7 +12,10 @@ public sealed record IasTargetSlot(ulong Unit, string Cell, string Body, int Wri
 }
 public sealed record IasTargetKit(ulong Archive, string Name, bool Helmet, Func<ulong, bool, IReadOnlyList<IasTargetSlot>> Match)
 {
+	public ulong? OriginalBodyArchive { get; init; }
 	public IReadOnlyList<IasTargetSlot> AdditionalHiddenSlots { get; init; } = [];
+	public IReadOnlyList<IasTargetSlot> BodySlots { get; init; } = [];
+	public IReadOnlyList<IasTargetSlot> SourceBodySlots { get; init; } = [];
 }
 public delegate Task<IasTargetKit> IasTargetResolver(IasEquipment equipment, IReadOnlyCollection<ulong> units, CancellationToken token);
 

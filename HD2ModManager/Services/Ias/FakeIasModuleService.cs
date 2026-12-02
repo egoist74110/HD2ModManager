@@ -222,7 +222,7 @@ internal sealed class FakeIasModuleService : IIasModuleService
         Task.FromResult(new IasStandardTargetCatalog(new("测试护甲", 1, []), new("测试头盔", 2, [])));
 
     public Task<IasOperationResult> ConvertToStandardModAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct,
-        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false)
+        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, bool fullBodyOnHelmet = false)
         => CompleteAsync("正在转为普通 Mod…", progress, ct, () =>
         {
             var character = _characters.FirstOrDefault(item => item.Id == characterId);

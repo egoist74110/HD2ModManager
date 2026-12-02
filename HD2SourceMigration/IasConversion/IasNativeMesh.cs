@@ -8,6 +8,12 @@ namespace HD2SourceMigration.IasConversion;
 
 internal static class IasNativeMesh
 {
+	internal static bool MatchesPublishedLodFamily(UnitMeshModel shell, UnitMeshModel published) =>
+		published.UnreversedLodGroupListData.Length > 0 &&
+		shell.UnreversedLodGroupListData.AsSpan().SequenceEqual(published.UnreversedLodGroupListData) &&
+		shell.Meshes.Select(mesh => (mesh.MeshId, mesh.LodIndex))
+			.SequenceEqual(published.Meshes.Select(mesh => (mesh.MeshId, mesh.LodIndex)));
+
 	internal static UnitMeshModel UseFourWeightStreams(UnitMeshModel donor, bool onlyPacked = false, bool singleIndexGroup = false)
 	{
 		var format = UnitStreamAbiProfiles.GetCanonicalWriterProfile(donor) == UnitStreamAbiProfileKind.LegacyPre10800438

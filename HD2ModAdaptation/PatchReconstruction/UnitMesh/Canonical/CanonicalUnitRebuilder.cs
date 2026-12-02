@@ -158,6 +158,7 @@ public sealed class CanonicalUnitRebuilder
 					continue;
 				}
 				var vertexOffsets = new Dictionary<int, uint>();
+				if (gpuData.Count > 0) PadToAlignment(gpuData, 16);
 				var vertexStart = checked((uint)gpuData.Count);
 				var vertexCount = 0u;
 				foreach (var mesh in streamMeshes)
@@ -310,7 +311,7 @@ public sealed class CanonicalUnitRebuilder
 		tocData.AsSpan(0, oldStart).CopyTo(output);
 		replacement.CopyTo(output, oldStart);
 		tocData.AsSpan(alignedOldEnd).CopyTo(output.AsSpan(oldStart + replacement.Count));
-		foreach (var offset in new[] { 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x70 })
+		foreach (var offset in new[] { 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c, 0x60, 0x64, 0x70 })
 			ShiftTransformHeaderOffset(output, offset, alignedOldEnd, delta, diagnostics);
 		return (output, ShiftOffsets(target, alignedOldEnd, delta));
 	}

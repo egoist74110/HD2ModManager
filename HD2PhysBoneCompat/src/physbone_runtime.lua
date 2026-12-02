@@ -590,13 +590,14 @@ local function loadCarriers(S_, cache, options, logger)
 		seen[relative] = true
 		poked[#poked + 1] = path
 		local rig = Compat.load_rig({ path })
+		if rig and rig.iasGraphs and not options.enableIasPhysics then return end
 		if rig and type(rig.bones) == "table" and #rig.bones > 0 then
 			carriers[#carriers + 1] = { rig = rig, path = path }
 		end
 	end
 	-- Managed armor and helmet archives can have unrelated and sparse patch indices.
 	-- Use only the basename in a targetPath. Source files may belong to inactive options.
-	if not options.archiveId then
+	if options.enableIasPhysics and not options.archiveId then
 		for _,prefix in ipairs(prefixes) do
 			local record=io.open(prefix.."activation-state.json","rb")
 			if record then

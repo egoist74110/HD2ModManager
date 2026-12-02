@@ -689,6 +689,8 @@
                                             </WrapPanel>
                                             <CheckBox Content="头盔并进护甲（只占护甲位，不用穿头盔）" IsChecked="{Binding Conversion.MergeHelmet}"
                                                       Visibility="{Binding Conversion.CanMerge, Converter={StaticResource BoolToVis}}"/>
+                                            <CheckBox Content="头盔带全身（需同时穿目标护甲和头盔）" IsChecked="{Binding Conversion.FullBodyOnHelmet}"
+                                                      Visibility="{Binding Conversion.CanMerge, Converter={StaticResource BoolToVis}}"/>
                                             <TextBlock Text="{Binding Conversion.Message}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap"/>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                                 <Button Content="收起" Style="{StaticResource AppSecondaryButton}"

@@ -263,6 +263,73 @@ public sealed class CanonicalUnitRebuilderTests
 		Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == CanonicalUnitRebuilder.StreamBufferLimitDiagnosticCode);
 	}
 
+	[Fact]
+	public void Rebuild_AlignsSubsequentStreamVertexBuffersToSixteenBytes()
+	{
+		var baseTarget = Target(meshCount: 2);
+		var secondStream = baseTarget.Streams[0] with { Index = 1, Offset = 560 };
+		var secondMesh = baseTarget.Meshes[1] with { StreamIndex = 1, Offset = 1024 };
+		var target = baseTarget with
+		{
+			Streams = [baseTarget.Streams[0], secondStream],
+			Meshes = [baseTarget.Meshes[0], secondMesh]
+		};
+		// First stream has 1 triangle = 3 uint16 indices (6 bytes), leaving GPU length at 22 bytes (not 4- or 16-byte aligned).
+		var raw0 = Raw(0);
+		var raw1 = Raw(1) with { StreamIndex = 1 };
+
+		var result = new CanonicalUnitRebuilder().TryRebuild(target, new byte[4096], [raw0, raw1]);
+
+		Assert.True(result.IsValid, string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+		Assert.Equal(2, result.Model!.Streams.Count);
+		Assert.Equal(0u, result.Model.Streams[0].VertexBufferOffset);
+		Assert.Equal(0u, result.Model.Streams[1].VertexBufferOffset % 16u);
+		Assert.True(result.Model.Streams[1].VertexBufferOffset >= result.Model.Streams[0].IndexBufferOffset + result.Model.Streams[0].IndexBufferSize);
+	}
+
+	[Fact]
+	public void Rebuild_ShiftsHeaderOffsets0x44And0x48WhenTransformInfoExpands()
+	{
+		var toc = new byte[4096];
+		const uint txOffset = 0x100;
+		// Original TransformInfo has 1 bone: 16 + 136 = 152 -> aligned to 160 (end = 0x1a0).
+		WriteUInt32(toc, 0x34, txOffset);
+		WriteUInt32(toc, (int)txOffset, 1);
+		const uint orig44 = 0x1a0;
+		const uint orig48 = 0x1c0;
+		const uint streamOff = 0x200;
+		const uint meshOff = 0x400;
+		WriteUInt32(toc, 0x44, orig44);
+		WriteUInt32(toc, 0x48, orig48);
+		WriteUInt32(toc, 0x5c, streamOff);
+		WriteUInt32(toc, 0x64, meshOff);
+		WriteUInt32(toc, 0x70, 0x600);
+		WriteUInt32(toc, 0x60, 0x640);
+
+		var local = new UnitLocalTransform([1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0], [1, 1, 1], 0);
+		var mat = new UnitTransformMatrix([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+		var expandedTx = new UnitTransformInfo(0, 0, 0, [local, local], [mat, mat], [new(0, 0), new(1, 0)], [1u, 2u]);
+		var mesh = new UnitMeshInfo(0, meshOff, 100u, 0, 0, 0, 1, 0, 1, 0,
+			new("mesh", "slot", "piece", "body", "weight", 0, 0, false, false, false),
+			[10], [new(meshOff + 128, 0, 10, 0, 3, 0, 0, 0)]);
+		var stream = new UnitStreamInfo(0, streamOff, 0, 1, 0, 0, 6, 0, 3, 0, 0, 0, 0, 0,
+			[new(0, "position", 0, "vec2_half", 0, 0, 4)]);
+		var target = new UnitMeshModel(1, 1, 0, 0, 0, 0, streamOff, meshOff, 0x600, 0x640, UnitCustomizationInfo.Empty,
+			[], [stream], [mesh], [new(10, 100)], [], [])
+		{
+			TransformInfoOffset = txOffset,
+			TransformInfo = expandedTx,
+			TransformNameHashes = expandedTx.NameHashes
+		};
+
+		var result = new CanonicalUnitRebuilder().TryRebuild(target, toc, [Raw(0)]);
+
+		Assert.True(result.IsValid, string.Join("; ", result.Diagnostics.Select(diagnostic => diagnostic.Message)));
+		// 2 bones: 16 + 272 = 288 (aligned 288), delta = 288 - 160 = 128 (0x80).
+		Assert.Equal(orig44 + 0x80u, ReadUInt32(result.Output!.TocData, 0x44));
+		Assert.Equal(orig48 + 0x80u, ReadUInt32(result.Output!.TocData, 0x48));
+	}
+
 	private static UnitMeshModel Target(int meshCount)
 	{
 		var meshes = Enumerable.Range(0, meshCount).Select(index => new UnitMeshInfo(

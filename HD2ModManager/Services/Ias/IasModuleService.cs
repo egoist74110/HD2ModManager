@@ -81,7 +81,7 @@ public sealed class IasModuleService(
         return Task.Run(() => Open(getPaths()).SaveStandardModelScaleAsync(characterId, scale, headScale, ct), ct);
     }
 
-    public Task<IasFitModel> GenerateFitAsync(string characterId, string? armor, string? helmet, bool mergeHelmet,
+    public Task<IasFitModel> GenerateFitAsync(string characterId, string? armor, string? helmet, bool mergeHelmet, bool fullBodyOnHelmet,
         double scale, double headScale, IReadOnlySet<ulong> slots, CancellationToken ct) => Task.Run(async () =>
     {
         var paths = getPaths();
@@ -90,7 +90,8 @@ public sealed class IasModuleService(
         try
         {
             var folder = await ConvertStandardPackageAsync(service.Sources(characterId), service.GameData, stage, service.GetInstalled(), ct,
-                armor, helmet, mergeHelmet, storage: paths, modelScale: scale, headScale: headScale).ConfigureAwait(false);
+                armor, helmet, mergeHelmet, storage: paths, modelScale: scale, headScale: headScale,
+                fullBodyOnHelmet: fullBodyOnHelmet).ConfigureAwait(false);
             return await IasStandardConverter.ReadGeneratedFitAsync(folder, slots, ct).ConfigureAwait(false);
         }
         finally { IasFileTree.Delete(stage); }
@@ -971,14 +972,15 @@ public sealed class IasModuleService(
         });
 
     public Task<IasOperationResult> ConvertToStandardModAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct,
-        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false) =>
+        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, bool fullBodyOnHelmet = false) =>
         ExecuteAsync("转为普通 Mod", progress, ct, async (service, storage) =>
         {
             var role = service.GetRoles().SingleOrDefault(item => item.Id == characterId)
                 ?? throw new InvalidOperationException("找不到要转换的 IAS 角色。");
             var id = await service.ToStandardAsync(characterId,
                 (source, output, token) => ConvertStandardPackageAsync(source, service.GameData, output,
-                    service.GetInstalled(), token, targetArmor, targetHelmet, mergeHelmet, role.Name, storage, role.ModelScaleOverride, role.StandardHeadScale ?? GlobalHeadScale),
+                    service.GetInstalled(), token, targetArmor, targetHelmet, mergeHelmet, role.Name, storage, role.ModelScaleOverride,
+                    role.StandardHeadScale ?? GlobalHeadScale, fullBodyOnHelmet),
                 ct).ConfigureAwait(false);
             var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
             var createdName = snapshot.Nodes.TryGetValue(new(id), out var node) ? node.Metadata.Name : null;
@@ -991,13 +993,14 @@ public sealed class IasModuleService(
     internal static async Task<string> ConvertStandardPackageAsync(string source, string gameData, string output,
         IasInstalled? installed, CancellationToken ct,
         string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, string? displayName = null,
-        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1) =>
-        (await ConvertStandardAsync(source, gameData, output, installed, ct, targetArmor, targetHelmet, mergeHelmet, displayName, storage, modelScale, headScale).ConfigureAwait(false)).ModDirectory;
+        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false) =>
+        (await ConvertStandardAsync(source, gameData, output, installed, ct, targetArmor, targetHelmet, mergeHelmet, displayName,
+            storage, modelScale, headScale, fullBodyOnHelmet).ConfigureAwait(false)).ModDirectory;
 
     public static async Task<IasStandardResult> ConvertStandardAsync(string source, string gameData, string output,
         IasInstalled? installed, CancellationToken ct,
         string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, string? displayName = null,
-        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1)
+        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false)
     {
         if (installed is null)
             throw new InvalidOperationException("找不到已安装的官方 IAS 组件，无法读取材质默认模板。请先在管理器安装 IAS。");
@@ -1008,8 +1011,9 @@ public sealed class IasModuleService(
             token.ThrowIfCancellationRequested();
             var (original, target) = authority.Resolve(equipment.Helmet, equipment.Archive, equipment.Equipment,
                 units, equipment.Helmet ? targetHelmet : targetArmor);
-            var additional = IasSlotAuthority.GetAdditionalHiddenSlots(original, target, units);
-            if (IasSlotAuthority.ReplacesWholeBody(original, units))
+            var wholeBody = IasSlotAuthority.ReplacesWholeBody(original, units);
+            var hideTargetBody = fullBodyOnHelmet && !equipment.Helmet;
+            if (wholeBody || hideTargetBody)
             {
                 var candidates = new HashSet<uint> { target.Id };
                 var archives = await authority.ReadBodyUnitArchivesAsync(gameData, storage, candidates, token)
@@ -1017,12 +1021,15 @@ public sealed class IasModuleService(
                 if (authority.GetBodyIsolationConflicts(archives, candidates).TryGetValue(target.Id, out var conflict))
                     throw new InvalidDataException($"{conflict} 请在 IAS 页选择兼容的独占护甲，或用 --target-armor 指定。");
             }
-            var match = IasSlotAuthority.MatchSlots(original, target);
-            return new IasTargetKit(target.ArchiveHash, target.Name, equipment.Helmet,
-                (unit, hidden) => match(unit, hidden).Select(slot =>
-                    new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder) { IsTorso = slot.IsTorso }).ToArray())
+            return new IasTargetKit(target.ArchiveHash, target.Name, equipment.Helmet, MatchSlots(original, target))
             {
-                AdditionalHiddenSlots = additional.Select(slot => new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder)).ToArray(),
+                OriginalBodyArchive = wholeBody || hideTargetBody ? original.ArchiveHash : null,
+                AdditionalHiddenSlots = hideTargetBody ? [] : IasSlotAuthority.GetAdditionalHiddenSlots(original, target, units)
+                    .Select(slot => new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder)).ToArray(),
+                BodySlots = hideTargetBody ? IasSlotAuthority.GetBodySlots(target).DistinctBy(slot => slot.Unit)
+                    .Select(slot => new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder)).ToArray() : [],
+                SourceBodySlots = hideTargetBody ? IasSlotAuthority.GetBodySlots(original)
+                    .Select(slot => new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder)).ToArray() : [],
             };
         }, templates);
         if (modelScale is null)
@@ -1038,7 +1045,15 @@ public sealed class IasModuleService(
                 IasTiming.Record($"无法测量推荐倍率，使用 100%。{error.Message}", TimeSpan.Zero);
             }
         }
-        return await converter.ConvertAsync(source, gameData, output, ct, mergeHelmet, displayName, modelScale ?? 1, headScale).ConfigureAwait(false);
+        return await converter.ConvertAsync(source, gameData, output, ct, mergeHelmet, displayName, modelScale ?? 1, headScale,
+            fullBodyOnHelmet: fullBodyOnHelmet).ConfigureAwait(false);
+
+        static Func<ulong, bool, IReadOnlyList<IasTargetSlot>> MatchSlots(GameItemAssetRecord original, GameItemAssetRecord target)
+        {
+            var match = IasSlotAuthority.MatchSlots(original, target);
+            return (unit, hidden) => match(unit, hidden).Select(slot =>
+                new IasTargetSlot(slot.Unit, slot.Cell, slot.Body, slot.WriteOrder) { IsTorso = slot.IsTorso }).ToArray();
+        }
     }
 
     public static uint HashBone(string name) =>

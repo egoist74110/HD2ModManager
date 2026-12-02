@@ -11,7 +11,7 @@ public interface IIasModelFitService
     Task<IasFitSettings> ReadFitAsync(string characterId, string? armor, string? helmet, CancellationToken ct);
     Task<IasFitModel> ReadFitReferenceAsync(string patch, CancellationToken ct);
     Task SaveFitScaleAsync(string characterId, double? scale, double? headScale, CancellationToken ct);
-    Task<IasFitModel> GenerateFitAsync(string characterId, string? armor, string? helmet, bool mergeHelmet,
+    Task<IasFitModel> GenerateFitAsync(string characterId, string? armor, string? helmet, bool mergeHelmet, bool fullBodyOnHelmet,
         double scale, double headScale, IReadOnlySet<ulong> slots, CancellationToken ct);
 }
 
@@ -44,7 +44,7 @@ public interface IIasModuleService
         IasVpkTargets? vpkTargets = null);
     Task<IasOperationResult> RemoveCharacterAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct);
     Task<IasOperationResult> ConvertToStandardModAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct,
-        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false);
+        string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, bool fullBodyOnHelmet = false);
 }
 
 public enum IasStatusKind { Checking, NotInstalled, Installed, UpdateAvailable, GameMismatch, MissingMdl3, NotInProfile, FeedUnavailable, Error }

@@ -6,6 +6,13 @@ namespace HD2ModCore.Tests;
 public sealed class IasSlotAuthorityTests
 {
 	[Fact]
+	public void SharedBodyUnitRetainsBothRegisteredVariantsForHelmetConversion()
+	{
+		var kit = Kit(7, 0xab, false, Piece(11, 0), Piece(11, 1), Piece(11, 1));
+		Assert.Equal(["Stocky", "Slim"], IasSlotAuthority.GetBodySlots(kit).Select(slot => slot.Body));
+	}
+
+	[Fact]
 	public void 默认按归档与装备原地替换并允许明确换装()
 	{
 		var original = Kit(7, 0xab, false, Piece(11, 3), Piece(12, 0, layer: 1));
@@ -52,6 +59,7 @@ public sealed class IasSlotAuthorityTests
 			Piece(24, 3, slot: 7), Piece(91, 3, slot: 1));
 
 		Assert.True(IasSlotAuthority.ReplacesWholeBody(source, [11, 12]));
+		Assert.Equal([21UL, 22UL, 23UL, 24UL], IasSlotAuthority.GetBodySlots(target).Select(slot => slot.Unit));
 		Assert.Equal(24UL, Assert.Single(IasSlotAuthority.GetAdditionalHiddenSlots(source, target, [11, 12])).Unit);
 		Assert.Empty(IasSlotAuthority.GetAdditionalHiddenSlots(source, target, [11]));
 		Assert.Empty(IasSlotAuthority.GetAdditionalHiddenSlots(source, source, [11, 12]));

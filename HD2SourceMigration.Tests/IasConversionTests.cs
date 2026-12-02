@@ -12,6 +12,51 @@ namespace HD2SourceMigration.Tests;
 public sealed class IasConversionTests
 {
 	[Fact]
+	public void SharedHelmetKeepsOneBodyVariantAndAllItsVisiblePieces()
+	{
+		(IasTargetSlot Slot, bool Hidden)[] parts =
+		[
+			(new(1, "torso", "Stocky", 0), false), (new(2, "torso", "Stocky", 1), false),
+			(new(3, "torso", "Slim", 0), false), (new(4, "arms", "Any", 0), false),
+			(new(5, "hips", "Stocky", 0), true), (new(6, "hips", "Slim", 0), false),
+		];
+		Assert.Equal([1ul, 2ul, 4ul], IasStandardConverter.SelectOutfitSlots(parts, "Any").Select(slot => slot.Unit));
+		Assert.Equal([3ul, 4ul, 6ul], IasStandardConverter.SelectOutfitSlots(parts, "Slim").Select(slot => slot.Unit));
+		Assert.Equal([3ul, 4ul, 6ul], IasStandardConverter.SelectOutfitSlots(
+			parts.Where(part => part.Slot.Body != "Stocky"), "Any").Select(slot => slot.Unit));
+	}
+
+	[Fact]
+	public void EveryFullBodyHelmetOptionContainsTheSelectedClothesAndHead()
+	{
+		var body = new IasPackagePlan(new(false, 1, 1), [new(1, 10)], [new("衣服",
+			[new("白", "white", [new(2, 20)]), new("黑", "black", [new(2, 21)])])]);
+		var head = new IasPackagePlan(new(true, 2, 2), [new(3, 30)], [new("头发",
+			[new("长", "long", [new(4, 40)]), new("短", "short", [new(4, 41)])])]);
+		var choices = IasStandardConverter.FullBodyChoices(body, head).ToArray();
+		Assert.Equal(["白 / 长", "白 / 短", "黑 / 长", "黑 / 短"], choices.Select(choice => choice.Name));
+		for (var i = 0; i < choices.Length; i++)
+		{
+			Assert.Equal([10ul, 20ul + (ulong)(i / 2)], choices[i].Body.Select(route => route.Published));
+			Assert.Equal([30ul, 40ul + (ulong)(i % 2)], choices[i].Head.Select(route => route.Published));
+		}
+		Assert.Single(IasStandardConverter.FullBodyChoices(body with { Groups = [] }, head with { Groups = [] }));
+	}
+
+	[Fact]
+	public void NativeBodyShellMustMatchPublishedLodSelectorsAndTheirMeshOrder()
+	{
+		var surface = new UnitMeshInfo(0, 0, 100, 0, 0, 0, 0, 0, 0, 0, UnitMeshSemanticInfo.Empty(0, 0), [], []);
+		var proxy = surface with { Index = 1, MeshId = 101, LodIndex = -1 };
+		var published = new UnitMeshModel(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UnitCustomizationInfo.Empty,
+			[], [], [surface, proxy], [], [], []) { UnreversedLodGroupListData = [1, 0, 0, 0] };
+
+		Assert.True(IasNativeMesh.MatchesPublishedLodFamily(published with { Meshes = [surface, proxy] }, published));
+		Assert.False(IasNativeMesh.MatchesPublishedLodFamily(published with { Meshes = [proxy, surface] }, published));
+		Assert.False(IasNativeMesh.MatchesPublishedLodFamily(published with { UnreversedLodGroupListData = [1, 1, 0, 0] }, published));
+	}
+
+	[Fact]
 	public void RigReaderFoldsCustomChainIntoMappedNativeAncestorAndChecksCrc()
 	{
 		using var payload = new MemoryStream();

@@ -19,7 +19,7 @@ internal static class CliIasModuleCommands
 			Console.WriteLine("hd2mod ias role enable|disable <id> --manager-root <目录> --game-root <目录> [--json]");
 			Console.WriteLine("hd2mod ias reshade on|off --manager-root <目录> --game-root <目录> [--json]");
 			Console.WriteLine("hd2mod ias dlss off|fg|nr --manager-root <目录> --game-root <目录> [--json]");
-			Console.WriteLine("hd2mod ias to-standard <id> --manager-root <目录> --game-root <目录> [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet]");
+			Console.WriteLine("hd2mod ias to-standard <id> --manager-root <目录> --game-root <目录> [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet | --full-body-on-helmet]");
 			Console.WriteLine("hd2mod ias recover --manager-root <目录> --game-root <目录> [--json]");
 			return 0;
 		}
@@ -76,7 +76,8 @@ internal static class CliIasModuleCommands
 				"add" => await service.AddAsync(args, progress, token).ConfigureAwait(false),
 				"remove" => await service.RemoveCharacterAsync(args[0], progress, token).ConfigureAwait(false),
 				"to-standard" => await service.ConvertToStandardModAsync(args[0], progress, token,
-					targetArmor: options.IasTargetArmor, targetHelmet: options.IasTargetHelmet, mergeHelmet: options.IasMergeHelmet).ConfigureAwait(false),
+					targetArmor: options.IasTargetArmor, targetHelmet: options.IasTargetHelmet, mergeHelmet: options.IasMergeHelmet,
+					fullBodyOnHelmet: options.IasFullBodyOnHelmet).ConfigureAwait(false),
 				_ => throw new CliUserException("IasCommand", $"未知 IAS 命令：{command}")
 			};
 			if (options.Json) CliOutput.WriteJson(result);

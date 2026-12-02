@@ -189,7 +189,7 @@ do
 		return loadRig(paths)
 	end
 	rawset(_G,"render",function()end)
-	local runtime=Runtime.install(S,{compat=Compat,logPath=logPath,settleFrames=2,pollFrames=1,snapshot=false})
+	local runtime=Runtime.install(S,{compat=Compat,enableIasPhysics=true,logPath=logPath,settleFrames=2,pollFrames=1,snapshot=false})
 	for _=1,80 do engine.time=engine.time+1/72;render() end
 	local found=false
 	for _,session in ipairs(runtime.sessions or {}) do if session.unit==helmet and session.iasStates then found=true end end

@@ -137,6 +137,29 @@ public sealed class IasPageViewModelTests
         page.EnterAsync().GetAwaiter().GetResult();
         Save("groups-and-conflict", "和『Milfy SR-64』占同一件护甲（SR-64 煤渣砖）");
 
+        const string armorCarrierLabel = "头盔并进护甲（只占护甲位，不用穿头盔）";
+        const string helmetCarrierLabel = "头盔带全身（需同时穿目标护甲和头盔）";
+        var conversionRow = page.Characters.Single(item => item.Id == roles[0].Id);
+        page.ConvertCharacterCommand.Execute(conversionRow);
+        var conversion = Assert.IsType<IasConversionPanelViewModel>(conversionRow.Conversion);
+        Save("full-body-on-helmet", helmetCarrierLabel, additional: [armorCarrierLabel], interact: canvas =>
+        {
+            var checkboxes = VisibleElements(canvas).OfType<CheckBox>().ToArray();
+            var armorCarrier = Assert.Single(checkboxes, box => Equals(box.Content, armorCarrierLabel));
+            var helmetCarrier = Assert.Single(checkboxes, box => Equals(box.Content, helmetCarrierLabel));
+            Assert.False(armorCarrier.IsChecked);
+            Assert.False(helmetCarrier.IsChecked);
+
+            armorCarrier.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            Assert.True(conversion.MergeHelmet);
+            helmetCarrier.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+            Assert.True(conversion.FullBodyOnHelmet);
+            Assert.False(conversion.MergeHelmet);
+            Assert.False(armorCarrier.IsChecked);
+            Assert.True(helmetCarrier.IsChecked);
+        });
+        page.CloseConversionCommand.Execute(null);
+
         page.HandleWindowDropAsync([AppContext.BaseDirectory]).GetAwaiter().GetResult();
         Save("duplicate-drop", duplicate.Message);
 
@@ -185,9 +208,9 @@ public sealed class IasPageViewModelTests
         using var retargetPage = CreatePage(retargetService);
         retargetPage.EnterAsync().GetAwaiter().GetResult();
         retargetPage.HandleWindowDropAsync([AppContext.BaseDirectory]).GetAwaiter().GetResult();
-        Save("automatic-retarget", auto.Message, retargetPage, w53, "套在 BP-20 思想矫正官（原本 SR-64 煤渣砖） · 原作者 长啸云天");
+        Save("automatic-retarget", auto.Message, retargetPage, w53, ["套在 BP-20 思想矫正官（原本 SR-64 煤渣砖） · 原作者 长啸云天"]);
         retargetPage.RetargetCharacterCommand.Execute(null);
-        Save("retarget-panel", "被占用（1）", retargetPage, w53, "原护甲", "换不了（1）", "空闲，能换（1）", "换过去");
+        Save("retarget-panel", "被占用（1）", retargetPage, w53, ["原护甲", "换不了（1）", "空闲，能换（1）", "换过去"]);
         var row = retargetPage.Characters.Single(item => item.Id == moved.Id);
         row.ArmorPanel!.Groups.SelectMany(group => group.Options).Single(option => option.IsOriginal).SelectCommand.Execute(null);
         retargetPage.ApplyArmorCommand.Execute(row);
@@ -195,10 +218,10 @@ public sealed class IasPageViewModelTests
         next = blocked;
         retargetRows = [original with { Enabled = false, Conflict = "和『煤渣砖重制』占同一件护甲（SR-64 煤渣砖头盔）" }, occupant];
         retargetPage.HandleWindowDropAsync([AppContext.BaseDirectory]).GetAwaiter().GetResult();
-        Save("helmet-conflict", blocked.Message, retargetPage, w53, "换成这个");
+        Save("helmet-conflict", blocked.Message, retargetPage, w53, ["换成这个"]);
 
         void Save(string name, string expectedText, IasPageViewModel? model = null, string? destination = null,
-            params string[] additional)
+            string[]? additional = null, Action<Border>? interact = null)
         {
             var view = new HD2ModManager.Views.IasPageView { DataContext = model ?? page };
             var canvas = new Border
@@ -211,8 +234,15 @@ public sealed class IasPageViewModelTests
             canvas.Measure(size);
             canvas.Arrange(new Rect(size));
             canvas.UpdateLayout();
-            var texts = VisibleText(canvas).ToArray();
-            foreach (var text in additional.Prepend(expectedText))
+            interact?.Invoke(canvas);
+            canvas.UpdateLayout();
+            var texts = VisibleElements(canvas).Select(node => node switch
+            {
+                TextBlock block => block.Text,
+                ContentControl { Content: string label } => label,
+                _ => null,
+            }).OfType<string>().ToArray();
+            foreach (var text in (additional ?? []).Prepend(expectedText))
                 Assert.Contains(text, texts);
             var bitmap = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(canvas);
@@ -222,13 +252,12 @@ public sealed class IasPageViewModelTests
             using (var file = File.Create(path)) encoder.Save(file);
             Assert.True(new FileInfo(path).Length > 5000, name);
         }
-        static IEnumerable<string> VisibleText(DependencyObject node)
+        static IEnumerable<DependencyObject> VisibleElements(DependencyObject node)
         {
             if (node is UIElement { Visibility: not Visibility.Visible }) yield break;
-            if (node is TextBlock block) yield return block.Text;
-            if (node is Button { Content: string label }) yield return label;
+            yield return node;
             for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-                foreach (var text in VisibleText(VisualTreeHelper.GetChild(node, i))) yield return text;
+                foreach (var element in VisibleElements(VisualTreeHelper.GetChild(node, i))) yield return element;
         }
     }
 
@@ -692,8 +721,10 @@ public sealed class IasPageViewModelTests
         Assert.False(page.IsWindowDropHighlighted);
     }
 
-    [Fact]
-    public async Task BusyPageRunsConfirmedItemsInOrderAfterFailureAndSkipsCancelledAndDuplicateItems()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BusyPageRunsConfirmedItemsInOrderAfterFailureAndSkipsCancelledAndDuplicateItems(bool fullBodyOnHelmet)
     {
         using var drops = new DropFiles();
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -712,11 +743,12 @@ public sealed class IasPageViewModelTests
                 }
                 return new(true, "已添加", []);
             },
-            Convert = (armor, helmet, merge) =>
+            Convert = (armor, helmet, merge, fullBody) =>
             {
                 Assert.Equal("0x00000009", armor);
                 Assert.Equal("0x00000002", helmet);
-                Assert.True(merge);
+                Assert.Equal(!fullBodyOnHelmet, merge);
+                Assert.Equal(fullBodyOnHelmet, fullBody);
                 calls.Add("转换");
                 return new(true, "已转换", []);
             },
@@ -754,9 +786,14 @@ public sealed class IasPageViewModelTests
         Assert.Equal("原来那套：原护甲", panel.Armor.Choices.Cast<IasTargetChoice>().First().Name);
         Assert.Null(panel.Armor.SelectionIconPath);
         panel.Armor.SelectCommand.Execute(ArmorChoice);
+        panel.FullBodyOnHelmet = true;
         panel.MergeHelmet = true;
+        Assert.False(panel.FullBodyOnHelmet);
+        if (fullBodyOnHelmet) panel.FullBodyOnHelmet = true;
+        Assert.Equal(!fullBodyOnHelmet, panel.MergeHelmet);
         page.StartConversionCommand.Execute(row);
         panel.MergeHelmet = false;
+        panel.FullBodyOnHelmet = false;
         Assert.Null(row.Conversion);
         page.RemoveCharacterCommand.Execute(row);
         Assert.Equal(0, dialogs.Confirmations);
@@ -1340,11 +1377,12 @@ public sealed class IasPageViewModelTests
         var service = new ServiceStub(IasStatusKind.Installed, "1.6.4")
         {
             StandardTargets = new(new("原护甲", 1, [ArmorChoice]), new(null, null, [HelmetChoice])),
-            Convert = (armor, helmet, merge) =>
+            Convert = (armor, helmet, merge, fullBody) =>
             {
                 Assert.Equal("0x00000001", armor);
                 Assert.Equal("0x0000000a", helmet);
                 Assert.False(merge);
+                Assert.False(fullBody);
                 return new(true, "已转换", []);
             },
         };
@@ -1717,7 +1755,8 @@ public sealed class IasPageViewModelTests
 
     private sealed class DialogStub(bool? answer) : IIasPageDialogs
     {
-        public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet, bool mergeHelmet) =>
+        public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet,
+            bool mergeHelmet, bool fullBodyOnHelmet) =>
             throw new NotSupportedException();
         public IReadOnlyList<IasLibraryCandidate>? Selected { get; init; }
         public int LibraryDialogs { get; private set; }
@@ -1785,7 +1824,7 @@ public sealed class IasPageViewModelTests
         public bool FinishPrimaryAction { get; init; }
         public int AddCalls { get; private set; }
         public Func<IReadOnlyList<string>, IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>>? Add { get; init; }
-        public Func<string?, string?, bool, IasOperationResult>? Convert { get; init; }
+        public Func<string?, string?, bool, bool, IasOperationResult>? Convert { get; init; }
         public Func<IasVpkTargets?, IasOperationResult>? AddWithTargets { get; set; }
         public Func<CancellationToken, Task<IasVpkTargetCatalog>>? LoadVpkTargets { get; init; }
         public IasStandardTargetCatalog StandardTargets { get; init; } =
@@ -1912,7 +1951,7 @@ public sealed class IasPageViewModelTests
             return result;
         }
         public Task<IasOperationResult> ConvertToStandardModAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct,
-            string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false) =>
-            Task.FromResult((Convert ?? throw new NotSupportedException())(targetArmor, targetHelmet, mergeHelmet));
+            string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, bool fullBodyOnHelmet = false) =>
+            Task.FromResult((Convert ?? throw new NotSupportedException())(targetArmor, targetHelmet, mergeHelmet, fullBodyOnHelmet));
     }
 }

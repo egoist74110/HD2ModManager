@@ -7,7 +7,7 @@ namespace HD2ModCli;
 internal static class CliIasConversion
 {
 	internal static async Task<int> ConvertAsync(string sample, string? gameData, string? output,
-		string? targetArmor, string? targetHelmet, string? managerRoot, bool mergeHelmet)
+		string? targetArmor, string? targetHelmet, string? managerRoot, bool mergeHelmet, bool fullBodyOnHelmet)
 	{
 		if (string.IsNullOrWhiteSpace(gameData) || string.IsNullOrWhiteSpace(output))
 			throw new CliUserException("MissingIasPath", "ias convert <sample> 需要 --game-data <目录> 和 --output <目录>。");
@@ -20,7 +20,7 @@ internal static class CliIasConversion
 			if (installed is null)
 				throw new CliUserException("MissingIasComponents", "找不到已安装的官方 IAS 组件，无法读取材质默认模板。请先在管理器安装 IAS，并用 --manager-root <管理器目录> 指向该安装。");
 			result = await IasModuleService.ConvertStandardAsync(sample, gameData, output, installed, CancellationToken.None,
-				targetArmor, targetHelmet, mergeHelmet, storage: storage).ConfigureAwait(false);
+				targetArmor, targetHelmet, mergeHelmet, storage: storage, fullBodyOnHelmet: fullBodyOnHelmet).ConfigureAwait(false);
 		}
 		catch (Exception error) when (error is IOException or InvalidDataException or System.Text.Json.JsonException
 			or InvalidOperationException or ArgumentException)

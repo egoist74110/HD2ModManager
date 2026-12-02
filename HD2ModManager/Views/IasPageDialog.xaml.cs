@@ -30,8 +30,9 @@ public partial class IasPageDialog : Window
 
 internal sealed class IasPageDialogs : IIasPageDialogs
 {
-    public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet, bool mergeHelmet) =>
-        new IasModelFitDialog(service, id, name, armor, helmet, mergeHelmet).ShowDialog();
+    public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet,
+        bool mergeHelmet, bool fullBodyOnHelmet) =>
+        new IasModelFitDialog(service, id, name, armor, helmet, mergeHelmet, fullBodyOnHelmet).ShowDialog();
     public bool? Confirm(IasConfirmation confirmation)
     {
         var dialog = new IasPageDialog(confirmation);

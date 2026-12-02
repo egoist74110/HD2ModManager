@@ -176,7 +176,8 @@ public sealed record CliGlobalOptions(
 	string? IasTargetArmor = null,
 	string? IasTargetHelmet = null,
 	bool IasMergeHelmet = false,
-	string? PhysicsParts = null);
+	string? PhysicsParts = null,
+	bool IasFullBodyOnHelmet = false);
 
 public sealed record CliInvocation(IReadOnlyList<string> Command, CliGlobalOptions Options);
 
@@ -261,6 +262,7 @@ public static class CliArgumentParser
 		string? iasTargetArmor = null;
 		string? iasTargetHelmet = null;
 		var iasMergeHelmet = false;
+		var iasFullBodyOnHelmet = false;
 
 		for (var index = 0; index < args.Length; index++)
 		{
@@ -280,6 +282,9 @@ public static class CliArgumentParser
 					break;
 				case "--merge-helmet":
 					iasMergeHelmet = true;
+					break;
+				case "--full-body-on-helmet":
+					iasFullBodyOnHelmet = true;
 					break;
 				case "--target-armor":
 					iasTargetArmor = ReadValue(args, ref index, argument);
@@ -736,8 +741,11 @@ public static class CliArgumentParser
 			throw new CliUserException("CommandOptionNotSupported", $"physics apply 不支持 {invalidPhysicsOption}。");
 		var iasVerb = command.Count >= 2 && command[0].Equals("ias", StringComparison.OrdinalIgnoreCase)
 			? command[1].ToLowerInvariant() : null;
-		if ((iasTargetArmor is not null || iasTargetHelmet is not null || iasMergeHelmet) && iasVerb is not ("convert" or "to-standard"))
-			throw new CliUserException("IasArguments", "--target-armor、--target-helmet 和 --merge-helmet 只用于 IAS 转换。");
+		if ((iasTargetArmor is not null || iasTargetHelmet is not null || iasMergeHelmet || iasFullBodyOnHelmet)
+			&& iasVerb is not ("convert" or "to-standard"))
+			throw new CliUserException("IasArguments", "--target-armor、--target-helmet、--merge-helmet 和 --full-body-on-helmet 只用于 IAS 转换。");
+		if (iasMergeHelmet && iasFullBodyOnHelmet)
+			throw new CliUserException("IasArguments", "--merge-helmet 和 --full-body-on-helmet 不能同时使用。");
 		if (iasGameRoot is not null && (gameData is not null || iasVerb is not ("install" or "uninstall" or "enable" or "disable" or "role" or "reshade" or "dlss" or "add" or "remove" or "list" or "to-standard" or "status" or "recover")))
 			throw new CliUserException("CommandOptionNotSupported", "--game-root 仅可用于 IAS 部署命令，且不能与 --game-data 同用。");
 		if (iasOfflinePackage is not null && iasVerb != "install" || iasRemoveCharacters && iasVerb != "uninstall")
@@ -746,7 +754,7 @@ public static class CliArgumentParser
 			&& command[0].Equals("ias", StringComparison.OrdinalIgnoreCase)
 			&& command[1].Equals("pack", StringComparison.OrdinalIgnoreCase)))
 			throw new CliUserException("CommandOptionNotSupported", "IAS 打包选项仅可用于 ias pack。");
-		return new CliInvocation(command, new CliGlobalOptions(managerRoot, library, gameData, registryRoot, output, plan, host, addToProfile, keys, addKeys, removeKeys, archiveId, kind, header, picks, position, limit, cursor, setActive, withUnsharedOptions, withEffective, onlyCompetition, overwrite, confirm, json, avatarToc, boneHash, components, name, materialSource, albedoFactor, matcap, donor, file, sections, dryRun, idNamespace, disabled, cutout, idNamespaceToken, matcapGain, metalRoughness, metalCutout, cutoutTemplate, unitIds, reuseModel, headMerge, headMergeConsent, vpkList, materialSourceList, componentSourceList, treatAs, treatAsList, alphaExperiment, ditherScale, ditherDensity, ditherPattern, normalFlipY, noDraw, cutoutGeometry, headScale, legRefit, shoulderTwist, kneeBlend, shoulderFix, iasPack, iasGameRoot, iasOfflinePackage, iasRemoveCharacters, iasTargetArmor, iasTargetHelmet, iasMergeHelmet, physicsParts));
+		return new CliInvocation(command, new CliGlobalOptions(managerRoot, library, gameData, registryRoot, output, plan, host, addToProfile, keys, addKeys, removeKeys, archiveId, kind, header, picks, position, limit, cursor, setActive, withUnsharedOptions, withEffective, onlyCompetition, overwrite, confirm, json, avatarToc, boneHash, components, name, materialSource, albedoFactor, matcap, donor, file, sections, dryRun, idNamespace, disabled, cutout, idNamespaceToken, matcapGain, metalRoughness, metalCutout, cutoutTemplate, unitIds, reuseModel, headMerge, headMergeConsent, vpkList, materialSourceList, componentSourceList, treatAs, treatAsList, alphaExperiment, ditherScale, ditherDensity, ditherPattern, normalFlipY, noDraw, cutoutGeometry, headScale, legRefit, shoulderTwist, kneeBlend, shoulderFix, iasPack, iasGameRoot, iasOfflinePackage, iasRemoveCharacters, iasTargetArmor, iasTargetHelmet, iasMergeHelmet, physicsParts, iasFullBodyOnHelmet));
 	}
 
 	private static string ReadValue(string[] args, ref int index, string option)

@@ -1,5 +1,75 @@
 # IAS 转普通 Mod 进度（2026-11-30）
 
+## 12 月 2 日实机反馈
+
+用户确认缪尔赛思转为普通 Mod 后，游戏里已经能显示身体。此前各对照包的记录保留在下文。此次反馈未指定护甲组合或补丁哈希。
+
+## 12 月 1 日新增「头盔带全身」
+
+IAS 角色的「转为普通 Mod」和「模型设置」生成预览已支持这一选项。目标护甲隐藏原版身体，由头盔承载整个人物。CLI 的 `ias convert` 和 `ias to-standard` 可使用 `--full-body-on-helmet`。
+
+第一版（SHA-256 以 `4999c5b7` 开头）实机仍只看到头和头发。离线核对的 93,315 个面和绘制范围不足以验证角色显示。此前成功包从已经转换的身体部件和头盔合并，保留蒙皮，最后移除摆动数据。失败版本用头盔模板重新生成每个部件，无摆动时省掉了额外的骨骼，最终骨架由正常包的 196 个节点变成 70 个。尚未用单变量实机验证哪项差异导致游戏隐藏身体。
+
+本轮可导入包《缪尔赛思 O-3 ＋ FS-38（沿用原全身头盔，无摆动）》完整复制下载目录中实机正常包的 FS-38 和共享材质归档（各含 GPU 侧车），并用第一版中隐藏 16 个 O-3 身体部件的归档替换 AD-11 归档。解压逐文件验证，管理器识别三个补丁，零阻断。SHA-256 为 `f47a16e7898e8024d6d1da3460159cf0447110916c322771ff1048ba80ae0e9e`。此组合待实机验证。
+
+转换器现按源护甲部位生成身体，再合入目标头盔。无摆动模式保留附加骨的蒙皮，不写运行时摆动数据。从缪尔赛思 IAS 按桌面设置实际转换，196 个骨骼名称及父子关系与成功包一致。近景 LOD 的全部 93,315 个面按材质、UV、实际影响骨名和权重逐面匹配。骨骼矩阵仍有差异，较远三档的上述逐面对比也未完全复现成功包。该转换器产物和上述复用原件的 ZIP 分别验证，均未获得新的实机结果。
+
+## 历史排查：缪尔赛思跨甲转普通 Mod 后身体消失
+
+### 缪尔赛思 AD-11 身体与 FS-38 头盔（保留原蒙皮）
+
+O-3 第二次实机对照的两种体型均缺胸腹。之后从用户已在游戏内确认全身可见、关闭摆动的 FS-38 包提取身体，另保留原先已能显示的独立 FS-38 头盔。
+
+- 用材质 ID 和三个顶点按绕序排列的位置字节逐面匹配。四档 LOD 的结果相同，每档完整模型由 34,866 个身体面和 58,449 个头部面组成。两个集合无重叠，但每档有两个网格段同时包含头和身体，因此不能按整段隐藏。
+- 在完整模型的索引缓冲中，仅令头部三角形的三个索引指向该面首顶点。已验证全部身体面的原始索引、各顶点流的全部字节和完整 Unit TOC 与实机可见来源相同，包括骨骼、绑定矩阵、权重、材质和 LOD 表。
+- 按 AD-11 原版 Unit 内的字符串核对两条躯干护甲记录，健壮为 `cfb78b3841850f51`，清瘦为 `773c2cc58277f044`。两条都承载完整身体。其余 26 个隐藏 Unit 沿用可见全身包。FS-38 独立头部和共享材质归档分别与此前对应文件逐字节匹配。
+- 11 月 27 日建立的本机游戏资产索引中，这两条护甲记录都只出现在 AD-11 归档。另扫描部署修订 644 的 176 个实际补丁，均未写入这两条记录或 FS-38 头部 `8267eeb000494f71`。
+- 管理器导入器识别到 AD-11、FS-38 和材质三组补丁。文件为 `tmp/ias-o3-game-check/缪尔赛思 AD-11 身体与 FS-38 头盔（保留原蒙皮）.zip`，SHA-256 为 `5e27c6d31936446289c19c7ef7ac1eae8c776914f73c101aab4e7d2c56673d71`。当前仅通过离线读回与导入检查，游戏内显示仍待验证，通用转换器丢失身体的根因仍未知。
+
+### O-3 单躯干实机二分
+
+第一次对照从可见的 Eku O-3 出发，仅把清瘦体型的躯干内衬 `15b1f3836eb316a7` 换成缪尔赛思。其余 13 个护甲 Unit、Eku 头盔和原有材质保持原样，另补缪尔赛思躯干的 14 个直接材质、2 个父材质和 21 张贴图。剩余 5 个贴图引用均命中当前原版游戏索引。部署修订 642 的 6 个游戏文件已逐一用 SHA-256 与对照 ZIP 核对。
+
+用户截图中，「健壮」预览显示 Eku 白色上衣，「清瘦」在相同位置可见后方长发，胸腹缺失。两边的头发、袖子和裤腰均可见。单换清瘦躯干已足以复现胸腹消失，可独立排查该 Unit 及其材质。在此前缪尔赛思整包的部署中，扫描全部 176 个游戏补丁，16 个 O-3 身体 Unit 均只命中该护甲补丁，三组补丁及 GPU 侧车与模组库原件哈希一致。
+
+第二次对照沿用第一次包的头盔和完整材质补丁。清瘦体型将躯干两个可见顶点流的三组 UV 从半精度二分量扩成单精度二分量（步长 44 → 56 字节）。40,180 个顶点转回半精度后逐字节等于原顶点。健壮体型采用缪尔赛思自己的健壮躯干，其 GPU 数据原本与清瘦躯干相同，只把 4 档 LOD 的 56 条可见材质绑定替换为原版 O-3 躯干材质 `a781f50f508ed81b`，保留两条剔除材质绑定。其余 12 个 Unit 的 TOC/GPU 完全一致。文件为 `tmp/ias-o3-game-check/O-3 躯干对照二.zip`，SHA-256 为 `338fa5b00b7a01469b1a3960221869f0a70c15eea70bdb651ed17462f7602eb1`。部署修订 644 的六个文件与 ZIP 相符。用户两张实机截图均可见后方长发、袖子和裤子，两种体型胸腹均缺失。单独扩宽 UV 和单独换原版胸甲材质都未恢复躯干。
+
+本轮已排除“仅限 AD-11 槽位”的可能：缪尔赛思转到 **O-3「自由之魂」**（`f9ced2d898787705.patch_0`）同样整身透明、只剩头和头发；但同机器、同槽位启用 **`eku Lune Fluer · O-3 Free Spirit / SA-25 Steel Trooper（由 IAS 转换）`**（`ias-2b1ed517687042e8ac473969cca55feb`），实机确认武器库预览和舰船均正常显示。
+
+### 本轮已定位并修复的代码缺陷
+1. **多流 GPU 顶点缓冲 16 字节对齐**：[CanonicalUnitRebuilder.cs](file:///D:/gitCode/HD2ModManager/HD2ModAdaptation/PatchReconstruction/UnitMesh/Canonical/CanonicalUnitRebuilder.cs) 写后续网格流前补齐 16 字节边界，避免前一流奇数 16 位索引导致后一流顶点偏移落到 2 字节/8 字节对齐地址（旧版 AD-11 躯干曾出现 `0xa0d26`）。
+2. **文件头 `0x44` / `0x48` 偏移联动**：[CanonicalUnitRebuilder.cs](file:///D:/gitCode/HD2ModManager/HD2ModAdaptation/PatchReconstruction/UnitMesh/Canonical/CanonicalUnitRebuilder.cs)、[UnitMeshWriter.cs](file:///D:/gitCode/HD2ModManager/HD2ModAdaptation/PatchReconstruction/UnitMesh/UnitMeshWriter.cs) 和 [UnitCustomizationRewriter.cs](file:///D:/gitCode/HD2ModManager/HD2SourceMigration/VpkConversion/UnitCustomizationRewriter.cs) 补齐 `0x44`、`0x48` 重定位，避免骨架扩容后指向骨架数据中间。
+3. **移除跨甲换壳（`CanRekeyBodyShell`）**：[IasStandardConverter.cs](file:///D:/gitCode/HD2ModManager/HD2SourceMigration/IasConversion/IasStandardConverter.cs) 改回统一沿用目标护甲原生壳（此前换用 FS-38 壳导致 `0x4C` 丢失或被追加在 `EndingOffset 0x60` 之后，且覆盖了目标护甲原生的 `0x30` / `MeshInfo` 字段）。
+4. 已新增回归测试（[CanonicalUnitRebuilderTests.cs](file:///D:/gitCode/HD2ModManager/HD2ModAdaptation.Tests/CanonicalUnitRebuilderTests.cs)、[UnitCustomizationRewriterTests.cs](file:///D:/gitCode/HD2ModManager/HD2SourceMigration.Tests/UnitCustomizationRewriterTests.cs)），`dotnet build -c Debug` 0 警告 0 错误，`dotnet test -c Debug` 全部 6 个测试项目通过（3,108 通过，1 跳过，0 失败）。
+
+### 本轮新增实机与离线排除证据
+- **最新 O-3 样本**：`ias-730eae62976e48e0bdc1fbdfb52199fe`（`f9ced2d898787705.patch_0`，390,888 字节）与确认正常的 Eku O-3（`ias-2b1ed517687042e8ac473969cca55feb`）在 `15b1f3836eb316a7`（Slim Torso）上再次按字节比较。区间 `[0x0000, 0x3FC0)` 有四个不同的 32 位字段，位于 `0x5c/0x60/0x64/0x70`，分别指向顶点流、结束区、网格表和材质表。其余字节（含 LOD 表、115 根骨骼的 TransformInfo、CustomizationInfo）均一致。两者的 EndingOffset 均为各自 TOC 长度减 8。此前读回全部 10 个可见部件的 `invBind * world == I`（最大误差 `0.000000`），顶点缓冲 16 字节对齐，前 1,000 个三角面均非退化。
+- **材质与纹理排除**：`9ba626afa44a3aa3.patch_155` 与确认能显示全身的 `缪尔赛思 FS-38头盔带全身 无摆动.zip` 逐字节一致，且躯干材质 `2a946a4cc4f5d9d4` 在同一帧的头盔上正常渲染。
+- **顶点颜色单变量对照已排除**：将 `ias-730eae62976e48e0bdc1fbdfb52199fe` 全部 10 个可见部件共 162,568 个顶点的 `VertexColor` 从 `00000000` 改为 `ffffffff` 后实机重测，身体仍不显示（原文件已还原）。
+
+### 第一次实机二分前的排查建议（结果见上）
+以确认正常的 **Eku O-3**（`ias-2b1ed517687042e8ac473969cca55feb`）为基线做单部件替换二分：
+1. 只把 Eku O-3 的 `15b1f3836eb316a7` 换成缪尔赛思 O-3 的 `15b1f3836eb316a7`（保持其余 13 个部件和 Eku 材质不动，只补缪尔赛思材质或临时改用 Eku 材质），判断是单个 `15b1f3836eb316a7` 的问题，还是缪尔赛思包里其它 15 个部件/额外 Hip 部件的问题。
+2. 如果单换 `15b1f3836eb316a7` 就不显示，再二分 `UV` 格式（`float16x2` / `float32x2` vs Eku 的 `float32x4`）、材质分段数（14 段 vs 7 段）或 `BoneInfo` 结构差异。
+
+### 此前 AD-11 交接记录
+
+用户此前三张实机图显示，AD-11「生龙活虎」的全身预览只剩头和长发，FS-38「根除者」头盔预览可以看到脸，回到舰船后身体仍然透明，武器悬空。用户先前已确认卡顿消失。上轮把身体缺失归因于换甲时改写了不同距离下的网格选择规则（LOD），实机结果不支持将这项改动视为修复。当前目标仍是身体独立挂 AD-11、头独立挂 FS-38。
+
+| 对照包 | 已有证据 |
+| --- | --- |
+| `缪尔赛思 FS-38头盔带全身 无摆动.zip` | 用户确认整身挂在头盔上能显示。是可用对照。 |
+| `缪尔赛思 AD-11 护甲修复版（无摆动）.zip` | 前一轮已核对游戏目录中的 AD-11 补丁与该包一致。修过护甲槽位记录后，身体仍消失。 |
+| `缪尔赛思 - AD-11 身体与 FS-38 头盔（无摆动）.zip` | 最近一次交付，ZIP SHA-256 为 `3277a0119c12ce742893544fcc701a31892f9f7633bb0a8099cca9604777fa9b`。随后收到上述三张截图。本轮没有核对截图对应部署的磁盘哈希，上一个包的部署核对不能代替这一步。 |
+
+三个 ZIP 都在 `C:/Users/q1243/.codex/visualizations/2026/11/30/01a22bfb-29d5-7130-9495-de5e333ac8a8/`。AD-11 的补丁是 `89395c2f8ce3d8a0.patch_0`，FS-38 头盔是 `0290d8011fce62ef.patch_0`。截图原件在 `C:/Users/q1243/AppData/Local/Temp/`，依次为 `codex-clipboard-1c94555c-1351-47da-b16a-b1092aa7989d.png`、`codex-clipboard-4dc50ef8-eca8-4ca1-a56c-6f49f661bade.png`、`codex-clipboard-35df50c3-2d8f-484b-b83d-70afc36c0885.png`。
+
+上轮在 `IasModuleService.cs`、`IasPackageRoutes.cs`、`IasStandardConverter.cs` 和 `IasNativeMesh.cs` 改了整身跨护甲转换时的模板选择。目标模板与 IAS 的 LOD 不匹配时，尝试以兼容的原护甲模板写可见部件，再写入目标护甲的资源 ID。回归用例是 `IasConversionTests.NativeBodyShellMustMatchPublishedLodSelectorsAndTheirMeshOrder`。同一工作区还有槽位记录修改和其他任务的物理开关改动，接手时按差异区分。
+
+离线读回最终 ZIP，两种体型、四档距离下各有 34,866 个身体三角形，位置、绕序和材质与头盔对照一致。10 个可见部件全部匹配 IAS 源的 LOD 表和网格顺序，旧包匹配 0 个。18 个隐藏部件与上一版逐字节一致。以上只证明文件内容，游戏最终选中或剔除了哪些部件仍未知。上轮 Debug 构建 0 警告、0 错误。游戏运行期间，全量测试有 9 项部署相关用例失败。读回工具和日志位于 `%TEMP%/ias-carrier-compare-112fa/`。
+
+接手时优先用现有文件核对最后一次部署的 AD-11 补丁、GPU 侧车和同资源覆盖顺序，再逐个对照 AD-11 两种体型实际选用的部件与补丁中的 10 个可见、18 个隐藏部件。Wendy 的参照价值在于“直接替换”和“低污染映射”的实机结果不同，具体证据见下文。两例是否同因仍待确认；验收依据是 AD-11 预览和舰船都出现角色身体。
+
 ## 实机结论
 
 | 样本与使用方式 | 结果 |

@@ -106,7 +106,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (row.Conversion is not { } panel) return;
             panel.SelectPreviewTargets();
             if (panel.TryGetTargets(out var armor, out var helmet))
-                _dialogs.EditModelFit(fit, row.Id, row.Name, armor, helmet, panel.MergeHelmet);
+                _dialogs.EditModelFit(fit, row.Id, row.Name, armor, helmet, panel.MergeHelmet, panel.FullBodyOnHelmet);
         }, value => _service is IIasModelFitService && CanQueueConversion(value));
         RetargetCharacterCommand = new(value => ToggleArmorAsync(value as IasCharacterRow ??
             Characters.FirstOrDefault(row => row.Id == _result?.RetargetRoleId)), value =>
@@ -583,9 +583,10 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             return Task.CompletedTask;
         }
         var merge = panel.MergeHelmet;
+        var fullBodyOnHelmet = panel.FullBodyOnHelmet;
         CloseConversion();
         return _queue.Enqueue("转为普通 Mod", character.Name, keys,
-            (progress, ct) => _service.ConvertToStandardModAsync(id, progress, ct, armor, helmet, merge));
+            (progress, ct) => _service.ConvertToStandardModAsync(id, progress, ct, armor, helmet, merge, fullBodyOnHelmet));
     }
 
     private void ShowVpkTargets(IasVpkTargetCatalog catalog)

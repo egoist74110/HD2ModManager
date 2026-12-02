@@ -33,6 +33,8 @@ public static class UnitCustomizationRewriter
 	/// <summary>头部里所有<b>绝对偏移</b>字段的位置。顺序与 <c>CanonicalUnitRebuilder.ShiftOffsets</c> 一致。</summary>
 	private static readonly int[] HeaderOffsetFields =
 	[
+		0x44, // HeaderData2[0] (post-TransformInfo offset on some units)
+		0x48, // HeaderData2[1] (post-TransformInfo offset on some units)
 		0x4c, // CustomizationInfo
 		0x50, // UnkHeaderOffset1
 		0x54, // UnkHeaderOffset2
@@ -58,11 +60,17 @@ public static class UnitCustomizationRewriter
 			return (tocData, model);
 		}
 
+		// 同键替换沿用原件槽位。四个字符串只是游戏记录的读取视图，
+		// 重新序列化会丢掉原生描述字段、终止符和填充，并移动后续数据。
+		if (model.CustomizationInfo == customization)
+			return (tocData, model);
+
 		var oldLength = Measure(tocData, offset, diagnostics);
 		if (oldLength <= 0)
 			return (tocData, model);
 
 		var replacement = Serialize(customization);
+		model = model with { CustomizationInfo = customization };
 		if (oldLength == replacement.Length)
 		{
 			replacement.CopyTo(tocData, offset);

@@ -1231,6 +1231,20 @@ namespace HD2ModManager.ViewModels
                             task.UpdateStage("没有可导入的内容");
                             LogService.Warn($"导入没有产生 Mod：来源={item.Path}；{detail}");
                             _notificationService.Show($"没有导入任何 Mod。{detail}", NotificationLevel.Warning, TimeSpan.FromSeconds(12));
+                            if (vpkReport is { FailedCount: > 0 })
+                            {
+                                _importQueue.MarkFailed(item, detail);
+                                task.MarkFailed(detail);
+                                continue;
+                            }
+                        }
+
+                        else if (import.LastVpkImportReport is { FailedCount: > 0 } partialReport)
+                        {
+                            var failures = partialReport.Items.Where(entry => entry.Outcome == VpkImportOutcome.Failed)
+                                .Select(entry => $"{System.IO.Path.GetFileName(entry.VpkPath)}：{entry.Reason}");
+                            _notificationService.Show(string.Join(Environment.NewLine, failures),
+                                NotificationLevel.Warning, TimeSpan.FromSeconds(12));
                         }
 
                         // **导入到此结束**：来源已经在条目里了。
