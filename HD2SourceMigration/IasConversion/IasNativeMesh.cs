@@ -150,7 +150,7 @@ internal static class IasNativeMesh
 			var positions = sourceVertices.Select(vertex => vertex.Position).ToArray();
 			var group = new MeshGroup("IAS", MeshGroupKind.BodyPart, default, 0, 1, [],
 				Enumerable.Range(0, sourceVertices.Count).ToArray());
-			var normals = RetargetedMeshBuilder.ComputeFinalNormals(group, geometry, positions, buckets);
+			var normals = RetargetedMeshBuilder.ComputeFinalNormals(group, geometry, positions, buckets.Values);
 			var output = new RetargetedVertex[sourceVertices.Count];
 			for (var i = 0; i < output.Length; i++)
 			{
