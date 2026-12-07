@@ -69,6 +69,13 @@ public sealed class RetargetedMeshBuilderTests
 		Assert.Equal(0.375, weights[hashes[1]]);
 		Assert.Equal(0.375, weights[hashes[2]]);
 		Assert.Equal(1, weights.Values.Sum());
+
+		// A short fingertip still needs its authored distal joint weight to follow the animation.
+		var shortTip = new Dictionary<uint, double> { [hashes[1]] = 0.25, [hashes[2]] = 0.50, [1] = 0.25 };
+		reweight.Apply(shortTip, new Vec3(0.055, 0, 0), 4);
+		Assert.Equal(0.50, shortTip.GetValueOrDefault(hashes[2]));
+		Assert.Equal(0.25, shortTip[1]);
+		Assert.Equal(1, shortTip.Values.Sum());
 	}
 
 	[Fact]

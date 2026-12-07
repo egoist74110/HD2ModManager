@@ -185,7 +185,10 @@ internal static class IasNativeMesh
 					NativeSurfaceComponents = surfaceComponents[i],
 				};
 			}
-			meshes.Add(lod.Key, new(output, buckets.Select(pair => new RetargetedSection(pair.Key, pair.Value)).ToArray()));
+			var sections = buckets.Select(pair => new RetargetedSection(pair.Key, pair.Value)).ToArray();
+			if (armAlignment is not null)
+				NativeHandFit.Apply(output, sections, i => positions[i], avatar);
+			meshes.Add(lod.Key, new(output, sections));
 		}
 		if (!meshes.ContainsKey(0))
 			throw new InvalidDataException("IAS Unit is missing a visual LOD0.");

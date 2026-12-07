@@ -263,10 +263,12 @@ public sealed partial class Retargeter
 	/// 整个增益被扔掉。那样实测目标函数反而变差 0.5–2.3 mm，Lilium 的折叠三角形从 2 涨到 35。
 	/// </para>
 	/// </summary>
-	private Vec3[] ApplyHandReorient(Vec3[] points, List<HandReorientRow> rows)
+	private Vec3[] ApplyHandReorient(Vec3[] points, List<HandReorientRow> rows, HashSet<string> fittedHands)
 	{
 		foreach (var side in new[] { "l", "r" })
 		{
+			if (fittedHands.Contains(side))
+				continue;
 			var influence = HandReorientInfluence(side);
 			var count = influence.Count(value => value);
 			if (count == 0)

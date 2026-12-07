@@ -47,6 +47,7 @@
   -->
   <ItemGroup>
     <EmbeddedResource Include="Retarget\body_pose_profile.json" />
+    <EmbeddedResource Include="Retarget\native_hand_surface.bin" LogicalName="HD2.NativeHandSurface" />
   </ItemGroup>
 
   <ItemGroup>

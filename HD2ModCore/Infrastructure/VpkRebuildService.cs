@@ -310,6 +310,9 @@ public static class VpkRebuildService
 
 			notes.AddRange(collected.Notes);
 			var produced = collectedPayload;
+			// A newly imported source has no previous sectional payload. Its first conversion
+			// tells us whether it needs the same model compilation as a subsequent rebuild.
+			isUnitMod |= fresh?.UnitCount > 0;
 			if (isUnitMod && !File.Exists(Path.Combine(produced, WardrobeSectionMapFile.FileName)))
 			{
 				preserveStaging = true;

@@ -41,6 +41,20 @@ public sealed class StaticHumanoidBindingTests
 	}
 
 	[Fact]
+	public void TracksLegsInsideALongSkirtFromExposedAnkles()
+	{
+		var mesh = Humanoid(.22, longSkirt: true);
+		var character = StaticHumanoidBinder.Bind("dress", mesh, ["cloth"]);
+		foreach (var (side, sign) in new[] { ("L_", 1), ("R_", -1) })
+			foreach (var joint in new[] { "Calf", "Foot" })
+			{
+				var origin = character.Model.Bones.Single(b => b.Name == "ValveBiped.Bip01_" + side + joint).WorldOrigin;
+				Assert.InRange(origin.X * sign, .12, .14);
+				Assert.InRange(origin.Y, -.01, .01);
+			}
+	}
+
+	[Fact]
 	public void RejectsTorsoWithNoSeparatedLegs()
 	{
 		var mesh = Humanoid(0);
@@ -110,7 +124,7 @@ public sealed class StaticHumanoidBindingTests
 		Near(weaponWrist, points[count + 5]);
 	}
 
-	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false)
+	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false, bool longSkirt = false)
 	{
 		var vertices = new List<SourceVertex>();
 		var triangles = new List<SourceTriangle>();
@@ -136,6 +150,7 @@ public sealed class StaticHumanoidBindingTests
 		Box(.18, .86, .065, 1.34, 1.46, armDrop);
 		Box(-.86, -.18, .065, 1.34, 1.46, armDrop);
 		if (addTail) Box(.32, .48, .06, .38, .83, depth: .15);
+		if (longSkirt) Box(-.38, .38, .22, .23, .98);
 		if (backLayer) Box(-.62, .62, .06, .86, 1.50, depth: .24);
 		return new(vertices, triangles, [new("human", "mesh", 0, vertices.Count, 0, triangles.Count)]);
 	}

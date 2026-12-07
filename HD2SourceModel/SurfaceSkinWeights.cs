@@ -6,7 +6,7 @@ internal static class SurfaceSkinWeights
 	internal readonly record struct SurfaceBone(string Name, Vec3 Start, Vec3 End);
 
 	private readonly record struct Axis(Vec3 Start, Vec3 Delta, double InverseLengthSquared, double Radius);
-	private readonly record struct Neighbor(int Vertex, float Length);
+	internal readonly record struct Neighbor(int Vertex, float Length);
 	private readonly record struct Influence(int Bone, float Distance);
 	private readonly record struct Visit(int Vertex, int Bone);
 
@@ -180,7 +180,7 @@ internal static class SurfaceSkinWeights
 		return .047;
 	}
 
-	private static (int[] Ids, Vec3[] Sites, int[] Representatives, int Count) Weld(Vec3[] points)
+	internal static (int[] Ids, Vec3[] Sites, int[] Representatives, int Count) Weld(Vec3[] points)
 	{
 		var byPosition = new Dictionary<(long X, long Y, long Z), int>(points.Length);
 		var ids = new int[points.Length];
@@ -205,7 +205,7 @@ internal static class SurfaceSkinWeights
 
 	private static long Quantize(double value) => (long)Math.Round(value * WeldScale);
 
-	private static (int[] Offsets, Neighbor[] Neighbors) BuildGraph(
+	internal static (int[] Offsets, Neighbor[] Neighbors) BuildGraph(
 		IReadOnlyList<SourceTriangle> triangles, int[] ids, Vec3[] sites, int siteCount)
 	{
 		var edges = new ulong[checked(triangles.Count * 3)];
@@ -251,7 +251,8 @@ internal static class SurfaceSkinWeights
 		}
 	}
 
-	private static (int[] Component, int[] Sizes) FindComponents(int[] offsets, Neighbor[] neighbors)
+	internal static (int[] Component, int[] Sizes) FindComponents(
+		int[] offsets, Neighbor[] neighbors, bool[]? included = null)
 	{
 		var siteCount = offsets.Length - 1;
 		var component = new int[siteCount];
@@ -260,7 +261,7 @@ internal static class SurfaceSkinWeights
 		var sizes = new int[siteCount];
 		for (var root = 0; root < siteCount; root++)
 		{
-			if (component[root] >= 0 || offsets[root] == offsets[root + 1]) continue;
+			if (component[root] >= 0 || offsets[root] == offsets[root + 1] || included?[root] == false) continue;
 			pending[0] = root;
 			component[root] = root;
 			var count = 1;
@@ -270,7 +271,7 @@ internal static class SurfaceSkinWeights
 				for (var edge = offsets[site]; edge < offsets[site + 1]; edge++)
 				{
 					var next = neighbors[edge].Vertex;
-					if (component[next] >= 0) continue;
+					if (component[next] >= 0 || included?[next] == false) continue;
 					component[next] = root;
 					pending[count++] = next;
 				}

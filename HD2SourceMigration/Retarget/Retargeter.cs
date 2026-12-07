@@ -393,13 +393,14 @@ public sealed partial class Retargeter
 
 		// ---- 4f. 仅网格的手指残差姿态 ---------------------------------------
 		var fingerRows = new List<FingerPoseRow>();
+		var fittedHands = new HashSet<string>(StringComparer.Ordinal);
 		if (_options.FingerPose)
-			outPoints = ApplyFingerPose(outPoints, fingerRows);
+			outPoints = ApplyFingerPose(outPoints, fingerRows, fittedHands);
 
 		// ---- 4g. 仅网格的手掌转正（解出来的） --------------------------------
 		var handRows = new List<HandReorientRow>();
 		if (_options.HandReorient != HandReorientMode.Off)
-			outPoints = ApplyHandReorient(outPoints, handRows);
+			outPoints = ApplyHandReorient(outPoints, handRows, fittedHands);
 
 		// ---- 4h. 仅网格的绕掌法线转手 ---------------------------------------
 		if (Math.Abs(_options.HandTurn) > 1e-12)
@@ -468,6 +469,7 @@ public sealed partial class Retargeter
 			ShoulderFix = _options.ShoulderFix,
 			KneeBlend = _options.KneeBlend,
 			DepthAdjustedKnees = depthAdjustedKnees,
+			NativeFittedHands = fittedHands,
 		};
 	}
 

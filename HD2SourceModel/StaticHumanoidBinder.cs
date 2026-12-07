@@ -1,3 +1,6 @@
+using Section = HD2SourceModel.HumanoidSections.Section;
+using LegSections = (HD2SourceModel.HumanoidSections.Section Left, HD2SourceModel.HumanoidSections.Section Right);
+
 namespace HD2SourceModel;
 
 /// <summary>Bind an upright, separated-limb humanoid in Source coordinates. The HD2 pose is applied downstream.</summary>
@@ -17,16 +20,25 @@ public static class StaticHumanoidBinder
 		var sections = new HumanoidSections(points, geometry.Triangles);
 		var shins = sections.AtHeight(.24);
 		var shinLegs = LegPair(shins);
-		var legs = shinLegs ?? LegPair(sections.AtHeight(.16)) ?? throw Unsupported("小腿截面无法分成左右两侧");
+		var visibleLegs = shinLegs ?? LegPair(sections.AtHeight(.16));
+		var covered = visibleLegs is null ? CoveredLegs.TryTrack(sections) : null;
+		var legs = visibleLegs ?? covered?.At(.24) ?? throw Unsupported("小腿截面无法分成左右两侧");
 		var center = (legs.Left.Middle + legs.Right.Middle) * .5;
 		var waist = Torso(sections, center, .57);
 		var layered = shinLegs is null || waist.Width > .46;
 		HumanoidDepthSlice[] planes = [];
 		if (layered)
 		{
-			var shinPair = LegPair(shins, center) ?? throw Unsupported("小腿无法与脚踝对应");
+			var shinPair = covered?.At(.24) ?? LegPair(shins, center) ?? throw Unsupported("小腿无法与脚踝对应");
 			double depth = (shinPair.Left.Depth + shinPair.Right.Depth) / 2;
 			var radius = (shinPair.Left.Width + shinPair.Right.Width) / 4;
+			if (covered?.At(.43) is { } thighs)
+			{
+				var thighDepth = (thighs.Left.Depth + thighs.Right.Depth) * .5;
+				var torso = sections.ContoursAtHeight(.63).Where(s => s.Low < center && s.High > center &&
+					s.Width is >= .07 and <= .46 && s.Back - s.Front > .04).OrderBy(s => Math.Abs(s.Depth - thighDepth)).FirstOrDefault();
+				if (torso.Width > 0) depth = torso.Depth;
+			}
 			planes = [new(points, geometry.Triangles, depth), new(points, geometry.Triangles, depth - radius * .5)];
 			var cores = planes.SelectMany(p => p.Cut(.57, atSide: false))
 				.Where(s => s.Low < center && s.High > center && s.Width is >= .07 and <= .46).ToArray();
@@ -36,17 +48,18 @@ public static class StaticHumanoidBinder
 		if (waist.Width is < .07 or > .46) throw Unsupported("躯干截面的宽度超出首批人形范围");
 
 		// Track the two legs upward until their silhouettes meet at the pelvis.
+		LegSections? LegsAt(double z) => covered is null ? LegPair(sections.AtHeight(z), layered ? center : null) : covered.At(z);
 		var crotch = .24;
 		var upperLegs = legs;
 		for (var z = .28; z <= .56; z += .035)
 		{
-			var next = LegPair(sections.AtHeight(z), layered ? center : null);
+			var next = LegsAt(z);
 			if (next is null) break;
 			upperLegs = next.Value;
 			crotch = z;
 		}
 		double hipZ = Math.Clamp(crotch + .075, .44, .59);
-		var kneeZ = layered ? FindKneeHeight(sections, center, hipZ) : hipZ * .52;
+		var kneeZ = layered ? FindKneeHeight(LegsAt, hipZ) : hipZ * .52;
 		double shoulderX = layered ? Math.Clamp(waist.Width * .35, .060, .16) : Math.Clamp(waist.Width * .50, .065, .16);
 		ArmJoints LocateArm(int side) => layered ? LayeredArm(planes, center, shoulderX, side)
 			: Arm(points, sections, center, shoulderX, side);
@@ -78,6 +91,7 @@ public static class StaticHumanoidBinder
 		var spine4 = Add("Spine4", spine2, chest, neck);
 		var cervical = Add("Neck1", spine4, neck, head);
 		Add("Head1", cervical, head, Trunk(.96));
+		var hands = new List<(int Side, int Bone, ArmJoints Arm)>();
 		foreach (var side in new[] { 1, -1 })
 		{
 			var prefix = side == 1 ? "L_" : "R_";
@@ -86,12 +100,18 @@ public static class StaticHumanoidBinder
 				arm.Shoulder.Z), arm.Shoulder, side);
 			var upper = Add(prefix + "UpperArm", collar, arm.Shoulder, arm.Elbow, side);
 			var forearm = Add(prefix + "Forearm", upper, arm.Elbow, arm.Wrist, side);
-			Add(prefix + "Hand", forearm, arm.Wrist, arm.Tip, side);
+			var hand = Add(prefix + "Hand", forearm, arm.Wrist, arm.Tip, side);
+			hands.Add((side, hand, arm));
 
-			double? legCenter = layered ? center : null;
-			var knee = LegPoint(sections, kneeZ, side, legCenter);
-			var ankle = LegPoint(sections, .065, side, legCenter);
-			var shoe = LegSection(sections, .035, side, legCenter);
+			Section LegAt(double z)
+			{
+				var pair = LegsAt(z) ?? throw Unsupported("无法分别定位膝盖和脚踝");
+				return side == 1 ? pair.Left : pair.Right;
+			}
+			Vec3 LegPoint(double z) { var section = LegAt(z); return new(section.Middle, section.Depth, z); }
+			var knee = LegPoint(kneeZ);
+			var ankle = LegPoint(.065);
+			var shoe = LegAt(.035);
 			var toe = new Vec3(shoe.Middle, shoe.Front + .15 * (shoe.Back - shoe.Front), .032);
 			// The femoral heads sit above the crotch, below the central pelvic origin.
 			double hipX = layered ? (side == 1 ? upperLegs.Left.Middle : upperLegs.Right.Middle) : knee.X;
@@ -103,22 +123,50 @@ public static class StaticHumanoidBinder
 			Add(prefix + "Toe0", foot, toe, new(shoe.Middle, shoe.Front, .019), side, true);
 		}
 
-		var sourceBones = bones.Select((bone, index) =>
-		{
-			var bind = Frame(bone.Start * height + origin, bone.End - bone.Start);
-			return new SourceBone(index, "ValveBiped.Bip01_" + bone.Name, bone.Parent, bind.Inverse(), bind, null);
-		}).ToArray();
 		var skinned = new SourceVertex[points.Length];
 		for (int i = 0; i < skinned.Length; i++)
 			skinned[i] = Skin(geometry.Vertices[i], points[i], center, bones);
 		if (layered)
 			SurfaceSkinWeights.Apply(points, geometry.Triangles, skinned, bones.Select(b =>
 				new SurfaceSkinWeights.SurfaceBone(b.Name, b.Start, b.End)).ToArray());
+		var diagnostics = new List<SourceModelDiagnostic>();
+		foreach (var (side, hand, arm) in hands)
+		{
+			var fingers = StaticHandBinder.Bind(points, geometry.Triangles, skinned, hand, bones.Count, arm.Elbow, arm.Wrist, out var wrist);
+			if (fingers is null)
+			{
+				var label = side == 1 ? "左手" : "右手";
+				diagnostics.Add(new("GLB_FINGERS_UNRESOLVED", $"无骨 GLB 的{label}未分离出五根手指，继续使用掌骨权重。"));
+				continue;
+			}
+
+			var prefix = side == 1 ? "L_" : "R_";
+			var forearm = bones[hand].Parent;
+			bones[forearm] = bones[forearm] with { End = wrist };
+			bones[hand] = bones[hand] with { Start = wrist };
+			for (var finger = 0; finger < fingers.Length; finger++)
+			{
+				var chain = fingers[finger];
+				var parent = hand;
+				for (var joint = 0; joint < chain.Length - 1; joint++)
+				{
+					var suffix = joint == 0 ? string.Empty : joint.ToString(System.Globalization.CultureInfo.InvariantCulture);
+					parent = Add($"{prefix}Finger{finger}{suffix}", parent, chain[joint], chain[joint + 1], side);
+				}
+			}
+		}
+
+		var sourceBones = bones.Select((bone, index) =>
+		{
+			var bind = Frame(bone.Start * height + origin, bone.End - bone.Start);
+			return new SourceBone(index, "ValveBiped.Bip01_" + bone.Name, bone.Parent, bind.Inverse(), bind, null);
+		}).ToArray();
 		var parts = geometry.Parts.Select(p => new SourceBodyPart(p.BodyPart,
 			[new SourceBodyPartModel(p.Model, p.VertexCount, p.VertexStart, [])])).ToArray();
 		var model = new SourceModelDocument(2, name, 0, sourceBones, parts, materials, [])
 		{
-			MaterialRefs = materials.Select(m => new SourceMaterialRef(m, "", 0)).ToArray()
+			MaterialRefs = materials.Select(m => new SourceMaterialRef(m, "", 0)).ToArray(),
+			Diagnostics = diagnostics
 		};
 		return new(model, geometry with { Vertices = skinned }, skinned.Length, false);
 	}
@@ -154,26 +202,59 @@ public static class StaticHumanoidBinder
 		return legs[0].Middle > legs[1].Middle ? (legs[0], legs[1]) : (legs[1], legs[0]);
 	}
 
-	private static HumanoidSections.Section LegSection(HumanoidSections sections, double z, int side, double? center)
+	private sealed class CoveredLegs(HumanoidSections sections, LegSections ankles)
 	{
-		var pair = LegPair(sections.AtHeight(z), center) ?? throw Unsupported("无法分别定位膝盖和脚踝");
-		return side == 1 ? pair.Left : pair.Right;
+		private readonly SortedList<double, LegSections> _track = new() { [.065] = ankles };
+		private double _end = double.PositiveInfinity;
+		internal static CoveredLegs? TryTrack(HumanoidSections sections)
+		{
+			if (LegPair(sections.AtHeight(.065)) is not { } ankles) return null;
+			var track = new CoveredLegs(sections, ankles);
+			var previous = ankles;
+			for (var z = .085; z <= .58; z += .02)
+			{
+				if (track.Follow(z, previous) is not { } next) { track._end = z; break; }
+				track._track.Add(z, next);
+				previous = next;
+			}
+			return track._end > .24 ? track : null;
+		}
+
+		internal LegSections? At(double z)
+		{
+			if (z >= _end) return null;
+			if (_track.TryGetValue(z, out var hit)) return hit;
+			var nearest = _track.MinBy(pair => Math.Abs(pair.Key - z)).Value;
+			return Follow(z, nearest);
+		}
+
+		private LegSections? Follow(double z, LegSections previous)
+		{
+			var contours = sections.ContoursAtHeight(z);
+			var mid = (ankles.Left.Middle + ankles.Right.Middle) * .5;
+			Section Closest(Section from, bool left) => contours.Where(s =>
+					(left ? s.Low > mid : s.High < mid) && s.Width is > .012 and < .18 &&
+					s.Back - s.Front is > .012 and < .23 && Math.Abs(s.Depth - from.Depth) < .04 &&
+					Math.Abs(s.Middle - from.Middle) < .04 && s.Width > from.Width * .45 && s.Width < from.Width * 2.2)
+				.OrderBy(s => Math.Abs(s.Depth - from.Depth) + Math.Abs(s.Middle - from.Middle) + Math.Abs(s.Width - from.Width) * .5)
+				.FirstOrDefault();
+			var l = Closest(previous.Left, true);
+			var r = Closest(previous.Right, false);
+			if (l.Width == 0 || r.Width == 0 || Math.Abs(l.Depth - r.Depth) > .045 ||
+				Math.Abs((l.Middle + r.Middle) * .5 - mid) > .025 || Math.Min(l.Width, r.Width) < .4 * Math.Max(l.Width, r.Width))
+				return null;
+			return (l, r);
+		}
 	}
 
-	private static Vec3 LegPoint(HumanoidSections sections, double z, int side, double? center)
-	{
-		var leg = LegSection(sections, z, side, center);
-		return new(leg.Middle, leg.Depth, z);
-	}
-
-	private static double FindKneeHeight(HumanoidSections sections, double center, double hipZ)
+	private static double FindKneeHeight(Func<double, LegSections?> atHeight, double hipZ)
 	{
 		// Look for the bilateral narrowing between the calf belly and lower thigh.
 		// Cylindrical legs or heavy boots may hide it; keep the proportion estimate there.
 		var widths = new List<(double Height, double Width)>();
 		for (var z = hipZ * .49; z <= hipZ * .82; z += .012)
 		{
-			var legs = LegPair(sections.AtHeight(z), center);
+			var legs = atHeight(z);
 			if (legs is null) break;
 			widths.Add((z, (legs.Value.Left.Width + legs.Value.Right.Width) * .5));
 		}

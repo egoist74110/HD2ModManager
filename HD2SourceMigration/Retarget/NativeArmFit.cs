@@ -14,7 +14,7 @@ internal readonly record struct NativeArmFit(Mat4? Upper, Mat4? Forearm)
 		collarPose is { } collar && armPose is { } arm && arm.TryInvert(out var undoArm)
 			? undoArm.TransformPoint(collar.TransformPoint(shoulder)) : shoulder;
 
-	private static Mat4? Segment(Vec3 start, Vec3 end, Vec3 targetStart, Vec3 targetEnd, Mat4 bindDelta)
+	internal static Mat4? Segment(Vec3 start, Vec3 end, Vec3 targetStart, Vec3 targetEnd, Mat4 bindDelta)
 	{
 		var axis = end - start;
 		var lengthSquared = Vec3.Dot(axis, axis);

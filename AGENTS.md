@@ -62,6 +62,12 @@
 - 提交前跑全量测试：`dotnet test -c Debug`，绿了再提交。
 - 管理器开着会锁 `bin\`：构建前可 `Stop-Process -Name HD2ModManager -Force`（用户允许）。
 
+### .NET 后台进程必须清理
+
+- 构建和测试前记录已有的 .NET 进程。一次只跑一条解决方案级命令，默认使用 `-m:2 --disable-build-servers` 限制 MSBuild 并发并避免复用后台节点。
+- 构建、测试或临时转换结束后，即使失败或取消，也必须回收本次启动的构建节点、编译服务器、测试宿主和临时 CLI。若有遗留构建服务器，确认没有其他正在进行的构建后运行 `dotnet build-server shutdown`。
+- 交付前核对进程命令行、PID 和启动时间，确认本次临时进程数为零。仍有残留时按已核实的 PID 清理并复查。保留用户正在使用的桌面管理器、dev watcher 和其他项目的进程，禁止按进程名批量强杀。
+
 ## 桌面 dev 预览规矩（必守）
 
 - 用户验收一律通过桌面快捷方式 `C:\Users\q1243\Desktop\HD2 Mod Manager (dev).lnk`（`tools\watch-hd2.cmd Release`）查看，不要让用户自己去 `bin\` 找 exe。

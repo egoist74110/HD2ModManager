@@ -3015,7 +3015,9 @@ public static class CliApplication
 			// merge 模式下只用合并给的说明：切分那句"部位 X 没有任何三角形"在补位成功之后
 			// 就不再是结论（部位是有的，只是没长在固定 bodypart 里），留着会让通知里出现
 			// 六条自相矛盾的告警。
-			var segmentationNotes = new List<string>();
+			var segmentationNotes = inputs.Model.Diagnostics
+				.Where(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED")
+				.Select(diagnostic => diagnostic.Message).ToList();
 			if (string.IsNullOrWhiteSpace(wanted) || wanted.Equals("merge", StringComparison.OrdinalIgnoreCase))
 			{
 				var merged = SourceSegmentation.MergeComponentsIntoBodyParts(inputs.Geometry, split.Groups);
@@ -3229,7 +3231,8 @@ public static class CliApplication
 				eyeFrame: EyeFrame.FromBones(inputs.Model.Bones),
 				noDrawPolicy: ResolveNoDrawPolicy(invocation.Options),
 				idNamespace: ResolveIdNamespace(invocation.Options),
-				mergeHeadIntoTorso: MergeHeadIntoArmour(invocation.Options)).ConfigureAwait(false);
+				mergeHeadIntoTorso: MergeHeadIntoArmour(invocation.Options),
+				flipVForUnit: SourceAssetArchive.IsGlbPath(inputs.VpkPath)).ConfigureAwait(false);
 
 			if (segmentationNotes.Count != 0)
 				package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };
@@ -4224,7 +4227,9 @@ public static class CliApplication
 		// merge 模式下只用合并给的说明：切分那句"部位 X 没有任何三角形"在补位成功之后
 		// 就不再是结论（部位是有的，只是没长在固定 bodypart 里），留着会让通知里出现
 		// 六条自相矛盾的告警。
-		var segmentationNotes = new List<string>();
+		var segmentationNotes = inputs.Model.Diagnostics
+			.Where(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED")
+			.Select(diagnostic => diagnostic.Message).ToList();
 		// bodygroup 变体 → section 分段。只有 merge 那条路会给（其它模式把每个部件当独立 Unit，
 		// 变体天然分开，不需要按段再分一次）。
 		IReadOnlyDictionary<int, int>? variantByTriangle = null;
@@ -4359,7 +4364,9 @@ public static class CliApplication
 			// bodygroup 变体：让同一个材质下的不同变体各成一段，并把非默认变体标成"默认关"。
 			variantByTriangle: variantByTriangle,
 			defaultOffVariants: defaultOffVariants,
-				onProgress: ReportAssembleProgress).ConfigureAwait(false);
+			onProgress: ReportAssembleProgress,
+			// GLB source sampling uses bottom-origin V; the Unit samples the unchanged image from the top.
+			flipVForUnit: SourceAssetArchive.IsGlbPath(inputs.VpkPath)).ConfigureAwait(false);
 
 		if (segmentationNotes.Count != 0)
 			package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };

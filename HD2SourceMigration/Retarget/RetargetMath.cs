@@ -286,6 +286,29 @@ public static class RetargetMath
 		- (m[0, 1] * ((m[1, 0] * m[2, 2]) - (m[1, 2] * m[2, 0])))
 		+ (m[0, 2] * ((m[1, 0] * m[2, 1]) - (m[1, 1] * m[2, 0])));
 
+	// Complete two strongest singular directions with a cross product. This gives a proper
+	// rotation even when the one-ring is planar or its source tangent frame was reflected.
+	internal static Mat3 SurfaceRotation(double[,] covariance)
+	{
+		OneSidedJacobi(covariance, 3, 3, out var u, out var v);
+		Vec3 Column(double[,] m, int k) => new(m[0, k], m[1, k], m[2, k]);
+		double Strength(int k)
+		{
+			var direction = Column(v, k);
+			var mapped = Column(covariance, 0) * direction.X + Column(covariance, 1) * direction.Y + Column(covariance, 2) * direction.Z;
+			return Vec3.Dot(mapped, mapped);
+		}
+		var order = new[] { 0, 1, 2 }.OrderByDescending(Strength).ToArray();
+		Mat3 Plane(double[,] frame)
+		{
+			var a = Column(frame, order[0]);
+			var c = Vec3.Cross(a, Column(frame, order[1])).Normalized();
+			return Mat3.FromColumns(a, Vec3.Cross(c, a), c);
+		}
+		if (Strength(order[1]) < 1e-30) return Mat3.Identity;
+		return Plane(v) * Plane(u).Transposed();
+	}
+
 	private static double[,] Multiply3(double[,] a, double[,] b)
 	{
 		var r = new double[3, 3];

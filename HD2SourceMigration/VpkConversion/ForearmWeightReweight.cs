@@ -117,10 +117,10 @@ public static class ForearmWeightReweight
 	/// <summary>ROI 半径（米）。</summary>
 	public const double Radius = 0.10;
 
-	private static readonly (uint Elbow, uint Hand, uint Twist)[] Sides =
+	private static readonly (string Side, uint Elbow, uint Hand, uint Twist)[] Sides =
 	[
-		(LeftElbow, LeftHand, LeftHandTwist),
-		(RightElbow, RightHand, RightHandTwist),
+		("l", LeftElbow, LeftHand, LeftHandTwist),
+		("r", RightElbow, RightHand, RightHandTwist),
 	];
 
 	/// <summary>
@@ -129,14 +129,18 @@ public static class ForearmWeightReweight
 	/// </summary>
 	/// <param name="position">该顶点在**最终网格**里的位置（HD2 世界坐标，米）。</param>
 	public static void Apply(
-		Dictionary<uint, double> weights, Vec3 position, UnitTransformInfo avatarTransformInfo)
+		Dictionary<uint, double> weights, Vec3 position, UnitTransformInfo avatarTransformInfo) =>
+		Apply(weights, position, avatarTransformInfo, null);
+
+	internal static void Apply(Dictionary<uint, double> weights, Vec3 position,
+		UnitTransformInfo avatarTransformInfo, IReadOnlySet<string>? fittedHands)
 	{
 		ArgumentNullException.ThrowIfNull(weights);
 		ArgumentNullException.ThrowIfNull(avatarTransformInfo);
 		if (weights.Count == 0)
 			return;
 
-		foreach (var (elbowHash, handHash, twistHash) in Sides)
+		foreach (var (side, elbowHash, handHash, twistHash) in Sides)
 		{
 			if (!TryHead(avatarTransformInfo, elbowHash, out var elbowHead)
 				|| !TryHead(avatarTransformInfo, handHash, out var handHead))
@@ -157,8 +161,12 @@ public static class ForearmWeightReweight
 			var radius = perpendicular.Length;
 
 			// ROI 越过手腕：交接斜坡横跨 t/L = 1，只到 L 会把它截断、在腕部留台阶。
-			var end = Math.Max(length, HandEnd * length);
-			if (radius >= Radius || t <= 0 || t >= end)
+			var end = HandEnd * length;
+			// The fitted palm can leave the forearm cylinder sideways or past its end.
+			// Keep the same wrist ramp, then finish the handoff instead of restoring source elbow weights.
+			var fittedPalm = fittedHands?.Contains(side) == true && t >= HandStart * length &&
+				weights.ContainsKey(handHash);
+			if (!fittedPalm && (radius >= Radius || t <= 0 || t >= end))
 				continue;
 
 			// 这三根骨的总权重；其余（含手指骨）原样保留。
