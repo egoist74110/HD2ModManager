@@ -7,6 +7,11 @@ Windows 记录确认已有 GMA 转换能在舰桥显示 Nanachi 和经典初音�
 - 导入规划、模型检查、材质读取、原包留存和重构建使用同一个 GLB 适配入口。肩缝、站姿和持枪拟合复用现有 NativeArmFit。
 - 用静态人形实包和可重复的合成样本检查左右侧、关节位置、权重与材质；回归已有 GMA/VPK。运行构建及测试。Windows 游戏内单独检查肩缝、持枪双腕和贴图。
 
+## 2026-12-07 进度
+
+- `codex/gmod-character-import` 分支已推送无骨 GLB 导入和自动绑骨实现。Windows Release 构建通过，6 个测试项目合计 3270 项通过、0 项失败、1 项跳过。[实现提交 cb8e575c](https://github.com/egoist74110/HD2ModManager/commit/cb8e575ccfbe9cbc0101a415e0b551462a440d1b) · [Windows CI 结果](https://github.com/egoist74110/HD2ModManager/actions/runs/47795633193)
+- Gemini 原始 GLB 已通过导入规划和离线重定向，自动生成的 22 根骨骼全部映射到潜兵骨架。下一步在有完整游戏数据的 Windows 管理器中写出并部署 patch，进舰桥检查贴图、站姿肩缝及持枪时双腕的位置。
+
 ## CLI 离线验收
 
 - `source inspect` 读取 `CesiumMan-unskinned-control.glb` 和 `RiggedFigure-unskinned-control.glb`。两者各有 22 根骨、1 个材质和 0 根 jiggle 骨。顶点和三角形分别为 3273 和 4672、370 和 256。报告记录实际 GLB 路径。
@@ -17,7 +22,7 @@ Windows 记录确认已有 GMA 转换能在舰桥显示 Nanachi 和经典初音�
 - 用此前提取的游戏 avatar Unit TocData 运行 `source retarget`，两份对照各有 22 根源骨映射到 107 根目标骨架中的对应骨，输出顶点全部为有限数。独立回归用带已知肩部站姿变换的目标骨架检查肩缝、肘和腕部接点。
 - 首批按 glTF 的 +Y 向上、+Z 向前约定识别角色。手掌整块绑定；基础色和透明度支持单个内嵌 PNG/JPEG（每边最多 4096 像素）。顶点色和额外 PBR 通道有诊断。宽袖、长发和尾巴等几何是否干扰人体定位，需用实际生成文件检验。
 - 本机缺少完整游戏 data。实际 patch 写出、Windows 游戏内的肩缝、持枪双腕和贴图待验收。
-- macOS 上的 Windows 目标 Debug 构建为 0 警告、0 错误。SourceModel 全部 122 项通过，自动绑定与共享手臂拟合定向测试 6 项通过。全套测试仍有与此前基线相同的 22 个失败用例，以及 `IasUpdateHttpTests` 对 Windows 项目的编译依赖。Windows 已记录的全绿结果对应此前的 GMA 提交。
+- macOS 上的 Windows 目标 Debug 构建为 0 警告、0 错误。SourceModel 全部 122 项通过，自动绑定与共享手臂拟合定向测试 6 项通过。全套测试仍有与此前基线相同的 22 个失败用例，以及 `IasUpdateHttpTests` 对 Windows 项目的编译依赖。
 
 ## Gemini 原始生成模型验收
 
