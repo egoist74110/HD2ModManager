@@ -22,11 +22,34 @@ public interface ISourceAssetArchive : IDisposable
 public static class SourceAssetArchive
 {
 	public static bool IsSupportedPath(string path) =>
-		path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ||
+		IsGlbPath(path) || path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ||
 		path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
 
-	public static ISourceAssetArchive Open(string path) =>
-		path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase)
-			? GmaArchive.Open(path)
-			: VpkArchive.Open(path);
+	public static bool IsGlbPath(string path) => path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase);
+
+	public static ISourceAssetArchive Open(string path)
+	{
+		if (IsGlbPath(path)) return GlbAssetArchive.Open(path);
+		return path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ? GmaArchive.Open(path) : VpkArchive.Open(path);
+	}
+
+	public static bool HasModel(ISourceAssetArchive archive)
+		=> archive is GlbAssetArchive || archive.WithExtension("mdl").Any();
+
+	/// <summary>读取同一套重定向输入，并保留来源的真实模型路径。</summary>
+	public static (SourceCharacter Character, string ModelPath, string VertexPath, string IndexPath) ReadCharacter(
+		ISourceAssetArchive archive, string archivePath, string? modelStem = null)
+	{
+		if (archive is GlbAssetArchive glb)
+		{
+			var stem = Path.GetFileNameWithoutExtension(archivePath);
+			if (!string.IsNullOrWhiteSpace(modelStem)
+				&& !stem.Contains(Path.GetFileNameWithoutExtension(modelStem), StringComparison.OrdinalIgnoreCase))
+				throw new InvalidDataException($"GLB 只有一个活动场景，模型「{modelStem}」与文件名「{stem}」不匹配。");
+			return (glb.Character, archivePath, string.Empty, string.Empty);
+		}
+
+		var files = SourceModelLocator.Resolve(archive, modelStem);
+		return (SourceCharacter.Read(archive, files), files.Mdl.Path, files.Vvd.Path, files.Vtx.Path);
+	}
 }

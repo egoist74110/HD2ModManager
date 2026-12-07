@@ -17,6 +17,7 @@ namespace HD2SourceMigration.VpkConversion;
 /// <b>内存策略</b>：只把"名字 → (哪个包, 第几条)"记下来，<b>不常驻</b>任何 VPK。
 /// 每个包扫完就关，读的时候再开一次。几百个包 × 两万条目若常驻会吃掉大量内存，
 /// 而真正要读的贴图只有几十张。
+/// GLB 的材质数据来自内存，同一次转换借用已经打开的 GLB，不按贴图重开文件。
 /// </para>
 /// <para><b>同名冲突</b>：按传入顺序，<b>先出现的赢</b>——这是确定的，不是任意的。</para>
 /// <para>
@@ -33,6 +34,7 @@ public sealed class SourceMaterialSource
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vmts;
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vtfs;
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vtfPaths;
+	private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets;
 	private readonly List<string> failures;
 	private readonly HashSet<string> ownedVmts;
 	private readonly HashSet<string> ownedVtfs;
@@ -47,6 +49,7 @@ public sealed class SourceMaterialSource
 		string? primaryVpkPath,
 		HashSet<string> ownedVmts,
 		HashSet<string> ownedVtfs,
+		IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets,
 		Action<string>? onAssetRead = null)
 	{
 		VpkPaths = vpkPaths;
@@ -57,6 +60,7 @@ public sealed class SourceMaterialSource
 		PrimaryVpkPath = primaryVpkPath;
 		this.ownedVmts = ownedVmts;
 		this.ownedVtfs = ownedVtfs;
+		this.glbAssets = glbAssets;
 		this.onAssetRead = onAssetRead;
 	}
 
@@ -87,6 +91,13 @@ public sealed class SourceMaterialSource
 
 	/// <summary>可选回调记录实际读取的 VPK。并行材质转换时，回调可能被并发调用。</summary>
 	public static SourceMaterialSource Open(IEnumerable<string> vpkPaths, Action<string>? onAssetRead)
+		=> Open(vpkPaths, onAssetRead, openGlb: null);
+
+	internal static SourceMaterialSource ScopeGlb(GlbAssetArchive archive, string path)
+		=> Open([path], onAssetRead: null, openGlb: archive).ScopedTo(path);
+
+	private static SourceMaterialSource Open(
+		IEnumerable<string> vpkPaths, Action<string>? onAssetRead, GlbAssetArchive? openGlb)
 	{
 		ArgumentNullException.ThrowIfNull(vpkPaths);
 		var ordered = new List<string>();
@@ -104,15 +115,16 @@ public sealed class SourceMaterialSource
 		var vmts = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfs = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfPaths = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
+		var glbAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(StringComparer.OrdinalIgnoreCase);
 		var failures = new List<string>();
 		foreach (var path in ordered)
-			Index(path, vmts, vtfs, vtfPaths, failures);
+			Index(path, vmts, vtfs, vtfPaths, glbAssets, failures, openGlb);
 
 		return new SourceMaterialSource(
 			ordered, vmts, vtfs, vtfPaths, failures,
 			primaryVpkPath: null,
 			ownedVmts: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-			ownedVtfs: new HashSet<string>(StringComparer.OrdinalIgnoreCase), onAssetRead: onAssetRead);
+			ownedVtfs: new HashSet<string>(StringComparer.OrdinalIgnoreCase), glbAssets, onAssetRead);
 	}
 
 	/// <summary>把一个目录（或一组目录）下所有 VPK 展开成路径列表，再交给 <see cref="Open"/>。</summary>
@@ -149,11 +161,22 @@ public sealed class SourceMaterialSource
 		Dictionary<string, (string VpkPath, string EntryPath)> vmts,
 		Dictionary<string, (string VpkPath, string EntryPath)> vtfs,
 		Dictionary<string, (string VpkPath, string EntryPath)> vtfPaths,
-		List<string> failures)
+		Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets,
+		List<string> failures,
+		GlbAssetArchive? openGlb = null)
 	{
 		try
 		{
-			using var archive = SourceAssetArchive.Open(vpkPath);
+			using var opened = openGlb is null ? SourceAssetArchive.Open(vpkPath) : null;
+			var archive = openGlb ?? opened!;
+			// GLB 的 VMT/VTF 都是内存资源。调用方持有档案时直接复用，否则只留下材质条目。
+			if (archive is GlbAssetArchive)
+				glbAssets.Add(vpkPath, archive.Entries.ToDictionary(entry => entry.Path, entry =>
+				{
+					if (openGlb is not null) return (Func<byte[]>)(() => openGlb.Read(entry));
+					var bytes = archive.Read(entry);
+					return () => bytes.ToArray();
+				}, StringComparer.OrdinalIgnoreCase));
 			foreach (var entry in archive.Entries)
 			{
 				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
@@ -195,29 +218,30 @@ public sealed class SourceMaterialSource
 		var vtfs = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfPaths = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var failures = new List<string>();
+		var assets = glbAssets;
 
-		try
+		if (glbAssets.TryGetValue(full, out var generated))
 		{
-			using var archive = SourceAssetArchive.Open(full);
-			foreach (var entry in archive.Entries)
+			foreach (var path in generated.Keys)
 			{
-				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
+				var stem = Path.GetFileNameWithoutExtension(path);
+				if (path.EndsWith(".vmt", StringComparison.OrdinalIgnoreCase))
+					vmts.TryAdd(stem, (full, path));
+				else if (path.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase))
 				{
-					ownedVmts.Add(entry.FileName);
-					vmts.TryAdd(entry.FileName, (full, entry.Path));
-				}
-				else if (entry.Extension.Equals("vtf", StringComparison.OrdinalIgnoreCase))
-				{
-					ownedVtfs.Add(entry.FileName);
-					vtfs.TryAdd(entry.FileName, (full, entry.Path));
-					vtfPaths.TryAdd(VmtDocument.NormalizePath(entry.Path), (full, entry.Path));
+					vtfs.TryAdd(stem, (full, path));
+					vtfPaths.TryAdd(VmtDocument.NormalizePath(path), (full, path));
 				}
 			}
 		}
-		catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
+		else
 		{
-			failures.Add($"{full}：{exception.Message}");
+			var scopedAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(glbAssets, StringComparer.OrdinalIgnoreCase);
+			Index(full, vmts, vtfs, vtfPaths, scopedAssets, failures);
+			assets = scopedAssets;
 		}
+		ownedVmts.UnionWith(vmts.Keys);
+		ownedVtfs.UnionWith(vtfs.Keys);
 
 		// 兜底：整批索引里主 VPK 没有的名字。
 		foreach (var (name, location) in this.vmts)
@@ -230,7 +254,7 @@ public sealed class SourceMaterialSource
 		// 主 VPK 本身打不开时，`failures` 已经有它；整批的旧失败也一并带过来，别丢信息。
 		failures.AddRange(this.failures);
 
-		return new SourceMaterialSource([full], vmts, vtfs, vtfPaths, failures, full, ownedVmts, ownedVtfs, onAssetRead);
+		return new SourceMaterialSource([full], vmts, vtfs, vtfPaths, failures, full, ownedVmts, ownedVtfs, assets, onAssetRead);
 	}
 
 	/// <summary>按材质裸名读 <c>.vmt</c> 字节。名字可带或不带 <c>.vmt</c> 后缀。</summary>
@@ -366,11 +390,20 @@ public sealed class SourceMaterialSource
 		if (string.IsNullOrWhiteSpace(name) || !index.TryGetValue(name, out var location))
 			return false;
 
-		using var archive = SourceAssetArchive.Open(location.VpkPath);
-		var entry = archive.Find(location.EntryPath);
-		if (entry is null)
-			return false;
-		bytes = archive.Read(entry);
+		if (glbAssets.TryGetValue(location.VpkPath, out var generated))
+		{
+			if (!generated.TryGetValue(location.EntryPath, out var material))
+				return false;
+			bytes = material();
+		}
+		else
+		{
+			using var archive = SourceAssetArchive.Open(location.VpkPath);
+			var entry = archive.Find(location.EntryPath);
+			if (entry is null)
+				return false;
+			bytes = archive.Read(entry);
+		}
 		onAssetRead?.Invoke(location.VpkPath);
 		return true;
 	}

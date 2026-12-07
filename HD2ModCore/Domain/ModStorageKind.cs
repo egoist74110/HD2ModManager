@@ -24,6 +24,6 @@ public enum ModStorageKind
 	/// <summary>分件 Mod：根上有来源 patch，另有基底目录（<c>sectional/</c>）承载转换产物。</summary>
 	Sectional,
 
-	/// <summary>来源包转换 Mod：根上保留 VPK 或 GMA，基底目录承载转换产物。</summary>
+	/// <summary>来源文件转换 Mod：根上保留 VPK、GMA 或 GLB，基底目录承载转换产物。</summary>
 	Vpk2Patch,
 }

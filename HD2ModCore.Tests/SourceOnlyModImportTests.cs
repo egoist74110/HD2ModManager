@@ -17,6 +17,7 @@ public sealed class SourceOnlyModImportTests
 	[Theory]
 	[InlineData("Lunalice_Bill.vpk", true)]
 	[InlineData("player_001.GMA", false)]
+	[InlineData("player_001.GLB", false)]
 	public async Task ImportFolderAsync_AcceptsSourceOnlyFolder(string fileName, bool isVpk)
 	{
 		var root = Path.Combine(Path.GetTempPath(), "hd2coretests", Guid.NewGuid().ToString("N"));

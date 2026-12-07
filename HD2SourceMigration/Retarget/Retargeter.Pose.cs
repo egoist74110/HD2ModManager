@@ -460,22 +460,17 @@ public sealed partial class Retargeter
 		var result = new Vec3[points.Count];
 		for (var k = 0; k < points.Count; k++)
 		{
-			var bestBone = -1;
-			var bestWeight = -1.0;
+			// Head and torso can share one continuous surface (long hair, collars).
+			// Use the same influence weights as skinning at that boundary.
+			var headWeight = 0.0;
 			for (var j = 0; j < 3; j++)
 			{
-				if (_weights[k][j] <= bestWeight)
-					continue;
-				bestBone = _boneIndices[k][j];
-				bestWeight = _weights[k][j];
+				if (_weights[k][j] > 0 && _resolved.TryGetValue(_boneIndices[k][j], out var resolvedBone)
+					&& subtree.Contains(resolvedBone))
+					headWeight += _weights[k][j];
 			}
-
-			var selected = bestBone >= 0
-				&& _resolved.TryGetValue(bestBone, out var resolvedBone)
-				&& subtree.Contains(resolvedBone);
-			result[k] = selected
-				? pivot + ((points[k] - pivot) * _options.HeadScale)
-				: points[k];
+			result[k] = headWeight <= 0 ? points[k] :
+				pivot + (points[k] - pivot) * (1 + Math.Clamp(headWeight, 0, 1) * (_options.HeadScale - 1));
 		}
 
 		return result;

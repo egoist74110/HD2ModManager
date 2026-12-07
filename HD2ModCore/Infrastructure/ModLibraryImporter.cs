@@ -108,7 +108,7 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 				if (sourceCount != 0)
 				{
 					throw new InvalidDataException(
-						$"管理器没能处理这个压缩包里的 {sourceCount} 个来源包（VPK 或 GMA）。"
+						$"管理器没能处理这个压缩包里的 {sourceCount} 个来源文件（VPK、GMA 或 GLB）。"
 						+ "可以把来源包单独拖进管理器重试。");
 				}
 			}

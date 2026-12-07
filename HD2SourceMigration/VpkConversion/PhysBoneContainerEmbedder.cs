@@ -188,7 +188,7 @@ public static class PhysBoneContainerEmbedder
 		{
 			if (!File.Exists(explicitPath))
 			{
-				reason = $"来源 VPK 不存在：{explicitPath}";
+				reason = $"找不到来源文件：{explicitPath}";
 				return null;
 			}
 
@@ -200,7 +200,7 @@ public static class PhysBoneContainerEmbedder
 			return found[0];
 		if (found.Length == 0)
 		{
-			reason = $"Mod 目录里既没有 {PhysBoneRigSidecar.FileName} 也没有 .vpk/.gma，无从取物理参数";
+			reason = $"Mod 目录里找不到 {PhysBoneRigSidecar.FileName} 或来源模型文件";
 			return null;
 		}
 

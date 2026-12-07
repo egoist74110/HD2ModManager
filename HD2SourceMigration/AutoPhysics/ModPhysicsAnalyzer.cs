@@ -259,6 +259,14 @@ public sealed class ModPhysicsAnalyzer
 		try
 		{
 			using var archive = SourceAssetArchive.Open(path);
+			if (archive is GlbAssetArchive glb)
+			{
+				cancellationToken.ThrowIfCancellationRequested();
+				var model = glb.Character.Model;
+				var unit = GeometryInputs.Source(path, model, [(0, glb.Character.Geometry)]);
+				units.Add(PhysicsCoverage.Analyze(unit, PhysicsBindings.Source(model)));
+				return Summarize(Path.GetFileName(path), path, units, issues);
+			}
 			foreach (var item in archive.Entries.Where(entry => entry.Path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
 				.OrderBy(entry => entry.Path, StringComparer.Ordinal))
 			{
@@ -278,7 +286,10 @@ public sealed class ModPhysicsAnalyzer
 				catch (Exception ex) when (InputError(ex)) { issues.Add(new(item.Path, "sourceModelRead", ex.Message)); }
 			}
 		}
-		catch (Exception ex) when (InputError(ex)) { issues.Add(new(path, "vpkRead", ex.Message)); }
+		catch (Exception ex) when (InputError(ex))
+		{
+			issues.Add(new(path, SourceAssetArchive.IsGlbPath(path) ? "glbRead" : "vpkRead", ex.Message));
+		}
 		return Summarize(Path.GetFileName(path), path, units, issues);
 	}
 

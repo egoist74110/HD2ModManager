@@ -33,15 +33,20 @@ public static class SourceRetargetPipeline
 		ArgumentNullException.ThrowIfNull(vpkPath);
 		var start = Stopwatch.GetTimestamp();
 		using var archive = SourceAssetArchive.Open(vpkPath);
-		var files = SourceModelLocator.Resolve(archive, modelStem);
-		var stem = files.Mdl.Path[..^4];
-		recordTiming?.Invoke("定位 Source 模型", Stopwatch.GetElapsedTime(start));
-		start = Stopwatch.GetTimestamp();
-		var (model, geometry, _, _) = SourceCharacter.Read(archive, files);
-		if (archive is GmaArchive && SourceCharacter.GetRigProblem(model) is { } problem)
-			throw new InvalidDataException($"{files.Mdl.Path}：{problem}");
+		recordTiming?.Invoke("打开来源包", Stopwatch.GetElapsedTime(start));
+		return LoadSource(archive, vpkPath, modelStem, recordTiming);
+	}
+
+	internal static RetargetInputs LoadSource(
+		ISourceAssetArchive archive, string vpkPath, string? modelStem, Action<string, TimeSpan>? recordTiming = null)
+	{
+		var start = Stopwatch.GetTimestamp();
+		var (character, modelPath, _, _) = SourceAssetArchive.ReadCharacter(archive, vpkPath, modelStem);
+		var (model, geometry, _, _) = character;
+		if (archive is GmaArchive or GlbAssetArchive && SourceCharacter.GetRigProblem(model) is { } problem)
+			throw new InvalidDataException($"{modelPath}：{problem}");
 		recordTiming?.Invoke("解析源模型", Stopwatch.GetElapsedTime(start));
-		return new RetargetInputs(vpkPath, stem, files.Mdl.Path, model, geometry, Hd2Rig.Empty);
+		return new RetargetInputs(vpkPath, modelPath[..^4], modelPath, model, geometry, Hd2Rig.Empty);
 	}
 
 	/// <summary>

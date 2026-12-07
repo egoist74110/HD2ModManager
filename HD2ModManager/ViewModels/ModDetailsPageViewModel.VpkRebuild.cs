@@ -42,14 +42,14 @@ public partial class ModDetailsPageViewModel
 		var directory = Path.Combine(_library.ModsRootDirectory, node.RelativePath);
 
 		// **两档 sectional 系列同一个入口**，只是来源与转换机不同：
-		//   有来源包（VPK 或 GMA） → VpkRebuildService（CLI 转换）
+		//   有模型来源文件        → VpkRebuildService（CLI 转换）
 		//   有 sectional-source.json → Legacy2SectionalConverter（根上来源 patch）
 		// 两者都在时以原包为准。
 		var useVpkSource = VpkRebuildService.FindSourcePackageCount(directory) != 0;
 		var useSectionalSource = !useVpkSource && SectionalSourceFile.Exists(directory);
 		if (!useVpkSource && !useSectionalSource)
 		{
-			VpkComponentStatus = "请把来源包（VPK 或 GMA）或 sectional-source.json 放回这个 Mod 的根目录，再重构建。";
+			VpkComponentStatus = "请把模型来源文件（VPK、GMA 或 GLB）或 sectional-source.json 放回这个 Mod 的根目录，再重构建。";
 			return;
 		}
 

@@ -170,7 +170,7 @@ public static class VpkRebuildService
 		{
 			return VpkRebuildOutcome.Failed(
 				"这个 Mod 的根目录里没有来源包，无法重构建。"
-				+ "把最初导入的 VPK 或 GMA 放回 Mod 文件夹根目录后重试。");
+				+ "把最初导入的 VPK、GMA 或 GLB 放回 Mod 文件夹根目录后重试。");
 		}
 
 		// 读侧两个名字都认：老库里基底目录还叫 vpk2patch/，只认新名会让

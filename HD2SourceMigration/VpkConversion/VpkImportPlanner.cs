@@ -85,6 +85,8 @@ public sealed record VpkImportCandidate(
 	/// </para>
 	/// </summary>
 	public bool HasModelContent { get; init; }
+
+	internal IReadOnlyList<MissingBaseTexture>? GlbMissingBaseTextures { get; init; }
 }
 
 /// <summary>
@@ -199,7 +201,8 @@ public static class VpkImportPlanner
 		var candidates = new List<VpkImportCandidate>(probes.Length);
 		foreach (var probe in probes)
 		{
-			if (probe.Kind != VpkImportKind.CharacterModel || probe.SkipReason is not null)
+			if (probe.Kind != VpkImportKind.CharacterModel || probe.SkipReason is not null
+				|| SourceAssetArchive.IsGlbPath(probe.VpkPath))
 			{
 				candidates.Add(probe);
 				continue;
@@ -318,13 +321,16 @@ public static class VpkImportPlanner
 
 		var extraSources = extraMaterialSources ?? [];
 		var switches = FindComponentSwitches(extraSources).Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		var resolutionExtras = extraSources.Where(path => !switches.Contains(Path.GetFullPath(path))).ToArray();
+		var resolutionExtras = extraSources.Where(path => !SourceAssetArchive.IsGlbPath(path)
+			&& !switches.Contains(Path.GetFullPath(path))).ToArray();
 		return new VpkImportPlan(candidates)
 		{
 			Groups = filteredGroups.Select(group =>
 			{
-				var source = SourceMaterialSource.Open([group.ModelVpkPath, .. group.MaterialVpkPaths, .. resolutionExtras]).ScopedTo(group.ModelVpkPath);
 				var model = candidates.First(candidate => candidate.VpkPath == group.ModelVpkPath);
+				if (model.GlbMissingBaseTextures is { } missing)
+					return group with { MissingBaseTextures = missing };
+				var source = SourceMaterialSource.Open([group.ModelVpkPath, .. group.MaterialVpkPaths, .. resolutionExtras]).ScopedTo(group.ModelVpkPath);
 				return group with { MissingBaseTextures = FindMissingBaseTextures(source, model.OwnedMaterialNames) };
 			}).ToArray(),
 			UnassignedMaterials = unassigned,
@@ -344,12 +350,13 @@ public static class VpkImportPlanner
 	{
 		var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var models = candidates
-			.Where(candidate => candidate.Kind == VpkImportKind.CharacterModel && candidate.DuplicateOfVpkPath is null)
+			.Where(candidate => candidate.Kind == VpkImportKind.CharacterModel
+				&& candidate.DuplicateOfVpkPath is null && !SourceAssetArchive.IsGlbPath(candidate.VpkPath))
 			.ToArray();
 		if (models.Length == 0)
 			return referenced;
 
-		var source = SourceMaterialSource.Open(vpkPaths);
+		var source = SourceMaterialSource.Open(vpkPaths.Where(path => !SourceAssetArchive.IsGlbPath(path)));
 		var pending = new List<string>();
 		foreach (var model in models)
 		{
@@ -435,7 +442,7 @@ public static class VpkImportPlanner
 		var found = new List<VpkComponentSwitch>();
 		foreach (var path in vpkPaths)
 		{
-			if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+			if (string.IsNullOrWhiteSpace(path) || SourceAssetArchive.IsGlbPath(path) || !File.Exists(path))
 				continue;
 			try
 			{
@@ -622,18 +629,31 @@ public static class VpkImportPlanner
 			using var archive = SourceAssetArchive.Open(path);
 			var materials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			var textures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-			var hasModel = false;
 			foreach (var entry in archive.Entries)
 			{
-				if (entry.Extension.Equals("mdl", StringComparison.OrdinalIgnoreCase))
-					hasModel = true;
-				else if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
+				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
 					materials.Add(entry.FileName);
 				else if (entry.Extension.Equals("vtf", StringComparison.OrdinalIgnoreCase))
 					textures.Add(entry.FileName);
 			}
 
-			if (hasModel)
+			if (archive is GlbAssetArchive glb)
+			{
+				var (model, geometry, vertices, _) = glb.Character;
+				var problem = SourceCharacter.GetRigProblem(model);
+				if (problem is not null)
+					return new VpkImportCandidate(path, VpkImportKind.Unsupported, null, problem, null, materials, textures)
+						{ HasModelContent = true };
+				var character = DescribeCharacter(path, model, vertices, geometry.Triangles.Count, textures);
+				var source = SourceMaterialSource.ScopeGlb(glb, path);
+				return character with
+				{
+					HasModelContent = true,
+					GlbMissingBaseTextures = FindMissingBaseTextures(source, character.OwnedMaterialNames),
+				};
+			}
+
+			if (SourceAssetArchive.HasModel(archive))
 				return ProbeModel(path, archive, materials, textures) with { HasModelContent = true };
 
 			if (materials.Count == 0 && textures.Count == 0)
@@ -881,7 +901,7 @@ public static class VpkImportPlanner
 		var providedTextures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 		foreach (var candidate in candidates)
 		{
-			if (candidate.VpkPath.Length == 0) continue;
+			if (candidate.VpkPath.Length == 0 || SourceAssetArchive.IsGlbPath(candidate.VpkPath)) continue;
 			try
 			{
 				using var archive = SourceAssetArchive.Open(candidate.VpkPath);
@@ -915,6 +935,7 @@ public static class VpkImportPlanner
 		var declaredTextures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 		foreach (var model in modelCandidates)
 		{
+			if (SourceAssetArchive.IsGlbPath(model.VpkPath)) continue;
 			var source = SourceMaterialSource.Open([model.VpkPath]);
 			declaredTextures[model.VpkPath] = ReadBaseTextures(source, model.OwnedMaterialNames)
 				.Select(reference => reference.Texture).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1052,6 +1073,12 @@ public static class VpkImportPlanner
 				$"几何读不出来（{exception.GetType().Name}）：{exception.Message}", null, materials, textures);
 		}
 
+		return DescribeCharacter(path, model, lod0Vertices, triangles, textures);
+	}
+
+	private static VpkImportCandidate DescribeCharacter(
+		string path, SourceModelDocument model, int lod0Vertices, int triangles, HashSet<string> textures)
+	{
 		var signature = new VpkModelSignature(model.MaterialPaths.Count, lod0Vertices, triangles);
 		// 模型"引用"的材质名放在 OwnedMaterialNames 里：规划阶段它就是引用集合。
 		var referenced = model.MaterialPaths

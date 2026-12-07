@@ -1175,7 +1175,8 @@ namespace HD2ModManager.ViewModels
                     }
                     var inputType = iasPackage is not null ? "Ias" : Path.GetExtension(item.Path).ToLowerInvariant() switch
                     {
-                        ".vpk" => "Vpk", ".gma" => "Gma", ".zip" or ".7z" or ".rar" => "Archive", ".patch" => "Patch", _ => "Other",
+                        ".vpk" => "Vpk", ".gma" => "Gma", ".glb" => "Glb",
+                        ".zip" or ".7z" or ".rar" => "Archive", ".patch" => "Patch", _ => "Other",
                     };
                     using var diagnostic = DiagnosticOperations.Begin(DiagnosticAction.Import, code: inputType);
                     var task = _backgroundTasks.Enqueue(
@@ -1675,7 +1676,7 @@ namespace HD2ModManager.ViewModels
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "选择要导入的 Mod 文件",
-                Filter = "Mod 文件（压缩包、VPK、GMA）|*.zip;*.rar;*.7z;*.vpk;*.gma|所有文件|*.*",
+                Filter = "Mod 文件（压缩包、VPK、GMA、GLB）|*.zip;*.rar;*.7z;*.vpk;*.gma;*.glb|所有文件|*.*",
                 Multiselect = true,
             };
             if (dialog.ShowDialog() == true)
