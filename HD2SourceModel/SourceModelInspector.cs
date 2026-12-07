@@ -180,7 +180,7 @@ public static class SourceModelInspector
 			jiggleWeights,
 			model.Diagnostics)
 		{
-			Format = archive is GlbAssetArchive ? "glb" : "mdl",
+			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", _ => "mdl" },
 			MaterialFolders = model.MaterialFolders,
 			MaterialRefs = model.MaterialRefs.Select(reference => reference.Path).ToArray(),
 		};

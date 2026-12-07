@@ -2469,7 +2469,7 @@ public static class CliApplication
 			// GLB 和含模型的封包出 unit patch，纯材质封包出材质/贴图 patch。
 			if (command.Length < 2 && string.IsNullOrWhiteSpace(invocation.Options.VpkList))
 				throw new CliUserException("VpkRequired",
-					"用法：hd2mod vpk2patch <VPK/GMA/GLB来源文件> [<来源文件> ...] --output <目录> "
+					"用法：hd2mod vpk2patch <VPK/GMA/GLB/PMX ZIP来源文件> [<来源文件> ...] --output <目录> "
 					+ "[--avatar-toc <avatar Unit 的 TocData>] [--game-data <游戏 data 目录>] "
 					+ "[--material-source <目录或 VPK>] [--components merge|all|none|<名字,...>] [--json] "
 					+ "（VPK 多到命令行放不下时用 --vpk-list <清单文件>，每行一个路径）");
@@ -2565,7 +2565,7 @@ public static class CliApplication
 				.Where(path => !switchPaths.Contains(Path.GetFullPath(path)))
 				.ToArray();
 
-			var batch = SourceMaterialSource.Open(resolutionPaths.Where(path => !SourceAssetArchive.IsGlbPath(path)));
+			var batch = SourceMaterialSource.Open(resolutionPaths.Where(path => !SourceAssetArchive.IsEmbeddedCharacterPath(path)));
 			foreach (var failure in batch.Failures)
 				Console.Error.WriteLine($"⚠️ 解析集合里这个包打不开：{failure}");
 			if (componentSwitches.Count != 0)
@@ -2581,7 +2581,7 @@ public static class CliApplication
 			foreach (var path in vpkPaths)
 			{
 				// GLB 材质自包含，不参与 Source 材质包的 matcap 解析。
-				if (SourceAssetArchive.IsGlbPath(path)) continue;
+				if (SourceAssetArchive.IsEmbeddedCharacterPath(path)) continue;
 				try
 				{
 					using var probe = SourceAssetArchive.Open(path);
@@ -2735,7 +2735,7 @@ public static class CliApplication
 			foreach (var outcome in physBoneEnabled ? results : [])
 			{
 				if (outcome.Package.TocPath is null || string.IsNullOrWhiteSpace(outcome.MdlPath)
-					|| SourceAssetArchive.IsGlbPath(outcome.VpkPath))
+					|| SourceAssetArchive.IsEmbeddedCharacterPath(outcome.VpkPath))
 					continue;
 				var gpuPath = outcome.Package.TocPath + ".gpu_resources";
 				if (!File.Exists(gpuPath))
@@ -3169,7 +3169,7 @@ public static class CliApplication
 					matcapBakeGain: invocation.Options.MatcapGain ?? 1.0,
 					alphaExperiment: ResolveAlphaExperiment(invocation.Options),
 					ditherScale: invocation.Options.DitherScale ?? 1,
-					ditherDensity: invocation.Options.DitherDensity ?? 0.75,
+					ditherDensity: ResolveDitherDensity(invocation.Options, inputs.MdlPath.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)),
 					ditherPattern: ResolveDitherPattern(invocation.Options),
 					metalRoughness: invocation.Options.MetalRoughness ?? MaterialAppearance.DefaultMetalRoughness,
 					metalCutout: ResolveMetalCutout(invocation.Options),
@@ -3232,7 +3232,7 @@ public static class CliApplication
 				noDrawPolicy: ResolveNoDrawPolicy(invocation.Options),
 				idNamespace: ResolveIdNamespace(invocation.Options),
 				mergeHeadIntoTorso: MergeHeadIntoArmour(invocation.Options),
-				flipVForUnit: SourceAssetArchive.IsGlbPath(inputs.VpkPath)).ConfigureAwait(false);
+				flipVForUnit: SourceAssetArchive.IsEmbeddedCharacterPath(inputs.VpkPath)).ConfigureAwait(false);
 
 			if (segmentationNotes.Count != 0)
 				package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };
@@ -3807,6 +3807,11 @@ public static class CliApplication
 	/// <summary>
 	/// 抖动阈值图案（--dither-pattern）。不传 = 交错梯度噪声（无可见结构）。
 	/// </summary>
+	// PMX stores coverage in the diffuse alpha channel. The Source convention
+	// of thinning translucent cloth would also perforate opaque skin on a shared atlas.
+	private static double ResolveDitherDensity(CliGlobalOptions options, bool isPmx) =>
+		options.DitherDensity ?? (isPmx ? 1.0 : 0.75);
+
 	private static DitherPattern ResolveDitherPattern(CliGlobalOptions options)
 		=> options.DitherPattern?.Trim().ToLowerInvariant() switch
 		{
@@ -3990,11 +3995,11 @@ public static class CliApplication
 		bool isModel;
 		// 逐 VPK 的结论优先（`--treat-as-list`），其次才是整次调用统一给的 `--treat-as`。
 		var declaredTreatAs = treatAs ?? options.TreatAs;
-		using var glb = SourceAssetArchive.IsGlbPath(full) ? GlbAssetArchive.Open(full) : null;
-		if (glb is not null)
+		using var embedded = SourceAssetArchive.IsEmbeddedCharacterPath(full) ? SourceAssetArchive.OpenEmbeddedCharacter(full) : null;
+		if (embedded is not null)
 		{
 			if (string.Equals(declaredTreatAs, "material", StringComparison.OrdinalIgnoreCase))
-				throw new CliUserException("InvalidTreatAs", "GLB 是自包含的角色来源，请按模型转换。");
+				throw new CliUserException("InvalidTreatAs", "该文件是自包含的角色来源，请按模型转换。");
 			isModel = true;
 		}
 		else if (string.Equals(declaredTreatAs, "model", StringComparison.OrdinalIgnoreCase))
@@ -4012,7 +4017,7 @@ public static class CliApplication
 		}
 
 		// 作用域视图：自身优先、整批兜底。**"只含自己的资源"能成立，全靠它。**
-		var scope = glb is not null ? SourceMaterialSource.ScopeGlb(glb, full)
+		var scope = embedded is not null ? SourceMaterialSource.ScopeEmbedded(embedded, full)
 			: scopedMaterials ? materialBatch.ScopedTo(full) : null;
 		if (!isModel && scope is not null && scope.OwnedVmtNames.Count == 0 && scope.OwnedVtfNames.Count == 0)
 			throw new CliUserException("VpkNotConvertible",
@@ -4037,7 +4042,7 @@ public static class CliApplication
 			// 只有真的命中 matcap 规则（tint ≥ 0.9）的材质才会被解码。
 			IReadOnlyDictionary<string, double[]>? matcapMeans = null;
 			Func<string, UvNormalMap?>? WorldNormal = null;
-			if (glb is null && matcapModel is not null)
+			if (embedded is null && matcapModel is not null)
 			{
 				var names = new List<string>(matcapModel.Model.MaterialPaths);
 				if (scope is not null)
@@ -4070,7 +4075,7 @@ public static class CliApplication
 				options.MatcapGain ?? 1.0,
 				ResolveAlphaExperiment(options),
 				options.DitherScale ?? 1,
-				options.DitherDensity ?? 0.75,
+				ResolveDitherDensity(options, embedded is PmxAssetArchive),
 				ResolveDitherPattern(options),
 				options.MetalRoughness ?? MaterialAppearance.DefaultMetalRoughness,
 				ResolveMetalCutout(options),
@@ -4111,8 +4116,8 @@ public static class CliApplication
 			?? throw new CliUserException("GameDataRequired",
 				"转换需要 --game-data <游戏 data 目录>：外壳 Unit 与 avatar 骨架都从游戏本体读。");
 
-		var inputs = glb is null ? SourceRetargetPipeline.LoadSource(full, modelStem)
-			: SourceRetargetPipeline.LoadSource(glb, full, modelStem);
+		var inputs = embedded is null ? SourceRetargetPipeline.LoadSource(full, modelStem)
+			: SourceRetargetPipeline.LoadSource(embedded, full, modelStem);
 		var missingBaseTextures = VpkImportPlanner.FindMissingBaseTextures(materialSource, inputs.Model.MaterialPaths);
 		if (missingBaseTextures.Count != 0)
 			throw new MissingBaseTexturesException(missingBaseTextures);
@@ -4366,7 +4371,7 @@ public static class CliApplication
 			defaultOffVariants: defaultOffVariants,
 			onProgress: ReportAssembleProgress,
 			// GLB source sampling uses bottom-origin V; the Unit samples the unchanged image from the top.
-			flipVForUnit: SourceAssetArchive.IsGlbPath(inputs.VpkPath)).ConfigureAwait(false);
+			flipVForUnit: SourceAssetArchive.IsEmbeddedCharacterPath(inputs.VpkPath)).ConfigureAwait(false);
 
 		if (segmentationNotes.Count != 0)
 			package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };
@@ -5085,7 +5090,7 @@ public static class CliApplication
 	{
 		foreach (var path in vpkPaths)
 		{
-			if (SourceAssetArchive.IsGlbPath(path) && File.Exists(path)) return true;
+			if (SourceAssetArchive.IsEmbeddedCharacterPath(path) && File.Exists(path)) return true;
 			try
 			{
 				using var probe = SourceAssetArchive.Open(Path.GetFullPath(path));
@@ -6825,8 +6830,8 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			inspection.Format == "glb"
-				? $"源模型：{inspection.ModelPath}（GLB，{inspection.ModelName}）"
+			inspection.Format is "glb" or "pmx"
+				? $"源模型：{inspection.ModelPath}（{inspection.Format.ToUpperInvariant()}，{inspection.ModelName}）"
 				: $"源模型：{inspection.ModelPath}（MDL v{inspection.Version}，{inspection.ModelName}）",
 		};
 		if (inspection.Format == "mdl")
@@ -9047,7 +9052,7 @@ public static class CliApplication
 	}
 
 	private const string HelpText = """
-		hd2mod physics analyze <Mod 目录、VPK/GMA/GLB 或 Patch 路径...> [--json] [--output <JSON 文件>]
+		hd2mod physics analyze <Mod 目录、VPK/GMA/GLB/PMX ZIP 或 Patch 路径...> [--json] [--output <JSON 文件>]
 		hd2mod physics apply <Mod 目录> --output <新目录> [--parts auto | <部位ID,...>] [--overwrite]
 
 HD2 Mod Manager 命令行
@@ -9239,9 +9244,9 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import validate --plan import-plan.json --manager-root <管理器目录> --json
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
-	  hd2mod source inspect <VPK/GMA/GLB文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
-	  hd2mod source retarget <VPK/GMA/GLB文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
-	  hd2mod vpk presets <VPK/GMA/GLB文件> [<来源文件> ...] --json
+	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod source retarget <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
+	  hd2mod vpk presets <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --json
 	    只读诊断：列出每个模型有几套**材质预设**（mdl 的 skin family 表 = m_nSkin），
 	    每套换了哪些槽位、来源材质在不在这次给的包里。**不产物、不改文件。**
 	    L4N 生态里作者会把多套配色打进**同一个材质 VPK**，靠这张表切换；
@@ -9262,7 +9267,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	                    使用前必须明确告知用户「这是实验功能、可能让 Mod 与本工具的正常产物不一致」。
 	    --disabled <unit:1,2;unit:3>
 	                    要烘成关闭状态的 section（**来源** Unit 键空间，与 wardrobe.json 存的一致）。
-	  hd2mod vpk2patch <VPK/GMA/GLB文件> [<来源文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
+	  hd2mod vpk2patch <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
 	    把**一批** VPK 逐个翻译成 patch：每个 VPK 出**一个** patch，只含它自己的资源。
 	    自动识别类型：含 .mdl → 出 unit patch（零材质零贴图）；只有 .vmt/.vtf → 出材质/贴图 patch。
 	    整批构成**解析集合**：材质 VPK 从队列里找模型（算 matcap 平均色要几何），

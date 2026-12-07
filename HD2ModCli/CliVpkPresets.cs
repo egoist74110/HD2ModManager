@@ -71,7 +71,7 @@ internal static class CliVpkPresets
 			foreach (var note in result.Notes)
 				Console.Error.WriteLine(note);
 			throw new CliUserException("NoModelFound",
-				"找不到可读取的角色模型。请指定包含模型的 VPK、GMA 或 GLB；VPK 材质分包可一并传入。");
+				"找不到可读取的角色模型。请指定包含模型的 VPK、GMA、GLB 或 PMX ZIP；VPK 材质分包可一并传入。");
 		}
 
 		if (options.Json) CliOutput.WriteJson(Project(result, ok: true));
@@ -92,11 +92,11 @@ internal static class CliVpkPresets
 			try
 			{
 				using var archive = SourceAssetArchive.Open(path);
-				if (archive is GlbAssetArchive glb)
+				if (archive is EmbeddedCharacterArchive embedded)
 				{
-					var ownMaterials = glb.WithExtension("vmt")
+					var ownMaterials = embedded.WithExtension("vmt")
 						.ToDictionary(entry => entry.FileName, entry => entry.Path, StringComparer.OrdinalIgnoreCase);
-					models.Add(Describe(Path.GetFileName(path), Path.GetFileName(path), glb.Character.Model, ownMaterials));
+					models.Add(Describe(Path.GetFileName(path), Path.GetFileName(path), embedded.Character.Model, ownMaterials));
 					continue;
 				}
 				foreach (var entry in archive.Entries)
@@ -114,7 +114,7 @@ internal static class CliVpkPresets
 
 		foreach (var path in vpkPaths)
 		{
-			if (SourceAssetArchive.IsGlbPath(path)) continue;
+			if (SourceAssetArchive.IsEmbeddedCharacterPath(path)) continue;
 			try
 			{
 				using var archive = SourceAssetArchive.Open(path);

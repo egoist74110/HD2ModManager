@@ -43,7 +43,7 @@ public static class SourceRetargetPipeline
 		var start = Stopwatch.GetTimestamp();
 		var (character, modelPath, _, _) = SourceAssetArchive.ReadCharacter(archive, vpkPath, modelStem);
 		var (model, geometry, _, _) = character;
-		if (archive is GmaArchive or GlbAssetArchive && SourceCharacter.GetRigProblem(model) is { } problem)
+		if (archive is GmaArchive or EmbeddedCharacterArchive && SourceCharacter.GetRigProblem(model) is { } problem)
 			throw new InvalidDataException($"{modelPath}：{problem}");
 		recordTiming?.Invoke("解析源模型", Stopwatch.GetElapsedTime(start));
 		return new RetargetInputs(vpkPath, modelPath[..^4], modelPath, model, geometry, Hd2Rig.Empty);

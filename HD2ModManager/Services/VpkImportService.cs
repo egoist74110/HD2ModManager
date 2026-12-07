@@ -190,7 +190,7 @@ public sealed class VpkImportService
 			return null;
 		}
 
-		var sourceCount = entries.Count(SourceAssetArchive.IsSupportedPath);
+		var sourceCount = entries.Count(SourceAssetArchive.HasSourceExtension);
 		if (sourceCount == 0)
 			return null;
 
@@ -792,7 +792,7 @@ public sealed class VpkImportService
 		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var entry in entries)
 		{
-			if (!SourceAssetArchive.IsSupportedPath(entry))
+			if (!SourceAssetArchive.HasSourceExtension(entry))
 				continue;
 			var name = Path.GetFileName(entry);
 			if (!seen.Add(name))

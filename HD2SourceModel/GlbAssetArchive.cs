@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace HD2SourceModel;
 
 /// <summary>Read-only material assets and static character geometry from a self-contained GLB 2.0.</summary>
-public sealed partial class GlbAssetArchive : ISourceAssetArchive
+public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 {
 	private const int MaxFileBytes = 256 * 1024 * 1024;
 	private const int MaxJsonBytes = 16 * 1024 * 1024;
@@ -15,23 +15,11 @@ public sealed partial class GlbAssetArchive : ISourceAssetArchive
 	private const uint JsonChunk = 0x4E4F534A;
 	private const uint BinaryChunk = 0x004E4942;
 	private const double MetresPerInch = 0.0254;
-	private readonly Dictionary<string, MaterialEntry> _entries;
-	private readonly IReadOnlyCollection<ISourceAssetEntry> _entryView;
 	private readonly Lazy<SourceCharacter> _character;
-	private volatile bool _disposed;
-
-	private sealed record MaterialEntry(string Path, string FileName, string Extension, byte[] Data) : ISourceAssetEntry
-	{
-		public string Directory => "materials";
-		public long TotalLength => Data.LongLength;
-	}
-
 	private GlbAssetArchive(
 		string name, SourceGeometry geometry, IReadOnlyList<string> materialNames,
-		Dictionary<string, MaterialEntry> entries, SourceModelDiagnostic[] diagnostics)
+		Dictionary<string, MaterialEntry> entries, SourceModelDiagnostic[] diagnostics) : base(entries)
 	{
-		_entries = entries;
-		_entryView = Array.AsReadOnly(entries.Values.Cast<ISourceAssetEntry>().ToArray());
 		UnboundGeometry = geometry;
 		_character = new Lazy<SourceCharacter>(() =>
 		{
@@ -42,16 +30,14 @@ public sealed partial class GlbAssetArchive : ISourceAssetArchive
 
 	internal SourceGeometry UnboundGeometry { get; }
 
-	public SourceCharacter Character
+	public override SourceCharacter Character
 	{
 		get
 		{
-			ObjectDisposedException.ThrowIf(_disposed, this);
+			ObjectDisposedException.ThrowIf(Disposed, this);
 			return _character.Value;
 		}
 	}
-
-	public IReadOnlyCollection<ISourceAssetEntry> Entries => _entryView;
 
 	public static GlbAssetArchive Open(string path)
 	{
@@ -108,39 +94,6 @@ public sealed partial class GlbAssetArchive : ISourceAssetArchive
 			throw Invalid("块长度未对齐或越出文件");
 		return (int)count;
 	}
-
-	public ISourceAssetEntry? Find(string path)
-	{
-		ObjectDisposedException.ThrowIf(_disposed, this);
-		ArgumentException.ThrowIfNullOrWhiteSpace(path);
-		return _entries.GetValueOrDefault(path.Replace('\\', '/').TrimStart('/'));
-	}
-
-	public IEnumerable<ISourceAssetEntry> WithExtension(string extension)
-	{
-		ObjectDisposedException.ThrowIf(_disposed, this);
-		ArgumentException.ThrowIfNullOrWhiteSpace(extension);
-		var wanted = extension.TrimStart('.');
-		return _entryView.Where(entry => string.Equals(entry.Extension, wanted, StringComparison.OrdinalIgnoreCase));
-	}
-
-	public bool TryRead(ISourceAssetEntry entry, out byte[] data)
-	{
-		ObjectDisposedException.ThrowIf(_disposed, this);
-		ArgumentNullException.ThrowIfNull(entry);
-		if (entry is MaterialEntry owned && ReferenceEquals(_entries.GetValueOrDefault(owned.Path), owned))
-		{
-			data = (byte[])owned.Data.Clone();
-			return true;
-		}
-		data = [];
-		return false;
-	}
-
-	public byte[] Read(ISourceAssetEntry entry) =>
-		TryRead(entry, out var bytes) ? bytes : throw Invalid("材质条目不属于此 GLB");
-
-	public void Dispose() => _disposed = true;
 
 	private static InvalidDataException Invalid(string message, Exception? inner = null) => new($"GLB：{message}。", inner);
 

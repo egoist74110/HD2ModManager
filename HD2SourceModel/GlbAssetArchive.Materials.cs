@@ -141,21 +141,9 @@ public sealed partial class GlbAssetArchive
 			var image = variant.ImageIndex < 0 ? null : ReadImage(variant.ImageIndex);
 			var width = image?.Width ?? 1;
 			var height = image?.Height ?? 1;
-			const int headerSize = 64;
 			ReservePixels((long)width * height * 4);
-			var vtf = new byte[headerSize + width * height * 4];
-			"VTF\0"u8.CopyTo(vtf);
-			BinaryPrimitives.WriteUInt32LittleEndian(vtf.AsSpan(4), 7);
-			BinaryPrimitives.WriteUInt32LittleEndian(vtf.AsSpan(8), 1);
-			BinaryPrimitives.WriteUInt32LittleEndian(vtf.AsSpan(12), headerSize);
-			BinaryPrimitives.WriteUInt16LittleEndian(vtf.AsSpan(16), (ushort)width);
-			BinaryPrimitives.WriteUInt16LittleEndian(vtf.AsSpan(18), (ushort)height);
-			BinaryPrimitives.WriteUInt16LittleEndian(vtf.AsSpan(24), 1);
-			// Format 0 is RGBA8888. This single-mip VTF 7.1 has no low-resolution thumbnail.
-			BinaryPrimitives.WriteSingleLittleEndian(vtf.AsSpan(48), 1);
-			vtf[56] = 1;
-			BinaryPrimitives.WriteUInt32LittleEndian(vtf.AsSpan(57), uint.MaxValue);
-			var pixels = vtf.AsSpan(headerSize);
+			var vtf = CreateRgbaVtf(width, height);
+			var pixels = vtf.AsSpan(64);
 			var r = RgbLookup(variant.Factor.X);
 			var g = RgbLookup(variant.Factor.Y);
 			var b = RgbLookup(variant.Factor.Z);

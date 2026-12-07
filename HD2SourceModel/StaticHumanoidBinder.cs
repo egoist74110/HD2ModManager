@@ -172,7 +172,7 @@ public static class StaticHumanoidBinder
 
 		var sourceBones = bones.Select((bone, index) =>
 		{
-			var bind = Frame(bone.Start * height + origin, bone.End - bone.Start);
+			var bind = Mat4.FromBoneDirection(bone.Start * height + origin, bone.End - bone.Start);
 			return new SourceBone(index, "ValveBiped.Bip01_" + bone.Name, bone.Parent, bind.Inverse(), bind, null);
 		}).ToArray();
 		var parts = geometry.Parts.Select(p => new SourceBodyPart(p.BodyPart,
@@ -424,14 +424,7 @@ public static class StaticHumanoidBinder
 		return new(shoulder, elbow, wrist, tip);
 	}
 
-	private static Mat4 Frame(Vec3 origin, Vec3 direction)
-	{
-		var x = direction.Normalized();
-		var reference = Math.Abs(x.Y) < .9 ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1);
-		var z = Vec3.Cross(x, reference).Normalized();
-		var y = Vec3.Cross(z, x);
-		return new(x.X, y.X, z.X, origin.X, x.Y, y.Y, z.Y, origin.Y, x.Z, y.Z, z.Z, origin.Z, 0, 0, 0, 1);
-	}
+
 
 	private static SourceVertex Skin(SourceVertex vertex, Vec3 point, double center, List<Segment> bones)
 	{

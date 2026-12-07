@@ -37,7 +37,7 @@ public sealed class ModStorageKindResolver : IModStorageKindResolver
 			foreach (var path in Directory.EnumerateFiles(modDirectory, "*", SearchOption.TopDirectoryOnly))
 			{
 				var name = Path.GetFileName(path);
-				if (SourceAssetArchive.IsSupportedPath(name))
+				if (SourceAssetArchive.IsSupportedPath(path))
 				{
 					hasSourcePackage = true;
 					continue;

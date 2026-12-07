@@ -86,7 +86,7 @@ public sealed record VpkImportCandidate(
 	/// </summary>
 	public bool HasModelContent { get; init; }
 
-	internal IReadOnlyList<MissingBaseTexture>? GlbMissingBaseTextures { get; init; }
+	internal IReadOnlyList<MissingBaseTexture>? EmbeddedMissingBaseTextures { get; init; }
 }
 
 /// <summary>
@@ -202,7 +202,7 @@ public static class VpkImportPlanner
 		foreach (var probe in probes)
 		{
 			if (probe.Kind != VpkImportKind.CharacterModel || probe.SkipReason is not null
-				|| SourceAssetArchive.IsGlbPath(probe.VpkPath))
+				|| SourceAssetArchive.IsEmbeddedCharacterPath(probe.VpkPath))
 			{
 				candidates.Add(probe);
 				continue;
@@ -321,14 +321,14 @@ public static class VpkImportPlanner
 
 		var extraSources = extraMaterialSources ?? [];
 		var switches = FindComponentSwitches(extraSources).Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		var resolutionExtras = extraSources.Where(path => !SourceAssetArchive.IsGlbPath(path)
+		var resolutionExtras = extraSources.Where(path => !SourceAssetArchive.IsEmbeddedCharacterPath(path)
 			&& !switches.Contains(Path.GetFullPath(path))).ToArray();
 		return new VpkImportPlan(candidates)
 		{
 			Groups = filteredGroups.Select(group =>
 			{
 				var model = candidates.First(candidate => candidate.VpkPath == group.ModelVpkPath);
-				if (model.GlbMissingBaseTextures is { } missing)
+				if (model.EmbeddedMissingBaseTextures is { } missing)
 					return group with { MissingBaseTextures = missing };
 				var source = SourceMaterialSource.Open([group.ModelVpkPath, .. group.MaterialVpkPaths, .. resolutionExtras]).ScopedTo(group.ModelVpkPath);
 				return group with { MissingBaseTextures = FindMissingBaseTextures(source, model.OwnedMaterialNames) };
@@ -351,12 +351,12 @@ public static class VpkImportPlanner
 		var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var models = candidates
 			.Where(candidate => candidate.Kind == VpkImportKind.CharacterModel
-				&& candidate.DuplicateOfVpkPath is null && !SourceAssetArchive.IsGlbPath(candidate.VpkPath))
+				&& candidate.DuplicateOfVpkPath is null && !SourceAssetArchive.IsEmbeddedCharacterPath(candidate.VpkPath))
 			.ToArray();
 		if (models.Length == 0)
 			return referenced;
 
-		var source = SourceMaterialSource.Open(vpkPaths.Where(path => !SourceAssetArchive.IsGlbPath(path)));
+		var source = SourceMaterialSource.Open(vpkPaths.Where(path => !SourceAssetArchive.IsEmbeddedCharacterPath(path)));
 		var pending = new List<string>();
 		foreach (var model in models)
 		{
@@ -442,7 +442,7 @@ public static class VpkImportPlanner
 		var found = new List<VpkComponentSwitch>();
 		foreach (var path in vpkPaths)
 		{
-			if (string.IsNullOrWhiteSpace(path) || SourceAssetArchive.IsGlbPath(path) || !File.Exists(path))
+			if (string.IsNullOrWhiteSpace(path) || SourceAssetArchive.IsEmbeddedCharacterPath(path) || !File.Exists(path))
 				continue;
 			try
 			{
@@ -637,19 +637,19 @@ public static class VpkImportPlanner
 					textures.Add(entry.FileName);
 			}
 
-			if (archive is GlbAssetArchive glb)
+			if (archive is EmbeddedCharacterArchive embedded)
 			{
-				var (model, geometry, vertices, _) = glb.Character;
+				var (model, geometry, vertices, _) = embedded.Character;
 				var problem = SourceCharacter.GetRigProblem(model);
 				if (problem is not null)
 					return new VpkImportCandidate(path, VpkImportKind.Unsupported, null, problem, null, materials, textures)
 						{ HasModelContent = true };
 				var character = DescribeCharacter(path, model, vertices, geometry.Triangles.Count, textures);
-				var source = SourceMaterialSource.ScopeGlb(glb, path);
+				var source = SourceMaterialSource.ScopeEmbedded(embedded, path);
 				return character with
 				{
 					HasModelContent = true,
-					GlbMissingBaseTextures = FindMissingBaseTextures(source, character.OwnedMaterialNames),
+					EmbeddedMissingBaseTextures = FindMissingBaseTextures(source, character.OwnedMaterialNames),
 				};
 			}
 
@@ -901,7 +901,7 @@ public static class VpkImportPlanner
 		var providedTextures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 		foreach (var candidate in candidates)
 		{
-			if (candidate.VpkPath.Length == 0 || SourceAssetArchive.IsGlbPath(candidate.VpkPath)) continue;
+			if (candidate.VpkPath.Length == 0 || SourceAssetArchive.IsEmbeddedCharacterPath(candidate.VpkPath)) continue;
 			try
 			{
 				using var archive = SourceAssetArchive.Open(candidate.VpkPath);
@@ -935,7 +935,7 @@ public static class VpkImportPlanner
 		var declaredTextures = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
 		foreach (var model in modelCandidates)
 		{
-			if (SourceAssetArchive.IsGlbPath(model.VpkPath)) continue;
+			if (SourceAssetArchive.IsEmbeddedCharacterPath(model.VpkPath)) continue;
 			var source = SourceMaterialSource.Open([model.VpkPath]);
 			declaredTextures[model.VpkPath] = ReadBaseTextures(source, model.OwnedMaterialNames)
 				.Select(reference => reference.Texture).ToHashSet(StringComparer.OrdinalIgnoreCase);

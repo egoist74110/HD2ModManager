@@ -34,7 +34,7 @@ public sealed class SourceMaterialSource
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vmts;
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vtfs;
 	private readonly Dictionary<string, (string VpkPath, string EntryPath)> vtfPaths;
-	private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets;
+	private readonly IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> embeddedAssets;
 	private readonly List<string> failures;
 	private readonly HashSet<string> ownedVmts;
 	private readonly HashSet<string> ownedVtfs;
@@ -49,7 +49,7 @@ public sealed class SourceMaterialSource
 		string? primaryVpkPath,
 		HashSet<string> ownedVmts,
 		HashSet<string> ownedVtfs,
-		IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets,
+		IReadOnlyDictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> embeddedAssets,
 		Action<string>? onAssetRead = null)
 	{
 		VpkPaths = vpkPaths;
@@ -60,7 +60,7 @@ public sealed class SourceMaterialSource
 		PrimaryVpkPath = primaryVpkPath;
 		this.ownedVmts = ownedVmts;
 		this.ownedVtfs = ownedVtfs;
-		this.glbAssets = glbAssets;
+		this.embeddedAssets = embeddedAssets;
 		this.onAssetRead = onAssetRead;
 	}
 
@@ -91,13 +91,13 @@ public sealed class SourceMaterialSource
 
 	/// <summary>可选回调记录实际读取的 VPK。并行材质转换时，回调可能被并发调用。</summary>
 	public static SourceMaterialSource Open(IEnumerable<string> vpkPaths, Action<string>? onAssetRead)
-		=> Open(vpkPaths, onAssetRead, openGlb: null);
+		=> Open(vpkPaths, onAssetRead, openEmbedded: null);
 
-	internal static SourceMaterialSource ScopeGlb(GlbAssetArchive archive, string path)
-		=> Open([path], onAssetRead: null, openGlb: archive).ScopedTo(path);
+	internal static SourceMaterialSource ScopeEmbedded(EmbeddedCharacterArchive archive, string path)
+		=> Open([path], onAssetRead: null, openEmbedded: archive).ScopedTo(path);
 
 	private static SourceMaterialSource Open(
-		IEnumerable<string> vpkPaths, Action<string>? onAssetRead, GlbAssetArchive? openGlb)
+		IEnumerable<string> vpkPaths, Action<string>? onAssetRead, EmbeddedCharacterArchive? openEmbedded)
 	{
 		ArgumentNullException.ThrowIfNull(vpkPaths);
 		var ordered = new List<string>();
@@ -115,16 +115,16 @@ public sealed class SourceMaterialSource
 		var vmts = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfs = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfPaths = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
-		var glbAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(StringComparer.OrdinalIgnoreCase);
+		var embeddedAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(StringComparer.OrdinalIgnoreCase);
 		var failures = new List<string>();
 		foreach (var path in ordered)
-			Index(path, vmts, vtfs, vtfPaths, glbAssets, failures, openGlb);
+			Index(path, vmts, vtfs, vtfPaths, embeddedAssets, failures, openEmbedded);
 
 		return new SourceMaterialSource(
 			ordered, vmts, vtfs, vtfPaths, failures,
 			primaryVpkPath: null,
 			ownedVmts: new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-			ownedVtfs: new HashSet<string>(StringComparer.OrdinalIgnoreCase), glbAssets, onAssetRead);
+			ownedVtfs: new HashSet<string>(StringComparer.OrdinalIgnoreCase), embeddedAssets, onAssetRead);
 	}
 
 	/// <summary>把一个目录（或一组目录）下所有 VPK 展开成路径列表，再交给 <see cref="Open"/>。</summary>
@@ -161,19 +161,19 @@ public sealed class SourceMaterialSource
 		Dictionary<string, (string VpkPath, string EntryPath)> vmts,
 		Dictionary<string, (string VpkPath, string EntryPath)> vtfs,
 		Dictionary<string, (string VpkPath, string EntryPath)> vtfPaths,
-		Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> glbAssets,
+		Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> embeddedAssets,
 		List<string> failures,
-		GlbAssetArchive? openGlb = null)
+		EmbeddedCharacterArchive? openEmbedded = null)
 	{
 		try
 		{
-			using var opened = openGlb is null ? SourceAssetArchive.Open(vpkPath) : null;
-			var archive = openGlb ?? opened!;
+			using var opened = openEmbedded is null ? SourceAssetArchive.Open(vpkPath) : null;
+			var archive = openEmbedded ?? opened!;
 			// GLB 的 VMT/VTF 都是内存资源。调用方持有档案时直接复用，否则只留下材质条目。
-			if (archive is GlbAssetArchive)
-				glbAssets.Add(vpkPath, archive.Entries.ToDictionary(entry => entry.Path, entry =>
+			if (archive is EmbeddedCharacterArchive)
+				embeddedAssets.Add(vpkPath, archive.Entries.ToDictionary(entry => entry.Path, entry =>
 				{
-					if (openGlb is not null) return (Func<byte[]>)(() => openGlb.Read(entry));
+					if (openEmbedded is not null) return (Func<byte[]>)(() => openEmbedded.Read(entry));
 					var bytes = archive.Read(entry);
 					return () => bytes.ToArray();
 				}, StringComparer.OrdinalIgnoreCase));
@@ -218,9 +218,9 @@ public sealed class SourceMaterialSource
 		var vtfs = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var vtfPaths = new Dictionary<string, (string VpkPath, string EntryPath)>(StringComparer.OrdinalIgnoreCase);
 		var failures = new List<string>();
-		var assets = glbAssets;
+		var assets = embeddedAssets;
 
-		if (glbAssets.TryGetValue(full, out var generated))
+		if (embeddedAssets.TryGetValue(full, out var generated))
 		{
 			foreach (var path in generated.Keys)
 			{
@@ -236,7 +236,7 @@ public sealed class SourceMaterialSource
 		}
 		else
 		{
-			var scopedAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(glbAssets, StringComparer.OrdinalIgnoreCase);
+			var scopedAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(embeddedAssets, StringComparer.OrdinalIgnoreCase);
 			Index(full, vmts, vtfs, vtfPaths, scopedAssets, failures);
 			assets = scopedAssets;
 		}
@@ -390,7 +390,7 @@ public sealed class SourceMaterialSource
 		if (string.IsNullOrWhiteSpace(name) || !index.TryGetValue(name, out var location))
 			return false;
 
-		if (glbAssets.TryGetValue(location.VpkPath, out var generated))
+		if (embeddedAssets.TryGetValue(location.VpkPath, out var generated))
 		{
 			if (!generated.TryGetValue(location.EntryPath, out var material))
 				return false;
