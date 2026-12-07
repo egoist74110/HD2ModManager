@@ -2,11 +2,10 @@
 
 ## 当前进度 · 2026-12-07
 
-GMA 原包读取、玩家本体选择和转换规划已通过实包验证。当前交付给 Windows 的分支为 `codex/gmod-character-import`，待验证实际生成的护甲能否在游戏中显示。
+Windows dev 快捷方式已指向 `codex/gmod-character-import` 工作树。本轮验证基于 `81e49baa`。
 
-1. 在桌面 `HD2 Mod Manager (dev)` 使用的仓库中切换到测试分支，关闭旧 watcher，再用该快捷方式启动。该快捷方式应指向本次检出的仓库，其工作目录应为仓库根目录。
-2. 先导入原生 GMAD v3 的 [Nanachi Playermodel（工坊 ID 1483333500）](https://steamcommunity.com/sharedfiles/filedetails/?id=1483333500)。这一版仅用一个材质，全身模型是 `models/made/in/nanachi_pm.mdl`。本轮测试用的第三方模型只保存在本机，仓库只分发管理器改动。
-3. 转换、启用并部署后，在舰桥穿上对应护甲。先记录全身和贴图是否可见，再分别观察自然站立时的肩缝和举枪时的双腕。若未显示，记录目标护甲及管理器转换、部署两步的结果。
+- **Nanachi 舰桥实测通过。** 用户确认导入和转换没有报错，部署后角色在《绝地潜兵 2》舰桥正常显示。用户提供的截图可见头部、上身和贴图。Windows Release 离线转换产出 7 个部位、1 个材质和 3 张贴图，报告无缺失。站姿肩缝和持枪双腕仍待单独检查。
+- **经典版初音未来游戏内实测无明显问题。** [Tda Hatsune Miku (v2)（工坊 ID 362803586）](https://steamcommunity.com/sharedfiles/filedetails/?id=362803586) 的原生 GMAD v3 包在桌面 `GMOD Hatsune Miku`。自动选中 `models/captainbigbutt/vocaloid/miku_classic.mdl`，生成 7 个部位、29 个材质和 20 张贴图，12 个必需材质全部解析成功。眼睛等半透明材质使用抖动透明近似。用户反馈未细分站姿肩缝和持枪双腕。本地样本和转换产物保存在桌面。
 
 无骨 GLB 的直接读取、关节定位和自动蒙皮仍是后续工作。本次验收使用已经绑骨的 GMod 玩家模型。
 
@@ -35,7 +34,8 @@ GMA 原包读取、玩家本体选择和转换规划已通过实包验证。当�
 
 ## 工程验证
 
+- Windows 上 `dotnet build -c Debug` 为 0 警告、0 错误，`dotnet test -c Debug` 为 3,239 项通过、1 项跳过、0 项失败。
 - 在 Mac 上交叉构建 Windows 目标，使用 `dotnet build -c Debug -p:EnableWindowsTargeting=true -p:OS=Windows_NT -p:DefaultAppHostRuntimeIdentifier=win-x64`。
 - HD2SourceModel.Tests 通过 104 项。转换规划、重定向等筛选用例通过 22 项。Core 的入库、分类和重构建等筛选用例通过 36 项，运行时临时排除了引用 Windows 桌面项目的 IasUpdateHttpTests。
 - 在 Mac 上全量测试时，迁移测试有 14 项失败，CLI 有 8 项失败，Core 测试因 IasUpdateHttpTests 引用桌面服务而编译失败。干净 HEAD a09c4ec5 在相同环境下复现相同失败项。
-- 本机缺少 HD2 游戏数据，已配置的数据远端失效，随附的 Windows texconv 在当前系统无法执行。游戏 patch 生成、Windows 桌面快捷方式指向、实机站姿肩缝和持枪双腕尚待验证。
+- Mac 验证阶段缺少 HD2 游戏数据，已配置的数据远端失效，随附的 Windows texconv 无法在 Mac 执行。后续 Windows 和舰桥验证见「当前进度」。
