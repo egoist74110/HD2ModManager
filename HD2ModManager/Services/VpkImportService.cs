@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using HD2ModCore.Infrastructure;
+using HD2SourceModel;
 
 namespace HD2ModManager.Services;
 
@@ -69,7 +70,7 @@ public sealed record VpkImportReport(
 	/// <summary>一句话结论，给通知/日志用。</summary>
 	public string ToSummary()
 	{
-		var parts = new List<string> { $"VPK 导入：{Items.Count} 个来源包" };
+		var parts = new List<string> { $"来源包导入：{Items.Count} 个" };
 		parts.Add($"转换 {ConvertedCount}");
 		if (SkippedCount != 0) parts.Add($"跳过 {SkippedCount}");
 		if (FailedCount != 0) parts.Add($"失败 {FailedCount}");
@@ -149,15 +150,15 @@ public sealed class VpkImportService
 	}
 
 	/// <summary>
-	/// 判断一个导入来源是不是"VPK 来源"，是就把它摊开到临时目录并列出所有 VPK。
-	/// <para>返回 <c>null</c> 表示这不是 VPK 来源，调用方应当走原来的导入路径。</para>
+	/// 判断导入内容是否包含普通潜兵来源包，必要时解压并列出可转换的 VPK 和 GMA。
+	/// <para>返回 <c>null</c> 时由调用方继续处理其他格式。</para>
 	/// </summary>
 	public async Task<VpkImportSource?> TryPrepareAsync(
 		string path,
 		CancellationToken cancellationToken,
 		Action<string>? onStage = null)
 	{
-		if (File.Exists(path) && Path.GetExtension(path).Equals(".vpk", StringComparison.OrdinalIgnoreCase))
+		if (File.Exists(path) && SourceAssetArchive.IsSupportedPath(path))
 		{
 			return new VpkImportSource(path, CreateStaging(), [Path.GetFullPath(path)], ownsStaging: true);
 		}
@@ -169,8 +170,8 @@ public sealed class VpkImportService
 			// 结果是转换报告一路显示成功、一个 Mod 都建不出来。这里直接交回普通导入。
 			if (IsConvertedPackage(path)) return null;
 
-			onStage?.Invoke($"正在查找文件夹里的 VPK：{Path.GetFileName(path)}");
-			var vpks = EnumerateVpkFiles(path);
+			onStage?.Invoke($"正在查找文件夹里的来源包：{Path.GetFileName(path)}");
+			var vpks = EnumerateSourcePackages(path);
 			return vpks.Count == 0 ? null : new VpkImportSource(path, CreateStaging(), vpks, ownsStaging: true);
 		}
 
@@ -189,7 +190,8 @@ public sealed class VpkImportService
 			return null;
 		}
 
-		if (!entries.Any(entry => entry.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)))
+		var sourceCount = entries.Count(SourceAssetArchive.IsSupportedPath);
+		if (sourceCount == 0)
 			return null;
 
 		var staging = CreateStaging();
@@ -198,22 +200,21 @@ public sealed class VpkImportService
 		{
 			// 解压这一步在实测里是 8 秒（2.45 GB / 19 个 VPK），而它之后还有几分钟的转换。
 			// 不在这里说一句话，用户看到的就是"一直停在解压中"——那也是他报的那个现象的起点。
-			var vpkCount = entries.Count(entry => entry.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase));
-			onStage?.Invoke($"正在解压 {Path.GetFileName(path)}（{vpkCount} 个 VPK）");
+			onStage?.Invoke($"正在解压 {Path.GetFileName(path)}（{sourceCount} 个来源文件）");
 
 			// **摊平解压**：中文整合包的目录又深又长（实测最深路径 268 字符，撞 260 上限），
 			// 而 VPK 转换只按文件名找包，包内层次对它没意义。
-			// 只有"包内没有同名 VPK"时才敢摊平——同名会被互相覆盖，那等于悄悄少一个包。
-			var flatten = HasUniqueVpkNames(entries, out var duplicateName);
+			// 同名的来源文件必须保留各自目录，以免解压时相互覆盖。
+			var flatten = HasUniqueSourceNames(entries, out var duplicateName);
 			if (!flatten)
 			{
 				LogService.Warn(
-					$"「{Path.GetFileName(path)}」里有两个同名 VPK（{duplicateName}），本次保留目录结构解压"
+					$"「{Path.GetFileName(path)}」里有两个同名来源文件（{duplicateName}），本次保留目录结构解压"
 					+ "（如果路径太长导致导入失败，请先把这个包的子目录改成短名）。");
 			}
 
 			await extractor.ExtractAsync(path, extracted, cancellationToken, flatten).ConfigureAwait(false);
-			var vpks = EnumerateVpkFiles(extracted);
+			var vpks = EnumerateSourcePackages(extracted);
 			if (vpks.Count == 0)
 			{
 				DeleteQuietly(staging);
@@ -280,12 +281,12 @@ public sealed class VpkImportService
 				+ "没有它时模型会整批失败，只剩材质包能转出来）。");
 		}
 
-		onStage?.Invoke("正在识别哪些 VPK 能转换");
+		onStage?.Invoke("正在识别哪些来源包能转换");
 		var plan = await PlanAsync(executable, source.VpkPaths, cancellationToken).ConfigureAwait(false);
 		if (plan.Convertible.Count == 0)
 		{
 			items.AddRange(plan.Items.Select(item => new VpkImportItem(item.VpkPath, VpkImportOutcome.Skipped, null, item.Reason, 0, 0, 0, [])));
-			notes.Add("这一批里没有任何可转换的 VPK（只支持角色模型以及它引用到的材质）。");
+			notes.Add("这一批里没有可转换的来源包（只支持角色模型以及它引用到的材质）。");
 			return (new VpkImportReport(source.SourcePath, items, notes), produced);
 		}
 
@@ -335,8 +336,8 @@ public sealed class VpkImportService
 					usedDirectoryNames);
 				var target = Path.Combine(source.StagingRoot, "pkg", directoryName);
 				Directory.CreateDirectory(target);
-				foreach (var item in convertible)
-					File.Copy(item.VpkPath, Path.Combine(target, Path.GetFileName(item.VpkPath)), overwrite: true);
+				foreach (var sourceFile in convertible.SelectMany(item => SourcePackageFiles.EnumeratePayload(item.VpkPath)))
+					File.Copy(sourceFile, Path.Combine(target, Path.GetFileName(sourceFile)), overwrite: true);
 				produced.Add(new VpkProducedPackage(target, "（整批）", IsModel: false));
 				foreach (var item in convertible)
 					items.Add(new VpkImportItem(item.VpkPath, VpkImportOutcome.Converted, directoryName, null, 0, 0, 0, []));
@@ -363,8 +364,8 @@ public sealed class VpkImportService
 				var directoryName = MakeUniqueDirectoryName(SafeDirectoryName(group.DisplayName), usedDirectoryNames);
 				var target = Path.Combine(source.StagingRoot, "pkg", directoryName);
 				Directory.CreateDirectory(target);
-				foreach (var vpk in sources)
-					File.Copy(vpk, Path.Combine(target, Path.GetFileName(vpk)), overwrite: true);
+				foreach (var sourceFile in sources.SelectMany(SourcePackageFiles.EnumeratePayload))
+					File.Copy(sourceFile, Path.Combine(target, Path.GetFileName(sourceFile)), overwrite: true);
 
 				// 这个主体（模型 + 它的材质包）拥有的 VMT 裸名 → 求出属于它的开关包。
 				var ownedStems = sources.SelectMany(MaterialsOf).ToArray();
@@ -373,7 +374,8 @@ public sealed class VpkImportService
 					ownedStems);
 				foreach (var pack in packs)
 				{
-					File.Copy(pack.VpkPath, Path.Combine(target, Path.GetFileName(pack.VpkPath)), overwrite: true);
+					foreach (var sourceFile in SourcePackageFiles.EnumeratePayload(pack.VpkPath))
+						File.Copy(sourceFile, Path.Combine(target, Path.GetFileName(sourceFile)), overwrite: true);
 					hostedSwitchPaths.Add(pack.VpkPath);
 				}
 
@@ -471,7 +473,7 @@ public sealed class VpkImportService
 				// 规划失败时 CLI 多数是**整体**失败（`error.message` 里写着缺什么），
 				// 但 stderr 上只有进度行，直接拼原文等于把整份 JSON 贴给用户。
 				throw new InvalidDataException(
-					Hd2ModProcess.DescribeFailure(new Hd2ModProcess.Result(exitCode, output, error), "规划 VPK"));
+					Hd2ModProcess.DescribeFailure(new Hd2ModProcess.Result(exitCode, output, error), "规划来源包"));
 			}
 
 			using var document = JsonDocument.Parse(output);
@@ -740,31 +742,22 @@ public sealed class VpkImportService
 		var resolved = Hd2ModCliLocator.TryResolve();
 		if (resolved is not null) return resolved;
 		throw new FileNotFoundException(
-			"找不到 hd2mod.exe：VPK 转换依赖它。请确认管理器目录（或其中的 bin 子目录）里有 hd2mod.exe（发布包自带）。"
+			"找不到用于转换来源包的 hd2mod.exe。请确认管理器目录或 bin 子目录中有该文件。"
 			+ $"已查找：{Hd2ModCliLocator.DescribeSearchedLocations()}",
 			Hd2ModCliLocator.GetCandidatePaths()[0]);
 	}
 
-	/// <summary>
-	/// 递归列出目录下的 VPK。分卷 <c>pak01_000.vpk</c> 由 <c>pak01_dir.vpk</c> 引用，
-	/// 单独列出来会重复转换，所以跳过纯数字分卷。
-	/// </summary>
+	/// <summary>递归列出可转换的 VPK，数据分卷由目录卷引用。</summary>
 	public static IReadOnlyList<string> EnumerateVpkFiles(string directory)
+		=> EnumerateSourcePackages(directory).Where(SourcePackageFiles.IsVpk).ToArray();
+
+	private static IReadOnlyList<string> EnumerateSourcePackages(string directory)
 	{
 		if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
 			return Array.Empty<string>();
-		return Directory.EnumerateFiles(directory, "*.vpk", SearchOption.AllDirectories)
-			.Where(path => !IsVolume(path))
+		return SourcePackageFiles.Enumerate(directory, SearchOption.AllDirectories)
 			.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
 			.ToArray();
-	}
-
-	private static bool IsVolume(string path)
-	{
-		var stem = Path.GetFileNameWithoutExtension(path);
-		return stem.Length > 4
-			&& stem[^4] == '_'
-			&& stem[^3..].All(char.IsAsciiDigit);
 	}
 
 	/// <summary>
@@ -790,16 +783,16 @@ public sealed class VpkImportService
 	}
 
 	/// <summary>
-	/// 解压前判断"能不能摊平"：包内 VPK 的文件名必须互不相同。
+	/// 解压前判断能否摊平，包内来源文件的文件名必须互不相同。
 	/// <para>同名会被 <c>7z e</c> 覆盖掉一个——那是静默丢包，比路径太长更糟。</para>
 	/// </summary>
-	private static bool HasUniqueVpkNames(IReadOnlyList<string> entries, out string? duplicateName)
+	private static bool HasUniqueSourceNames(IReadOnlyList<string> entries, out string? duplicateName)
 	{
 		duplicateName = null;
 		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var entry in entries)
 		{
-			if (!entry.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))
+			if (!SourceAssetArchive.IsSupportedPath(entry))
 				continue;
 			var name = Path.GetFileName(entry);
 			if (!seen.Add(name))

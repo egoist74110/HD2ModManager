@@ -20,7 +20,7 @@ public sealed record VpkEntry(
 	ushort ArchiveIndex,
 	uint Offset,
 	uint Length,
-	byte[] Preload)
+	byte[] Preload) : ISourceAssetEntry
 {
 	/// <summary>数据是否就在本文件内（<c>0x7FFF</c>），而不是分卷的 <c>_000.vpk</c> 里。</summary>
 	public bool IsInline => ArchiveIndex == VpkArchive.InlineArchiveIndex;
@@ -52,7 +52,7 @@ public sealed record VpkEntry(
 /// are attempted and the one that consumes the tree exactly wins.
 /// </para>
 /// </summary>
-public sealed class VpkArchive : IDisposable
+public sealed class VpkArchive : ISourceAssetArchive
 {
 	public const uint Magic = 0x55AA1234;
 	public const ushort InlineArchiveIndex = 0x7FFF;
@@ -146,6 +146,17 @@ public sealed class VpkArchive : IDisposable
 	public long DataOffset { get; }
 
 	public IReadOnlyCollection<VpkEntry> Entries => _byPath.Values;
+
+	IReadOnlyCollection<ISourceAssetEntry> ISourceAssetArchive.Entries => Entries;
+	ISourceAssetEntry? ISourceAssetArchive.Find(string path) => Find(path);
+	IEnumerable<ISourceAssetEntry> ISourceAssetArchive.WithExtension(string extension) => WithExtension(extension);
+
+	public bool TryRead(ISourceAssetEntry entry, out byte[] data) => TryRead(AsVpkEntry(entry), out data);
+	public byte[] Read(ISourceAssetEntry entry) => Read(AsVpkEntry(entry));
+
+	private VpkEntry AsVpkEntry(ISourceAssetEntry entry) =>
+		entry is VpkEntry vpk && ReferenceEquals(Find(vpk.Path), vpk)
+			? vpk : throw new ArgumentException("条目不属于这个 VPK。", nameof(entry));
 
 	public static VpkArchive Open(string path)
 	{

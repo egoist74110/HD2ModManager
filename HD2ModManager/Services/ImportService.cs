@@ -275,7 +275,7 @@ namespace HD2ModManager.Services
                         return false;
                     }
 
-                    foreach (var source in Directory.EnumerateFiles(packageDirectory, "*.vpk", SearchOption.TopDirectoryOnly))
+                    foreach (var source in SourcePackageFiles.Enumerate(packageDirectory, includeVolumes: true))
                     {
                         var destination = Path.Combine(targetDirectory, Path.GetFileName(source));
                         VpkPayloadSwap.ClearReadOnly(destination);

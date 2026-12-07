@@ -152,7 +152,7 @@ public sealed class VpkBulkRebuildBottomBarViewModel : BaseViewModel
 		IsFinished = false;
 		IsRunning = true;
 		Progress = 0d;
-		Status = $"正在重构建 {TotalCount} 个 VPK 类模组（并发 {Concurrency}）…";
+		Status = $"正在重构建 {TotalCount} 个转换模组（并发 {Concurrency}）…";
 		try
 		{
 			await start(this);

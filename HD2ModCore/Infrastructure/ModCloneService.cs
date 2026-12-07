@@ -196,7 +196,7 @@ public static class ModCloneService
 			CopyDirectory(directory, Path.Combine(destination, Path.GetFileName(directory)));
 	}
 
-	/// <summary>把同 <paramref name="idNamespace"/> 的兄弟 Mod 根上的 VPK 复制进副本。</summary>
+	/// <summary>把同 <paramref name="idNamespace"/> 的兄弟 Mod 根上的来源包复制进副本。</summary>
 	private static int CopySiblingSources(
 		string libraryRoot,
 		string sourceRelativePath,
@@ -211,7 +211,7 @@ public static class ModCloneService
 			var sibling = VpkConversionReport.TryRead(directory);
 			if (sibling is null || !string.Equals(sibling.IdNamespace, idNamespace, StringComparison.Ordinal))
 				continue;
-			foreach (var vpk in Directory.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly))
+			foreach (var vpk in SourcePackageFiles.Enumerate(directory, includeVolumes: true))
 			{
 				var target = Path.Combine(cloneDirectory, Path.GetFileName(vpk));
 				if (File.Exists(target)) continue;

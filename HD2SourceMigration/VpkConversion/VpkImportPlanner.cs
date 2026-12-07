@@ -171,12 +171,6 @@ public sealed record MissingBaseTexture(string Material, string Texture)
 /// </summary>
 public static class VpkImportPlanner
 {
-	/// <summary>角色骨架的前缀。重定向的全部依据就是这套骨名。</summary>
-	private const string ValveBipedPrefix = "ValveBiped.Bip01_";
-
-	/// <summary>判定"这是角色骨架"至少要有的骨（短名，已剥前缀）。</summary>
-	private static readonly string[] RequiredBones = ["Pelvis", "Spine", "Head1", "L_Thigh", "L_UpperArm"];
-
 	/// <summary>
 	/// 一个真正带顶点数据的 <c>.vvd</c> 至少要有 64 字节头（<see cref="SourceVertexReader"/> 的门槛）。
 	/// <para>
@@ -445,7 +439,7 @@ public static class VpkImportPlanner
 				continue;
 			try
 			{
-				using var archive = VpkArchive.Open(path);
+				using var archive = SourceAssetArchive.Open(path);
 				var materials = archive.Entries
 					.Where(entry => entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
 					.Select(entry => entry.FileName)
@@ -472,7 +466,7 @@ public static class VpkImportPlanner
 	/// </para>
 	/// </summary>
 	private static bool TryDescribeComponentSwitch(
-		VpkArchive archive,
+		ISourceAssetArchive archive,
 		string vpkPath,
 		IReadOnlyList<string> materials,
 		out string displayName)
@@ -496,7 +490,7 @@ public static class VpkImportPlanner
 	}
 
 	/// <summary>这份 VMT 是否真的声明了底色（而不是只写着色器名的空壳）。</summary>
-	private static bool HasBaseTexture(VpkArchive archive, string materialName)
+	private static bool HasBaseTexture(ISourceAssetArchive archive, string materialName)
 	{
 		var entry = archive.Entries.FirstOrDefault(candidate =>
 			candidate.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase)
@@ -515,7 +509,7 @@ public static class VpkImportPlanner
 	}
 
 	/// <summary>只算 <c>.vmt</c> 的字节数是否在开关包的范围内（见 <see cref="MaximumSwitchMaterialBytes"/>）。</summary>
-	private static bool MaterialBytesWithinLimit(VpkArchive archive)
+	private static bool MaterialBytesWithinLimit(ISourceAssetArchive archive)
 	{
 		long materialBytes = 0;
 		foreach (var entry in archive.Entries)
@@ -531,7 +525,7 @@ public static class VpkImportPlanner
 	}
 
 	/// <summary>读 <c>addoninfo.txt</c> 里的 <c>addonTitle</c>；读不到返回 <c>null</c>。</summary>
-	private static string? ReadAddonTitle(VpkArchive archive)
+	private static string? ReadAddonTitle(ISourceAssetArchive archive)
 	{
 		var entry = archive.Entries.FirstOrDefault(candidate =>
 			candidate.Extension.Equals("txt", StringComparison.OrdinalIgnoreCase)
@@ -625,7 +619,7 @@ public static class VpkImportPlanner
 	{
 		try
 		{
-			using var archive = VpkArchive.Open(path);
+			using var archive = SourceAssetArchive.Open(path);
 			var materials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			var textures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			var hasModel = false;
@@ -732,7 +726,7 @@ public static class VpkImportPlanner
 	/// 读坏了最多是"读不出目录"，不会读错。
 	/// </para>
 	/// </summary>
-	private static IReadOnlySet<string> ReadModelMaterialFolders(VpkArchive archive)
+	private static IReadOnlySet<string> ReadModelMaterialFolders(ISourceAssetArchive archive)
 	{
 		var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		// 兜底集合：从"完整路径写法的材质名"里取目录（见下面的 AddMaterialFolder）。
@@ -826,7 +820,7 @@ public static class VpkImportPlanner
 	/// 一个 VMT 都没有。只看 VMT 会把这种包判成"认不出属于谁"而丢掉。
 	/// </para>
 	/// </summary>
-	private static IReadOnlySet<string> ReadProvidedMaterialFolders(VpkArchive archive)
+	private static IReadOnlySet<string> ReadProvidedMaterialFolders(ISourceAssetArchive archive)
 	{
 		var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var entry in archive.Entries)
@@ -890,7 +884,7 @@ public static class VpkImportPlanner
 			if (candidate.VpkPath.Length == 0) continue;
 			try
 			{
-				using var archive = VpkArchive.Open(candidate.VpkPath);
+				using var archive = SourceAssetArchive.Open(candidate.VpkPath);
 				var folders = ReadProvidedMaterialFolders(archive);
 				if (folders.Count != 0)
 				{
@@ -988,12 +982,12 @@ public static class VpkImportPlanner
 
 	private static VpkImportCandidate ProbeModel(
 		string path,
-		VpkArchive archive,
+		ISourceAssetArchive archive,
 		HashSet<string> materials,
 		HashSet<string> textures)
 	{
 		SourceModelFiles files;
-		VpkEntry mdl;
+		ISourceAssetEntry mdl;
 		try
 		{
 			files = SourceModelLocator.Resolve(archive, null);
@@ -1035,11 +1029,10 @@ public static class VpkImportPlanner
 				$"模型 {mdl.Path} 读不出来（{exception.GetType().Name}）：{exception.Message}", null, materials, textures);
 		}
 
-		if (!IsCharacterRig(model))
+		if (SourceCharacter.GetRigProblem(model) is { } rigProblem)
 		{
 			return new VpkImportCandidate(path, VpkImportKind.Unsupported, null,
-				$"含模型，但骨架不是角色骨架（缺 {string.Join("、", RequiredBones)} 中的骨）——"
-				+ "它多半是道具或武器，而这一轮只支持角色模型。", null, materials, textures);
+				rigProblem, null, materials, textures);
 		}
 
 		int lod0Vertices;
@@ -1076,17 +1069,17 @@ public static class VpkImportPlanner
 	/// <c>IDSV</c> 头的，就是实测那种 28 字节的壳；其真正的模型在配套的基础组件包里。
 	/// </para>
 	/// </summary>
-	private static string? DescribeStubGeometry(VpkArchive archive)
+	private static string? DescribeStubGeometry(ISourceAssetArchive archive)
 	{
 		foreach (var vvd in archive.WithExtension("vvd"))
 		{
-			if (vvd.Length >= MinimumVertexDataBytes) continue;
+			if (vvd.TotalLength >= MinimumVertexDataBytes) continue;
 			if (SourceModelLocator.LooksLikeRealVvd(archive, vvd)) continue;
 			if (!archive.TryRead(vvd, out var head) || head.Length < 4) continue;
 			if (head[0] != (byte)'I' || head[1] != (byte)'D' || head[2] != (byte)'S' || head[3] != (byte)'V') continue;
 
-			var vtxLength = archive.WithExtension("vtx").Select(entry => (long)entry.Length).DefaultIfEmpty(0L).Max();
-			return $"模型几何是占位文件：{vvd.Path} 只有 {vvd.Length} 字节"
+			var vtxLength = archive.WithExtension("vtx").Select(entry => entry.TotalLength).DefaultIfEmpty(0L).Max();
+			return $"模型几何是占位文件：{vvd.Path} 只有 {vvd.TotalLength} 字节"
 				+ $"（.vtx {vtxLength} 字节），不含顶点数据。这类包通常只带材质和菜单图，"
 				+ "真正的模型在配套的「基础组件」包里；单独导入它不会出模型。";
 		}
@@ -1094,22 +1087,7 @@ public static class VpkImportPlanner
 		return null;
 	}
 
-	private static bool IsCharacterRig(SourceModelDocument model)
-	{
-		var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var bone in model.Bones)
-		{
-			var name = bone.Name;
-			if (name is null)
-				continue;
-			if (name.StartsWith(ValveBipedPrefix, StringComparison.OrdinalIgnoreCase))
-				names.Add(name[ValveBipedPrefix.Length..]);
-		}
-
-		return RequiredBones.All(names.Contains);
-	}
-
-	private static bool IsNoDraw(VpkArchive archive, string materialName)
+	private static bool IsNoDraw(ISourceAssetArchive archive, string materialName)
 	{
 		var entry = archive.Entries.FirstOrDefault(candidate =>
 			candidate.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase)

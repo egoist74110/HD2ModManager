@@ -2469,7 +2469,7 @@ public static class CliApplication
 			// 含 `.mdl` → 出 unit patch；只有 `.vmt`/`.vtf` → 出材质/贴图 patch。
 			if (command.Length < 2 && string.IsNullOrWhiteSpace(invocation.Options.VpkList))
 				throw new CliUserException("VpkRequired",
-					"用法：hd2mod vpk2patch <vpk1> [<vpk2> ...] --output <目录> "
+					"用法：hd2mod vpk2patch <VPK/GMA来源包> [<来源包> ...] --output <目录> "
 					+ "[--avatar-toc <avatar Unit 的 TocData>] [--game-data <游戏 data 目录>] "
 					+ "[--material-source <目录或 VPK>] [--components merge|all|none|<名字,...>] [--json] "
 					+ "（VPK 多到命令行放不下时用 --vpk-list <清单文件>，每行一个路径）");
@@ -2582,7 +2582,7 @@ public static class CliApplication
 			{
 				try
 				{
-					using var probe = VpkArchive.Open(path);
+					using var probe = SourceAssetArchive.Open(path);
 					if (!probe.WithExtension("mdl").Any())
 						continue;
 					matcapModel = SourceRetargetPipeline.LoadSource(path, null);
@@ -2739,8 +2739,7 @@ public static class CliApplication
 					continue;
 				try
 				{
-					var stem = Path.GetFileNameWithoutExtension(outcome.MdlPath);
-					var inspection = SourceModelInspector.Inspect(outcome.VpkPath, stem);
+					var inspection = SourceModelInspector.Inspect(outcome.VpkPath, outcome.MdlPath);
 					if (inspection.JiggleBones.Count == 0)
 						continue;
 					if (!string.Equals(inspection.ModelPath, outcome.MdlPath, StringComparison.OrdinalIgnoreCase))
@@ -3995,7 +3994,7 @@ public static class CliApplication
 		}
 		else
 		{
-			using var probe = VpkArchive.Open(full);
+			using var probe = SourceAssetArchive.Open(full);
 			isModel = probe.WithExtension("mdl").Any();
 		}
 
@@ -4700,7 +4699,7 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			$"vpk2patch 规划：{plan.Candidates.Count} 个 VPK → 转换 {plan.Convertible.Count} 个，跳过 {plan.Skipped.Count} 个。",
+			$"vpk2patch 规划：{plan.Candidates.Count} 个来源包 → 转换 {plan.Convertible.Count} 个，跳过 {plan.Skipped.Count} 个。",
 		};
 
 		// 分组先讲：用户关心的是"会得到几个主体、每个主体带哪些材质"，
@@ -4873,7 +4872,7 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			$"vpk2patch：{results.Count + failures.Count} 个 VPK → {results.Count} 个 patch → {outputRoot}",
+			$"vpk2patch：{results.Count + failures.Count} 个来源包 → {results.Count} 个 patch → {outputRoot}",
 		};
 		if (matcapModelPath is not null)
 			lines.Add($"  matcap 的几何来源（队列里的模型）：{Path.GetFileName(matcapModelPath)}");
@@ -5069,7 +5068,7 @@ public static class CliApplication
 		{
 			try
 			{
-				using var probe = VpkArchive.Open(Path.GetFullPath(path));
+				using var probe = SourceAssetArchive.Open(Path.GetFullPath(path));
 				if (probe.WithExtension("mdl").Any()) return true;
 			}
 			catch (Exception exception) when (exception is IOException or InvalidDataException
@@ -9213,7 +9212,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import validate --plan import-plan.json --manager-root <管理器目录> --json
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
-	  hd2mod source inspect <VPK文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod source inspect <VPK/GMA文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
 	  hd2mod source retarget <VPK文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
 	  hd2mod vpk presets <VPK文件> [<VPK文件> ...] --json
 	    只读诊断：列出每个模型有几套**材质预设**（mdl 的 skin family 表 = m_nSkin），
@@ -9236,7 +9235,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	                    使用前必须明确告知用户「这是实验功能、可能让 Mod 与本工具的正常产物不一致」。
 	    --disabled <unit:1,2;unit:3>
 	                    要烘成关闭状态的 section（**来源** Unit 键空间，与 wardrobe.json 存的一致）。
-	  hd2mod vpk2patch <VPK文件> [<VPK文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
+	  hd2mod vpk2patch <VPK/GMA文件> [<VPK/GMA文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
 	    把**一批** VPK 逐个翻译成 patch：每个 VPK 出**一个** patch，只含它自己的资源。
 	    自动识别类型：含 .mdl → 出 unit patch（零材质零贴图）；只有 .vmt/.vtf → 出材质/贴图 patch。
 	    整批构成**解析集合**：材质 VPK 从队列里找模型（算 matcap 平均色要几何），

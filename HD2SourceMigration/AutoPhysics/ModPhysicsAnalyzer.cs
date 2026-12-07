@@ -46,7 +46,7 @@ public sealed class ModPhysicsAnalyzer
 		var selected = patches.Order(StringComparer.Ordinal).ToArray();
 		if (selected.Length > 0)
 			return await AnalyzePatchesAsync(Path.GetFileName(path), path, selected, isIas ? companion : null, cancellationToken).ConfigureAwait(false);
-		var sources = Directory.EnumerateFiles(path, "*.vpk").Where(IsVpk).Order(StringComparer.Ordinal).ToArray();
+		var sources = Directory.EnumerateFiles(path).Where(IsVpk).Order(StringComparer.Ordinal).ToArray();
 		if (sources.Length == 1) return AnalyzeVpk(sources[0], cancellationToken) with { Name = Path.GetFileName(path), Path = path };
 		return Summarize(Path.GetFileName(path), path, [], [], sources.Select(source => AnalyzeVpk(source, cancellationToken)).ToArray());
 	}
@@ -258,7 +258,7 @@ public sealed class ModPhysicsAnalyzer
 		var issues = new List<AnalysisIssue>();
 		try
 		{
-			using var archive = VpkArchive.Open(path);
+			using var archive = SourceAssetArchive.Open(path);
 			foreach (var item in archive.Entries.Where(entry => entry.Path.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
 				.OrderBy(entry => entry.Path, StringComparer.Ordinal))
 			{
@@ -333,7 +333,7 @@ public sealed class ModPhysicsAnalyzer
 	}
 
 	private static ulong U64(byte[] data, int offset) => BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(offset));
-	internal static bool IsVpk(string path) => path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
+	internal static bool IsVpk(string path) => SourceAssetArchive.IsSupportedPath(path);
 	public static bool IsPatch(string path) => PatchNumber(path) >= 0;
 	private static string Archive(string path)
 	{

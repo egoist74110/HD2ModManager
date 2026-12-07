@@ -4,7 +4,7 @@ namespace HD2SourceModel;
 /// <param name="Mdl">骨架、bodypart 结构与 jigglebone 参数。</param>
 /// <param name="Vvd">顶点位置、法线、UV 与蒙皮权重。</param>
 /// <param name="Vtx">三角形索引。</param>
-public sealed record SourceModelFiles(VpkEntry Mdl, VpkEntry Vvd, VpkEntry Vtx);
+public sealed record SourceModelFiles(ISourceAssetEntry Mdl, ISourceAssetEntry Vvd, ISourceAssetEntry Vtx);
 
 /// <summary>
 /// 在 VPK 里找出一个源模型的 MDL / VVD / VTX 三件套。
@@ -25,17 +25,20 @@ public static class SourceModelLocator
 	/// 它往往还是体积最大的那个，只按大小选就会选中一个读不出骨架的壳。
 	/// </para>
 	/// </summary>
-	public static VpkEntry FindModel(VpkArchive archive, string? modelStem)
+	public static ISourceAssetEntry FindModel(ISourceAssetArchive archive, string? modelStem)
 	{
 		ArgumentNullException.ThrowIfNull(archive);
 		var models = archive.WithExtension("mdl").ToArray();
 		if (models.Length == 0)
-			throw new InvalidDataException("VPK 里没有任何 .mdl 文件。");
+			throw new InvalidDataException("资源包里没有任何 .mdl 文件。");
 
 		if (string.IsNullOrWhiteSpace(modelStem))
-			return Largest(models, archive);
+			return archive is GmaArchive ? GmodPlayerModel.Select(archive) : Largest(models, archive);
 
 		var needle = modelStem.Trim().Replace('\\', '/');
+		var exact = archive.Find(needle.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) ? needle : needle + ".mdl");
+		if (exact is not null && exact.Extension.Equals("mdl", StringComparison.OrdinalIgnoreCase))
+			return exact;
 		var matches = models
 			.Where(entry =>
 				entry.Path.EndsWith(needle + ".mdl", StringComparison.OrdinalIgnoreCase)
@@ -43,13 +46,13 @@ public static class SourceModelLocator
 			.ToArray();
 
 		if (matches.Length == 0)
-			throw new InvalidDataException($"VPK 里找不到匹配 \"{modelStem}\" 的 .mdl。");
+			throw new InvalidDataException($"来源包里找不到匹配 \"{modelStem}\" 的 .mdl。");
 
 		return Largest(matches, archive);
 	}
 
 	/// <summary>MDL 头里的骨骼数（偏移 156）。读不出来返回 -1。</summary>
-	private static int BoneCountOf(VpkArchive archive, VpkEntry entry)
+	private static int BoneCountOf(ISourceAssetArchive archive, ISourceAssetEntry entry)
 	{
 		try
 		{
@@ -77,12 +80,19 @@ public static class SourceModelLocator
 	/// 这里改成：先按文件名找，<b>校验 magic</b>；不通过再按内部名找，
 	/// 两条都找不到才报错，并把两条路径都写出来。
 	/// </remarks>
-	public static SourceModelFiles Resolve(VpkArchive archive, string? modelStem)
+	public static SourceModelFiles Resolve(ISourceAssetArchive archive, string? modelStem)
 	{
 		ArgumentNullException.ThrowIfNull(archive);
 		var mdl = FindModel(archive, modelStem);
 		var stem = mdl.Path[..^4];
-		var fileName = Path.GetFileName(stem);
+		if (archive is GmaArchive)
+		{
+			var vertices = archive.Find(stem + ".vvd");
+			var indices = archive.Find(stem + ".dx90.vtx");
+			if (vertices is null || indices is null || !LooksLikeRealVvd(archive, vertices))
+				throw new InvalidDataException($"GMod 玩家模型缺少有效的同路径 VVD 或 DX90 VTX：{mdl.Path}");
+			return new SourceModelFiles(mdl, vertices, indices);
+		}
 		var stems = new List<string> { stem };
 		var internalStem = InternalStemOf(archive, mdl);
 		if (internalStem is not null && !string.Equals(internalStem, stem, StringComparison.OrdinalIgnoreCase))
@@ -112,11 +122,11 @@ public static class SourceModelLocator
 	}
 
 	/// <summary>按候选 stem 直接找同名文件（大小写不敏感，交给 <see cref="VpkArchive.Find"/>）。</summary>
-	private static VpkEntry? FindSibling(VpkArchive archive, string stem, string extension)
+	private static ISourceAssetEntry? FindSibling(ISourceAssetArchive archive, string stem, string extension)
 		=> archive.Find(stem + extension);
 
 	/// <summary>退一步：按文件名（不含目录）找扩展名匹配的条目。</summary>
-	private static VpkEntry? FindByFileName(VpkArchive archive, string fileName, string extension)
+	private static ISourceAssetEntry? FindByFileName(ISourceAssetArchive archive, string fileName, string extension)
 		=> archive.WithExtension(extension)
 			.FirstOrDefault(entry =>
 				string.Equals(Path.GetFileName(entry.Path), fileName, StringComparison.OrdinalIgnoreCase));
@@ -134,7 +144,7 @@ public static class SourceModelLocator
 	/// 不能在那里再抄一遍这条规则。
 	/// </para>
 	/// </summary>
-	public static bool LooksLikeRealVvd(VpkArchive archive, VpkEntry entry)
+	public static bool LooksLikeRealVvd(ISourceAssetArchive archive, ISourceAssetEntry entry)
 	{
 		try
 		{
@@ -161,7 +171,7 @@ public static class SourceModelLocator
 	/// <c>arcpav_nte_akane_fashion4/bone128.mdl</c>），加上前缀才是 VPK 里的条目路径。
 	/// </para>
 	/// </summary>
-	private static string? InternalStemOf(VpkArchive archive, VpkEntry mdl)
+	private static string? InternalStemOf(ISourceAssetArchive archive, ISourceAssetEntry mdl)
 	{
 		try
 		{
@@ -188,11 +198,11 @@ public static class SourceModelLocator
 	}
 
 
-	private static VpkEntry Largest(VpkEntry[] models, VpkArchive archive) =>
+	private static ISourceAssetEntry Largest(ISourceAssetEntry[] models, ISourceAssetArchive archive) =>
 		models
 			// 0 骨的壳排到最后（见 FindModel 的说明）。只有所有候选都是壳时才会选中壳。
 			.OrderByDescending(entry => BoneCountOf(archive, entry) > 0)
-			.ThenByDescending(entry => entry.Length)
+			.ThenByDescending(entry => entry is VpkEntry vpk ? vpk.Length : entry.TotalLength)
 			.ThenBy(entry => entry.Path, StringComparer.Ordinal)
 			.First();
 }

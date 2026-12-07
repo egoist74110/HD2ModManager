@@ -109,7 +109,7 @@ public static class MaterialFoldExecutor
 		List<string> warnings)
 	{
 		if (!Directory.Exists(entry.MemberRootDirectory)) return;
-		foreach (var vpk in Directory.EnumerateFiles(entry.MemberRootDirectory, "*.vpk", SearchOption.TopDirectoryOnly))
+		foreach (var vpk in SourcePackageFiles.Enumerate(entry.MemberRootDirectory, includeVolumes: true))
 		{
 			var destination = Path.Combine(hostModDirectory, Path.GetFileName(vpk));
 			if (File.Exists(destination))

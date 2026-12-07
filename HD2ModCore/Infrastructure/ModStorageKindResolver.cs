@@ -1,5 +1,6 @@
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
+using HD2SourceModel;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -29,16 +30,16 @@ public sealed class ModStorageKindResolver : IModStorageKindResolver
 		if (string.IsNullOrWhiteSpace(modDirectory) || !Directory.Exists(modDirectory))
 			return ModStorageKind.Unknown;
 
-		var hasSourceVpk = false;
+		var hasSourcePackage = false;
 		var hasRootPatch = false;
 		try
 		{
 			foreach (var path in Directory.EnumerateFiles(modDirectory, "*", SearchOption.TopDirectoryOnly))
 			{
 				var name = Path.GetFileName(path);
-				if (name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))
+				if (SourceAssetArchive.IsSupportedPath(name))
 				{
-					hasSourceVpk = true;
+					hasSourcePackage = true;
 					continue;
 				}
 				if (_patchFileNameParser.TryParse(name, out var info) && info?.SidecarKind == PatchSidecarKind.Base)
@@ -54,9 +55,8 @@ public sealed class ModStorageKindResolver : IModStorageKindResolver
 
 		var hasBaseLayer = ModNodePayloadLayout.TryGetExistingVpkPatchDirectory(modDirectory) is not null;
 
-		// 有来源 VPK ⇒ vpk2patch 系。即使根上还留着早期转换产物也仍按 VPK 版算：
-		// 来源 VPK 才是它的权威输入，重建走的就是它。
-		if (hasSourceVpk) return ModStorageKind.Vpk2Patch;
+		// 有普通潜兵来源包时，重构建用原包。存储形态继续沿用 vpk2patch。
+		if (hasSourcePackage) return ModStorageKind.Vpk2Patch;
 		// 有转换依据（sectional-source.json）⇒ sectional 系，**且必须先于"有基底目录"判**。
 		//
 		// 导入那一刻基底目录还是空的（来源 patch 刚平铺到根上，转换还没跑），

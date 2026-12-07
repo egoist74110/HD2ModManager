@@ -32,18 +32,14 @@ public static class SourceRetargetPipeline
 	{
 		ArgumentNullException.ThrowIfNull(vpkPath);
 		var start = Stopwatch.GetTimestamp();
-		using var archive = VpkArchive.Open(vpkPath);
+		using var archive = SourceAssetArchive.Open(vpkPath);
 		var files = SourceModelLocator.Resolve(archive, modelStem);
 		var stem = files.Mdl.Path[..^4];
-		var mdl = archive.Read(files.Mdl);
-		var vvd = archive.Read(files.Vvd);
-		var vtx = archive.Read(files.Vtx);
-		recordTiming?.Invoke("识别与解包 VPK 模型", Stopwatch.GetElapsedTime(start));
+		recordTiming?.Invoke("定位 Source 模型", Stopwatch.GetElapsedTime(start));
 		start = Stopwatch.GetTimestamp();
-		var model = SourceModelReader.Read(mdl);
-		var vertices = SourceVertexReader.Read(vvd, out _, out _);
-		var index = SourceIndexReader.Read(vtx, out _, out _);
-		var geometry = SourceGeometryBuilder.Build(model, vertices, index);
+		var (model, geometry, _, _) = SourceCharacter.Read(archive, files);
+		if (archive is GmaArchive && SourceCharacter.GetRigProblem(model) is { } problem)
+			throw new InvalidDataException($"{files.Mdl.Path}：{problem}");
 		recordTiming?.Invoke("解析源模型", Stopwatch.GetElapsedTime(start));
 		return new RetargetInputs(vpkPath, stem, files.Mdl.Path, model, geometry, Hd2Rig.Empty);
 	}

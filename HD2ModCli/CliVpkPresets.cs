@@ -92,7 +92,7 @@ internal static class CliVpkPresets
 		{
 			try
 			{
-				using var archive = VpkArchive.Open(path);
+				using var archive = SourceAssetArchive.Open(path);
 				foreach (var entry in archive.Entries)
 				{
 					if (!entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
@@ -110,7 +110,7 @@ internal static class CliVpkPresets
 		{
 			try
 			{
-				using var archive = VpkArchive.Open(path);
+				using var archive = SourceAssetArchive.Open(path);
 				foreach (var entry in archive.WithExtension("mdl"))
 				{
 					string stem = entry.Path[..^4];

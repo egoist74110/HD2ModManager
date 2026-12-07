@@ -130,10 +130,10 @@ public sealed class SourceMaterialSource
 		{
 			if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
 				continue;
-			foreach (var path in Directory.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly))
+			foreach (var path in Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly).Where(SourceAssetArchive.IsSupportedPath))
 			{
 				var stem = Path.GetFileNameWithoutExtension(path);
-				var isVolume = stem.Length > 4
+				var isVolume = path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase) && stem.Length > 4
 					&& stem[^4] == '_'
 					&& stem[^3..].All(char.IsAsciiDigit);
 				if (!isVolume)
@@ -153,7 +153,7 @@ public sealed class SourceMaterialSource
 	{
 		try
 		{
-			using var archive = VpkArchive.Open(vpkPath);
+			using var archive = SourceAssetArchive.Open(vpkPath);
 			foreach (var entry in archive.Entries)
 			{
 				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
@@ -198,7 +198,7 @@ public sealed class SourceMaterialSource
 
 		try
 		{
-			using var archive = VpkArchive.Open(full);
+			using var archive = SourceAssetArchive.Open(full);
 			foreach (var entry in archive.Entries)
 			{
 				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
@@ -366,7 +366,7 @@ public sealed class SourceMaterialSource
 		if (string.IsNullOrWhiteSpace(name) || !index.TryGetValue(name, out var location))
 			return false;
 
-		using var archive = VpkArchive.Open(location.VpkPath);
+		using var archive = SourceAssetArchive.Open(location.VpkPath);
 		var entry = archive.Find(location.EntryPath);
 		if (entry is null)
 			return false;

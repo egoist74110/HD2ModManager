@@ -56,8 +56,8 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 			// 所以这里不能再说"来源 VPK"，也不提供"含子级"（子级本来就是来源的一部分）。
 			? "将用 Mod 根上那份来源 patch 重新转换（范围取自 sectional-source.json 记录的护甲/头盔）：保住目标护甲与 section 勾选。"
 			: descendantCount == 0
-				? "将用 Mod 文件夹里那份来源 VPK 重新转换：只重出这一个 Mod，保住目标护甲与 section 勾选。"
-				: $"将用 Mod 文件夹里那份来源 VPK 重新转换：保住目标护甲与 section 勾选。另有 {descendantCount} 个子级也是转换产物，可选择是否一起重出。";
+				? "将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。"
+				: $"将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。可选择一起重构建 {descendantCount} 个子级。";
 		// 不挂 canExecute：契约 §2.2 里没有"禁用"这一态，按钮永远可点。
 		// "这次能不能跑"由 StartAsync 当场判一次，判不过就写进本栏已有的状态行。
 		StartCommand = new RelayCommand(async _ => await StartAsync());

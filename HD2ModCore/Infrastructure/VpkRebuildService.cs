@@ -165,12 +165,12 @@ public static class VpkRebuildService
 		}
 
 		// ① 来源 VPK 必须还在 Mod 根上。管理器导入时专门留了这一份，就是为了今天。
-		var sources = FindSourceVpks(modDirectory);
+		var sources = FindSourcePackages(modDirectory);
 		if (sources.Count == 0)
 		{
 			return VpkRebuildOutcome.Failed(
-				"这个 Mod 的根目录里没有来源 VPK，无法重构建。"
-				+ "把最初导入的那个 .vpk 放回 Mod 文件夹根上（和 vpk2patch 同级），再点一次。");
+				"这个 Mod 的根目录里没有来源包，无法重构建。"
+				+ "把最初导入的 VPK 或 GMA 放回 Mod 文件夹根目录后重试。");
 		}
 
 		// 读侧两个名字都认：老库里基底目录还叫 vpk2patch/，只认新名会让
@@ -339,9 +339,7 @@ public static class VpkRebuildService
 				preserveStaging = true;
 				return VpkRebuildOutcome.Failed(
 					$"新产物只引用了 {freshMaterials} 种材质，而原来有 {previousMaterials} 种。"
-					+ "这几乎一定是同批的材质包 VPK 没进解析集合（模型 VPK 本身不带材质），"
-					+ "继续替换会让整个模型共用极少几张图。已保留原产物，没有改动任何文件。"
-					+ "请把同一批的材质 VPK 放回 Mod 库里，或者手工重跑 vpk2patch 再导入。"
+					+ "可能缺少配套的材质包。已保留原产物，请确认同一批的来源包完整后重试。"
 					+ $"（本次临时产物：{stagingRoot}）", notes);
 			}
 
@@ -363,7 +361,7 @@ public static class VpkRebuildService
 			{
 				preserveStaging = true;
 				return VpkRebuildOutcome.Failed(
-					$"新产物只写出 {currentPack.MaterialCount} 个材质，而这个 VPK 原来有 {previousPackMaterials} 个。"
+					$"新产物只写出 {currentPack.MaterialCount} 个材质，而这个来源包原来有 {previousPackMaterials} 个。"
 					+ "多半是解析集合不完整（贴图或 VMT 没找到）。已保留原产物，没有改动任何文件。"
 					+ $"（本次临时产物：{stagingRoot}）", notes);
 			}
@@ -592,30 +590,24 @@ public static class VpkRebuildService
 		}
 	}
 
-	/// <summary>
-	/// Mod 根上的来源 VPK（只取顶层、跳过纯数字分卷）。
-	/// 分卷由 <c>_dir.vpk</c> 引用，单列出来会被当成另一个包重复转换。
-	/// </summary>
-	/// <summary>
-	/// 这个 Mod 根上有几份来源 VPK。<b>0 表示无法重构建</b> ——
-	/// 汉堡菜单据此决定要不要显示「用来源重构建」（转出来的分件模组没有来源包）。
-	/// </summary>
-	public static int FindSourceVpkCount(string modDirectory)
-		=> string.IsNullOrWhiteSpace(modDirectory) || !Directory.Exists(modDirectory)
-			? 0
-			: FindSourceVpks(modDirectory).Count;
+	/// <summary>Mod 根上可用来重构建的来源包数量，数据分卷归入对应的 VPK。</summary>
+	public static int FindSourcePackageCount(string modDirectory)
+		=> FindSourcePackages(modDirectory).Count;
 
-	/// <summary>Mod 根上的来源 VPK 路径（只读枚举；与重构建用的是同一口径）。</summary>
+	/// <summary>Mod 根上的可转换 VPK 数量。</summary>
+	public static int FindSourceVpkCount(string modDirectory)
+		=> FindSourceVpkPaths(modDirectory).Count;
+
+	/// <summary>仅供使用求生之路 VPK 的入口查询。</summary>
 	public static IReadOnlyList<string> FindSourceVpkPaths(string modDirectory)
+		=> FindSourcePackages(modDirectory).Where(SourcePackageFiles.IsVpk).ToArray();
+
+	private static List<string> FindSourcePackages(string modDirectory)
 		=> string.IsNullOrWhiteSpace(modDirectory) || !Directory.Exists(modDirectory)
 			? []
-			: FindSourceVpks(modDirectory);
-
-	private static List<string> FindSourceVpks(string modDirectory)
-		=> Directory.EnumerateFiles(modDirectory, "*.vpk", SearchOption.TopDirectoryOnly)
-			.Where(path => !IsVolume(path))
-			.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-			.ToList();
+			: SourcePackageFiles.Enumerate(modDirectory)
+				.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+				.ToList();
 
 	/// <summary>
 	/// 派生命名空间的**来源标识**：条目名（目录名）。
@@ -649,7 +641,7 @@ public static class VpkRebuildService
 	{
 		if (string.IsNullOrWhiteSpace(modsRoot) || !Directory.Exists(modsRoot))
 		{
-			notes.Add("找不到 Mod 库目录：只把本 Mod 自己的 VPK 当作解析集合，"
+			notes.Add("找不到 Mod 库目录：只用本 Mod 自己的来源包解析材质，"
 				+ "同批的材质包若在别的 Mod 里，相关材质会解析不到。");
 			return [];
 		}
@@ -662,7 +654,7 @@ public static class VpkRebuildService
 			var sibling = VpkConversionReport.TryRead(directory);
 			if (sibling is null || !string.Equals(sibling.IdNamespace, idNamespace, StringComparison.Ordinal))
 				continue;
-			result.AddRange(FindSourceVpks(directory));
+			result.AddRange(FindSourcePackages(directory));
 		}
 
 		return result;
@@ -760,14 +752,6 @@ public static class VpkRebuildService
 			.Count();
 
 		return freshCommonDistinct < previousCommonDistinct;
-	}
-
-	private static bool IsVolume(string path)
-	{
-		var stem = Path.GetFileNameWithoutExtension(path);
-		return stem.Length > 4
-			&& stem[^4] == '_'
-			&& stem[^3..].All(char.IsAsciiDigit);
 	}
 
 	private static void DeleteQuietly(string directory)

@@ -126,20 +126,17 @@ public static class SourceModelInspector
 	public static SourceModelInspection Inspect(string vpkPath, string? modelStem = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(vpkPath);
-		using var archive = VpkArchive.Open(vpkPath);
+		using var archive = SourceAssetArchive.Open(vpkPath);
 		return Inspect(archive, Path.GetFullPath(vpkPath), modelStem);
 	}
 
 	/// <summary>检查一个已经打开的 VPK 里的模型（便于一次打开、多次检查）。</summary>
-	public static SourceModelInspection Inspect(VpkArchive archive, string vpkPath, string? modelStem = null)
+	public static SourceModelInspection Inspect(ISourceAssetArchive archive, string vpkPath, string? modelStem = null)
 	{
 		ArgumentNullException.ThrowIfNull(archive);
 		var files = SourceModelLocator.Resolve(archive, modelStem);
 
-		var model = SourceModelReader.Read(archive.Read(files.Mdl));
-		var vertices = SourceVertexReader.Read(archive.Read(files.Vvd), out _, out var lod0VertexCount);
-		var indexBodyParts = SourceIndexReader.Read(archive.Read(files.Vtx), out _, out var usedV7);
-		var geometry = SourceGeometryBuilder.Build(model, vertices, indexBodyParts);
+		var (model, geometry, lod0VertexCount, usedV7) = SourceCharacter.Read(archive, files);
 
 		var jiggleParents = model.JiggleBones
 			.GroupBy(bone => ParentName(model, bone))
