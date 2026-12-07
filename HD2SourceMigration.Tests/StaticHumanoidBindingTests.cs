@@ -83,6 +83,19 @@ public sealed class StaticHumanoidBindingTests
 	}
 
 	[Fact]
+	public void LayeredSleevesFollowTheArmDepthAtShoulderAndElbow()
+	{
+		const double armDepth = .045;
+		var character = StaticHumanoidBinder.Bind("sleeves", Humanoid(.22, longSkirt: true, armDepth: armDepth), ["cloth"]);
+		foreach (var side in new[] { "L_", "R_" })
+			foreach (var joint in new[] { "UpperArm", "Forearm" })
+			{
+				var bone = character.Model.Bones.Single(b => b.Name == "ValveBiped.Bip01_" + side + joint);
+				Assert.InRange(bone.WorldOrigin.Y, armDepth - .005, armDepth + .005);
+			}
+	}
+
+	[Fact]
 	public void GeneratedBonesUseTheSharedStandingShoulderAndWeaponWristFit()
 	{
 		var character = StaticHumanoidBinder.Bind("tpose", Humanoid(0), ["cloth"]);
@@ -124,7 +137,7 @@ public sealed class StaticHumanoidBindingTests
 		Near(weaponWrist, points[count + 5]);
 	}
 
-	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false, bool longSkirt = false)
+	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false, bool longSkirt = false, double armDepth = 0)
 	{
 		var vertices = new List<SourceVertex>();
 		var triangles = new List<SourceTriangle>();
@@ -147,8 +160,8 @@ public sealed class StaticHumanoidBindingTests
 		Box(-.115, .115, .10, 1.41, 1.8);
 		Box(.06, .20, .08, 0, .80);
 		Box(-.20, -.06, .08, 0, .80);
-		Box(.18, .86, .065, 1.34, 1.46, armDrop);
-		Box(-.86, -.18, .065, 1.34, 1.46, armDrop);
+		Box(.18, .86, .065, 1.34, 1.46, armDrop, armDepth);
+		Box(-.86, -.18, .065, 1.34, 1.46, armDrop, armDepth);
 		if (addTail) Box(.32, .48, .06, .38, .83, depth: .15);
 		if (longSkirt) Box(-.38, .38, .22, .23, .98);
 		if (backLayer) Box(-.62, .62, .06, .86, 1.50, depth: .24);

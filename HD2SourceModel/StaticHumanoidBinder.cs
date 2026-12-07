@@ -133,6 +133,20 @@ public static class StaticHumanoidBinder
 		foreach (var (side, hand, arm) in hands)
 		{
 			var fingers = StaticHandBinder.Bind(points, geometry.Triangles, skinned, hand, bones.Count, arm.Elbow, arm.Wrist, out var wrist);
+			if (layered)
+			{
+				// Keep surface ownership from the silhouette. Moving its seed bones can
+				// attach overlapping hair or ribbons to the arm during weight propagation.
+				var centered = CenterLayeredArm(arm, points, geometry.Triangles);
+				var forearmIndex = bones[hand].Parent;
+				var upper = bones[forearmIndex].Parent;
+				var clavicle = bones[upper].Parent;
+				bones[clavicle] = bones[clavicle] with { End = centered.Shoulder };
+				bones[upper] = bones[upper] with { Start = centered.Shoulder, End = centered.Elbow };
+				bones[forearmIndex] = bones[forearmIndex] with { Start = centered.Elbow };
+				if (centered != arm)
+					CenterElbowWeights(points, skinned, centered with { Wrist = wrist }, upper, forearmIndex);
+			}
 			if (fingers is null)
 			{
 				var label = side == 1 ? "左手" : "右手";
@@ -272,6 +286,81 @@ public static class StaticHumanoidBinder
 	}
 
 	private sealed record ArmJoints(Vec3 Shoulder, Vec3 Elbow, Vec3 Wrist, Vec3 Tip);
+
+	private static void CenterElbowWeights(Vec3[] points, SourceVertex[] skin, ArmJoints arm, int upper, int lower)
+	{
+		var upperAxis = arm.Elbow - arm.Shoulder;
+		var lowerAxis = arm.Wrist - arm.Elbow;
+		var axis = (upperAxis.Normalized() + lowerAxis.Normalized()).Normalized();
+		var transition = .25 * Math.Min(upperAxis.Length, lowerAxis.Length);
+		if (transition < 1e-6) return;
+		for (var i = 0; i < skin.Length; i++)
+		{
+			var v = skin[i];
+			var armWeight = 0f;
+			var other = default(SourceVertexWeight);
+			var otherCount = 0;
+			Collect(v.Weight0);
+			Collect(v.Weight1);
+			Collect(v.Weight2);
+			if (armWeight == 0 || otherCount > 1) continue;
+			var t = Math.Clamp(.5 + Vec3.Dot(points[i] - arm.Elbow, axis) / (2 * transition), 0, 1);
+			var blend = (float)(t * t * (3 - 2 * t));
+			var a = new SourceVertexWeight(upper, armWeight * (1 - blend));
+			var b = new SourceVertexWeight(lower, armWeight * blend);
+			if (a.Weight < b.Weight) (a, b) = (b, a);
+			if (a.Weight < other.Weight) (a, other) = (other, a);
+			if (b.Weight < other.Weight) (b, other) = (other, b);
+			skin[i] = v with { Weight0 = a, Weight1 = b, Weight2 = other };
+
+			void Collect(SourceVertexWeight w)
+			{
+				if (w.Weight <= 0) return;
+				if (w.BoneIndex == upper || w.BoneIndex == lower) armWeight += w.Weight;
+				else { other = w; otherCount++; }
+			}
+		}
+	}
+
+	// A frontal slice locates the limb but its fixed depth can pass along the
+	// front of the sleeve. Recover the axis from transverse mesh contours before
+	// supplying source joints to the shared arm fit.
+	private static ArmJoints CenterLayeredArm(ArmJoints arm, Vec3[] points, IReadOnlyList<SourceTriangle> triangles)
+	{
+		var axis = (arm.Wrist - arm.Shoulder).Normalized();
+		var across = Vec3.Cross(axis, new Vec3(0, 1, 0)).Normalized();
+		var depth = Vec3.Cross(axis, across);
+		var local = points.Select(p => p - arm.Shoulder)
+			.Select(p => new Vec3(Vec3.Dot(p, across), Vec3.Dot(p, depth), Vec3.Dot(p, axis))).ToArray();
+		var cuts = new HumanoidSections(local, triangles);
+		var length = Vec3.Distance(arm.Shoulder, arm.Wrist);
+		(Vec3 Position, bool OffCenter)? Sample(double fraction)
+		{
+			var z = fraction * length;
+			var contour = cuts.ContoursAtHeight(z)
+				.Where(s => s.Width > .014 && s.Back - s.Front > .014 && s.Width < .10 && s.Back - s.Front < .10)
+				.Where(s => Math.Max(s.Width, s.Back - s.Front) < 2 * Math.Min(s.Width, s.Back - s.Front))
+				.OrderBy(s => s.Middle * s.Middle + s.Depth * s.Depth).FirstOrDefault();
+			if (contour.Width == 0 || Math.Sqrt(contour.Middle * contour.Middle + contour.Depth * contour.Depth) > .06)
+				return null;
+			var outline = arm.Elbow - arm.Shoulder;
+			var along = Vec3.Dot(outline, axis);
+			if (along <= 1e-6) return null;
+			var expected = outline * (z / along);
+			var offCenter = Math.Abs(Vec3.Dot(expected, across) - contour.Middle) > contour.Width / 4
+				|| Math.Abs(Vec3.Dot(expected, depth) - contour.Depth) > (contour.Back - contour.Front) / 4;
+			return (arm.Shoulder + axis * z + across * contour.Middle + depth * contour.Depth, offCenter);
+		}
+
+		// A centered axis, or a single protruding decoration, does not justify
+		// replacing the original shoulder/elbow landmarks.
+		if (Sample(.22) is not { OffCenter: true } upper || Sample(.38) is not { OffCenter: true } lower
+			|| Sample(.55) is not { } elbow)
+			return arm;
+		var shoulder = upper.Position + (upper.Position - lower.Position) * (.22 / (.38 - .22));
+		if (Vec3.Distance(shoulder, arm.Shoulder) > .065) return arm;
+		return arm with { Shoulder = shoulder, Elbow = elbow.Position };
+	}
 
 	private static ArmJoints LayeredArm(HumanoidDepthSlice[] planes, double center, double shoulderX, int side)
 	{
