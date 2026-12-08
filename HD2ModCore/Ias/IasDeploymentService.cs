@@ -614,7 +614,8 @@ public sealed partial class IasDeploymentService
 
 	public Task RemoveAsync(string id, CancellationToken token) => ChangeAsync(async (tx, snapshot) =>
 	{
-		var installed = await RequireCompatibleAsync(token).ConfigureAwait(false);
+		// 卸载是清理操作：游戏文件与 IAS 不兼容（如游戏更新后）时更该允许卸载，所以不做兼容性检查。
+		var installed = GetInstalled() ?? throw new InvalidOperationException("请先安装 IAS。");
 		var roles = GetRoles();
 		var role = roles.SingleOrDefault(r => r.Id == id) ?? throw new InvalidOperationException("找不到要卸载的 IAS 角色。");
 		await RunAsync(installed, tx, "remove", id, false, token).ConfigureAwait(false);
