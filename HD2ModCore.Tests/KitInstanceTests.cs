@@ -5,7 +5,6 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.KitInstance;
 using AdaptationLuaAssetKeys = HD2ModAdaptation.PatchReconstruction.Lua.LuaAssetKeys;
-using AdaptationLua51Bytecode = HD2ModAdaptation.PatchReconstruction.Lua.Lua51Bytecode;
 using AdaptationLuaResourceFormat = HD2ModAdaptation.PatchReconstruction.Lua.LuaResourceFormat;
 using AdaptationPatchEntryPayloadReader = HD2ModAdaptation.PatchReconstruction.PatchEntryPayloadReader;
 using AdaptationPatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
@@ -738,13 +737,10 @@ public sealed class KitInstanceTests
 	private static async Task<string> ReadEmbeddedBootSourceAsync(GeneratedPatchGroup group)
 	{
 		var patch = Assert.Single(group.Files, file => file.SidecarKind == PatchSidecarKind.Base);
-		var bytes = await File.ReadAllBytesAsync(patch.FilePath);
-		var chunk = AdaptationLua51Bytecode.Read(bytes.AsSpan(0xC0).ToArray());
-		return Encoding.UTF8.GetString(
-			chunk.Main.Constants
-				.Where(constant => constant.Text is not null)
-				.OrderByDescending(constant => constant.Text!.Length)
-				.First().Text!);
+		var entry = Assert.Single(await new AdaptationPatchTocScanner().ScanEntriesAsync(patch.FilePath));
+		var resource = (await new AdaptationPatchEntryPayloadReader().ReadPayloadAsync(entry)).TocData;
+		Assert.Equal(AdaptationLuaResourceFormat.SourceVersion, BinaryPrimitives.ReadUInt32LittleEndian(resource.AsSpan(4)));
+		return Encoding.UTF8.GetString(resource, 8, resource.Length - 8);
 	}
 
 	private static byte[] CreateGameBootArchive(byte[] bootBytecode)
@@ -793,7 +789,7 @@ public sealed class KitInstanceTests
 		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(entriesOffset + 56), (uint)(8 + payload.Length));
 		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(entriesOffset + 76), 1);
 		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset), (uint)payload.Length);
-		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset + 4), AdaptationLuaResourceFormat.LegacySourceVersion);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset + 4), AdaptationLuaResourceFormat.SourceVersion);
 		payload.CopyTo(bytes.AsSpan(dataOffset + 8));
 		return bytes;
 	}

@@ -5,9 +5,7 @@ using Xunit;
 
 namespace HD2ModAdaptation.Tests;
 
-// The emitted Lua resource has to be byte-for-byte the shape the game ships:
-// an eight-byte prefix and then PUC-Lua 5.1 bytecode. These tests pin the writer
-// against the reader so a change to either side cannot silently drift.
+// Check the PUC-Lua 5.1 codec used to inspect compiled resources and build fixtures.
 public sealed class Lua51BytecodeTests
 {
 	private const int OpGetGlobal = 5;
@@ -114,7 +112,7 @@ public sealed class Lua51BytecodeTests
 	public void TryUnwrapResource_AcceptsBothKnownVersions()
 	{
 		var chunk = Lua51WrapperChunk.Build("return 1");
-		foreach (var version in new[] { LuaResourceFormat.BytecodeVersion, LuaResourceFormat.LegacySourceVersion })
+		foreach (var version in new[] { LuaResourceFormat.BytecodeVersion, LuaResourceFormat.SourceVersion })
 		{
 			var resource = new byte[8 + chunk.Length];
 			BinaryPrimitives.WriteUInt32LittleEndian(resource.AsSpan(0, 4), checked((uint)chunk.Length));

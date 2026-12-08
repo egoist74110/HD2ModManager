@@ -13,21 +13,17 @@ public static class LuaAssetKeys
 	public static bool IsBoot(AssetKey key) => key == BootAssetKey;
 }
 
-// 资源载荷的前八字节是"长度 + 格式版本"。2026-10-20 更新后游戏自己发的是
-// version 1 + Lua 5.1 字节码；version 2 是更新前的明文源码格式。
-//
-// 实测结论（HD2RuntimeArmorOverride/notes/lua-entry-capacity-investigation-20261028.md）：
-// 引擎两种都接受，因为载荷最终交给 loadstring，它会自己识别 \x1bLua 头。
-// 管理器仍然发 version 1 + 编译后的 chunk，只是为了和游戏自己那份保持同一种形态。
+// 资源载荷的前八字节是"长度 + 格式版本"。游戏原版 boot 使用 Lua 5.1 字节码。
+// IAS 2.0 的 boot 使用源码资源，由同一个游戏 VM 编译执行。
 public static class LuaResourceFormat
 {
 	public const int PrefixLength = 8;
 
-	/// <summary>Current format: an eight-byte prefix followed by Lua 5.1 bytecode.</summary>
+	/// <summary>An eight-byte prefix followed by Lua 5.1 bytecode.</summary>
 	public const uint BytecodeVersion = 1;
 
-	/// <summary>Pre-update format: an eight-byte prefix followed by UTF-8 source text.</summary>
-	public const uint LegacySourceVersion = 2;
+	/// <summary>An eight-byte prefix followed by UTF-8 Lua source.</summary>
+	public const uint SourceVersion = 2;
 }
 
 public sealed class LuaPatchFormatException(string message) : Exception(message);
@@ -49,12 +45,5 @@ public sealed record LuaPatchDocument(
 
 public sealed record LuaPatchComposition(byte[] HeaderTemplate, byte[] BootBytecode, string SourceText)
 {
-	/// <summary>
-	/// Compiled chunk emitted in place of the UTF-8 source. The source text is
-	/// still kept because it is what the validator and every diagnostic talk
-	/// about; only the bytes written to the Patch change.
-	/// </summary>
-	public byte[]? CompiledPayload { get; init; }
-
-	public byte[] PayloadBytes => CompiledPayload ?? Encoding.UTF8.GetBytes(SourceText);
+	public byte[] PayloadBytes => Encoding.UTF8.GetBytes(SourceText);
 }
