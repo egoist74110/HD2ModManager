@@ -55,6 +55,9 @@ static class OfficialRoleConverter
 			var method = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetMethod("Run",
 				[typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(Action<string>), typeof(CancellationToken)]);
 			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
+			var staged = IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup);
+			if (staged is not null)
+				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged + Path.DirectorySeparatorChar);
 			var conversion = method.Invoke(null, [
 				request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
 				(Action<string>)Console.Error.WriteLine, CancellationToken.None
@@ -73,24 +76,43 @@ static class OfficialRoleConverter
 		{
 			var type = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetNestedType("InputInspector",
 				BindingFlags.NonPublic | BindingFlags.Public);
-			var read = type?.GetMethod("Read", [typeof(string[]), typeof(Action<string>), typeof(CancellationToken)]);
+			var read = type?.GetMethods().FirstOrDefault(method => method.Name == "Read" &&
+				method.GetParameters() is [var input, var log, var cancellation, .. var optional] &&
+				input.ParameterType == typeof(string[]) && log.ParameterType == typeof(Action<string>) &&
+				cancellation.ParameterType == typeof(CancellationToken) &&
+				(optional.Length == 0 || optional is [{ IsOptional: true, DefaultValue: null }]));
 			if (type is null || read is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供输入检查入口。");
+			object?[] arguments = [paths, (Action<string>)Console.Error.WriteLine, CancellationToken.None];
+			if (read.GetParameters().Length == 4) arguments = [.. arguments, null];
 			var inspector = Activator.CreateInstance(type, nonPublic: true)!;
 			try
 			{
-				var task = read.Invoke(inspector, [paths, (Action<string>)Console.Error.WriteLine, CancellationToken.None]) as Task
-					?? throw new InvalidOperationException("IAS 2.0 输入检查器未返回任务。");
-				await task;
-				var items = (IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!;
 				var result = new List<IasOfficialInput>();
-				foreach (var item in items)
+				foreach (var item in await ReadAsync(arguments))
 				{
 					var itemType = item.GetType();
-					result.Add(new((string)itemType.GetProperty("Path")!.GetValue(item)!,
-						(string)itemType.GetProperty("Kind")!.GetValue(item)!,
-						itemType.GetProperty("Detail")!.GetValue(item) as string));
+					var input = new IasOfficialInput((string)itemType.GetProperty("Path")!.GetValue(item)!,
+						(string)itemType.GetProperty("Kind")!.GetValue(item)!, itemType.GetProperty("Detail")!.GetValue(item) as string);
+					if (input.Kind == "options" && arguments.Length == 4 &&
+						IasLegacyRoleCompatibility.ReadManifestValue(input.Path, "manifest.json", IasLegacyRoleCompatibility.ManifestKey)
+							== IasLegacyRoleCompatibility.AiriGroup &&
+						itemType.GetProperty("Manifest")?.GetValue(item) is string fingerprint)
+					{
+						var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, new[] { "0" });
+						var selected = (await ReadAsync([new[] { input.Path }, arguments[1], arguments[2], selection])).Cast<object>().Single();
+						if (itemType.GetProperty("Kind")!.GetValue(selected) is "ready") input = input with { Kind = "ready", Detail = null };
+					}
+					result.Add(input);
 				}
 				return result.ToArray();
+
+				async Task<IEnumerable> ReadAsync(object?[] values)
+				{
+					var task = read.Invoke(inspector, values) as Task
+						?? throw new InvalidOperationException("IAS 2.0 输入检查器未返回任务。");
+					await task.ConfigureAwait(false);
+					return (IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!;
+				}
 			}
 			finally { (inspector as IDisposable)?.Dispose(); }
 		});
@@ -106,6 +128,7 @@ static class OfficialRoleConverter
 			dll = Path.Combine(app, "HD2综合护甲系统.dll");
 		}
 		if (!File.Exists(dll)) throw new FileNotFoundException("找不到 IAS 2.0 官方转换器。", dll);
+		var previousBaseDirectory = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
 		AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", Path.TrimEndingDirectorySeparator(app) + Path.DirectorySeparatorChar);
 		AssemblyLoadContext.Default.Resolving += Resolve;
 		try
@@ -113,7 +136,11 @@ static class OfficialRoleConverter
 			var client = AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
 			return await action(client).ConfigureAwait(false);
 		}
-		finally { AssemblyLoadContext.Default.Resolving -= Resolve; }
+		finally
+		{
+			AssemblyLoadContext.Default.Resolving -= Resolve;
+			AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", previousBaseDirectory);
+		}
 
 		Assembly? Resolve(AssemblyLoadContext context, AssemblyName name)
 		{

@@ -9,6 +9,7 @@
   <ItemGroup>
     <PackageDownload Include="Microsoft.WindowsAppSDK.Foundation" Version="[1.8.251104000]" />
     <Compile Include="..\HD2ModCore\Ias\IasWorkerProtocol.cs" Link="IasWorkerProtocol.cs" />
+    <EmbeddedResource Include="hd2mm_legacy_roles.py" LogicalName="hd2mm_legacy_roles.py" />
     <Content Include="$(NuGetPackageRoot)\microsoft.windowsappsdk.foundation\1.8.251104000\runtimes-framework\win-x64\native\Microsoft.WindowsAppRuntime.dll"
       Link="Microsoft.WindowsAppRuntime.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(NuGetPackageRoot)\microsoft.windowsappsdk.foundation\1.8.251104000\license.txt"

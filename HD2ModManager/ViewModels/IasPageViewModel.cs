@@ -689,7 +689,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         OnPropertyChanged(nameof(VpkTargetWarning));
         try
         {
-            if (HasInstalledVersion)
+            if (HasInstalledVersion || UsesOfficialBootstrap)
             {
                 var catalog = await _service.GetVpkTargetCatalogAsync(cancellation.Token);
                 cancellation.Token.ThrowIfCancellationRequested();
