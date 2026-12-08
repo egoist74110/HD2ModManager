@@ -5,6 +5,7 @@ using HD2ModAdaptation.PatchReconstruction.Lua;
 // 只引入构建双条目补丁需要的三个类型：整个命名空间会与 HD2ModCore.Domain.AssetKey 撞名。
 using PatchArchiveAdditionalEntry = HD2ModAdaptation.PatchReconstruction.PatchArchiveAdditionalEntry;
 using PatchArchiveWriter = HD2ModAdaptation.PatchReconstruction.PatchArchiveWriter;
+using AdaptationPatchTocEntry = HD2ModAdaptation.PatchReconstruction.PatchTocEntry;
 using PatchUnitMeshEditResult = HD2ModAdaptation.PatchReconstruction.PatchUnitMeshEditResult;
 using PatchAssetKey = HD2ModAdaptation.PatchReconstruction.AssetKey;
 using HD2ModCore.Application;
@@ -26,6 +27,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 	private readonly IKitPollutionService? _kitPollution;
 	private static readonly ModNodeId ArmorRegistryNodeId = new(Guid.Parse("6dd5cb37-6b45-4f47-a57c-65e3f2f9e0ca"));
 	private static readonly ModNodeId PhysicsRuntimeNodeId = new(Guid.Parse("7c1e2b90-5f3a-4d68-9a11-2b7c4e5f6a01"));
+	private static readonly ModNodeId HudRuntimeNodeId = new(Guid.Parse("ce9d0380-5345-4d9f-8b43-78c6f0af6d90"));
 	/// <summary>一次性诊断探针的节点 id（只在 <c>ArmorRegistry/identity-probe.on</c> 存在时用）。</summary>
 	private static readonly ModNodeId IdentityProbeNodeId = new(Guid.Parse("b41d7f28-3c95-4a60-8e5b-1f7a2c9d4e63"));
 	private const string ArmorRegistryPackageGuid = "6dd5cb37-6b45-4f47-a57c-65e3f2f9e0ca";
@@ -209,6 +211,8 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 
 		var issues = new List<CoreIssue>();
 		var documents = new List<LuaDocumentSource>();
+		var nativeHudMode = EffectiveMappingMode.OccupiesBoot() || EffectivePhysicsMode.OccupiesBoot();
+		var hudEntries = new List<(int LoadOrder, int DeployOrder, AdaptationPatchTocEntry Entry)>();
 		// 只登记"谁提供了 boot"，解析推迟到确认必须合并之后再做（见下方 mergeRequired）。
 		var bootProviders = new List<LuaBootProvider>();
 		var managedRemovedGroups = new HashSet<PatchGroupIdentity>();
@@ -272,6 +276,8 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				// identity, so a direct TOC read is a safe, narrow fallback.
 				if (factGroup is not null && luaKeys.Length == 0 && IsLuaBootArchive(group.Key.ArchiveHex16))
 					factGroup = null;
+				if (nativeHudMode && factGroup is not null && factGroup.AssetKeys.Any(key => HudBootSources.IsSupported(key.TypeId, key.FileId)))
+					factGroup = null;
 				HD2ModAdaptation.PatchReconstruction.PatchTocEntry? knownLuaEntry = null;
 				IReadOnlyList<HD2ModAdaptation.PatchReconstruction.PatchTocEntry>? entries = null;
 				var assetCount = factGroup?.AssetKeys.Count ?? 1;
@@ -321,6 +327,11 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 						continue;
 					}
 
+					if (nativeHudMode)
+					{
+						foreach (var entry in entries.Where(entry => HudBootSources.IsSupported(entry.AssetKey.TypeId, entry.AssetKey.FileId)))
+							hudEntries.Add((profileEntry.LoadOrder, baseFile.DeployOrder, entry));
+					}
 					var luaEntries = entries.Where(entry => LuaAssetKeys.IsBoot(entry.AssetKey)).ToArray();
 					if (luaEntries.Length == 0) continue;
 					if (luaEntries.Length > 1)
@@ -524,6 +535,26 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 			}
 		}
 
+		var hudBlock = await HudBootSources.BuildAsync(hudEntries
+			.OrderBy(candidate => candidate.LoadOrder)
+			.ThenBy(candidate => candidate.DeployOrder)
+			.GroupBy(candidate => candidate.Entry.AssetKey.FileId)
+			.ToDictionary(group => group.Key, group => group.Last().Entry), issues, cancellationToken).ConfigureAwait(false);
+		LuaDocumentSource? hudOnlyBoot = null;
+		if (hudBlock is not null && armorBootDocument is null && physicsBootDocument is null)
+		{
+			try
+			{
+				var document = await CreateBootDocumentAsync(gameDataDirectory, [], cancellationToken).ConfigureAwait(false);
+				hudOnlyBoot = new LuaDocumentSource(HudRuntimeNodeId, int.MaxValue,
+					new PatchGroupIdentity(HudRuntimeNodeId, $"{LuaAssetKeys.BootArchiveId:x16}", 0, int.MaxValue), document);
+			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or LuaPatchFormatException)
+			{
+				issues.Add(new CoreIssue(CoreIssueSeverity.Error, "NativeHudBootPreparationFailed", $"无法准备 HUD 启动组件。{exception.Message}"));
+			}
+		}
+
 		// 一次性诊断：ArmorRegistry 下放了 identity-probe.on 时，把只读探针并进启动文档。
 		// 独占模式下没有加载器，addon 形态的 Lua mod 不会被任何东西加载（2026-11-24 实机确认），
 		// 所以探针只能借用 boot。两种情形：
@@ -531,7 +562,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		//   ② 两个模式都关、boot 空着 ⇒ 由探针**单独**占一次 boot（下面 probeOnlyBoot）。
 		var probeRequested = IdentityProbeRequested();
 		LuaDocumentSource? probeOnlyBoot = null;
-		if (probeRequested && armorBootDocument is null && physicsBootDocument is null)
+		if (probeRequested && armorBootDocument is null && physicsBootDocument is null && hudOnlyBoot is null)
 		{
 			try
 			{
@@ -565,7 +596,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		//   1. 第三方 Lua patch 一律原样部署，管理器不解析、不合并、不改一个字节；
 		//   2. 独占模式下运行时必须独占 boot，别人也占就明确报错，让用户自己选。
 		if (probeOnlyBoot is not null) physicsBootDocument = probeOnlyBoot;
-		if (armorBootDocument is null && physicsBootDocument is null)
+		if (armorBootDocument is null && physicsBootDocument is null && hudOnlyBoot is null)
 		{
 			// 外置 / 真映射：管理器自己不占 boot，只把别人的争用情况说清楚。
 			ReportBootEntryContention(bootProviders, issues, ownerIsManager: false);
@@ -648,7 +679,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				Document = armorBootDocument.Document with { Blocks = mergedBlocks },
 			};
 		}
-		var bootDocument = armorBootDocument ?? physicsBootDocument!;
+		var bootDocument = armorBootDocument ?? physicsBootDocument ?? hudOnlyBoot!;
 		if (kitRuleCount > 0)
 		{
 			// 管理器占着 boot：Hider 作为**最后一个**块并进同一个文档。放最后是因为它的 update 钩子
@@ -673,6 +704,8 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				"IdentityProbeIncluded",
 				"已把只读护甲身份探针并入启动文档（ArmorRegistry/identity-probe.on 存在）。"));
 		}
+		if (hudBlock is not null)
+			bootDocument = bootDocument with { Document = bootDocument.Document with { Blocks = [.. bootDocument.Document.Blocks, hudBlock] } };
 		documents.Add(bootDocument);
 		var filteredIndex = FilterPatchIndex(patchIndex, legacyPhysicsGroups);
 

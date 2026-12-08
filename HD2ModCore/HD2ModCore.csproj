@@ -4,6 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\HD2RuntimeArmorOverride\src\native_hud.lua" LogicalName="HD2ModCore.NativeHud.lua" />
     <EmbeddedResource Include="..\HD2RuntimeArmorOverride\src\armor_refresh_hotkey.lua"
                       Link="RuntimeArmorRegistry\armor_refresh_hotkey.lua" />
     <EmbeddedResource Include="..\HD2RuntimeArmorOverride\src\armor_refresh_resources.lua"
