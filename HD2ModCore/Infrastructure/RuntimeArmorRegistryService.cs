@@ -99,6 +99,20 @@ public sealed class RuntimeArmorRegistryService
 			? (await ReadWorkspaceAsync(cancellationToken).ConfigureAwait(false)).ModelDefinitions
 			: Array.Empty<RuntimeArmorRegistryModel>();
 
+	/// <summary>
+	/// 已被映射到某个护甲目标的自定义素体 key（工作区里 <c>Mappings[].ModelKey</c>）。
+	/// 给模组库 / 配置页的「已映射」筛选用；工作区不存在就是空集。
+	/// </summary>
+	public async ValueTask<IReadOnlySet<string>> ReadMappedModelKeysAsync(CancellationToken cancellationToken = default)
+	{
+		if (!File.Exists(WorkspacePath)) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		var document = await ReadWorkspaceAsync(cancellationToken).ConfigureAwait(false);
+		return document.Mappings
+			.Where(mapping => !string.IsNullOrWhiteSpace(mapping.ModelKey))
+			.Select(mapping => mapping.ModelKey!)
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+	}
+
 	public async ValueTask SaveWorkspaceAsync(
 		RuntimeArmorRegistryDocument document,
 		CancellationToken cancellationToken = default)

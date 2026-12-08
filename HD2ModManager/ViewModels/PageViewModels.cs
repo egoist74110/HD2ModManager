@@ -688,7 +688,7 @@ namespace HD2ModManager.ViewModels
         // 搜索态那一排按钮里的宿主筛选（配置页只有「过时」）。
         public IReadOnlyList<ModListSearchFilter> SearchFilters { get; }
         // 有没有任何筛选在生效：决定空状态说"配置是空的"还是"筛没了"。
-        private bool HasFilters => !string.IsNullOrWhiteSpace(_query) || _showOnlyOutdated || _showOnlyLua || Category.IsActive;
+        private bool HasFilters => !string.IsNullOrWhiteSpace(_query) || _showOnlyOutdated || _showOnlyLua || _showOnlyMapped || Category.IsActive;
         // 配置页的空状态：没有筛选时不提供命令（切页由壳层管），有筛选时给一个真能清干净的。
         public EmptyStatePresentation? EmptyState
         {
@@ -720,9 +720,23 @@ namespace HD2ModManager.ViewModels
             Query = string.Empty;
             ShowOnlyOutdated = false;
             ShowOnlyLua = false;
+            ShowOnlyMapped = false;
             Category.ClearSelection();
         }
         private bool _showOnlyLua;
+        private bool _showOnlyMapped;
+
+        // 「已映射」：只看素体已经映射到某个护甲目标的 Mod。
+        public bool ShowOnlyMapped
+        {
+            get => _showOnlyMapped;
+            set
+            {
+                if (!SetField(ref _showOnlyMapped, value)) return;
+                OnPropertyChanged(nameof(CanReorder));
+                Refresh(ListTransitionKind.Filter);
+            }
+        }
 
         // 「Lua」：只看带 Lua 脚本的 Mod（来自资产结构事实）。
         public bool ShowOnlyLua
@@ -746,7 +760,7 @@ namespace HD2ModManager.ViewModels
                 Refresh(ListTransitionKind.Filter);
             }
         }
-        public bool CanReorder => string.IsNullOrWhiteSpace(Query) && !ShowOnlyOutdated && !ShowOnlyLua && !Category.IsActive;
+        public bool CanReorder => string.IsNullOrWhiteSpace(Query) && !ShowOnlyOutdated && !ShowOnlyLua && !ShowOnlyMapped && !Category.IsActive;
         private bool _canAcceptLibraryDrop;
         public bool CanAcceptLibraryDrop => _canAcceptLibraryDrop;
 
@@ -801,6 +815,8 @@ namespace HD2ModManager.ViewModels
                     "只看与当前游戏版本不兼容的 Mod；再点一次取消"),
                 new ModListSearchFilter("lua", "Lua", () => ShowOnlyLua, value => ShowOnlyLua = value,
                     "只看带 Lua 脚本的 Mod；再点一次取消"),
+                new ModListSearchFilter("mapped", "已映射", () => ShowOnlyMapped, value => ShowOnlyMapped = value,
+                    "只看已经映射到护甲目标的 Mod；再点一次取消"),
             };
             _list = new ModListStateController<ProfileModListState, ProfileListItemViewModel>(
                 state => state.Guid,
@@ -1022,6 +1038,7 @@ namespace HD2ModManager.ViewModels
                 if (!ModSearchMatcher.IsMatch(mod?.Name, mod?.Description, assetSummary, Query)) continue;
                 if (ShowOnlyOutdated && derived?.UnitCompatibility.IsOutdated != true) continue;
                 if (ShowOnlyLua && _library.GetAssetStructure(guid)?.ContainsLuaScript != true) continue;
+                if (ShowOnlyMapped && !MappedArmorIndex.IsMapped(assetSummary)) continue;
                 candidates.Add((guid, entry, mod, derived));
             }
             Category.Rebuild(candidates.Select(candidate => candidate.Guid).ToList());
@@ -1240,7 +1257,7 @@ namespace HD2ModManager.ViewModels
                 details: () => $"guids={guids.Count}; rebuild={requiresRebuild}; visibleContent={refreshVisibleContent}; refreshThumbnails={refreshThumbnails}; items={Items.Count}");
             RefreshUserStatuses();
             var contentCanAffectMembership = guids.Count != 0
-                && (!string.IsNullOrWhiteSpace(Query) || ShowOnlyOutdated || ShowOnlyLua || Category.IsActive);
+                && (!string.IsNullOrWhiteSpace(Query) || ShowOnlyOutdated || ShowOnlyLua || ShowOnlyMapped || Category.IsActive);
             var categoriesChanged = !requiresRebuild && Category.HasClassificationChanged(guids.Count != 0 ? guids : null);
             if (requiresRebuild || contentCanAffectMembership || categoriesChanged)
                 Refresh();
@@ -1338,6 +1355,7 @@ namespace HD2ModManager.ViewModels
             if (!ModSearchMatcher.IsMatch(mod?.Name, mod?.Description, assetSummary, Query)) return null;
             if (ShowOnlyOutdated && derived?.UnitCompatibility.IsOutdated != true) return null;
             if (ShowOnlyLua && _library.GetAssetStructure(guid)?.ContainsLuaScript != true) return null;
+            if (ShowOnlyMapped && !MappedArmorIndex.IsMapped(assetSummary)) return null;
             if (!Category.Matches(guid)) return null;
             _userStatuses.TryGetValue(guid, out var status);
             return CreateListState(guid, mod, derived, entry.LoadOrder, entry.AddedUtc, status);

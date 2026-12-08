@@ -77,7 +77,7 @@ namespace HD2ModManager.ViewModels
         public IReadOnlyList<ModListSearchFilter> SearchFilters { get; }
 
         // 有没有任何筛选在生效。空状态靠它区分"确实没有内容"和"筛没了"。
-        private bool HasFilters => !string.IsNullOrWhiteSpace(_query) || _showOnlyOutdated || _showOnlyLua || _showOptions || Category.IsActive;
+        private bool HasFilters => !string.IsNullOrWhiteSpace(_query) || _showOnlyOutdated || _showOnlyLua || _showOnlyMapped || _showOptions || Category.IsActive;
 
         // 空状态按原因分三种：库为空 / 搜索无结果 / 全部已加入配置。
         // 逻辑层只给内容，外观由 EmptyStateView 决定。
@@ -125,11 +125,24 @@ namespace HD2ModManager.ViewModels
             Query = string.Empty;
             ShowOnlyOutdated = false;
             ShowOnlyLua = false;
+            ShowOnlyMapped = false;
             ShowOptions = false;
             Category.ClearSelection();
         }
         private bool _showOnlyOutdated;
         private bool _showOnlyLua;
+        private bool _showOnlyMapped;
+
+        // 「已映射」：只看素体已经映射到某个护甲目标的 Mod，方便找映射过的护甲。
+        public bool ShowOnlyMapped
+        {
+            get => _showOnlyMapped;
+            set
+            {
+                if (!SetField(ref _showOnlyMapped, value)) return;
+                Refresh(ListTransitionKind.Filter);
+            }
+        }
 
         // 「Lua」：只看带 Lua 脚本的 Mod（Boot / 脚本类资产，来自资产结构事实）。
         public bool ShowOnlyLua
@@ -185,6 +198,8 @@ namespace HD2ModManager.ViewModels
                     "只看与当前游戏版本不兼容的 Mod；再点一次取消"),
                 new ModListSearchFilter("lua", "Lua", () => ShowOnlyLua, value => ShowOnlyLua = value,
                     "只看带 Lua 脚本的 Mod；再点一次取消"),
+                new ModListSearchFilter("mapped", "已映射", () => ShowOnlyMapped, value => ShowOnlyMapped = value,
+                    "只看已经映射到护甲目标的 Mod；再点一次取消"),
                 new ModListSearchFilter("options", "含选项", () => ShowOptions, value => ShowOptions = value,
                     "把作为「选项」的 Mod 也列出来（默认不列）；再点一次收起"),
             };            _derivedState = derivedState;
@@ -347,6 +362,10 @@ namespace HD2ModManager.ViewModels
 			{
 				all = all.Where(mod => _library.GetDerivedData(mod.Guid)?.UnitCompatibility.IsOutdated == true).ToList();
 			}
+            if (ShowOnlyMapped)
+            {
+                all = all.Where(mod => MappedArmorIndex.IsMapped(_library.GetDerivedData(mod.Guid)?.AssetSummary)).ToList();
+            }
             if (ShowOnlyLua)
             {
                 all = all.Where(mod => _library.GetAssetStructure(mod.Guid)?.ContainsLuaScript == true).ToList();
@@ -533,7 +552,7 @@ namespace HD2ModManager.ViewModels
                 details: () => $"guids={guids.Count}; rebuild={requiresRebuild}; visibleContent={refreshVisibleContent}; items={Items.Count}");
             RefreshUserStatuses();
             var contentCanAffectMembership = guids.Count != 0
-                && (!string.IsNullOrWhiteSpace(Query) || ShowOnlyOutdated || ShowOnlyLua);
+                && (!string.IsNullOrWhiteSpace(Query) || ShowOnlyOutdated || ShowOnlyLua || ShowOnlyMapped);
             var categoriesChanged = !requiresRebuild && Category.HasClassificationChanged(guids.Count != 0 ? guids : null);
             if (requiresRebuild || contentCanAffectMembership || categoriesChanged)
                 Refresh();
