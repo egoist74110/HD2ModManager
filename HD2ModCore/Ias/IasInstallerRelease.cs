@@ -3,7 +3,7 @@ using HD2ModCore.Updates;
 
 namespace HD2ModCore.Ias;
 
-public sealed record IasInstallerRelease(string Version, ReleaseAsset Installer)
+public sealed record IasInstallerRelease(string Version, ReleaseAsset Installer, string? Notes = null)
 {
 	private const string Repository = "Estecsky/HD2-Integrated-Armor-System";
 	private const string LatestUrl = $"https://api.github.com/repos/{Repository}/releases/latest";
@@ -34,7 +34,9 @@ public sealed record IasInstallerRelease(string Version, ReleaseAsset Installer)
 				if (asset.GetProperty("browser_download_url").GetString() != url || size <= 0 ||
 					!ReleaseJson.IsSha256Digest(digest))
 					throw new InvalidDataException("IAS 官方安装器的下载地址或校验信息无效。");
-				return new(version, new(name, url, digest, size));
+				var notes = root.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String ? body.GetString()?.Trim() : null;
+				if (notes is { Length: > 8000 }) notes = notes[..8000] + "…";
+				return new(version, new(name, url, digest, size), string.IsNullOrEmpty(notes) ? null : notes);
 			}
 			throw new InvalidDataException($"IAS {version} 尚未提供 Windows x64 安装器。");
 		}

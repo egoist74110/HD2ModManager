@@ -251,6 +251,17 @@
                         </Grid>
                     </Border>
 
+                    <Expander Header="查看更新说明" Margin="20,8,0,0"
+                              Visibility="{Binding HasReleaseNotes, Converter={StaticResource BoolToVis}}">
+                        <Border Background="{StaticResource AppSurfaceBrush}" CornerRadius="6" Padding="10" Margin="0,6,0,0">
+                            <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" scroll:SmoothScrollBehavior.IsEnabled="True">
+                                <TextBlock Text="{Binding ReleaseNotes}" TextWrapping="Wrap"/>
+                            </ScrollViewer>
+                        </Border>
+                    </Expander>
+                    <StackPanel Orientation="Horizontal" Margin="12,6,0,0">
+                        <Button Content="打开官方页面" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

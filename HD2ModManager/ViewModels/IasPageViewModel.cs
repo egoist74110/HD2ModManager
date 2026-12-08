@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows.Threading;
 using HD2ModCore.Ias;
@@ -126,6 +127,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         {
             if (_installerUpdates is not null) await _installerUpdates.CheckAsync(manual: true);
         }, _ => !_disposed && _installerUpdates is { IsChecking: false });
+        OpenOfficialPageCommand = new(_ => { OpenOfficialPage(); return Task.CompletedTask; }, _ => !_disposed);
         OpenCreatedModCommand = new(_ => OpenCreatedMod(), _ => CanAct && CanOpenCreatedMod);
         RefreshRolesCommand = new(_ => RequestRoleScan(manual: true), _ => _active && !IsScanningRoles && !_roleScanPending);
         SwapCharacterCommand = new(value =>
@@ -166,6 +168,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand CancelWaitingCommand { get; }
     public AsyncRelayCommand DownloadInstallerCommand { get; }
     public AsyncRelayCommand CheckInstallerUpdateCommand { get; }
+    public AsyncRelayCommand OpenOfficialPageCommand { get; }
     public RelayCommand OpenCreatedModCommand { get; }
     public AsyncRelayCommand ToggleReShadeCommand { get; }
     public AsyncRelayCommand SelectDlssCommand { get; }
@@ -239,7 +242,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         IasStatusKind.Error when HasInstalledVersion => "先重试检查 IAS 状态",
         _ => "先安装 IAS 才能添加角色"
     };
-    public string? ReleaseNotes => _status.ReleaseNotes;
+    public string? ReleaseNotes => _installerUpdates?.LatestNotes ?? _status.ReleaseNotes;
     public bool HasReleaseNotes => !string.IsNullOrWhiteSpace(ReleaseNotes);
     public bool ShowDownloadSource => !ShowProgress && _status.Kind is IasStatusKind.NotInstalled or IasStatusKind.UpdateAvailable;
     private double? CurrentPercent => CurrentQueueItem?.Task.Progress * 100 ?? _progress?.Percent;
@@ -1124,6 +1127,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private void OpenCreatedMod()
     {
         if (CanAct && CanOpenCreatedMod && _result?.CreatedModId is { } id) _openMod(id);
+    }
+
+    private void OpenOfficialPage()
+    {
+        // 官方页面只是浏览器链接，游戏运行中也能开。
+        try { Process.Start(new ProcessStartInfo(IasModuleService.OfficialReleaseUrl) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception exception) { PublishResult(new(false, exception.Message, [])); }
     }
 
     private void NotifyState()

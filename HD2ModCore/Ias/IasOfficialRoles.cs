@@ -67,14 +67,29 @@ public sealed partial class IasDeploymentService
 			return Task.FromResult((next, deploy));
 		}, token, captureRuntime: false);
 
-	public Task<string> SetOfficialRoleEnabledAsync(Guid source, bool enabled, string? officialDirectory, CancellationToken token) =>
-		ChangeAsync(async (tx, snapshot) =>
+	public async Task<string> SetOfficialRoleEnabledAsync(Guid source, bool enabled, string? officialDirectory, CancellationToken token)
+	{
+		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
+		Guid? stamped = null;
+		var message = await ChangeAsync(async (tx, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
 			var profile = RequireActive(snapshot);
 			if (!profile.Entries.Any(entry => entry.NodeId == bootstrap)) throw new InvalidOperationException("请先在当前配置启用 IAS。");
 			var next = snapshot;
 			var existing = ConvertedRoles(snapshot).FirstOrDefault(item => item.Source == source).Node;
+			var reconverted = false;
+			// 成品是旧版 IAS 转换器生成的（官方修过材质、骨骼等问题）：从原模型重新转换，旧成品换掉。
+			// 原模型就是成品自己（直接导入的 2.0 成品包）时没有可重转的来源，保持原样。
+			if (enabled && existing is not null && clientVersion is not null && source != existing.Id.Value &&
+				snapshot.Nodes.ContainsKey(new(source)) && !string.IsNullOrEmpty(officialDirectory) &&
+				ReadConverterStamp(existing.Id.Value) != clientVersion)
+			{
+				snapshot = tx.RemoveMods(snapshot, [existing.Id.Value]);
+				profile = RequireActive(snapshot);
+				existing = null;
+				reconverted = true;
+			}
 			if (existing is null)
 			{
 				if (!enabled) return (snapshot, false, "角色尚未启用。");
@@ -103,12 +118,63 @@ public sealed partial class IasDeploymentService
 					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
 				next = imported.Snapshot;
 				existing = next.Nodes[imported.Roots.Single()];
-
+				if (clientVersion is not null && enabled) stamped = existing.Id.Value;
 			}
 			var entries = profile.Entries.Select(entry => entry.NodeId).Where(id => id != existing.Id && (!enabled || id.Value != source));
 			next = SetEntries(next, RequireActive(next), enabled ? entries.Append(existing.Id) : entries);
-			return (next, true, enabled ? $"已启用『{existing.Metadata.Name}』。" : $"已停用『{existing.Metadata.Name}』。");
-		}, token, captureRuntime: false);
+			return (next, true, enabled ? $"{(reconverted ? $"已用 IAS {clientVersion} 重新转换并启用" : "已启用")}『{existing.Metadata.Name}』。" :
+				$"已停用『{existing.Metadata.Name}』。");
+		}, token, captureRuntime: false).ConfigureAwait(false);
+		// 转换器版本只在事务成功后记录，回滚时旧成品仍按旧版本处理。
+		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
+		return message;
+	}
+
+	private string StampPath => At("library/role-converter.json");
+
+	private string? ReadConverterStamp(Guid id)
+	{
+		try
+		{
+			if (!File.Exists(StampPath)) return null;
+			var map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(StampPath));
+			return map is not null && map.TryGetValue(id.ToString("N"), out var version) ? version : null;
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+	}
+
+	private void WriteConverterStamp(Guid id, string version)
+	{
+		try
+		{
+			Dictionary<string, string> map = [];
+			if (File.Exists(StampPath))
+				map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(StampPath)) ?? [];
+			map[id.ToString("N")] = version;
+			Directory.CreateDirectory(Path.GetDirectoryName(StampPath)!);
+			var temporary = StampPath + ".tmp";
+			File.WriteAllText(temporary, JsonSerializer.Serialize(map));
+			File.Move(temporary, StampPath, overwrite: true);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+		{
+			IasTiming.Record($"记录 IAS 转换器版本失败：{error.Message}", TimeSpan.Zero);
+		}
+	}
+
+	/// <summary>官方客户端 exe 的产品版本（不含提交哈希）。目录里找不到 exe 时返回 null，不触发重转。</summary>
+	internal static string? ReadClientVersion(string? officialDirectory)
+	{
+		if (string.IsNullOrEmpty(officialDirectory)) return null;
+		foreach (var directory in new[] { Path.Combine(officialDirectory, "app"), officialDirectory })
+		{
+			var exe = Path.Combine(directory, "HD2综合护甲系统.exe");
+			if (!File.Exists(exe)) continue;
+			var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion;
+			return string.IsNullOrWhiteSpace(version) ? null : version.Split('+')[0];
+		}
+		return null;
+	}
 
 	/// <summary>用官方 2.0 客户端自带的输入检查器给路径分类（rig / ready / ordinary / model / unsupported）。</summary>
 	public async Task<IReadOnlyList<IasOfficialInput>> InspectOfficialInputsAsync(string officialDirectory,

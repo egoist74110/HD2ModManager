@@ -187,6 +187,42 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task OfficialRoleConvertedByAnOlderClientIsReconvertedWhenEnabledAgain()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, client) = await OfficialAsync(fixture);
+		// 版本只读 exe 的产品版本；测试用两个版本不同的程序集顶替客户端 exe。
+		var exe = Path.Combine(client, "HD2综合护甲系统.exe");
+		File.Copy(typeof(HD2ModCore.Ias.IasDeploymentService).Assembly.Location, exe, overwrite: true);
+		var older = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion!.Split('+')[0];
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.True(result.Success, result.Message);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, false, client, default);
+
+		// 同版本客户端再次启用：沿用成品，不再转换。
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, true, client, default);
+		Assert.Single(fixture.Worker.Conversions);
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, false, client, default);
+
+		// 客户端升级后再启用：从原模型重新转换，旧成品被换掉，仍然只有一个角色。
+		File.Copy(typeof(System.Text.Json.JsonSerializer).Assembly.Location, exe, overwrite: true);
+		var newer = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion!.Split('+')[0];
+		Assert.NotEqual(older, newer);
+		var message = await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, true, client, default);
+
+		Assert.Contains("重新转换", message);
+		Assert.Equal(2, fixture.Worker.Conversions.Count);
+		snapshot = await fixture.Service.LoadModsAsync(default);
+		var after = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(after.Converted && after.Enabled);
+		Assert.Equal(role.SourceId, after.SourceId);
+	}
+
+	[Fact]
 	public async Task OfficialOrdinaryModFallsBackToTheCompanionPackagingWhenTheConverterNeedsARigPack()
 	{
 		using var fixture = await Fixture.CreateAsync();

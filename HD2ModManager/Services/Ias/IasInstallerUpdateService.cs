@@ -10,7 +10,8 @@ namespace HD2ModManager.Services.Ias;
 
 public sealed class IasInstallerUpdateService
 {
-    private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null);
+    private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
+        string? LatestNotes = null);
     private sealed record OfficialInstallation(Version Version, string? Directory, string? Uninstaller);
 
     private readonly NotificationService _notifications;
@@ -44,6 +45,7 @@ public sealed class IasInstallerUpdateService
 
     public event Action? Changed;
     public string? LatestVersion => _state.LatestVersion;
+    public string? LatestNotes => _state.LatestNotes;
     public Version? InstalledVersion { get; private set; }
     public string? Error { get; private set; }
     public bool IsChecking { get; private set; }
@@ -81,7 +83,7 @@ public sealed class IasInstallerUpdateService
         {
             Changed?.Invoke();
             var release = await IasInstallerRelease.GetLatestAsync(_network.Direct, _lifetime.Token);
-            _state = _state with { LatestVersion = release.Version };
+            _state = _state with { LatestVersion = release.Version, LatestNotes = release.Notes };
             if (HasUpdate && _state.NotifiedVersion != release.Version)
             {
                 _state = _state with { NotifiedVersion = release.Version };
