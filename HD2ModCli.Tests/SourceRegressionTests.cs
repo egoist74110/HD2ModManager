@@ -21,7 +21,7 @@ public sealed class SourceRegressionTests
 		var vertex = new SourceVertex(Vec3.Zero, Vec3.Zero, 0, 0, new(0, 0.7f), new(0, 0.3f), new(1, 0));
 		var character = new SourceCharacter(new(0, "model", 0, bones, [], [], []), new([vertex], [], []), 1, false);
 
-		var parts = RegressionMetrics.Identify(character);
+		var parts = RegressionMetrics.Identify(character.RecognizeRig());
 
 		Assert.Equal(17, parts.Length);
 		var pelvis = Assert.Single(parts[0].Bones);
@@ -48,7 +48,7 @@ public sealed class SourceRegressionTests
 			new(Vec3.Zero, Vec3.Zero, 0, 0, new(3, 1), default, default)
 		];
 		var character = new SourceCharacter(new(0, "model", 0, bones, [], [], []), new(vertices, [], []), 1, false);
-		var spine = Assert.Single(RegressionMetrics.Identify(character).Single(part => part.Part == "Spine").Bones);
+		var spine = Assert.Single(RegressionMetrics.Identify(character.RecognizeRig()).Single(part => part.Part == "Spine").Bones);
 		Assert.Equal(0, spine.Vertices);
 		Assert.Equal(1, spine.IncludingChildren);
 		Assert.Equal(2, spine.WeightedChildren!.Length);

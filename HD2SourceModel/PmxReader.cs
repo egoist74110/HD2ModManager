@@ -14,7 +14,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 	private byte[] globals = [];
 	private Encoding encoding = Encoding.Unicode;
 	private int reducedWeights;
-	private sealed record Bone(string Name, Vec3 Position, int Parent, int Tail, Vec3 Offset);
+	private sealed record Bone(string Name, string EnglishName, Vec3 Position, int Parent, int Tail, Vec3 Offset);
 	private readonly record struct RawVertex(Vec3 Position, Vec3 Normal, float U, float V, SourceVertexWeight[] Weights);
 
 	internal PmxModel Read()
@@ -59,8 +59,12 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		}
 		if (first != indices.Length) throw new InvalidDataException("PMX 材质未覆盖全部三角形。");
 		var bones = ReadBones(out var lengths, out var grants);
+		var candidateNames = bones.Select(CandidateName).ToArray();
+		var recognition = SourceRigRecognition.Analyze(bones, rawVertices.SelectMany((vertex, index) =>
+			vertex.Weights.Select(weight => (Vertex: index, weight))), bone => candidateNames[bone.Index]);
+		bones = SourceRigRecognition.ApplySelection(bones, recognition);
 		var hasAuthoredPhysics = ReadAccessoryPhysics(bones, lengths);
-		var drivers = SkinDrivers(bones, grants);
+		var drivers = SkinDrivers(bones, candidateNames, grants);
 		var vertices = rawVertices.Select(vertex => BindVertex(vertex, drivers)).ToArray();
 		var part = new SourceGeometryPart("PMX", name, 0, vertices.Length, 0, triangles.Length) { BodyPartIndex = 0, ModelIndex = 0 };
 		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights, hasAuthoredPhysics);
@@ -126,12 +130,12 @@ internal sealed partial class PmxReader(BinaryReader reader)
 	// Nearest-joint fallback can put a distal helper across the elbow or wrist.
 	private static int TwistDriver(SourceBone[] bones, SourceBone bone)
 	{
-		var name = bone.Name!.Normalize(NormalizationForm.FormKC);
+		var name = (bone.OriginalName ?? bone.Name!).Normalize(NormalizationForm.FormKC);
 		if (name.Length < 3 || name[0] is not ('左' or '右')) return bone.Index;
 		var stem = char.IsAsciiDigit(name[^1]) ? name[1..^1] : name[1..];
 		var segment = stem switch { "腕捩" or "腕捻" => "UpperArm", "手捩" or "手捻" => "Forearm", _ => null };
 		if (segment is null) return bone.Index;
-		var target = "ValveBiped.Bip01_" + (name[0] == '左' ? "L_" : "R_") + segment;
+		var target = SourceRigRecognition.Prefix + (name[0] == '左' ? "L_" : "R_") + segment;
 		for (int parent = bone.ParentIndex; parent >= 0; parent = bones[parent].ParentIndex)
 			if (bones[parent].Name == target) return parent;
 		return bone.Index;
@@ -140,29 +144,32 @@ internal sealed partial class PmxReader(BinaryReader reader)
 	private readonly record struct RotationGrant(int Bone, float Fraction);
 	private readonly record struct SkinDriver(int Primary, int Secondary, float Fraction = 0);
 
-	private static SkinDriver[] SkinDrivers(SourceBone[] bones, RotationGrant[] grants)
+	private static SkinDriver[] SkinDrivers(SourceBone[] bones, string?[] candidateNames, RotationGrant[] grants)
 	{
 		var drivers = bones.Select(b => new SkinDriver(TwistDriver(bones, b), -1)).ToArray();
-		var names = bones.Select(b => b.Name!.Normalize(NormalizationForm.FormKC)).ToArray();
-		var byName = bones.ToLookup(b => names[b.Index], b => b.Index, StringComparer.Ordinal);
-		// Semi-standard MMD rigs animate the main leg by IK and skin the parallel D chain.
-		// Resolve its authored rotation grant before the generic unmapped-bone fallback.
+		var names = bones.Select(b => (b.OriginalName ?? b.Name!).Normalize(NormalizationForm.FormKC)).ToArray();
+		var byName = bones.ToLookup(b => b.Name, b => b.Index, StringComparer.Ordinal);
+		var deform = new bool[bones.Length];
 		foreach (var bone in bones)
 		{
-			string name = names[bone.Index];
-			if (name.Length < 3 || name[0] is not ('左' or '右') || !name.EndsWith('D')) continue;
 			var grant = grants[bone.Index];
-			if (grant.Fraction == 1 && grant.Bone >= 0 && names[grant.Bone] == MappedName(name[..^1]) &&
-				name[1..^1] is "足" or "ひざ" or "膝" or "足首")
+			var role = candidateNames[bone.Index];
+			if (grant.Fraction != 1 || grant.Bone < 0 || role is null || role != candidateNames[grant.Bone] ||
+				!IsDeformName(names[bone.Index])) continue;
+			deform[bone.Index] = true;
+			if (bone.Name == role && bones[grant.Bone].Name != role)
+				drivers[grant.Bone] = new(bone.Index, -1);
+			else if (bones[grant.Bone].Name == role && bone.Name != role)
 				drivers[bone.Index] = new(grant.Bone, -1);
 		}
+		// PMX helpers can blend the parent segment and a same-side child using a fractional rotation grant.
 		foreach (var bone in bones)
 		{
 			int parent = bone.ParentIndex;
 			string name = names[bone.Index];
-			if (parent < 0 || name.Length < 3 || name[0] is not ('左' or '右') || !names[parent].StartsWith(name[0])) continue;
+			if (parent < 0 || !deform[parent] || name.Length < 3 || name[0] is not ('左' or '右') ||
+				!names[parent].StartsWith(name[0])) continue;
 			int proximal = drivers[parent].Primary;
-			if (proximal == parent || !names[parent].EndsWith('D')) continue;
 			if (name.StartsWith(names[parent], StringComparison.Ordinal) &&
 				int.TryParse(name.AsSpan(names[parent].Length), out _))
 				drivers[bone.Index] = new(proximal, -1);
@@ -172,7 +179,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			{
 				var grant = grants[bone.Index];
 				if (grant.Fraction is > 0 and <= 1 && grant.Bone >= 0 && names[grant.Bone].StartsWith(name[0]) &&
-					bones[grant.Bone].ParentIndex == parent && drivers[grant.Bone].Primary != grant.Bone)
+					bones[grant.Bone].ParentIndex == parent && deform[grant.Bone])
 					drivers[bone.Index] = new(proximal, drivers[grant.Bone].Primary, grant.Fraction);
 			}
 		}
@@ -233,7 +240,8 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		grants = new RotationGrant[bones.Length];
 		for (int i = 0; i < bones.Length; i++)
 		{
-			var name = Text(); Text();
+			var name = Text();
+			var englishName = Text();
 			var position = Vector() * InchesPerUnit;
 			var parent = Index(size);
 			Skip(4);
@@ -262,7 +270,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			}
 			if (parent < -1 || parent >= bones.Length || tail < -1 || tail >= bones.Length)
 				throw new InvalidDataException("PMX 骨架引用越界。");
-			bones[i] = new(name, position, parent, tail, offset);
+			bones[i] = new(name, englishName, position, parent, tail, offset);
 		}
 		var visited = new byte[bones.Length];
 		for (int i = 0; i < bones.Length; i++)
@@ -280,16 +288,22 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			segmentLengths[i] = direction.Length;
 			if (direction.Length < 1e-8 && bone.Parent >= 0) direction = bone.Position - bones[bone.Parent].Position;
 			var bind = Mat4.FromBoneDirection(bone.Position, direction.Length > 1e-8 ? direction : new Vec3(0, 0, 1));
-			return new SourceBone(i, MappedName(bone.Name), bone.Parent, bind.Inverse(), bind, null) { OriginalName = bone.Name };
+			var mapped = MappedName(bone.Name);
+			if (mapped == bone.Name && bone.EnglishName.Length > 0)
+			{
+				var english = MappedName(bone.EnglishName);
+				if (english != bone.EnglishName) mapped = english;
+			}
+			return new SourceBone(i, mapped, bone.Parent, bind.Inverse(), bind, null) { OriginalName = bone.Name };
 		}).ToArray();
 	}
 
 	internal static string MappedName(string original)
 	{
-		var name = original.Normalize(NormalizationForm.FormKC);
+		var name = original.Normalize(NormalizationForm.FormKC).Trim();
 		string? mapped = name switch
 		{
-			"下半身" => "Pelvis", "上半身" => "Spine", "上半身2" => "Spine4", "首" => "Neck1", "頭" => "Head1", _ => null,
+			"下半身" => "Pelvis", "上半身" or "上半身1" => "Spine", "上半身2" => "Spine4", "首" => "Neck1", "頭" => "Head1", _ => null,
 		};
 		if (name.Length > 1 && name[0] is '左' or '右')
 		{
@@ -308,6 +322,39 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			}
 			if (joint is not null) mapped = (name[0] == '左' ? "L_" : "R_") + joint;
 		}
-		return mapped is null ? original : "ValveBiped.Bip01_" + mapped;
+		mapped ??= EnglishJoint(name);
+		return mapped is null ? original : SourceRigRecognition.Prefix + mapped;
+	}
+
+	internal static string? CandidateName(SourceBone bone)
+	{
+		var name = (bone.OriginalName ?? bone.Name!).Normalize(NormalizationForm.FormKC).Trim();
+		if (name is "上半身2" or "上半身3") return SourceRigRecognition.Prefix + "Spine";
+		if (IsDeformName(name))
+		{
+			var mapped = MappedName(name[..^1]);
+			if (mapped.StartsWith(SourceRigRecognition.Prefix, StringComparison.Ordinal)) return mapped;
+		}
+		return bone.Name;
+	}
+
+	private static bool IsDeformName(string name) => name.Length >= 3 && name[0] is '左' or '右' && name.EndsWith('D');
+
+	private static string? EnglishJoint(string name)
+	{
+		var lower = name.ToLowerInvariant();
+		string? side = lower.Length < 3 ? null : lower.StartsWith("l_") || lower.EndsWith("_l") ? "L_"
+			: lower.StartsWith("r_") || lower.EndsWith("_r") ? "R_" : null;
+		if (side is null) return lower switch { "pelvis" or "lower_body" => "Pelvis", "spine" or "upper_body" => "Spine",
+			"neck" => "Neck1", "head" => "Head1", _ => null };
+		var stem = lower[1] == '_' ? lower[2..] : lower[..^2];
+		var joint = stem switch
+		{
+			"clavicle" or "shoulder" => "Clavicle", "upperarm" or "upper_arm" or "arm" => "UpperArm",
+			"forearm" or "elbow" => "Forearm", "hand" or "wrist" => "Hand",
+			"leg" or "thigh" => "Thigh", "knee" or "calf" => "Calf", "ankle" or "foot" => "Foot", "toe" => "Toe0",
+			_ => null,
+		};
+		return joint is null ? null : side + joint;
 	}
 }

@@ -159,11 +159,15 @@ internal static class CliSourceRegress
 				: SourceAssetArchive.Open(sample.Files[0]);
 			var (character, _, _, _) = SourceAssetArchive.ReadCharacter(archive, sample.Files[0], null);
 			stage = "识别";
-			sourceBones = RegressionMetrics.Identify(character);
+			var recognition = character.RecognizeRig();
+			sourceBones = RegressionMetrics.Identify(recognition);
 			var recognized = sourceBones.Count(part => part.Bones.Any(bone => bone.IncludingChildren > 0));
 			metrics.Add(new("识别完整", recognized == sourceBones.Length ? RegressionStatus.Pass : RegressionStatus.Fail,
 				$"{recognized}/{sourceBones.Length}", sourceBones.ToDictionary(part => part.Part,
 					part => part.Bones.Any(bone => bone.IncludingChildren > 0) ? 1d : 0d)));
+			metrics.Add(new("识别把握", recognition.HighConfidence ? RegressionStatus.Pass : RegressionStatus.Fail,
+				recognition.HighConfidence ? "高" : "低 · " + string.Join("；", recognition.Parts.Select(part => part.Problem).OfType<string>())));
+			recognition.ThrowIfLowConfidence();
 			var (workspace, manager, texconv) = host.Value;
 			var sampleRoot = Directory.CreateDirectory(Path.Combine(scratch, "sample-" + Guid.NewGuid().ToString("N")[..8])).FullName;
 			var paths = new StoragePaths(manager, Path.Combine(sampleRoot, "mods"));

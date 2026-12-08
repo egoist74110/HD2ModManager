@@ -32,48 +32,12 @@ internal static class RegressionMetrics
 	public const int MaxInfluences = 4;
 	public const double MinAlphaRatio = 0.999;
 	internal const string ValvePrefix = "ValveBiped.Bip01_";
-	private static readonly string[] RequiredParts =
-	[
-		"Pelvis", "Spine", "Head1", "L_Clavicle", "R_Clavicle", "L_UpperArm", "R_UpperArm",
-		"L_Forearm", "R_Forearm", "L_Hand", "R_Hand", "L_Thigh", "R_Thigh", "L_Calf", "R_Calf", "L_Foot", "R_Foot"
-	];
-
-	public static SourceBoneResult[] Identify(SourceCharacter character)
+	public static SourceBoneResult[] Identify(SourceRigReport recognition)
 	{
-		var hits = new Dictionary<int, HashSet<int>>();
-		for (var index = 0; index < character.Geometry.Vertices.Count; index++)
-			foreach (var influence in character.Geometry.Vertices[index].Influences())
-			{
-				if (!hits.TryGetValue(influence.BoneIndex, out var vertices))
-					hits.Add(influence.BoneIndex, vertices = []);
-				vertices.Add(index);
-			}
-		var bones = character.Model.Bones.ToLookup(bone => bone.Name, StringComparer.OrdinalIgnoreCase);
-		var children = character.Model.Bones.ToLookup(bone => bone.ParentIndex);
-		var required = RequiredParts.Select(part => ValvePrefix + part).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		return RequiredParts.Select(part => new SourceBoneResult(part, bones[ValvePrefix + part]
-			.Select(bone =>
-			{
-				var vertices = new HashSet<int>(hits.GetValueOrDefault(bone.Index) ?? []);
-				var weighted = new List<BoneMatch>();
-				var seen = new HashSet<int> { bone.Index };
-				var pending = new Stack<SourceBone>(children[bone.Index]);
-				while (pending.TryPop(out var child))
-				{
-					if (!seen.Add(child.Index) || required.Contains(child.DisplayName)) continue;
-					if (hits.TryGetValue(child.Index, out var childVertices))
-					{
-						vertices.UnionWith(childVertices);
-						weighted.Add(Direct(child));
-					}
-					foreach (var next in children[child.Index]) pending.Push(next);
-				}
-				return Direct(bone) with { IncludingChildren = vertices.Count, WeightedChildren = [.. weighted] };
-			})
-			.ToArray())).ToArray();
-
-		BoneMatch Direct(SourceBone bone) => new(bone.OriginalName ?? bone.DisplayName, bone.DisplayName,
-			hits.GetValueOrDefault(bone.Index)?.Count ?? 0);
+		return recognition.Parts.Select(part => new SourceBoneResult(part.Part, part.SelectedBone is { } bone
+			? [new(bone.SourceName, part.ValveName, bone.WeightedVertices, part.WeightedVertices,
+				part.WeightedChildren.Select(child => new BoneMatch(child.SourceName, child.AdaptedName, child.WeightedVertices)).ToArray())]
+			: [])).ToArray();
 	}
 
 	public static WeightResult Weights(IEnumerable<FinalVertex> vertices)

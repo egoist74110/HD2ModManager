@@ -147,15 +147,15 @@ public sealed class PmxAssetArchiveTests
 		bytes.Position = 0;
 		using var reader = new BinaryReader(bytes);
 		var vertices = new PmxReader(reader).Read().Geometry.Vertices;
-		Assert.Equal(new SourceVertexWeight(1, 1), Assert.Single(vertices[0].Influences()));
-		Assert.Equal(new[] { new SourceVertexWeight(1, .5f), new SourceVertexWeight(2, .5f) },
+		Assert.Equal(new SourceVertexWeight(5, 1), Assert.Single(vertices[0].Influences()));
+		Assert.Equal(new[] { new SourceVertexWeight(5, .5f), new SourceVertexWeight(7, .5f) },
 			vertices[1].Influences().OrderBy(w => w.BoneIndex));
 		Assert.Equal(new SourceVertexWeight(4, 1), Assert.Single(vertices[2].Influences()));
 	}
 
-	private static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,
+	internal static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,
 		byte[]? vertexBones = null, int[]? parents = null, Dictionary<int, (int Bone, float Fraction)>? grants = null,
-		string texture = "贴图.tga")
+		string texture = "贴图.tga", Vec3[]? positions = null)
 	{
 		void Text(string s)
 		{
@@ -167,8 +167,9 @@ public sealed class PmxAssetArchiveTests
 		w.Write(2f);
 		w.Write(new byte[] { 8,1,0,1,1,1,1,1,1 });
 		Text("角色"); Text(""); Text(""); Text("");
-		w.Write(3);
-		for (int i = 0; i < 3; i++)
+		int vertexCount = vertexBones?.Length ?? 3;
+		w.Write(vertexCount);
+		for (int i = 0; i < vertexCount; i++)
 		{
 			foreach (var value in new[] { i == 1 ? 1f : 0f, i == 2 ? 1f : 0f, 0f, 0f, 0f, -1f, 0f, .25f })
 				w.Write(value);
@@ -193,7 +194,9 @@ public sealed class PmxAssetArchiveTests
 		for (int i = 0; i < bones.Length; i++)
 		{
 			Text(bones[i]); Text("");
-			w.Write(new byte[12]); w.Write((sbyte)(parents?[i] ?? (i - 1))); w.Write(0);
+			var p = positions?[i] ?? Vec3.Zero;
+			w.Write((float)p.X); w.Write((float)p.Z); w.Write((float)p.Y);
+			w.Write((sbyte)(parents?[i] ?? (i - 1))); w.Write(0);
 			w.Write((ushort)(grants?.ContainsKey(i) == true ? 0x100 : 0));
 			w.Write(1f); w.Write(0f); w.Write(0f);
 			if (grants != null && grants.TryGetValue(i, out var grant)) { w.Write((sbyte)grant.Bone); w.Write(grant.Fraction); }
