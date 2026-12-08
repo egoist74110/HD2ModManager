@@ -1,4 +1,5 @@
 using HD2ModAdaptation.PatchReconstruction;
+using System.Text.Json;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh.Canonical;
 using HD2GameItemAssets;
@@ -10,13 +11,9 @@ using HD2SourceModel;
 namespace HD2ModCli.Regression;
 
 internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, PatchTocEntry> Entries,
-	IReadOnlySet<ulong> UsedMaterials, IReadOnlyList<FinalVertex> Vertices, IReadOnlyList<FinalVertex> Lod0Vertices,
-	Vec3? LeftKnee, Vec3? RightKnee, IReadOnlyList<PhysBoneSpringRig.BoneBinding> Springs, IReadOnlySet<string> Bones)
+	IReadOnlySet<ulong> UsedMaterials, IReadOnlyList<FinalVertex> Vertices, IReadOnlyList<RegressionSurface> Surfaces,
+	IReadOnlyList<PhysBoneSpringRig.BoneBinding> Springs, IReadOnlySet<string> Bones, IReadOnlySet<ulong> PreviewUnits)
 {
-	public (LegResult[], WeightResult, PhysicsResult) Measure(bool sourceHasPhysics) =>
-		(RegressionMetrics.Legs(Lod0Vertices, LeftKnee, RightKnee), RegressionMetrics.Weights(Vertices),
-			RegressionMetrics.Physics(Springs, Bones, sourceHasPhysics));
-
 	public static async Task<RegressionPatch> ReadAsync(string directory, UnitBoneNames knownNames, CancellationToken token)
 	{
 		if (!Directory.Exists(directory)) throw new InvalidDataException("标准重构建没有产出 Overwrite 生效层。");
@@ -38,10 +35,9 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 		if (units.Length == 0) throw new InvalidDataException("Overwrite 生效 patch 没有 Unit。");
 		var materials = new HashSet<ulong>();
 		var vertices = new List<FinalVertex>();
-		var lod0 = new List<FinalVertex>();
+		var surfaces = new List<RegressionSurface>();
 		var finalBones = new HashSet<string>(StringComparer.Ordinal);
 		var finalHashes = new HashSet<uint>();
-		Vec3? left = null, right = null;
 		var namesById = new Dictionary<ulong, UnitBoneNames>();
 		foreach (var entry in units)
 		{
@@ -59,6 +55,7 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 				namesById.Add(model.BonesRef, names);
 			}
 			var rig = Hd2RigReader.FromTransformInfo(model.TransformInfo, names);
+			var poseRig = new RegressionRig(rig, model.TransformInfo);
 			foreach (var bone in rig.Bones.Where(bone => bone.Name is not null)) finalBones.Add(bone.Name!);
 			var visible = model.RawMeshData.Where(mesh => model.Meshes[mesh.MeshInfoIndex].SemanticInfo.IsVisualMesh &&
 				UnitGeometryFactsBuilder.HasRenderableGeometry(mesh)).ToArray();
@@ -68,30 +65,45 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 				var materialBindings = CanonicalMaterialBindingResolver.Resolve(model, mesh, mesh);
 				materials.UnionWith(materialBindings.ResolvedSectionBindings.Select(binding => binding.MaterialId));
 				var boneInfo = model.BoneInfos.ElementAtOrDefault(mesh.LodIndex);
-				var seen = new HashSet<(uint Vertex, uint Material)>();
 				var remaps = boneInfo?.Remaps.ToLookup(remap => (uint)remap.MaterialIndex);
+				var bySection = materialBindings.ResolvedSectionBindings.ToDictionary(binding => binding.FinalSectionIndex);
+				var world = rig.Bones[(int)model.Meshes[mesh.MeshInfoIndex].TransformIndex].WorldBind;
+				var sectionIndex = 0;
+				var weighed = new HashSet<(uint Vertex, uint Material)>();
 				foreach (var section in mesh.Sections.Where(section => section.Triangles.Count > 0))
 				{
 					var remap = remaps?[section.MaterialIndex].FirstOrDefault();
+					var material = bySection.GetValueOrDefault(sectionIndex++)?.MaterialId ?? 0;
+					var points = new List<FinalVertex>();
+					var uvs = new List<RegressionUv>();
+					var faces = new List<(int A, int B, int C)>();
+					var seen = new Dictionary<uint, int>();
 					foreach (var triangle in section.Triangles)
 					{
-						Read(triangle.A);
-						Read(triangle.B);
-						Read(triangle.C);
+						var face = (Read(triangle.A), Read(triangle.B), Read(triangle.C));
+						if (mesh.LodIndex == bestLod && face.Item1 != face.Item2 && face.Item1 != face.Item3 && face.Item2 != face.Item3)
+							faces.Add(face);
 					}
+					if (faces.Count > 0)
+						surfaces.Add(new(entry.AssetKey.FileId, material, poseRig, [.. points], [.. uvs], [.. faces]));
 
-					void Read(uint index)
+					int Read(uint index)
 					{
-						if (!seen.Add((index, section.MaterialIndex))) return;
-						var vertex = ReadVertex(mesh.Vertices[checked((int)index)], boneInfo, remap, rig);
-						vertices.Add(vertex);
-						if (mesh.LodIndex == bestLod) lod0.Add(vertex);
+						if (seen.TryGetValue(index, out var previous)) return previous;
+						var raw = mesh.Vertices[checked((int)index)];
+						var vertex = ReadVertex(raw, boneInfo, remap, rig, world);
+						if (weighed.Add((index, section.MaterialIndex))) vertices.Add(vertex);
+						seen.Add(index, previous = seen.Count);
+						if (mesh.LodIndex == bestLod)
+						{
+							points.Add(vertex);
+							var uv = raw.Components.FirstOrDefault(component => component.Type == 4 && component.Index == 0)?.FloatValues;
+							uvs.Add(uv is { Length: >= 2 } ? new(uv[0], uv[1]) : default);
+						}
+						return previous;
 					}
 				}
 			}
-			if (visible.Length == 0) continue;
-			left ??= rig.Bones.FirstOrDefault(bone => bone.Name == "l_knee")?.WorldBind.Origin;
-			right ??= rig.Bones.FirstOrDefault(bone => bone.Name == "r_knee")?.WorldBind.Origin;
 		}
 		if (vertices.Count == 0) throw new InvalidDataException("最终 Unit 没有可解码的可见三角网格。");
 		var springs = new List<PhysBoneSpringRig.BoneBinding>();
@@ -105,10 +117,20 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 		foreach (var spring in springs)
 			if (finalHashes.Contains((uint)(StingrayHash.Murmur64A(spring.Name) >> 32)))
 				finalBones.Add(spring.Name);
-		return new(units.Length, entries, materials, vertices, lod0, left, right, springs, finalBones);
+		var previewUnits = new HashSet<ulong>();
+		using var layout = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "low-pollution-layout.json")));
+		if (layout.RootElement.TryGetProperty("units", out var unitList))
+		{
+			var roles = unitList.EnumerateArray().ToLookup(unit => unit.GetProperty("role").GetString());
+			var preview = roles["body-arms"].ToArray();
+			foreach (var unit in roles["head"].Concat(preview.Length > 0 ? preview : roles["body"].Concat(roles["arms"])))
+				if (ulong.TryParse(unit.GetProperty("unit").GetString(), System.Globalization.NumberStyles.HexNumber, null, out var id))
+					previewUnits.Add(id);
+		}
+		return new(units.Length, entries, materials, vertices, surfaces, springs, finalBones, previewUnits);
 	}
 
-	private static FinalVertex ReadVertex(UnitRawVertexRecord vertex, UnitBoneInfo? info, UnitBoneRemap? remap, Hd2Rig rig)
+	private static FinalVertex ReadVertex(UnitRawVertexRecord vertex, UnitBoneInfo? info, UnitBoneRemap? remap, Hd2Rig rig, Mat4 world)
 	{
 		var position = vertex.Components.FirstOrDefault(component => component.Type == 0)?.FloatValues;
 		if (position is not { Length: >= 3 } || position.Take(3).Any(value => !float.IsFinite(value)))
@@ -119,15 +141,28 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 		for (var index = 0; index < weights.Length; index++)
 		{
 			string? name = null;
+			var slot = -1;
 			if (weights[index] > 0 && index < indices.Length && info is not null && remap is not null &&
 				indices[index] < remap.FakeIndices.Count && remap.FakeIndices[(int)indices[index]] < info.RealIndices.Count)
 			{
 				var transform = info.RealIndices[(int)remap.FakeIndices[(int)indices[index]]];
 				if (transform < rig.Bones.Count)
+				{
+					slot = (int)transform;
 					name = rig.Bones[(int)transform].Name ?? $"#{transform}";
+				}
 			}
-			influences[index] = new(name, weights[index]);
+			influences[index] = new(name, weights[index], slot);
 		}
-		return new(new(position[0], position[1], position[2]), influences);
+		return new(world.TransformPoint(new(position[0], position[1], position[2])), influences);
 	}
 }
+
+internal sealed class RegressionRig(Hd2Rig rig, UnitTransformInfo info)
+{
+	public Hd2Rig Rig { get; } = rig;
+	public UnitTransformInfo Info { get; } = info;
+}
+internal readonly record struct RegressionUv(float U, float V);
+internal sealed record RegressionSurface(ulong Unit, ulong Material, RegressionRig Rig, FinalVertex[] Vertices,
+	RegressionUv[] Uvs, (int A, int B, int C)[] Faces);

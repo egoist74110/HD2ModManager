@@ -9248,7 +9248,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
 	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
-	  hd2mod source regress --out <目录> [--manifest <samples.local.json>] [--baseline <json>] [--accept] [--only <id,...>]
+	  hd2mod source regress --out <目录> [--manifest <samples.local.json>] [--baseline <json>] [--accept] [--only <id,...>] [--blender]
 	  hd2mod source retarget <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
 	  hd2mod vpk presets <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --json
 	    只读诊断：列出每个模型有几套**材质预设**（mdl 的 skin family 表 = m_nSkin），

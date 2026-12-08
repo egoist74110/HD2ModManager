@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <None Remove="SKILL.md" />
+    <EmbeddedResource Include="..\tools\regress\blender_pose_review.py" LogicalName="HD2ModCli.Regression.blender_pose_review.py" />
     <None Remove="skills\**\SKILL.md" />
     <EmbeddedResource Include="SKILL.md" LogicalName="HD2ModCli.Skill.cli-router" />
     <EmbeddedResource Include="skills\library-inspection\SKILL.md" LogicalName="HD2ModCli.Skill.library-inspection" />

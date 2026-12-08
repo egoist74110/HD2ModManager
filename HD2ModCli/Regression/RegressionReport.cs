@@ -80,7 +80,7 @@ internal sealed record RegressionSampleResult(string Id, string Format, Regressi
 	string? Stage, string? Error, int ReadbackUnits, IReadOnlyList<RegressionMetric> Metrics,
 	IReadOnlyList<SourceBoneResult> SourceBones, IReadOnlyList<LegResult> Legs,
 	WeightResult? Weights, IReadOnlyList<AlphaResult> Alpha, PhysicsResult? Physics,
-	IReadOnlyList<string> Diagnostics);
+	IReadOnlyList<string> Diagnostics, IReadOnlyList<string>? BlenderFiles = null, int MeasurementVersion = 1);
 
 internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSampleResult> Samples)
 {
@@ -91,7 +91,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 		Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
 	};
 
-	public static readonly string[] MetricNames = ["识别完整", "双腿独立", "权重合法", "透明", "物理链", "贴图"];
+	public static readonly string[] MetricNames = ["识别完整", "双腿独立", "权重合法", "透明", "物理链", "贴图", .. RegressionMotion.MetricNames];
 
 	// P0 allows at most one tenth of a percentage point between runs for pixel/vertex
 	// ratios (BC7 quantization and tessellation boundaries). Weight error has one
@@ -102,12 +102,12 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 	public static RegressionReport Read(string path)
 	{
 		var baseline = JsonSerializer.Deserialize<RegressionReport>(File.ReadAllText(path), Json);
-		if (baseline is not { Version: 1, Samples: not null } ||
+		if (baseline is not { Version: 1 or 2, Samples: not null } ||
 			baseline.Samples.Any(sample => sample is null || string.IsNullOrWhiteSpace(sample.Id) || sample.Metrics is null ||
 				sample.Metrics.Any(metric => metric is null || !MetricNames.Contains(metric.Name)) ||
 				sample.Metrics.Select(metric => metric.Name).Distinct().Count() != sample.Metrics.Count) ||
 			baseline.Samples.Select(sample => sample.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count() != baseline.Samples.Count)
-			throw new InvalidDataException("基线格式无效（需要 version: 1 和唯一的样本 ID）。");
+			throw new InvalidDataException("基线格式无效（需要受支持的版本和唯一的样本 ID）。");
 		return baseline;
 	}
 
@@ -118,17 +118,23 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 		{
 			Samples = Samples.Select(sample => sample.Status != RegressionStatus.Missing &&
 				prior.TryGetValue(sample.Id, out var old) && old.Status != RegressionStatus.Missing
-				? sample with { Metrics = CompareMetrics(sample, old) }
+				? sample with { Metrics = CompareMetrics(sample, old, sample.MeasurementVersion != old.MeasurementVersion) }
 				: sample).ToArray()
 		};
 	}
 
-	private static RegressionMetric[] CompareMetrics(RegressionSampleResult current, RegressionSampleResult previous)
+	private static RegressionMetric[] CompareMetrics(RegressionSampleResult current, RegressionSampleResult previous, bool recalibrated)
 	{
 		var names = current.Metrics.Select(metric => metric.Name).Union(previous.Metrics.Select(metric => metric.Name));
-		return names.Select(name => Compare(current.Metrics.FirstOrDefault(metric => metric.Name == name)
-			?? new RegressionMetric(name, RegressionStatus.Unavailable, $"{current.Stage ?? "回读"}未取得本项结果"),
-			previous.Metrics.FirstOrDefault(metric => metric.Name == name))).ToArray();
+		return names.Select(name =>
+		{
+			var metric = current.Metrics.FirstOrDefault(metric => metric.Name == name)
+				?? new RegressionMetric(name, RegressionStatus.Unavailable, $"{current.Stage ?? "回读"}未取得本项结果");
+			var old = previous.Metrics.FirstOrDefault(metric => metric.Name == name);
+			return recalibrated && old is not null && name is "识别完整" or "双腿独立" or "透明"
+				? metric with { Summary = $"{metric.Summary}，首批 {Label(old.Status)}（旧口径）" }
+				: Compare(metric, old);
+		}).ToArray();
 	}
 
 	internal static RegressionMetric Compare(RegressionMetric current, RegressionMetric? previous)
@@ -153,6 +159,9 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 					"双腿独立" or "透明" => now < before - RatioTolerance,
 					"权重合法" when key == "maxError" => now > before + WeightErrorTolerance,
 					"权重合法" or "贴图" => now > before,
+					"肩缝站姿" or "持枪手腕" or "步行跟随" => now > before + 0.001,
+					"手部拉伸" when key.EndsWith(".max", StringComparison.Ordinal) => now > before + 0.001,
+					"手部拉伸" => now > before,
 					_ => now < before
 				};
 				if (worse) changes.Add($"{key} {before:G6} → {now:G6}");
@@ -166,9 +175,9 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 
 	public string ToMarkdown()
 	{
-		var md = new StringBuilder("# 角色转换结构回归\n\n")
-			.AppendLine("| 样本 | 检查范围 | 识别完整 | 双腿独立 | 权重合法 | 透明 | 物理链 | 贴图 |")
-			.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
+		var md = new StringBuilder("# 角色转换回归\n\n")
+			.AppendLine("| 样本 | 检查范围 | " + string.Join(" | ", MetricNames) + " | Blender |")
+			.AppendLine("|" + string.Concat(Enumerable.Repeat(" --- |", MetricNames.Length + 3)));
 		foreach (var sample in Samples)
 		{
 			var scope = sample.ReadbackUnits > 0 ? $"最终补丁回读（{sample.ReadbackUnits} Unit）"
@@ -179,24 +188,36 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 				var metric = sample.Metrics.FirstOrDefault(metric => metric.Name == name);
 				var status = metric?.Status ?? (sample.Status == RegressionStatus.Missing ? RegressionStatus.Missing : RegressionStatus.Unavailable);
 				var marker = metric?.Regressions is { Count: > 0 } ? "**✗** " : "";
-				md.Append($" {marker}{Label(status)}{(metric is null ? "" : $"（{Cell(metric.Summary)}）")} |");
+				var label = name == "步行跟随" && status == RegressionStatus.Pass ? "已测" : Label(status);
+				md.Append($" {marker}{label}{(metric is null ? "" : $"（{Cell(metric.Summary)}）")} |");
 			}
-			md.AppendLine();
+			md.AppendLine(sample.BlenderFiles is { Count: > 0 } ? " [回放](#" + sample.Id + ") |" : " — |");
 		}
 		foreach (var sample in Samples)
 		{
 			md.AppendLine().AppendLine($"### {Cell(sample.Id)}").AppendLine();
 			if (sample.Error is { } error) md.AppendLine($"- {sample.Stage} · {Cell(error)}");
+			if (sample.BlenderFiles is { Count: > 0 } files)
+				md.AppendLine("- Blender 回放 · " + string.Join(" · ", files.Select(file =>
+					$"[{Path.GetFileName(file)}]({string.Join('/', file.Split('/').Select(Uri.EscapeDataString))})")));
 			if (sample.SourceBones.Count > 0)
 				md.AppendLine("- 源骨名及带权顶点数 · " + string.Join("，", sample.SourceBones.Select(bone =>
-					$"{bone.Part}＝{string.Join(" / ", bone.Bones.Select(match => $"{Cell(match.SourceName)} ({match.Vertices})").DefaultIfEmpty("缺骨"))}")));
+					$"{bone.Part}＝{string.Join(" / ", bone.Bones.Select(Describe).DefaultIfEmpty("缺骨"))}")));
+			foreach (var leg in sample.Legs.Where(leg => leg.OtherBones is { Count: > 0 }))
+				md.AppendLine($"- {leg.Side} 腿对应点的其它主骨 · " + string.Join("，",
+					leg.OtherBones!.Select(row => $"{Cell(row.Key)} {row.Value}")));
 			foreach (var result in sample.Alpha)
-				md.AppendLine($"- 透明 · {Cell(result.Material)} / {Cell(result.Texture)} · 不透明 {Percent(result.OpaqueRatio)}，全透明 {Percent(result.TransparentRatio)}{(result.Reason is null ? "" : $" · {Cell(result.Reason)}")}");
+				md.AppendLine($"- 透明 · {Cell(result.Material)} / {Cell(result.Texture)} · 不透明 {Percent(result.OpaqueRatio)}，全透明 {Percent(result.TransparentRatio)}" +
+					$"{(result.Reason is null ? "" : $" · {Cell(result.Reason)}")}{(result.Interpretation is null ? "" : $" · {Cell(result.Interpretation)}")}");
 			foreach (var metric in sample.Metrics.Where(metric => metric.Regressions is { Count: > 0 }))
 				md.AppendLine($"- **✗** {metric.Name} · {Cell(string.Join("，", metric.Regressions!))}");
 			foreach (var diagnostic in sample.Diagnostics) md.AppendLine($"- {Cell(diagnostic)}");
 		}
 		return md.ToString();
+
+		static string Describe(BoneMatch match) => $"{Cell(match.SourceName)}（直接 {match.Vertices}，含子骨 {match.IncludingChildren ?? match.Vertices}" +
+			(match.WeightedChildren is { Length: > 0 } children
+				? $"，{string.Join("、", children.Select(child => $"{Cell(child.SourceName)} {child.Vertices}"))}）" : "）");
 	}
 
 	public static string Percent(double? ratio) => ratio?.ToString("P2", CultureInfo.InvariantCulture) ?? "—";

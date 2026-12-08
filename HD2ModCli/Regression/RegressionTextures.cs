@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HD2ModAdaptation.PatchReconstruction;
 using VpkConversionReport = HD2ModCore.Infrastructure.VpkConversionReport;
 using VpkRebuildService = HD2ModCore.Infrastructure.VpkRebuildService;
@@ -13,7 +14,7 @@ internal sealed record TextureRegression(AlphaResult[] Alpha, RegressionMetric T
 
 internal static class RegressionTextures
 {
-	private sealed record MaterialOrigin(string Material, string BaseTexture, bool Placeholder, bool Emitted, string Package);
+	internal sealed record MaterialOrigin(string Material, string BaseTexture, bool Placeholder, bool Emitted, string Package);
 	private sealed record OpacityImage(int Width, int Height, byte[] Pixels, int OpaqueMin, int TransparentMax);
 
 	public static bool IsTextureFailure(string message) =>
@@ -82,6 +83,9 @@ internal static class RegressionTextures
 			{
 				var source = original?.ReadOriginalBaseImage(stem);
 				var scoped = scopedSources.GetValueOrDefault(origin.Package) ?? materialSource;
+				VmtDocument? sourceMaterial = null;
+				if (scoped?.TryReadVmt(origin.Material, out var vmtBytes) == true)
+					sourceMaterial = VmtDocument.Parse(vmtBytes, scoped.CreateIncludeReader());
 				if (source is null && scoped is not null && scoped.TryReadVtf(origin.BaseTexture, out var vtfBytes))
 				{
 					var vtf = VtfFile.Read(vtfBytes);
@@ -100,14 +104,7 @@ internal static class RegressionTextures
 				if (!patch.Entries.TryGetValue(materialKey, out var entry))
 					throw new InvalidDataException("最终 patch 缺少生效材质的贴图槽");
 				var material = Hd2MaterialAsset.Read((await reader.ReadPayloadAsync(entry, token).ConfigureAwait(false)).TocData);
-				var (baseSlot, opacitySlot) = material.ParentName switch
-				{
-					"alphaclip" or "alphaclip+" => (SourceMaterialConverter.AlphaClipBaseColorSlot, SourceMaterialConverter.AlphaClipOpacitySlot),
-					"original" => (SourceMaterialConverter.OriginalBaseColorSlot, SourceMaterialConverter.OriginalOpacitySlot),
-					"advanced" => (SourceMaterialConverter.AdvancedAlbedoSlot, -1),
-					"translucent" => (0, 0),
-					_ => (-1, -1)
-				};
+				var (baseSlot, opacitySlot) = Slots(material);
 				if (baseSlot < 0)
 				{
 					alpha.Add(Unavailable(origin.Material, source.Name, $"无法确认 {material.ParentName} 的底色和透明槽"));
@@ -117,23 +114,45 @@ internal static class RegressionTextures
 				var opacityId = material.TextureIds.ElementAtOrDefault(opacitySlot);
 				var effectiveId = opacitySlot < 0 ? baseId : opacityId;
 				var texture = await ReadTextureAsync(effectiveId).ConfigureAwait(false);
-				var isBase = textureNames[effectiveId].Contains(stem, StringComparer.OrdinalIgnoreCase);
+				var isBase = textureNames[effectiveId].Any(name => IsBaseVariant(stem, name));
 				var isMask = textureNames[effectiveId].Any(name =>
 					name.Equals(stem + "_opacity", StringComparison.OrdinalIgnoreCase) ||
 					name.StartsWith(stem + "_opacity_", StringComparison.OrdinalIgnoreCase) ||
 					name.StartsWith(stem + "_add_opacity", StringComparison.OrdinalIgnoreCase));
-				if (!(opacitySlot < 0 ? isBase : isMask) ||
+				if (!(opacitySlot < 0 ? isBase : isMask || (opacitySlot == baseSlot && isBase)) ||
 					!SameTextureLayout(source.Width, source.Height, texture.Width, texture.Height))
 				{
-					alpha.Add(Unavailable(origin.Material, source.Name, "生效贴图的来源或尺寸比例无法证明与源图共享 UV"));
+					alpha.Add(Unavailable(origin.Material, source.Name,
+						$"生效 {material.ParentName} 贴图 {string.Join(", ", textureNames[effectiveId])} ({texture.Width}×{texture.Height}) " +
+						$"与源图 ({source.Width}×{source.Height}) 的 UV 对应无法确认"));
 					continue;
 				}
 				CheckResize(source, texture);
 				var image = opacitySlot < 0
 					? new OpacityImage(texture.Width, texture.Height, [], 255, 0) // Advanced opaque material ignores albedo alpha.
 					: await ReadOpacityAsync(material, opacityId).ConfigureAwait(false);
+				var sourceRgba = source.Rgba;
+				var sourceMode = "底图 alpha";
+				if (sourceMaterial is { WantsAdditive: true })
+				{
+					sourceRgba = (byte[])sourceRgba.Clone();
+					MaterialAppearance.ConvertAdditiveToAlpha(sourceRgba);
+					sourceMode = "VMT 加法混合亮度";
+				}
+				else if (sourceMaterial is { WantsTransparency: false, WantsAlphaToCoverage: false })
+				{
+					sourceRgba = (byte[])sourceRgba.Clone();
+					for (var pixel = 3; pixel < sourceRgba.Length; pixel += 4) sourceRgba[pixel] = 255;
+					sourceMode = "VMT 实心，底图 alpha 不参与透明";
+				}
+				var footprint = sample.Format == "pmx" && diagnostics.Any(item => item.Message.StartsWith(source.Name + "：", StringComparison.Ordinal))
+					? PmxFootprint(source.Width, source.Height, image.Width, image.Height) : 1;
 				var measurement = RegressionMetrics.Alpha(origin.Material, source.Name, source.Width, source.Height,
-					source.Rgba, image.Width, image.Height, image.Pixels, image.OpaqueMin, image.TransparentMax);
+					sourceRgba, image.Width, image.Height, image.Pixels, image.OpaqueMin, image.TransparentMax, footprint) with
+				{
+					Interpretation = $"{sourceMode} → {material.ParentName} / {string.Join(", ", textureNames[effectiveId])}" +
+						(footprint > 1 ? $" · PMX 缩图仅统计 {footprint}×{footprint} 内 alpha 端点一致的像素块" : "")
+				};
 				alpha.Add(measurement);
 				var key = $"{origin.Material}/{source.Name}";
 				AddRatio($"{key}.opaque", measurement.OpaqueRatio);
@@ -216,18 +235,42 @@ internal static class RegressionTextures
 		}
 	}
 
-	private static float Scalar(Hd2MaterialAsset material, uint id, float fallback) =>
+	internal static (int Base, int Opacity) Slots(Hd2MaterialAsset material) => material.ParentName switch
+	{
+		"alphaclip" or "alphaclip+" => (SourceMaterialConverter.AlphaClipBaseColorSlot, SourceMaterialConverter.AlphaClipOpacitySlot),
+		"original" => (SourceMaterialConverter.OriginalBaseColorSlot, SourceMaterialConverter.OriginalOpacitySlot),
+		"advanced" => (SourceMaterialConverter.AdvancedAlbedoSlot, -1),
+		"translucent" => (0, 0),
+		_ => (-1, -1)
+	};
+
+	internal static float Scalar(Hd2MaterialAsset material, uint id, float fallback) =>
 		material.Variables.FirstOrDefault(variable => variable.Id == id)?.Values.FirstOrDefault() ?? fallback;
 
 	private static bool SameTextureLayout(int sourceWidth, int sourceHeight, int width, int height) =>
 		Math.Abs(sourceWidth * (double)height - sourceHeight * (double)width) <= Math.Max(sourceWidth, sourceHeight);
+
+	private static bool IsBaseVariant(string stem, string name) => name.StartsWith(stem, StringComparison.OrdinalIgnoreCase) &&
+		Regex.IsMatch(name[stem.Length..], @"^(?:_add)?(?:_c[\da-f]{6})?(?:_w[\da-f]{6})?$", RegexOptions.IgnoreCase);
+
+	private static int PmxFootprint(int sourceWidth, int sourceHeight, int width, int height)
+	{
+		var footprint = 1;
+		while (sourceWidth > width || sourceHeight > height)
+		{
+			sourceWidth = (sourceWidth + 1) / 2;
+			sourceHeight = (sourceHeight + 1) / 2;
+			footprint *= 2;
+		}
+		return sourceWidth == width && sourceHeight == height ? footprint : 1;
+	}
 
 	private static double? MinRatio(IEnumerable<double?> values) => values.Min();
 
 	private static AlphaResult Unavailable(string material, string texture, string reason) =>
 		new(material, texture, 0, 0, 0, 0, 0, 0, 0, 0, reason);
 
-	private static ILookup<ulong, MaterialOrigin> ReadOrigins(JsonElement report)
+	internal static ILookup<ulong, MaterialOrigin> ReadOrigins(JsonElement report)
 	{
 		var origins = new List<(ulong Id, MaterialOrigin Origin)>();
 		foreach (var patch in report.GetProperty("patches").EnumerateArray())

@@ -23,6 +23,9 @@ internal static class CliSourceRegress
 		var manifestPath = Path.GetFullPath(options.RegressManifest ?? RegressionManifest.DefaultPath);
 
 		var inputs = RegressionManifest.Read(manifestPath, options.RegressOnly);
+		if (options.RegressBlender && inputs.Any(sample =>
+			!System.Text.RegularExpressions.Regex.IsMatch(sample.Id, "^[A-Za-z0-9][A-Za-z0-9_-]*$")))
+			throw new InvalidDataException("--blender 的样本 ID 只接受字母、数字、连字符和下划线。");
 		var protectedPaths = inputs.SelectMany(sample => sample.Files).Append(manifestPath)
 			.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		if (protectedPaths.Contains(reportPath) || protectedPaths.Contains(resultPath) || protectedPaths.Contains(baselinePath) ||
@@ -55,11 +58,14 @@ internal static class CliSourceRegress
 			{
 				foreach (var (key, value) in environment) Environment.SetEnvironmentVariable(key, value);
 				var host = new Lazy<(CliWorkspace Workspace, string Manager, string? Texconv)>(() => PrepareHost(options, scratch));
+				var motion = new Lazy<Task<RegressionMotion>>(() => RegressionMotion.ReadAsync(host.Value.Workspace.GameDataRoot!,
+					SourceRetargetPipeline.ReadBoneHash(new StoragePaths(host.Value.Manager).BoneHashesPath), cancellation.Token));
 				foreach (var sample in inputs)
 				{
 					cancellation.Token.ThrowIfCancellationRequested();
 					Console.Error.WriteLine($"[{sample.Id}]");
-					var result = await RunSampleAsync(sample, host, scratch, cancellation.Token).ConfigureAwait(false);
+					var result = await RunSampleAsync(sample, host, motion, scratch, options.RegressBlender ? output : null,
+						cancellation.Token).ConfigureAwait(false);
 					results.Add(result);
 					Console.Error.WriteLine(result.Error is { } error ? $"  {result.Stage} · {error}"
 						: $"  最终补丁回读：{result.ReadbackUnits} Unit");
@@ -76,7 +82,7 @@ internal static class CliSourceRegress
 			DeleteScratch(scratch);
 		}
 
-		var current = new RegressionReport(1, results);
+		var current = new RegressionReport(2, results);
 		var compared = baseline is null ? current : current.Compare(baseline);
 		await WriteAsync(resultPath, JsonSerializer.Serialize(compared, RegressionReport.Json)).ConfigureAwait(false);
 		await WriteAsync(reportPath, compared.ToMarkdown()).ConfigureAwait(false);
@@ -86,7 +92,7 @@ internal static class CliSourceRegress
 			foreach (var sample in current.Samples)
 				if (sample.Status != RegressionStatus.Missing || !accepted.ContainsKey(sample.Id))
 					accepted[sample.Id] = sample;
-			await WriteAsync(baselinePath, JsonSerializer.Serialize(new RegressionReport(1, [.. accepted.Values]), RegressionReport.Json)).ConfigureAwait(false);
+			await WriteAsync(baselinePath, JsonSerializer.Serialize(new RegressionReport(current.Version, [.. accepted.Values]), RegressionReport.Json)).ConfigureAwait(false);
 			Console.Error.WriteLine($"基线：{baselinePath}");
 		}
 		Console.WriteLine(reportPath);
@@ -128,7 +134,8 @@ internal static class CliSourceRegress
 	}
 
 	private static async Task<RegressionSampleResult> RunSampleAsync(RegressionSample sample,
-		Lazy<(CliWorkspace Workspace, string Manager, string? Texconv)> host, string scratch, CancellationToken token)
+		Lazy<(CliWorkspace Workspace, string Manager, string? Texconv)> host, Lazy<Task<RegressionMotion>> motion,
+		string scratch, string? blenderOutput, CancellationToken token)
 	{
 		var stage = "读取";
 		var details = new List<string>();
@@ -138,6 +145,7 @@ internal static class CliSourceRegress
 		WeightResult? weights = null;
 		AlphaResult[] alpha = [];
 		PhysicsResult? physics = null;
+		IReadOnlyList<string>? blenderFiles = null;
 		var units = 0;
 		var missing = sample.Files.Where(file => !File.Exists(file)).ToArray();
 		if (missing.Length > 0) return Result(RegressionStatus.Missing, stage, string.Join("，", missing));
@@ -150,10 +158,10 @@ internal static class CliSourceRegress
 			var (character, _, _, _) = SourceAssetArchive.ReadCharacter(archive, sample.Files[0], null);
 			stage = "识别";
 			sourceBones = RegressionMetrics.Identify(character);
-			var recognized = sourceBones.Count(part => part.Bones.Any(bone => bone.Vertices > 0));
+			var recognized = sourceBones.Count(part => part.Bones.Any(bone => bone.IncludingChildren > 0));
 			metrics.Add(new("识别完整", recognized == sourceBones.Length ? RegressionStatus.Pass : RegressionStatus.Fail,
 				$"{recognized}/{sourceBones.Length}", sourceBones.ToDictionary(part => part.Part,
-					part => part.Bones.Any(bone => bone.Vertices > 0) ? 1d : 0d)));
+					part => part.Bones.Any(bone => bone.IncludingChildren > 0) ? 1d : 0d)));
 			var (workspace, manager, texconv) = host.Value;
 			var sampleRoot = Directory.CreateDirectory(Path.Combine(scratch, "sample-" + Guid.NewGuid().ToString("N")[..8])).FullName;
 			var paths = new StoragePaths(manager, Path.Combine(sampleRoot, "mods"));
@@ -193,7 +201,11 @@ internal static class CliSourceRegress
 			var readback = await RegressionPatch.ReadAsync(overwrite,
 				SourceRetargetPipeline.ReadBoneHash(paths.BoneHashesPath), token).ConfigureAwait(false);
 			units = readback.Units;
-			(legs, weights, physics) = readback.Measure(character.HasAuthoredPhysics || character.Model.Bones.Any(bone => bone.Jiggle is not null));
+			var legMeasurement = RegressionLegs.Measure(character, readback.Surfaces, mod, archive is EmbeddedCharacterArchive);
+			legs = legMeasurement.Legs;
+			weights = RegressionMetrics.Weights(readback.Vertices);
+			physics = RegressionMetrics.Physics(readback.Springs, readback.Bones,
+				character.HasAuthoredPhysics || character.Model.Bones.Any(bone => bone.Jiggle is not null));
 			metrics.AddRange(RegressionMetrics.MeshMetrics(legs, weights, physics));
 			var textureResult = await RegressionTextures.MeasureAsync(sample, archive, character, mod, readback,
 				texconv, token).ConfigureAwait(false);
@@ -201,6 +213,26 @@ internal static class CliSourceRegress
 			metrics.Add(textureResult.Transparency);
 			metrics.Add(textureResult.Textures);
 			details.AddRange(textureResult.Diagnostics);
+			stage = "动作";
+			RegressionMotion? actions = null;
+			try
+			{
+				actions = await motion.Value.ConfigureAwait(false);
+				metrics.AddRange(actions.Measure(readback.Surfaces, legMeasurement.Feet, token));
+			}
+			catch (Exception error) when (error is InvalidDataException or IOException)
+			{
+				details.Add($"潜兵动作读取或测量失败 · {error.Message}");
+				metrics.AddRange(RegressionMotion.MetricNames.Select(name => new RegressionMetric(name, RegressionStatus.Unavailable, error.Message)));
+			}
+			if (blenderOutput is not null)
+			{
+				stage = "Blender";
+				if (actions is null) throw new InvalidDataException("缺少游戏 avatar 动作，无法生成姿势回放。");
+				var cutout = VpkConversionReport.TryRead(mod)?.Settings.Cutout;
+				blenderFiles = await RegressionBlender.RunAsync(readback, actions, sample.Id, sampleRoot,
+					blenderOutput, texconv, cutout, token).ConfigureAwait(false);
+			}
 			return Result(metrics.Any(metric => metric.Status == RegressionStatus.Fail) ? RegressionStatus.Fail : RegressionStatus.Pass, null, null);
 		}
 		catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
@@ -211,7 +243,8 @@ internal static class CliSourceRegress
 		}
 
 		RegressionSampleResult Result(RegressionStatus status, string? at, string? error) =>
-			new(sample.Id, sample.Format, status, at, error, units, metrics, sourceBones, legs, weights, alpha, physics, [.. details.Distinct()]);
+			new(sample.Id, sample.Format, status, at, error, units, metrics, sourceBones, legs, weights, alpha, physics, [.. details.Distinct()], blenderFiles,
+				MeasurementVersion: 2);
 	}
 
 	private static void Progress(string message) => Console.Error.WriteLine("  " + message);

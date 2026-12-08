@@ -1,6 +1,8 @@
 using System.Text.Json;
+using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCli.Regression;
 using HD2ModCore.Infrastructure;
+using HD2SourceMigration;
 using HD2SourceModel;
 using Xunit;
 
@@ -22,26 +24,71 @@ public sealed class SourceRegressionTests
 		var parts = RegressionMetrics.Identify(character);
 
 		Assert.Equal(17, parts.Length);
-		Assert.Equal(new BoneMatch("下半身", "ValveBiped.Bip01_Pelvis", 1), Assert.Single(parts[0].Bones));
+		var pelvis = Assert.Single(parts[0].Bones);
+		Assert.Equal("下半身", pelvis.SourceName);
+		Assert.Equal(1, pelvis.Vertices);
+		Assert.Equal(1, pelvis.IncludingChildren);
 		Assert.Equal(0, Assert.Single(parts.Single(part => part.Part == "L_Calf").Bones).Vertices);
 		Assert.Empty(parts.Single(part => part.Part == "R_Calf").Bones);
 	}
 
 	[Fact]
-	public void ClassifiesLegsBySpaceAndKneeHeightBeforeLookingAtWeights()
+	public void UsesWeightedHelpersWithoutCountingTheNextRequiredBone()
 	{
-		var result = RegressionMetrics.Legs(
-			[
-				Vertex(-1, 0.4, new("l_ball", 0.9f), new("hips", 0.1f)),
-				Vertex(-1, 0.2, new FinalInfluence("r_foot", 1)),
-				Vertex(-1, 0.1, new FinalInfluence("hips", 1)),
-				Vertex(1, 0.6, new FinalInfluence("hips", 1)),
-				Vertex(1, 0.35, new FinalInfluence("r_knee", 1)),
-				Vertex(-1, 0.6, new FinalInfluence("l_knee", 1))
-			], new Vec3(-1, 0, 0.5), new Vec3(1, 0, 0.7));
-		Assert.Equal(new LegResult("L", 3, 1, 1), result[0]);
-		Assert.Equal(new LegResult("R", 2, 1, 1), result[1]);
-		Assert.All(RegressionMetrics.Legs([], null, Vec3.Zero), leg => Assert.Null(leg.Ratio));
+		var bones = new SourceBone[]
+		{
+			new(0, "ValveBiped.Bip01_Spine", -1, Mat4.Identity, Mat4.Identity, null),
+			new(1, "ValveBiped.Bip01_Spine1", 0, Mat4.Identity, Mat4.Identity, null),
+			new(2, "ValveBiped.Bip01_Spine2", 1, Mat4.Identity, Mat4.Identity, null),
+			new(3, "ValveBiped.Bip01_L_Clavicle", 2, Mat4.Identity, Mat4.Identity, null)
+		};
+		SourceVertex[] vertices =
+		[
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(1, 0.5f), new(2, 0.5f), default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(3, 1), default, default)
+		];
+		var character = new SourceCharacter(new(0, "model", 0, bones, [], [], []), new(vertices, [], []), 1, false);
+		var spine = Assert.Single(RegressionMetrics.Identify(character).Single(part => part.Part == "Spine").Bones);
+		Assert.Equal(0, spine.Vertices);
+		Assert.Equal(1, spine.IncludingChildren);
+		Assert.Equal(2, spine.WeightedChildren!.Length);
+	}
+
+	[Fact]
+	public void SeparatesMirroredLegUvsByBindSideAndDetectsPelvisCollapse()
+	{
+		var left = Mat4.FromSource3x4([1, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1, 1]);
+		var right = Mat4.FromSource3x4([1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1]);
+		var bones = new SourceBone[]
+		{
+			new(0, "ValveBiped.Bip01_L_Calf", -1, left.Inverse(), left, null),
+			new(1, "ValveBiped.Bip01_R_Calf", -1, right.Inverse(), right, null),
+			new(2, "ValveBiped.Bip01_Pelvis", -1, Mat4.Identity, Mat4.Identity, null)
+		};
+		RegressionUv[] sharedUv = [new(0.25f, 0.25f), new(0.5f, 0.25f), new(0.25f, 0.5f)];
+		var vertices = new[] { -1, 1, 0 }.SelectMany((x, bone) => sharedUv.Select(uv =>
+			new SourceVertex(new(x, uv.U, uv.V), Vec3.Zero, uv.U, uv.V, new(bone, 1), default, default))).ToArray();
+		var model = new SourceCharacter(new(0, "model", 0, bones, [], ["cloth"], []),
+			new(vertices, [new(0, 1, 2, 0), new(3, 4, 5, 0), new(6, 7, 8, 0)], []), vertices.Length, false);
+		var rig = new RegressionRig(new Hd2Rig([
+			new(0, "l_knee", 0, right), new(1, "r_knee", 1, left), new(2, "hips", 2, Mat4.Identity)]),
+			UnitTransformInfo.Empty);
+		// HD2 and the source have opposite lateral coordinates in this fixture.
+		var output = new[] { 1, -1 }.Select((x, side) => new RegressionSurface(0, 0, rig,
+			sharedUv.Select(uv => new FinalVertex(new(x, uv.U, uv.V),
+				[side == 0 ? new("hips", 1, 2) : new("r_knee", 1, 1)])).ToArray(), sharedUv, [(0, 1, 2)])).ToArray();
+		var directory = Directory.CreateTempSubdirectory();
+		try
+		{
+			File.WriteAllText(VpkConversionReport.GetPath(directory.FullName), """{"patches":[]}""");
+			var (legs, _) = RegressionLegs.Measure(model, output, directory.FullName, flipSourceV: false);
+			Assert.Equal(3, legs[0].SourceVertices);
+			Assert.Equal(3, legs[0].Pelvis);
+			Assert.Equal(0d, legs[0].Ratio);
+			Assert.Equal(1d, legs[1].Ratio);
+			Assert.Equal(RegressionStatus.Fail, RegressionMetrics.MeshMetrics(legs, new(0, 0, 0, 0), new(0, 0, false))[0].Status);
+		}
+		finally { directory.Delete(recursive: true); }
 	}
 
 	[Fact]
@@ -77,6 +124,11 @@ public sealed class SourceRegressionTests
 		Assert.Equal(1d, holes.TransparentRatio);
 		var opaque = RegressionMetrics.Alpha("hair", "pixels", 2, 2, rgba, 1, 1, [], 255, 0);
 		Assert.Equal(0d, opaque.TransparentRatio);
+
+		byte[] resizedRgba = [0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 255];
+		var box = RegressionMetrics.Alpha("hair", "pixels", 4, 1, resizedRgba, 2, 1, [0, 255], 128, 127, 2);
+		Assert.Equal(1d, box.OpaqueRatio);
+		Assert.Null(box.TransparentRatio);
 	}
 
 	[Fact]

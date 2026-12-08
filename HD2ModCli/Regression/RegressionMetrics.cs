@@ -2,9 +2,11 @@ using HD2SourceModel;
 
 namespace HD2ModCli.Regression;
 
-internal sealed record BoneMatch(string SourceName, string AdaptedName, int Vertices);
+internal sealed record BoneMatch(string SourceName, string AdaptedName, int Vertices,
+	int? IncludingChildren = null, BoneMatch[]? WeightedChildren = null);
 internal sealed record SourceBoneResult(string Part, BoneMatch[] Bones);
-internal sealed record LegResult(string Side, int Vertices, int SameSide, int Pelvis, string? Reason = null)
+internal sealed record LegResult(string Side, int Vertices, int SameSide, int Pelvis, string? Reason = null,
+	int SourceVertices = 0, int MatchedSourceVertices = 0, IReadOnlyDictionary<string, int>? OtherBones = null)
 {
 	public double? Ratio => Vertices == 0 ? null : (double)SameSide / Vertices;
 	public double? PelvisRatio => Vertices == 0 ? null : (double)Pelvis / Vertices;
@@ -14,11 +16,12 @@ internal sealed record PhysicsResult(int Bones, int Chains, bool SourceHasPhysic
 internal sealed record AlphaResult(string Material, string Texture, int SourceWidth, int SourceHeight,
 	int OutputWidth, int OutputHeight, long OpaquePixels, long OpaqueKept, long TransparentPixels, long TransparentKept, string? Reason)
 {
+	public string? Interpretation { get; init; }
 	public double? OpaqueRatio => OpaquePixels == 0 ? null : (double)OpaqueKept / OpaquePixels;
 	public double? TransparentRatio => TransparentPixels == 0 ? null : (double)TransparentKept / TransparentPixels;
 }
 
-internal readonly record struct FinalInfluence(string? Bone, float Weight);
+internal readonly record struct FinalInfluence(string? Bone, float Weight, int Slot = -1);
 internal sealed record FinalVertex(Vec3 Position, FinalInfluence[] Influences);
 
 internal static class RegressionMetrics
@@ -28,7 +31,7 @@ internal static class RegressionMetrics
 	// RetargetedMeshBuilder.MaxInfluences and the canonical vec4 index/weight streams.
 	public const int MaxInfluences = 4;
 	public const double MinAlphaRatio = 0.999;
-	private const string ValvePrefix = "ValveBiped.Bip01_";
+	internal const string ValvePrefix = "ValveBiped.Bip01_";
 	private static readonly string[] RequiredParts =
 	[
 		"Pelvis", "Spine", "Head1", "L_Clavicle", "R_Clavicle", "L_UpperArm", "R_UpperArm",
@@ -37,14 +40,40 @@ internal static class RegressionMetrics
 
 	public static SourceBoneResult[] Identify(SourceCharacter character)
 	{
-		var hits = new Dictionary<int, int>();
-		foreach (var vertex in character.Geometry.Vertices)
-			foreach (var index in vertex.Influences().Select(weight => weight.BoneIndex).Distinct())
-				hits[index] = hits.GetValueOrDefault(index) + 1;
+		var hits = new Dictionary<int, HashSet<int>>();
+		for (var index = 0; index < character.Geometry.Vertices.Count; index++)
+			foreach (var influence in character.Geometry.Vertices[index].Influences())
+			{
+				if (!hits.TryGetValue(influence.BoneIndex, out var vertices))
+					hits.Add(influence.BoneIndex, vertices = []);
+				vertices.Add(index);
+			}
 		var bones = character.Model.Bones.ToLookup(bone => bone.Name, StringComparer.OrdinalIgnoreCase);
+		var children = character.Model.Bones.ToLookup(bone => bone.ParentIndex);
+		var required = RequiredParts.Select(part => ValvePrefix + part).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		return RequiredParts.Select(part => new SourceBoneResult(part, bones[ValvePrefix + part]
-			.Select(bone => new BoneMatch(bone.OriginalName ?? bone.DisplayName, bone.DisplayName, hits.GetValueOrDefault(bone.Index)))
+			.Select(bone =>
+			{
+				var vertices = new HashSet<int>(hits.GetValueOrDefault(bone.Index) ?? []);
+				var weighted = new List<BoneMatch>();
+				var seen = new HashSet<int> { bone.Index };
+				var pending = new Stack<SourceBone>(children[bone.Index]);
+				while (pending.TryPop(out var child))
+				{
+					if (!seen.Add(child.Index) || required.Contains(child.DisplayName)) continue;
+					if (hits.TryGetValue(child.Index, out var childVertices))
+					{
+						vertices.UnionWith(childVertices);
+						weighted.Add(Direct(child));
+					}
+					foreach (var next in children[child.Index]) pending.Push(next);
+				}
+				return Direct(bone) with { IncludingChildren = vertices.Count, WeightedChildren = [.. weighted] };
+			})
 			.ToArray())).ToArray();
+
+		BoneMatch Direct(SourceBone bone) => new(bone.OriginalName ?? bone.DisplayName, bone.DisplayName,
+			hits.GetValueOrDefault(bone.Index)?.Count ?? 0);
 	}
 
 	public static WeightResult Weights(IEnumerable<FinalVertex> vertices)
@@ -67,47 +96,29 @@ internal static class RegressionMetrics
 		return new(count, invalid, maxInfluences, maxError);
 	}
 
-	public static LegResult[] Legs(IEnumerable<FinalVertex> vertices, Vec3? leftKnee, Vec3? rightKnee)
-	{
-		if (leftKnee is not { } left || rightKnee is not { } right || left.X == right.X)
-			return [new("L", 0, 0, 0, "缺少可区分的膝骨绑定位置"), new("R", 0, 0, 0, "缺少可区分的膝骨绑定位置")];
-		int[] count = new int[2], same = new int[2], pelvis = new int[2];
-		foreach (var vertex in vertices)
-		{
-			var side = Math.Abs(vertex.Position.X - left.X) <= Math.Abs(vertex.Position.X - right.X) ? 0 : 1;
-			if (vertex.Position.Z > (side == 0 ? left.Z : right.Z)) continue;
-			count[side]++;
-			var dominant = vertex.Influences.OrderByDescending(influence => influence.Weight).FirstOrDefault();
-			if (!(dominant.Weight > 0)) continue;
-			if (dominant.Bone == "hips") pelvis[side]++;
-			if (side == 0 ? dominant.Bone is "l_knee" or "l_foot" or "l_ball" or "l_toe"
-				: dominant.Bone is "r_knee" or "r_foot" or "r_ball" or "r_toe")
-				same[side]++;
-		}
-		return [Result(0, "L"), Result(1, "R")];
-
-		LegResult Result(int index, string side) => new(side, count[index], same[index], pelvis[index],
-			count[index] == 0 ? "没有该侧膝盖以下的可见网格顶点" : null);
-	}
-
 	public static AlphaResult Alpha(string material, string texture, int sourceWidth, int sourceHeight,
-		ReadOnlySpan<byte> sourceRgba, int width, int height, ReadOnlySpan<byte> opacity, int opaqueMin, int transparentMax)
+		ReadOnlySpan<byte> sourceRgba, int width, int height, ReadOnlySpan<byte> opacity, int opaqueMin, int transparentMax,
+		int sourcePixelFootprint = 1)
 	{
 		if (sourceWidth <= 0 || sourceHeight <= 0 || width <= 0 || height <= 0 ||
 			sourceRgba.Length != (long)sourceWidth * sourceHeight * 4 ||
 			(!opacity.IsEmpty && opacity.Length != (long)width * height))
 			throw new InvalidDataException("底色或不透明度图的像素数与尺寸不符。");
 		long opaque = 0, opaqueKept = 0, transparent = 0, transparentKept = 0;
-		for (var y = 0; y < sourceHeight; y++)
+		for (var y = 0; y < sourceHeight; y += sourcePixelFootprint)
 		{
 			// Both images use texture-row order. Map source texel centers to the
 			// output mip0 at the same UV, including diagnostics-approved resizes.
-			var targetRow = (int)(((2L * y + 1) * height) / (2L * sourceHeight)) * width;
-			for (var x = 0; x < sourceWidth; x++)
+			var targetRow = (sourcePixelFootprint == 1 ? (int)(((2L * y + 1) * height) / (2L * sourceHeight))
+				: y / sourcePixelFootprint) * width;
+			for (var x = 0; x < sourceWidth; x += sourcePixelFootprint)
 			{
 				var alpha = sourceRgba[((y * sourceWidth + x) * 4) + 3];
 				if (alpha is not (0 or 255)) continue;
-				var value = opacity.IsEmpty ? 255 : opacity[targetRow + (int)(((2L * x + 1) * width) / (2L * sourceWidth))];
+				if (sourcePixelFootprint > 1 && !UniformFootprint(sourceRgba, sourceWidth, sourceHeight, x, y, sourcePixelFootprint, alpha))
+					continue;
+				var column = sourcePixelFootprint == 1 ? (int)(((2L * x + 1) * width) / (2L * sourceWidth)) : x / sourcePixelFootprint;
+				var value = opacity.IsEmpty ? 255 : opacity[targetRow + column];
 				if (alpha == 255)
 				{
 					opaque++;
@@ -124,6 +135,14 @@ internal static class RegressionMetrics
 			transparentKept, opaque + transparent == 0 ? "源图没有 alpha=0 或 alpha=255 的像素" : null);
 	}
 
+	private static bool UniformFootprint(ReadOnlySpan<byte> rgba, int width, int height, int x, int y, int size, byte alpha)
+	{
+		for (var row = y; row < Math.Min(y + size, height); row++)
+			for (var col = x; col < Math.Min(x + size, width); col++)
+				if (rgba[((row * width + col) * 4) + 3] != alpha) return false;
+		return true;
+	}
+
 	public static PhysicsResult Physics(IEnumerable<PhysBoneSpringRig.BoneBinding> bindings,
 		IReadOnlySet<string> finalBones, bool sourceHasPhysics)
 	{
@@ -136,8 +155,11 @@ internal static class RegressionMetrics
 
 	public static RegressionMetric[] MeshMetrics(LegResult[] legs, WeightResult weights, PhysicsResult physics)
 	{
-		var legStatus = legs.Any(leg => leg.Ratio < MinLegRatio) ? RegressionStatus.Fail
-			: legs.Any(leg => leg.Ratio is null) ? RegressionStatus.Unavailable : RegressionStatus.Pass;
+		var legStatus = legs.Any(leg => leg.SourceVertices > 0 &&
+			(leg.SameSide + leg.SourceVertices - leg.MatchedSourceVertices) < leg.SourceVertices * MinLegRatio)
+			? RegressionStatus.Fail
+			: legs.Any(leg => leg.SourceVertices == 0 || leg.SameSide < leg.SourceVertices * MinLegRatio)
+				? RegressionStatus.Unavailable : RegressionStatus.Pass;
 		var legValues = new Dictionary<string, double>();
 		foreach (var leg in legs.Where(leg => leg.Ratio.HasValue))
 		{
@@ -147,7 +169,8 @@ internal static class RegressionMetrics
 		return
 		[
 			new("双腿独立", legStatus, string.Join("，", legs.Select(leg => leg.Reason is { } reason
-				? $"{leg.Side} {reason}" : $"{leg.Side} {RegressionReport.Percent(leg.Ratio)} / 骨盆 {RegressionReport.Percent(leg.PelvisRatio)}")), legValues),
+				? $"{leg.Side} {reason}" : $"{leg.Side} {RegressionReport.Percent(leg.Ratio)} / 骨盆 {RegressionReport.Percent(leg.PelvisRatio)}" +
+					$"（源对应 {leg.MatchedSourceVertices}/{leg.SourceVertices}）")), legValues),
 			new("权重合法", weights.Vertices == 0 ? RegressionStatus.Unavailable : weights.Invalid == 0 ? RegressionStatus.Pass : RegressionStatus.Fail,
 				weights.Vertices == 0 ? "无可见蒙皮顶点" : $"{weights.Invalid}/{weights.Vertices} 异常，最多 {weights.MaxInfluences} 影响",
 				weights.Vertices == 0 ? null : new() { ["invalid"] = weights.Invalid, ["maxError"] = weights.MaxError }),
