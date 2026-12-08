@@ -1170,7 +1170,7 @@ public sealed class SourceMaterialConverter
 		=> alphaExperiment != AlphaExperiment.None && useAlphaClip;
 
 	/// <summary><c>translucent</c> 模板的变量 id（SDK <c>hashlists/shadervariables.txt</c>）。</summary>
-	private const uint TranslucentOpacityBaseVariableId = 0xab58e70d;
+	internal const uint TranslucentOpacityBaseVariableId = 0xab58e70d;
 
 	private const uint TranslucentBaseColorVariableId = 0xcb577b8f;
 
@@ -1629,7 +1629,7 @@ public sealed class SourceMaterialConverter
 	/// （texconv 不认 RGB888 这种没有 DXGI 对应的布局），否则整条路会卡在"这张贴图是未压缩的"。
 	/// </para>
 	/// </summary>
-	private static byte[] BuildSourceDds(VtfFile vtf)
+	internal static byte[] BuildSourceDds(VtfFile vtf)
 	{
 		var dxgi = VtfFile.ToDxgi(vtf.HighResFormat);
 		return dxgi is not null

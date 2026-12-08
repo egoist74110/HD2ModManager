@@ -140,13 +140,15 @@ public sealed class VpkImportService
 	private readonly string _gameDataDirectory;
 	private readonly string _managerRoot;
 	private readonly string _libraryRoot;
+	private readonly Action<string> _warn;
 
-	public VpkImportService(StoragePaths paths, string gameDataDirectory)
+	public VpkImportService(StoragePaths paths, string gameDataDirectory, Action<string>? onWarning = null)
 	{
 		_paths = paths ?? throw new ArgumentNullException(nameof(paths));
 		_gameDataDirectory = gameDataDirectory ?? string.Empty;
 		_managerRoot = paths.AppRootDirectory;
 		_libraryRoot = paths.ModsRootDirectory ?? paths.AppRootDirectory;
+		_warn = onWarning ?? LogService.Warn;
 	}
 
 	/// <summary>
@@ -208,7 +210,7 @@ public sealed class VpkImportService
 			var flatten = HasUniqueSourceNames(entries, out var duplicateName);
 			if (!flatten)
 			{
-				LogService.Warn(
+				_warn(
 					$"「{Path.GetFileName(path)}」里有两个同名来源文件（{duplicateName}），本次保留目录结构解压"
 					+ "（如果路径太长导致导入失败，请先把这个包的子目录改成短名）。");
 			}
@@ -355,7 +357,7 @@ public sealed class VpkImportService
 				var sources = new[] { group.ModelVpkPath }.Concat(group.Materials).ToArray();
 				if (group.MaterialProblem is { } problem)
 				{
-					LogService.Warn($"{group.DisplayName}：{problem}");
+					_warn($"{group.DisplayName}：{problem}");
 					items.Add(new VpkImportItem(group.ModelVpkPath, VpkImportOutcome.Failed, null, problem, 0, 0, 0, []));
 					foreach (var material in group.Materials)
 						items.Add(new VpkImportItem(material, VpkImportOutcome.Skipped, null, "所属模型缺少底图。", 0, 0, 0, []));

@@ -99,6 +99,7 @@ public sealed record SourceBone(
 	string? Namespace = null)
 {
 	public bool HasName => !string.IsNullOrEmpty(Name);
+	public string? OriginalName { get; init; }
 
 	/// <summary>
 	/// 没有可读名字时的占位名。名字读不出来的骨（头发/裙摆/大袖子的 helper）数量很大，

@@ -5,7 +5,7 @@ namespace HD2SourceModel;
 
 internal sealed record PmxMaterial(string Name, Vector4 Diffuse, int Texture, bool DoubleSided, int IndexCount);
 internal sealed record PmxModel(string Name, SourceBone[] Bones, SourceGeometry Geometry, string[] Textures,
-	PmxMaterial[] Materials, int ReducedWeights);
+	PmxMaterial[] Materials, int ReducedWeights, bool HasAuthoredPhysics);
 
 /// <summary>PMX 2.x bind geometry. The destination uses ordinary linear skinning and three source influences.</summary>
 internal sealed partial class PmxReader(BinaryReader reader)
@@ -59,11 +59,11 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		}
 		if (first != indices.Length) throw new InvalidDataException("PMX 材质未覆盖全部三角形。");
 		var bones = ReadBones(out var lengths, out var grants);
-		ReadAccessoryPhysics(bones, lengths);
+		var hasAuthoredPhysics = ReadAccessoryPhysics(bones, lengths);
 		var drivers = SkinDrivers(bones, grants);
 		var vertices = rawVertices.Select(vertex => BindVertex(vertex, drivers)).ToArray();
 		var part = new SourceGeometryPart("PMX", name, 0, vertices.Length, 0, triangles.Length) { BodyPartIndex = 0, ModelIndex = 0 };
-		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights);
+		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights, hasAuthoredPhysics);
 	}
 
 	private int Count(int max, int minStride)
@@ -280,7 +280,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			segmentLengths[i] = direction.Length;
 			if (direction.Length < 1e-8 && bone.Parent >= 0) direction = bone.Position - bones[bone.Parent].Position;
 			var bind = Mat4.FromBoneDirection(bone.Position, direction.Length > 1e-8 ? direction : new Vec3(0, 0, 1));
-			return new SourceBone(i, MappedName(bone.Name), bone.Parent, bind.Inverse(), bind, null);
+			return new SourceBone(i, MappedName(bone.Name), bone.Parent, bind.Inverse(), bind, null) { OriginalName = bone.Name };
 		}).ToArray();
 	}
 

@@ -5,6 +5,9 @@ public sealed record SourceCharacter(SourceModelDocument Model, SourceGeometry G
 {
 	private static readonly string[] RequiredBones = ["Pelvis", "Spine", "Head1", "L_Thigh", "L_UpperArm"];
 
+	/// <summary>Authored dynamic bodies observed before the format adapter selects supported spring chains.</summary>
+	public bool HasAuthoredPhysics { get; init; }
+
 	public static string? GetRigProblem(SourceModelDocument model)
 	{
 		var names = model.Bones.Select(bone => bone.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);

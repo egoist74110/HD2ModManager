@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 
 namespace HD2SourceModel;
 
+public sealed record SourceBaseImage(string Name, int Width, int Height, byte[] Rgba);
+
 public abstract class EmbeddedCharacterArchive : ISourceAssetArchive
 {
 	private readonly Dictionary<string, MaterialEntry> _entries;
@@ -39,6 +41,9 @@ public abstract class EmbeddedCharacterArchive : ISourceAssetArchive
 	}
 
 	public abstract SourceCharacter Character { get; }
+
+	/// <summary>Original pixels before material factors, alpha treatment, or texture resizing.</summary>
+	public virtual SourceBaseImage? ReadOriginalBaseImage(string textureStem) => null;
 	public ISourceAssetEntry? Find(string path)
 	{
 		ObjectDisposedException.ThrowIf(Disposed, this);

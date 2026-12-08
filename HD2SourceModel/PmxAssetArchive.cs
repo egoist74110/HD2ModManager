@@ -11,14 +11,27 @@ namespace HD2SourceModel;
 public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 {
 	private readonly SourceCharacter character;
+	private readonly string archivePath;
+	private readonly IReadOnlyDictionary<string, (string Entry, string Path)> originalImages;
 	public string ModelPath { get; }
 	public override SourceCharacter Character
 	{
 		get { ObjectDisposedException.ThrowIf(Disposed, this); return character; }
 	}
 
-	private PmxAssetArchive(string path, SourceCharacter character, Dictionary<string, MaterialEntry> assets) : base(assets)
-		=> (ModelPath, this.character) = (path, character);
+	private PmxAssetArchive(string modelPath, SourceCharacter character, Dictionary<string, MaterialEntry> assets,
+		string archivePath, IReadOnlyDictionary<string, (string Entry, string Path)> originalImages) : base(assets)
+		=> (ModelPath, this.character, this.archivePath, this.originalImages) = (modelPath, character, archivePath, originalImages);
+
+	public override SourceBaseImage? ReadOriginalBaseImage(string textureStem)
+	{
+		ObjectDisposedException.ThrowIf(Disposed, this);
+		if (!originalImages.TryGetValue(textureStem, out var source)) return null;
+		using var archive = ZipFile.Open(archivePath, ZipArchiveMode.Read, LegacyZipEncoding);
+		var entry = archive.GetEntry(source.Entry) ?? throw new InvalidDataException($"PMX 缺少底色贴图：{source.Path}");
+		var image = Decode(ReadBytes(entry), source.Path);
+		return new(source.Path, image.Width, image.Height, image.Pixels);
+	}
 
 	private static readonly Encoding LegacyZipEncoding = ChineseEncoding();
 	private static Encoding ChineseEncoding()
@@ -89,6 +102,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			assets.Add(key, new(key, stem, ext, bytes));
 		}
 		var variants = new Dictionary<(int Index, Vector4 Factor), (string Name, bool Alpha)>();
+		var originalImages = new Dictionary<string, (string Entry, string Path)>(StringComparer.OrdinalIgnoreCase);
 		var names = new List<string>();
 		foreach (var material in pmx.Materials)
 		{
@@ -107,6 +121,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 				}
 				variant = ($"{prefix}_t{variants.Count}", alpha);
 				variants.Add(key, variant);
+				if (plans.TryGetValue(material.Texture, out var plan))
+					originalImages.Add(variant.Name, (plan.Entry.FullName, plan.Path));
 				Add(variant.Name, "vtf", vtf);
 			}
 			var name = $"{prefix}_m{names.Count}";
@@ -133,7 +149,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		var model = new SourceModelDocument(2, pmx.Name, 0, bones,
 			[new(part.BodyPart, [new(part.Model, part.VertexCount, 0, [])])], names, diagnostics)
 		{ MaterialRefs = names.Select(n => new SourceMaterialRef(n, "", 0)).ToArray() };
-		return new(modelPath, new(model, geometry, part.VertexCount, false), assets);
+		var character = new SourceCharacter(model, geometry, part.VertexCount, false) { HasAuthoredPhysics = pmx.HasAuthoredPhysics };
+		return new(modelPath, character, assets, path, originalImages);
 	}
 
 	private static string NormalizePath(string path)

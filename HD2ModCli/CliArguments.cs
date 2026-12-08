@@ -177,7 +177,11 @@ public sealed record CliGlobalOptions(
 	string? IasTargetHelmet = null,
 	bool IasMergeHelmet = false,
 	string? PhysicsParts = null,
-	bool IasFullBodyOnHelmet = false);
+	bool IasFullBodyOnHelmet = false,
+	string? RegressManifest = null,
+	string? RegressBaseline = null,
+	bool RegressAccept = false,
+	string? RegressOnly = null);
 
 public sealed record CliInvocation(IReadOnlyList<string> Command, CliGlobalOptions Options);
 
@@ -263,6 +267,8 @@ public static class CliArgumentParser
 		string? iasTargetHelmet = null;
 		var iasMergeHelmet = false;
 		var iasFullBodyOnHelmet = false;
+		string? regressManifest = null, regressBaseline = null, regressOnly = null;
+		var regressAccept = false;
 
 		for (var index = 0; index < args.Length; index++)
 		{
@@ -305,7 +311,20 @@ public static class CliArgumentParser
 					registryRoot = ReadValue(args, ref index, argument);
 					break;
 				case "--output":
+				case "--out":
 					output = ReadValue(args, ref index, argument);
+					break;
+				case "--manifest":
+					regressManifest = ReadValue(args, ref index, argument);
+					break;
+				case "--baseline":
+					regressBaseline = ReadValue(args, ref index, argument);
+					break;
+				case "--accept":
+					regressAccept = true;
+					break;
+				case "--only":
+					regressOnly = ReadValue(args, ref index, argument);
 					break;
 				case "--parts":
 					if (physicsParts is not null) throw new CliUserException("InvalidArguments", "--parts 只能给出一次。");
@@ -754,7 +773,7 @@ public static class CliArgumentParser
 			&& command[0].Equals("ias", StringComparison.OrdinalIgnoreCase)
 			&& command[1].Equals("pack", StringComparison.OrdinalIgnoreCase)))
 			throw new CliUserException("CommandOptionNotSupported", "IAS 打包选项仅可用于 ias pack。");
-		return new CliInvocation(command, new CliGlobalOptions(managerRoot, library, gameData, registryRoot, output, plan, host, addToProfile, keys, addKeys, removeKeys, archiveId, kind, header, picks, position, limit, cursor, setActive, withUnsharedOptions, withEffective, onlyCompetition, overwrite, confirm, json, avatarToc, boneHash, components, name, materialSource, albedoFactor, matcap, donor, file, sections, dryRun, idNamespace, disabled, cutout, idNamespaceToken, matcapGain, metalRoughness, metalCutout, cutoutTemplate, unitIds, reuseModel, headMerge, headMergeConsent, vpkList, materialSourceList, componentSourceList, treatAs, treatAsList, alphaExperiment, ditherScale, ditherDensity, ditherPattern, normalFlipY, noDraw, cutoutGeometry, headScale, legRefit, shoulderTwist, kneeBlend, shoulderFix, iasPack, iasGameRoot, iasOfflinePackage, iasRemoveCharacters, iasTargetArmor, iasTargetHelmet, iasMergeHelmet, physicsParts, iasFullBodyOnHelmet));
+		return new CliInvocation(command, new CliGlobalOptions(managerRoot, library, gameData, registryRoot, output, plan, host, addToProfile, keys, addKeys, removeKeys, archiveId, kind, header, picks, position, limit, cursor, setActive, withUnsharedOptions, withEffective, onlyCompetition, overwrite, confirm, json, avatarToc, boneHash, components, name, materialSource, albedoFactor, matcap, donor, file, sections, dryRun, idNamespace, disabled, cutout, idNamespaceToken, matcapGain, metalRoughness, metalCutout, cutoutTemplate, unitIds, reuseModel, headMerge, headMergeConsent, vpkList, materialSourceList, componentSourceList, treatAs, treatAsList, alphaExperiment, ditherScale, ditherDensity, ditherPattern, normalFlipY, noDraw, cutoutGeometry, headScale, legRefit, shoulderTwist, kneeBlend, shoulderFix, iasPack, iasGameRoot, iasOfflinePackage, iasRemoveCharacters, iasTargetArmor, iasTargetHelmet, iasMergeHelmet, physicsParts, iasFullBodyOnHelmet, regressManifest, regressBaseline, regressAccept, regressOnly));
 	}
 
 	private static string ReadValue(string[] args, ref int index, string option)

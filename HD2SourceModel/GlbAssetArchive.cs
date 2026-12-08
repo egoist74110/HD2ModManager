@@ -16,10 +16,13 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 	private const uint BinaryChunk = 0x004E4942;
 	private const double MetresPerInch = 0.0254;
 	private readonly Lazy<SourceCharacter> _character;
+	private readonly IReadOnlyDictionary<string, SourceBaseImage> _originalImages;
 	private GlbAssetArchive(
 		string name, SourceGeometry geometry, IReadOnlyList<string> materialNames,
-		Dictionary<string, MaterialEntry> entries, SourceModelDiagnostic[] diagnostics) : base(entries)
+		Dictionary<string, MaterialEntry> entries, SourceModelDiagnostic[] diagnostics,
+		IReadOnlyDictionary<string, SourceBaseImage> originalImages) : base(entries)
 	{
+		_originalImages = originalImages;
 		UnboundGeometry = geometry;
 		_character = new Lazy<SourceCharacter>(() =>
 		{
@@ -39,7 +42,15 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 		}
 	}
 
-	public static GlbAssetArchive Open(string path)
+	public override SourceBaseImage? ReadOriginalBaseImage(string textureStem)
+	{
+		ObjectDisposedException.ThrowIf(Disposed, this);
+		return _originalImages.GetValueOrDefault(textureStem);
+	}
+
+	public static GlbAssetArchive Open(string path) => Open(path, retainOriginalImages: false);
+
+	public static GlbAssetArchive Open(string path, bool retainOriginalImages)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path);
 		using var stream = File.OpenRead(path);
@@ -78,7 +89,7 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 			hash.AppendData(jsonBytes);
 			hash.AppendData(binary);
 			var prefix = Convert.ToHexString(hash.GetHashAndReset().AsSpan(0, 8)).ToLowerInvariant();
-			return new Document(json.RootElement, binary, prefix).Read(Path.GetFileNameWithoutExtension(path));
+			return new Document(json.RootElement, binary, prefix).Read(Path.GetFileNameWithoutExtension(path), retainOriginalImages);
 		}
 		catch (Exception exception) when (exception is EndOfStreamException or JsonException or InvalidOperationException or FormatException)
 		{
@@ -159,7 +170,7 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 		private int _recoveredNormals;
 		private int _fallbackNormals;
 
-		public GlbAssetArchive Read(string name)
+		public GlbAssetArchive Read(string name, bool retainOriginalImages)
 		{
 			var asset = Field(root, "asset");
 			if (asset.ValueKind != JsonValueKind.Object || String(asset, "version") != "2.0" ||
@@ -191,8 +202,17 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 			if (_recoveredNormals + _fallbackNormals > 0)
 				AddWarning("GLB_NORMALS_REPAIRED",
 					$"GLB 提供的法线中，{_recoveredNormals} 个由相邻三角形恢复，{_fallbackNormals} 个无法从邻面恢复，使用朝上的法线。");
+			var originals = new Dictionary<string, SourceBaseImage>(StringComparer.OrdinalIgnoreCase);
+			if (retainOriginalImages)
+			{
+				foreach (var (variant, textureName) in _textureNames.Where(pair => pair.Key.ImageIndex >= 0))
+				{
+					var image = _images[variant.ImageIndex];
+					originals.Add(textureName, new($"images[{variant.ImageIndex}]", image.Width, image.Height, image.Pixels));
+				}
+			}
 			return new GlbAssetArchive(name, new SourceGeometry(_vertices.AsReadOnly(), _triangles.AsReadOnly(), _parts.AsReadOnly()),
-				_materialNames.AsReadOnly(), _assets, _diagnostics.ToArray());
+				_materialNames.AsReadOnly(), _assets, _diagnostics.ToArray(), originals);
 		}
 
 		private void ReadScene()

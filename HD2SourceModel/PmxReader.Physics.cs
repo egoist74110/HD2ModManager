@@ -4,10 +4,10 @@ internal sealed partial class PmxReader
 {
 	private sealed record RigidBody(int Bone, byte Mode, float Damping, Vec3 Center);
 
-	private void ReadAccessoryPhysics(SourceBone[] bones, double[] lengths)
+	private bool ReadAccessoryPhysics(SourceBone[] bones, double[] lengths)
 	{
 		// Geometry-only inputs accepted by older versions can end at the bone table.
-		if (Remaining == 0) return;
+		if (Remaining == 0) return false;
 		SkipMorphsAndDisplayFrames();
 		var bodies = new RigidBody[Count(65_536, 69 + globals[5])];
 		for (int i = 0; i < bodies.Length; i++)
@@ -70,6 +70,7 @@ internal sealed partial class PmxReader
 					0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) };
 			}
 		}
+		return bodies.Any(body => body.Mode != 0 && body.Bone >= 0);
 	}
 
 	private static HashSet<int> AccessoryDescendants(SourceBone[] bones)
