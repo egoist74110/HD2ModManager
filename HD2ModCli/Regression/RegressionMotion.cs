@@ -11,7 +11,15 @@ namespace HD2ModCli.Regression;
 internal sealed class RegressionMotion
 {
 	internal const int WalkFps = 60;
-	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", "手部拉伸", "步行跟随"];
+	// P0 batch 3, left/right P95 in mm: Luo Tianyi 7.29/8.49, Alda 2.39/3.24,
+	// Cartethyia 5.74/7.10, Gemini 17.92/20.75, Miku 2.96/3.93,
+	// Nanachi 10.39/12.49, Urara Zoey 0.00/0.00. Toe roll and mixed ankle
+	// weights can move individual vertices further (largest sample max: 45.11 mm).
+	// Keep the 30 mm P95 limit and report maxima separately to expose those tails.
+	private const double WalkP95LimitMm = 30;
+	private const string HandStretchName = "手部拉伸";
+	private const string ArmStretchName = "手臂拉伸";
+	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", HandStretchName, ArmStretchName, "步行跟随"];
 	private static readonly string[] Sides = ["l", "r"];
 	private readonly Hd2Rig avatar;
 
@@ -51,7 +59,7 @@ internal sealed class RegressionMotion
 		[
 			AnchorMetric(MetricNames[0], "shoulder", Stand, stand, seam: true),
 			AnchorMetric(MetricNames[1], "hand", Rifle, rifle, seam: false),
-			Stretch(surfaces, stand, rifle),
+			.. Stretch(surfaces, stand, rifle, token),
 			WalkFollow(feet, rigs, token)
 		];
 	}
@@ -79,25 +87,52 @@ internal sealed class RegressionMotion
 		}
 		return new(name, values.Values.Any(value => value >= 1) ? RegressionStatus.Fail :
 			values.Count == 2 ? RegressionStatus.Pass : RegressionStatus.Unavailable,
-			string.Join(" / ", Sides.Select(side => values.TryGetValue(side, out var mm) ? FormattableString.Invariant($"{side.ToUpperInvariant()} {mm:F3} mm") : $"{side.ToUpperInvariant()} —")), values);
+			"仅检查骨架，" + string.Join(" / ", Sides.Select(side => values.TryGetValue(side, out var mm) ? FormattableString.Invariant($"{side.ToUpperInvariant()} {mm:F3} mm") : $"{side.ToUpperInvariant()} —")), values);
 
 		Vec3 Anchor(Vec3 point, Mat4 jointDelta, Mat4? collarDelta) =>
 			jointDelta.TransformPoint(seam ? NativeArmFit.ShoulderAnchor(point, collarDelta, jointDelta) : point);
 	}
 
-	private static RegressionMetric Stretch(IReadOnlyList<RegressionSurface> surfaces,
-		Dictionary<RegressionRig, Mat4[]> stand, Dictionary<RegressionRig, Mat4[]> rifle)
+	private sealed class EdgeStretch
 	{
-		var seen = new HashSet<(ulong Unit, Vec3 A, Vec3 B, Vec3 StandA, Vec3 StandB, Vec3 RifleA, Vec3 RifleB)>();
-		var values = new Dictionary<string, double>();
-		int count = 0, standOver = 0, rifleOver = 0;
-		double standMax = 0, rifleMax = 0;
+		public int Count { get; private set; }
+		public int Over { get; private set; }
+		public int Under { get; private set; }
+		public double Max { get; private set; }
+
+		public void Add(double ratio)
+		{
+			Count++;
+			if (ratio > 3) Over++;
+			if (ratio < 1d / 3) Under++;
+			Max = Math.Max(Max, ratio);
+		}
+
+		public bool Failed(bool checkCompression) => Over > 0 || (checkCompression && Under > 0);
+
+		public string Report(Dictionary<string, double> values, string key, bool checkCompression)
+		{
+			if (Count == 0) return "无符合条件的边";
+			values.Add(key + ".over3", Over);
+			values.Add(key + ".max", Max);
+			if (!checkCompression) return FormattableString.Invariant($"{Over}/{Count}，最大 {Max:F2}×");
+			values.Add(key + ".underThird", Under);
+			return FormattableString.Invariant($"拉长 {Over}/{Count}，最大 {Max:F2}×，压扁 {Under}");
+		}
+	}
+
+	private static RegressionMetric[] Stretch(IReadOnlyList<RegressionSurface> surfaces,
+		Dictionary<RegressionRig, Mat4[]> stand, Dictionary<RegressionRig, Mat4[]> rifle, CancellationToken token)
+	{
+		// All source formats have already mapped their skin weights to the HD2 rig.
+		var seen = new Dictionary<(ulong Unit, Vec3 A, Vec3 B, Vec3 StandA, Vec3 StandB, Vec3 RifleA, Vec3 RifleB), int>();
+		EdgeStretch[] standingEdges = [new(), new(), new()]; // Fingers, left arm, right arm.
+		EdgeStretch[] grippingEdges = [new(), new(), new()];
 		foreach (var surface in surfaces)
 		{
-			var finger = surface.Vertices.Select(vertex => vertex.Influences
-				.Where(influence => influence.Bone?.Contains("_finger", StringComparison.Ordinal) == true)
-				.Sum(influence => (double)influence.Weight) > 0.08).ToArray();
-			if (!finger.Contains(true)) continue;
+			token.ThrowIfCancellationRequested();
+			var regions = surface.Vertices.Select(StretchRegions).ToArray();
+			if (!regions.Any(region => region != 0)) continue;
 			var standing = surface.Vertices.Select(vertex => Skin(vertex, stand[surface.Rig])).ToArray();
 			var gripping = surface.Vertices.Select(vertex => Skin(vertex, rifle[surface.Rig])).ToArray();
 			foreach (var (a, b, c) in surface.Faces)
@@ -109,29 +144,64 @@ internal sealed class RegressionMotion
 
 			void MeasureEdge(int a, int b)
 			{
-				if (!finger[a] && !finger[b]) return;
+				var mask = regions[a] | regions[b];
+				if (mask == 0) return;
 				var pa = surface.Vertices[a].Position;
 				var pb = surface.Vertices[b].Position;
 				var bind = Vec3.Distance(pa, pb);
 				if (bind <= 0.001) return;
 				if ((pa.X, pa.Y, pa.Z).CompareTo((pb.X, pb.Y, pb.Z)) > 0) (a, b, pa, pb) = (b, a, pb, pa);
-				if (!seen.Add((surface.Unit, pa, pb, standing[a], standing[b], gripping[a], gripping[b]))) return;
-				count++;
+				var key = (surface.Unit, pa, pb, standing[a], standing[b], gripping[a], gripping[b]);
+				var counted = seen.GetValueOrDefault(key);
+				mask &= ~counted;
+				if (mask == 0) return;
+				seen[key] = counted | mask;
 				var standRatio = Vec3.Distance(standing[a], standing[b]) / bind;
 				var rifleRatio = Vec3.Distance(gripping[a], gripping[b]) / bind;
-				standMax = Math.Max(standMax, standRatio);
-				rifleMax = Math.Max(rifleMax, rifleRatio);
-				if (standRatio > 3) standOver++;
-				if (rifleRatio > 3) rifleOver++;
+				for (int region = 0; region < standingEdges.Length; region++)
+				{
+					if ((mask & (1 << region)) == 0) continue;
+					standingEdges[region].Add(standRatio);
+					grippingEdges[region].Add(rifleRatio);
+				}
 			}
 		}
-		if (count == 0) return new(MetricNames[2], RegressionStatus.Unavailable, "没有满足长度及指骨权重筛选的边");
-		values.Add("stand.over3", standOver);
-		values.Add("stand.max", standMax);
-		values.Add("rifle.over3", rifleOver);
-		values.Add("rifle.max", rifleMax);
-		return new(MetricNames[2], standOver + rifleOver == 0 ? RegressionStatus.Pass : RegressionStatus.Fail,
-			FormattableString.Invariant($"站 {standOver}/{count}，最大 {standMax:F2}× / 枪 {rifleOver}/{count}，最大 {rifleMax:F2}×"), values);
+
+		var hands = new Dictionary<string, double>();
+		var handStatus = Status([0], compression: false);
+		var arms = new Dictionary<string, double>();
+		return
+		[
+			new(HandStretchName, handStatus, handStatus == RegressionStatus.Unavailable
+				? "没有满足长度及指骨权重筛选的边" : Poses(0, hands, "", compression: false), hands),
+			new(ArmStretchName, Status([1, 2], compression: true),
+				$"L {Poses(1, arms, "l.", compression: true)}；R {Poses(2, arms, "r.", compression: true)}", arms)
+		];
+
+		string Poses(int region, Dictionary<string, double> values, string prefix, bool compression) =>
+			$"站 {standingEdges[region].Report(values, prefix + "stand", compression)} / 枪 {grippingEdges[region].Report(values, prefix + "rifle", compression)}";
+
+		RegressionStatus Status(int[] regions, bool compression) =>
+			regions.Any(region => standingEdges[region].Failed(compression) || grippingEdges[region].Failed(compression))
+				? RegressionStatus.Fail
+				: regions.All(region => standingEdges[region].Count > 0) ? RegressionStatus.Pass : RegressionStatus.Unavailable;
+	}
+
+	private static int StretchRegions(FinalVertex vertex)
+	{
+		double fingers = 0, left = 0, right = 0;
+		foreach (var influence in vertex.Influences)
+		{
+			var bone = influence.Bone;
+			if (bone is null) continue;
+			if (bone.Contains("_finger", StringComparison.Ordinal)) fingers += influence.Weight;
+			if (bone.Length < 3 || bone[1] != '_' || bone[0] is not ('l' or 'r')) continue;
+			if (bone.AsSpan(2) is not ("clavicle" or "shoulder" or "upper_arm" or "upperarm" or "forearm" or "elbow"
+				or "shoulder_twist" or "upperarm_twist" or "forearm_twist" or "elbow_twist" or "hand_twist")) continue;
+			if (bone[0] == 'l') left += influence.Weight;
+			else right += influence.Weight;
+		}
+		return (fingers > 0.08 ? 1 : 0) | (left > 0.30f ? 2 : 0) | (right > 0.30f ? 4 : 0);
 	}
 
 	private RegressionMetric WalkFollow(IReadOnlyList<RegressionLegs.FootVertex> feet,
@@ -139,7 +209,8 @@ internal sealed class RegressionMotion
 	{
 		var samples = feet.Select(foot => (foot, ankle: foot.Surface.Rig.Rig.Find(foot.Side + "_foot")))
 			.Where(item => item.ankle is not null).ToArray();
-		var maxima = samples.Select(item => item.foot.Side).Distinct().ToDictionary(side => side, _ => 0d);
+		var deviations = samples.GroupBy(item => item.foot.Side)
+			.ToDictionary(group => group.Key, group => new List<double>(group.Count() * Walk.Length));
 		foreach (var frame in Walk)
 		{
 			token.ThrowIfCancellationRequested();
@@ -150,14 +221,31 @@ internal sealed class RegressionMotion
 				var vertex = foot.Surface.Vertices[foot.Index];
 				var expected = palette[ankle!.Index].TransformPoint(vertex.Position);
 				var mm = 1000 * Vec3.Distance(expected, Skin(vertex, palette));
-				maxima[foot.Side] = Math.Max(maxima[foot.Side], mm);
+				deviations[foot.Side].Add(mm);
 			}
 		}
-		// Toe roll and blended ankle vertices legitimately move relative to the
-		// rigid ankle reference. Record the maxima without an arbitrary pass limit.
-		return new(MetricNames[3], maxima.Count == 2 ? RegressionStatus.Pass : RegressionStatus.Unavailable,
-			$"{Walk.Length} 帧，" + string.Join(" / ", Sides.Select(side => maxima.TryGetValue(side, out var mm)
-				? FormattableString.Invariant($"{side.ToUpperInvariant()} {mm:F2} mm") : $"{side.ToUpperInvariant()} —")), maxima);
+		var values = new Dictionary<string, double>();
+		var summaries = new List<string>();
+		bool failed = false;
+		foreach (var side in Sides)
+		{
+			var label = side.ToUpperInvariant();
+			if (!deviations.TryGetValue(side, out var distances) || distances.Count == 0)
+			{
+				summaries.Add($"{label} —");
+				continue;
+			}
+			distances.Sort();
+			// Nearest-rank percentile over all vertex/frame pairs on this side.
+			var p95 = distances[(int)Math.Ceiling(distances.Count * 0.95) - 1];
+			var max = distances[^1];
+			values.Add(side + ".p95", p95);
+			values.Add(side, max); // Preserve the batch 2 maximum for baseline comparison.
+			failed |= p95 > WalkP95LimitMm;
+			summaries.Add(FormattableString.Invariant($"{label} P95 {p95:F2} mm，最大 {max:F2} mm"));
+		}
+		return new(MetricNames[4], failed ? RegressionStatus.Fail : values.Count == 4 ? RegressionStatus.Pass : RegressionStatus.Unavailable,
+			FormattableString.Invariant($"{Walk.Length} 帧，P95 ≤ {WalkP95LimitMm} mm，") + string.Join(" / ", summaries), values);
 	}
 
 	internal static Vec3 Skin(FinalVertex vertex, Mat4[] palette)

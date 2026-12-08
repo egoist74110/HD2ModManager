@@ -141,7 +141,9 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 	{
 		if (previous is null) return current;
 		var changes = new List<string>();
-		if (previous.Status == RegressionStatus.Pass && current.Status != RegressionStatus.Pass)
+		// Batch 2 used Pass to indicate that a walk maximum was available.
+		var hasPriorPassThreshold = current.Name != "步行跟随" || previous.Values?.ContainsKey("l.p95") == true;
+		if (hasPriorPassThreshold && previous.Status == RegressionStatus.Pass && current.Status != RegressionStatus.Pass)
 			changes.Add($"原通过，现{Label(current.Status)}");
 		if (previous.Values is not null)
 		{
@@ -160,8 +162,8 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 					"权重合法" when key == "maxError" => now > before + WeightErrorTolerance,
 					"权重合法" or "贴图" => now > before,
 					"肩缝站姿" or "持枪手腕" or "步行跟随" => now > before + 0.001,
-					"手部拉伸" when key.EndsWith(".max", StringComparison.Ordinal) => now > before + 0.001,
-					"手部拉伸" => now > before,
+					"手部拉伸" or "手臂拉伸" when key.EndsWith(".max", StringComparison.Ordinal) => now > before + 0.001,
+					"手部拉伸" or "手臂拉伸" => now > before,
 					_ => now < before
 				};
 				if (worse) changes.Add($"{key} {before:G6} → {now:G6}");
@@ -188,8 +190,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 				var metric = sample.Metrics.FirstOrDefault(metric => metric.Name == name);
 				var status = metric?.Status ?? (sample.Status == RegressionStatus.Missing ? RegressionStatus.Missing : RegressionStatus.Unavailable);
 				var marker = metric?.Regressions is { Count: > 0 } ? "**✗** " : "";
-				var label = name == "步行跟随" && status == RegressionStatus.Pass ? "已测" : Label(status);
-				md.Append($" {marker}{label}{(metric is null ? "" : $"（{Cell(metric.Summary)}）")} |");
+				md.Append($" {marker}{Label(status)}{(metric is null ? "" : $"（{Cell(metric.Summary)}）")} |");
 			}
 			md.AppendLine(sample.BlenderFiles is { Count: > 0 } ? " [回放](#" + sample.Id + ") |" : " — |");
 		}
