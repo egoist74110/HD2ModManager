@@ -13,11 +13,12 @@ public sealed record IasRegisteredRole(Guid ModId, bool Created);
 public sealed partial class IasDeploymentService
 {
 	private const string OfficialRoleTag = "IAS 2.0 角色 ";
+	internal const string OfficialBootstrapPackageGuid = "283aeb81-d5aa-43e7-b4bc-b870a6fe5e76";
 
 	public ModNodeId? FindOfficialBootstrap(LibrarySnapshot snapshot)
 	{
 		if (ManagedModId is not { } id || !snapshot.Nodes.TryGetValue(new(id), out var node)) return null;
-		return node.Metadata.SourcePackageGuid == "283aeb81-d5aa-43e7-b4bc-b870a6fe5e76" ||
+		return string.Equals(node.Metadata.SourcePackageGuid, OfficialBootstrapPackageGuid, StringComparison.OrdinalIgnoreCase) ||
 			(node.Metadata.Name == "IAS 官方引导包" && node.Metadata.Notes?.StartsWith("[IAS 系统]", StringComparison.Ordinal) == true)
 			? node.Id : null;
 	}

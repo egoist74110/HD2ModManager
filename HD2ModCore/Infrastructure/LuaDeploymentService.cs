@@ -10,6 +10,7 @@ using PatchAssetKey = HD2ModAdaptation.PatchReconstruction.AssetKey;
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
+using HD2ModCore.Ias;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -26,6 +27,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 	private readonly IKitPollutionService? _kitPollution;
 	private static readonly ModNodeId ArmorRegistryNodeId = new(Guid.Parse("6dd5cb37-6b45-4f47-a57c-65e3f2f9e0ca"));
 	private static readonly ModNodeId PhysicsRuntimeNodeId = new(Guid.Parse("7c1e2b90-5f3a-4d68-9a11-2b7c4e5f6a01"));
+	private static readonly ModNodeId IasBootNodeId = new(Guid.Parse("ce9d0380-5345-4d9f-8b43-78c6f0af6d90"));
 	/// <summary>一次性诊断探针的节点 id（只在 <c>ArmorRegistry/identity-probe.on</c> 存在时用）。</summary>
 	private static readonly ModNodeId IdentityProbeNodeId = new(Guid.Parse("b41d7f28-3c95-4a60-8e5b-1f7a2c9d4e63"));
 	private const string ArmorRegistryPackageGuid = "6dd5cb37-6b45-4f47-a57c-65e3f2f9e0ca";
@@ -209,7 +211,8 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 
 		var issues = new List<CoreIssue>();
 		var documents = new List<LuaDocumentSource>();
-		// 只登记"谁提供了 boot"，解析推迟到确认必须合并之后再做（见下方 mergeRequired）。
+		var exclusiveBoot = EffectiveMappingMode.OccupiesBoot() || EffectivePhysicsMode.OccupiesBoot();
+		var iasPackages = new List<IndexedPatchFile>();
 		var bootProviders = new List<LuaBootProvider>();
 		var managedRemovedGroups = new HashSet<PatchGroupIdentity>();
 		// 以前手动加进库的物理外置包（§15.2）：物理外置改成自动投放后，它的补丁一律不部署，免得加载两份。
@@ -224,7 +227,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		foreach (var profileEntry in orderedEntries)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			if (!snapshot.Nodes.ContainsKey(profileEntry.NodeId)
+			if (!snapshot.Nodes.TryGetValue(profileEntry.NodeId, out var node)
 				|| !patchIndex.FilesByNode.TryGetValue(profileEntry.NodeId, out var files))
 				continue;
 
@@ -259,6 +262,9 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				}
 				var baseFile = group.FirstOrDefault(file => file.SidecarKind == PatchSidecarKind.Base);
 				if (baseFile is null) continue;
+				if (exclusiveBoot && IsLuaBootArchive(group.Key.ArchiveHex16)
+					&& string.Equals(node.Metadata.SourcePackageGuid, IasDeploymentService.OfficialBootstrapPackageGuid, StringComparison.OrdinalIgnoreCase))
+					iasPackages.Add(baseFile);
 
 				contentFacts.TryGetValue(profileEntry.NodeId, out var nodeFacts);
 				var factGroup = nodeFacts?.PatchGroups.FirstOrDefault(candidate =>
@@ -483,14 +489,6 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		if (issues.Any(issue => issue.Severity == CoreIssueSeverity.Error))
 			return new LuaBuildResult(patchIndex, Array.Empty<GeneratedPatchGroup>(), externalMappings, issues, false, null, documents.Count);
 
-		// 管理器不再合并任何第三方 Lua。
-		//
-		// 合并唯一买到的能力是"没有加载器时，让替换 boot 的第三方 mod 和我们的运行时
-		// 共存"。代价是一整套第三方 boot 解析器、merge ledger、opaque 回退，以及一个
-		// "允许不安全 Lua 合并"的用户开关；而且每出现一种新的 mod 形态就会撞墙
-		// （2026-10-28 撞的是加载器包：引导桩 + 自身模块 + gpu 在同一个 patch 里）。
-		// 让多个第三方 Lua mod 共存是**加载器**的职责，不是管理器的职责。
-		//
 		if (EffectivePhysicsMode == PhysicsMode.ExclusiveLuaEntry)
 		{
 			// 物理「独占 boot」：把物理运行时也塞进**同一个** boot 文档。
@@ -524,14 +522,50 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 			}
 		}
 
+		LuaPatchBlock? iasBlock = null;
+		LuaDocumentSource? iasOnlyBoot = null;
+		foreach (var package in iasPackages)
+		{
+			try
+			{
+				var candidate = await IasBootSource.ReadAsync(package.FilePath, cancellationToken).ConfigureAwait(false);
+				if (candidate is null) continue;
+				// 后部署的 IAS 包优先。原包保留，继续为启动脚本提供资源。
+				iasBlock = candidate;
+				bootProviders.RemoveAll(provider => provider.BaseFile == package);
+			}
+			catch (Exception exception) when (IsExpectedReadFailure(exception)
+				|| exception is DecoderFallbackException or OverflowException or LuaPatchFormatException)
+			{
+				issues.Add(new CoreIssue(CoreIssueSeverity.Error, "IasNativeBootPreparationFailed",
+					$"无法为独占 boot 准备 IAS 2.0：{exception.Message}", package.FilePath, package.NodeId));
+				return new LuaBuildResult(patchIndex, Array.Empty<GeneratedPatchGroup>(), externalMappings, issues, false, null, 0);
+			}
+		}
+		if (iasBlock is not null && armorBootDocument is null && physicsBootDocument is null)
+		{
+			try
+			{
+				var document = await CreateBootDocumentAsync(gameDataDirectory, [], cancellationToken).ConfigureAwait(false);
+				iasOnlyBoot = new LuaDocumentSource(IasBootNodeId, int.MaxValue,
+					new PatchGroupIdentity(IasBootNodeId, $"{LuaAssetKeys.BootArchiveId:x16}", 0, int.MaxValue), document);
+			}
+			catch (Exception exception) when (IsExpectedReadFailure(exception) || exception is LuaPatchFormatException)
+			{
+				issues.Add(new CoreIssue(CoreIssueSeverity.Error, "IasNativeBootPreparationFailed",
+					$"无法为 IAS 2.0 准备原版 boot：{exception.Message}"));
+				return new LuaBuildResult(patchIndex, Array.Empty<GeneratedPatchGroup>(), externalMappings, issues, false, null, 0);
+			}
+		}
+
 		// 一次性诊断：ArmorRegistry 下放了 identity-probe.on 时，把只读探针并进启动文档。
 		// 独占模式下没有加载器，addon 形态的 Lua mod 不会被任何东西加载（2026-11-24 实机确认），
 		// 所以探针只能借用 boot。两种情形：
-		//   ① 映射/物理本来就占着 boot ⇒ 探针作为最后一个块并进同一份文档；
-		//   ② 两个模式都关、boot 空着 ⇒ 由探针**单独**占一次 boot（下面 probeOnlyBoot）。
+		//   ① 映射、物理或 IAS 已准备好 boot ⇒ 探针并进同一份文档；
+		//   ② 没有上述启动组件 ⇒ 由探针单独占 boot（下面 probeOnlyBoot）。
 		var probeRequested = IdentityProbeRequested();
 		LuaDocumentSource? probeOnlyBoot = null;
-		if (probeRequested && armorBootDocument is null && physicsBootDocument is null)
+		if (probeRequested && armorBootDocument is null && physicsBootDocument is null && iasOnlyBoot is null)
 		{
 			try
 			{
@@ -561,11 +595,9 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 					ExceptionMessage: exception.ToString()));
 			}
 		}
-		// 现在的规则只有两条：
-		//   1. 第三方 Lua patch 一律原样部署，管理器不解析、不合并、不改一个字节；
-		//   2. 独占模式下运行时必须独占 boot，别人也占就明确报错，让用户自己选。
+		// 第三方补丁原样部署。独占模式只接管已识别的官方 IAS 启动入口。
 		if (probeOnlyBoot is not null) physicsBootDocument = probeOnlyBoot;
-		if (armorBootDocument is null && physicsBootDocument is null)
+		if (armorBootDocument is null && physicsBootDocument is null && iasOnlyBoot is null)
 		{
 			// 外置 / 真映射：管理器自己不占 boot，只把别人的争用情况说清楚。
 			ReportBootEntryContention(bootProviders, issues, ownerIsManager: false);
@@ -648,7 +680,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				Document = armorBootDocument.Document with { Blocks = mergedBlocks },
 			};
 		}
-		var bootDocument = armorBootDocument ?? physicsBootDocument!;
+		var bootDocument = armorBootDocument ?? physicsBootDocument ?? iasOnlyBoot!;
 		if (kitRuleCount > 0)
 		{
 			// 管理器占着 boot：Hider 作为**最后一个**块并进同一个文档。放最后是因为它的 update 钩子
@@ -673,6 +705,8 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				"IdentityProbeIncluded",
 				"已把只读护甲身份探针并入启动文档（ArmorRegistry/identity-probe.on 存在）。"));
 		}
+		if (iasBlock is not null)
+			bootDocument = bootDocument with { Document = bootDocument.Document with { Blocks = [.. bootDocument.Document.Blocks, iasBlock] } };
 		documents.Add(bootDocument);
 		var filteredIndex = FilterPatchIndex(patchIndex, legacyPhysicsGroups);
 
