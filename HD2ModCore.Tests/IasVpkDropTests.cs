@@ -85,17 +85,38 @@ public sealed class IasVpkDropTests : IDisposable
 
     private string WriteModel(string name, int vertexCount)
     {
-        BoneSpec[] bones = [
-            new("ValveBiped.Bip01_Pelvis", -1), new("ValveBiped.Bip01_Spine", 0), new("ValveBiped.Bip01_Head1", 1),
-            new("ValveBiped.Bip01_L_Thigh", 0), new("ValveBiped.Bip01_L_UpperArm", 1)
-        ];
-        var vertex = new VertexSpec([1, 0, 0], [0, 0, 0], new(0, 0, 0), new(0, 1, 0), 0, 0);
-        var vertices = Enumerable.Repeat(vertex, vertexCount).ToArray();
-        var mdl = BuildMdl(name, 49, bones,
+        var bones = new List<BoneSpec>();
+        int Add(string part, int parent, float x, float z)
+        {
+            bones.Add(new("ValveBiped.Bip01_" + part, parent, [1, 0, 0, -x, 0, 1, 0, 0, 0, 0, 1, -z]));
+            return bones.Count - 1;
+        }
+
+        int pelvis = Add("Pelvis", -1, 0, 6);
+        int spine = Add("Spine", pelvis, 0, 7);
+        Add("Head1", spine, 0, 10);
+        foreach (var side in new[] { 1, -1 })
+        {
+            var prefix = side == 1 ? "L_" : "R_";
+            int clavicle = Add(prefix + "Clavicle", spine, side, 9);
+            int arm = Add(prefix + "UpperArm", clavicle, 2 * side, 9);
+            int elbow = Add(prefix + "Forearm", arm, 4 * side, 9);
+            Add(prefix + "Hand", elbow, 6 * side, 9);
+            int thigh = Add(prefix + "Thigh", pelvis, side, 6);
+            int knee = Add(prefix + "Calf", thigh, side, 3);
+            Add(prefix + "Foot", knee, side, 0);
+        }
+
+        vertexCount = (bones.Count + vertexCount) * 3;
+        var vertices = Enumerable.Range(0, vertexCount).Select(i =>
+            new VertexSpec([1, 0, 0], [(byte)(i / 3 % bones.Count), 0, 0], new(i % 3 == 1 ? 1 : 0, 0, i % 3 == 2 ? 1 : 0),
+                new(0, 1, 0), 0, 0)).ToArray();
+        var indices = Enumerable.Range(0, vertexCount).Select(i => (ushort)i).ToArray();
+        var mdl = BuildMdl(name, 49, [.. bones],
             [new BodyPartSpec("body", [new ModelSpec(name, vertexCount, 0, [new MeshSpec(0, vertexCount, 0)])])],
             ["models/fixture/surface"]);
         var vvd = BuildVvd(vertices);
-        var vtx = BuildVtx(7, 25, [BodyPart(SingleMesh(Group([0, 1, 2], [0, 1, 2])))]);
+        var vtx = BuildVtx(7, 25, [BodyPart(SingleMesh(Group(indices, indices)))]);
         return WriteVpk(name, new("mdl", "models/survivors", name, [], mdl), new("vvd", "models/survivors", name, [], vvd),
             new("vtx", "models/survivors", name + ".dx90", [], vtx));
     }

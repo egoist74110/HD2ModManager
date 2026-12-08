@@ -6855,6 +6855,14 @@ public static class CliApplication
 			$"  几何：LOD0 顶点 {inspection.Lod0VertexCount}，装配后顶点 {inspection.GeometryVertexCount}，三角形 {inspection.TriangleCount}",
 		]);
 
+		if (inspection.RigRecognition is { } rig)
+		{
+			lines.Add($"  骨骼识别把握：{(rig.HighConfidence ? "高" : "低")}");
+			lines.AddRange(rig.Parts.Select(part =>
+				$"    {part.Label} · {part.ValveName} ← {part.SelectedBone?.SourceName ?? "缺骨"} · " +
+				$"{(part.HighConfidence ? "高" : "低")} · {string.Join("；", part.Evidence.Concat(part.Reasons))}"));
+		}
+
 		if (inspection.JiggleParents.Count > 0)
 		{
 			lines.Add("  jiggle 骨的父骨分布：");

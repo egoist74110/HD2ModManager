@@ -102,7 +102,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 		Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
 	};
 
-	public static readonly string[] MetricNames = ["识别完整", "双腿独立", "权重合法", "透明", "物理链", "贴图", .. RegressionMotion.MetricNames];
+	public static readonly string[] MetricNames = ["识别完整", "识别把握", "双腿独立", "权重合法", "透明", "物理链", "贴图", .. RegressionMotion.MetricNames];
 
 	// P0 allows at most one tenth of a percentage point between runs for pixel/vertex
 	// ratios (BC7 quantization and tessellation boundaries). Weight error has one

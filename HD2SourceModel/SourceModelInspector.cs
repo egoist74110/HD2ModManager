@@ -103,6 +103,7 @@ public sealed record SourceModelInspection(
 {
 	/// <summary>模型的原始几何格式。</summary>
 	public string Format { get; init; } = "mdl";
+	public SourceRigReport? RigRecognition { get; init; }
 
 	/// <summary>
 	/// mdl 声明的材质目录（<c>cdtextures</c>，有序）。**这是"模型从哪些目录找材质"的权威答案**，
@@ -181,6 +182,7 @@ public static class SourceModelInspector
 			model.Diagnostics)
 		{
 			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", _ => "mdl" },
+			RigRecognition = character.RecognizeRig(),
 			MaterialFolders = model.MaterialFolders,
 			MaterialRefs = model.MaterialRefs.Select(reference => reference.Path).ToArray(),
 		};

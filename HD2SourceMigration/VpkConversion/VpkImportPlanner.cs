@@ -640,7 +640,7 @@ public static class VpkImportPlanner
 			if (archive is EmbeddedCharacterArchive embedded)
 			{
 				var (model, geometry, vertices, _) = embedded.Character;
-				var problem = SourceCharacter.GetRigProblem(model);
+				var problem = embedded.Character.RecognizeRig().Problem;
 				if (problem is not null)
 					return new VpkImportCandidate(path, VpkImportKind.Unsupported, null, problem, null, materials, textures)
 						{ HasModelContent = true };
@@ -1050,22 +1050,13 @@ public static class VpkImportPlanner
 				$"模型 {mdl.Path} 读不出来（{exception.GetType().Name}）：{exception.Message}", null, materials, textures);
 		}
 
-		if (SourceCharacter.GetRigProblem(model) is { } rigProblem)
-		{
-			return new VpkImportCandidate(path, VpkImportKind.Unsupported, null,
-				rigProblem, null, materials, textures);
-		}
-
 		int lod0Vertices;
-		int triangles;
+		SourceGeometry geometry;
 		try
 		{
-			SourceVertexReader.Read(archive.Read(files.Vvd), out _, out lod0Vertices);
+			var vertices = SourceVertexReader.Read(archive.Read(files.Vvd), out _, out lod0Vertices);
 			var parts = SourceIndexReader.Read(archive.Read(files.Vtx), out _, out _);
-			// 只数 LOD0：它是"这个模型有多大"的稳定口径，低 LOD 是派生的。
-			triangles = parts.Sum(part => part.Models.Sum(model => model.Lods.Count == 0
-				? 0
-				: model.Lods[0].Meshes.Sum(mesh => mesh.Groups.Sum(group => group.Indices.Count)))) / 3;
+			geometry = SourceGeometryBuilder.Build(model, vertices, parts);
 		}
 		catch (Exception exception) when (IsProbeFailure(exception))
 		{
@@ -1073,7 +1064,10 @@ public static class VpkImportPlanner
 				$"几何读不出来（{exception.GetType().Name}）：{exception.Message}", null, materials, textures);
 		}
 
-		return DescribeCharacter(path, model, lod0Vertices, triangles, textures);
+		if (SourceRigRecognition.Analyze(model, geometry).Problem is { } rigProblem)
+			return new VpkImportCandidate(path, VpkImportKind.Unsupported, null, rigProblem, null, materials, textures);
+
+		return DescribeCharacter(path, model, lod0Vertices, geometry.Triangles.Count, textures);
 	}
 
 	private static VpkImportCandidate DescribeCharacter(
