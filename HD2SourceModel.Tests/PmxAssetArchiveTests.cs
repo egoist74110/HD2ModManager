@@ -6,6 +6,165 @@ namespace HD2SourceModel.Tests;
 public sealed class PmxAssetArchiveTests
 {
 	[Theory]
+	[InlineData("model/tex/skin.tga", "model/tex/skin.tga", false)]
+	[InlineData("model/TEX/SKIN.TGA", "model/TEX/SKIN.TGA", true)]
+	[InlineData("model/Texture/skin.tga", "model/Texture/skin.tga", true)]
+	[InlineData("library/skin.tga", "library/skin.tga", true)]
+	public void LocatesTexturesByPathThenByUniqueFilename(string stored, string resolved, bool relocated)
+	{
+		WithZip(zip =>
+		{
+			AddModel(zip, "model/character.pmx", "tex/skin.tga");
+			AddTexture(zip, stored, 12);
+			if (stored.StartsWith("model/", StringComparison.Ordinal)) AddTexture(zip, "library/skin.tga", 99);
+		}, path =>
+		{
+			using var archive = PmxAssetArchive.Open(path);
+			var image = archive.ReadOriginalBaseImage(Assert.Single(archive.WithExtension("vtf")).FileName);
+			Assert.NotNull(image);
+			Assert.Equal(resolved, image.Name);
+			Assert.Equal((byte)12, image.Rgba[0]);
+			Assert.Equal(relocated, archive.Character.Model.Diagnostics.Any(d => d.Code == "PMX_TEXTURE_RELOCATED"
+				&& d.Message == $"model/tex/skin.tga → {resolved}"));
+		});
+	}
+
+	[Fact]
+	public void RecoversTextureReferenceWithTrailingWhitespace()
+	{
+		WithZip(zip =>
+		{
+			AddModel(zip, "model/character.pmx", "tex/skin.tga ");
+			AddTexture(zip, "model/tex/skin.tga", 12);
+		}, path =>
+		{
+			using var archive = PmxAssetArchive.Open(path);
+			Assert.Contains(archive.Character.Model.Diagnostics, d =>
+				d.Message == "model/tex/skin.tga  → model/tex/skin.tga");
+		});
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void DistinguishesIdenticalCopiesFromAmbiguousTextures(bool identical)
+	{
+		WithZip(zip =>
+		{
+			AddModel(zip, "character.pmx", "tex/skin.tga");
+			AddTexture(zip, "skin.tga", 12);
+			AddTexture(zip, "other/skin.tga", identical ? (byte)12 : (byte)99);
+		}, path =>
+		{
+			if (identical)
+			{
+				using var archive = PmxAssetArchive.Open(path);
+				Assert.Contains(archive.Character.Model.Diagnostics, d => d.Message == "tex/skin.tga → skin.tga");
+				return;
+			}
+			var error = Assert.Throws<InvalidDataException>(() => PmxAssetArchive.Open(path));
+			Assert.Contains("歧义", error.Message);
+			Assert.Contains("候选：skin.tga、other/skin.tga", error.Message);
+		});
+	}
+
+	[Theory]
+	[InlineData(932, true)]
+	[InlineData(65001, false)]
+	public void ChoosesLegacyEncodingByPmxReferencesAndHonorsUtf8Flag(int codePage, bool shiftJisDiagnostic)
+	{
+		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+		WithZip(zip =>
+		{
+			AddModel(zip, "モデル/人物.pmx", "テクスチャ/肌.tga");
+			AddTexture(zip, "モデル/テクスチャ/肌.tga", 12);
+		}, path =>
+		{
+			using var archive = PmxAssetArchive.Open(path);
+			Assert.Equal("モデル/人物.pmx", archive.ModelPath);
+			Assert.Equal("モデル/テクスチャ/肌.tga",
+				archive.ReadOriginalBaseImage(Assert.Single(archive.WithExtension("vtf")).FileName)?.Name);
+			Assert.Equal(shiftJisDiagnostic, archive.Character.Model.Diagnostics.Any(d => d.Code == "PMX_ZIP_ENCODING"));
+		}, Encoding.GetEncoding(codePage));
+	}
+
+	[Fact]
+	public void ListsBothModelsAndStagesOnlyTheSelectedModel()
+	{
+		WithZip(zip =>
+		{
+			AddModel(zip, "white/白.pmx", "white.tga");
+			AddModel(zip, "black/黑.pmx", "black.tga");
+			AddTexture(zip, "white/white.tga", 255);
+			AddTexture(zip, "black/black.tga", 0);
+		}, path =>
+		{
+			var error = Assert.Throws<InvalidDataException>(() => PmxAssetArchive.Open(path));
+			Assert.Contains("white/白.pmx", error.Message);
+			Assert.Contains("black/黑.pmx", error.Message);
+			using var archive = PmxAssetArchive.Open(path, "black\\黑.pmx");
+			Assert.Equal("black/黑.pmx", archive.ModelPath);
+			var staged = Path.ChangeExtension(path, ".selected.zip");
+			try
+			{
+				archive.CopySelectedModel(staged);
+				using var selected = PmxAssetArchive.Open(staged);
+				Assert.Equal(archive.ModelPath, selected.ModelPath);
+				Assert.Equal(archive.Character.Model.MaterialPaths, selected.Character.Model.MaterialPaths);
+			}
+			finally { File.Delete(staged); }
+		});
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void MissingTextureUsesMaterialColorUnlessEveryReferenceIsMissing(bool hasTexture)
+	{
+		WithZip(zip =>
+		{
+			using (var writer = new BinaryWriter(zip.CreateEntry("character.pmx").Open()))
+				WriteModel(writer, texture: "skin.tga", secondTexture: "cloth.tga");
+			if (hasTexture) AddTexture(zip, "skin.tga", 12);
+		}, path =>
+		{
+			if (!hasTexture)
+			{
+				Assert.Contains("缺少全部底色贴图", Assert.Throws<InvalidDataException>(() => PmxAssetArchive.Open(path)).Message);
+				return;
+			}
+			using var archive = PmxAssetArchive.Open(path);
+			var warning = Assert.Single(archive.Character.Model.Diagnostics, d => d.Code == "PMX_TEXTURE_MISSING");
+			Assert.Contains("cloth.tga", warning.Message);
+			var color = archive.WithExtension("vtf").Single(e => archive.ReadOriginalBaseImage(e.FileName) is null);
+			Assert.Equal(new byte[] { 64, 128, 191, 255 }, archive.Read(color)[64..]);
+		});
+	}
+
+	private static void WithZip(Action<ZipArchive> write, Action<string> verify, Encoding? encoding = null)
+	{
+		var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
+		try
+		{
+			using (var zip = ZipFile.Open(path, ZipArchiveMode.Create, encoding)) write(zip);
+			verify(path);
+		}
+		finally { File.Delete(path); }
+	}
+
+	private static void AddModel(ZipArchive zip, string entryPath, string texture)
+	{
+		using var writer = new BinaryWriter(zip.CreateEntry(entryPath).Open());
+		WriteModel(writer, texture: texture);
+	}
+
+	private static void AddTexture(ZipArchive zip, string entryPath, byte red)
+	{
+		using var texture = zip.CreateEntry(entryPath).Open();
+		texture.Write(new byte[] { 0,0,2,0,0,0,0,0,0,0,0,0,1,0,1,0,24,32,0,0,red });
+	}
+
+	[Theory]
 	[InlineData("左腕", "L_UpperArm")]
 	[InlineData("右ひじ", "R_Forearm")]
 	[InlineData("左手首", "L_Hand")]
@@ -69,7 +228,7 @@ public sealed class PmxAssetArchiveTests
 	[Theory]
 	[InlineData("png")]
 	[InlineData("tga")]
-	public void Imports8kDiffuseAt4kWithAlphaAndRowOrderPreserved(string format)
+	public void ShrinksDiffuseBeyond8kWithAlphaAndRowOrderPreserved(string format)
 	{
 		var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.zip");
 		try
@@ -79,10 +238,10 @@ public sealed class PmxAssetArchiveTests
 				using (var w = new BinaryWriter(zip.CreateEntry("model.pmx").Open()))
 					WriteModel(w, texture: "atlas." + format);
 				using var texture = zip.CreateEntry("atlas." + format).Open();
-				using var image = new SkiaSharp.SKBitmap(8192, 3, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
+				using var image = new SkiaSharp.SKBitmap(8194, 5, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Unpremul);
 				for (int y = 0; y < image.Height; y++)
 				for (int x = 0; x < image.Width; x++)
-					image.SetPixel(x, y, y == 2 ? SkiaSharp.SKColors.Lime : x % 2 == 0 ? SkiaSharp.SKColors.Red : new SkiaSharp.SKColor(0, 0, 255, 0));
+					image.SetPixel(x, y, y == 4 ? SkiaSharp.SKColors.Lime : x % 2 == 0 ? SkiaSharp.SKColors.Red : new SkiaSharp.SKColor(0, 0, 255, 0));
 				if (format == "png")
 				{
 					using var encoded = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
@@ -90,17 +249,18 @@ public sealed class PmxAssetArchiveTests
 				}
 				else
 				{
-					texture.Write(new byte[] { 0,0,2,0,0,0,0,0,0,0,0,0,0,32,3,0,32,40 });
+					texture.Write(new byte[] { 0,0,2,0,0,0,0,0,0,0,0,0,2,32,5,0,32,40 });
 					foreach (var p in image.Pixels) texture.Write(new byte[] { p.Blue, p.Green, p.Red, p.Alpha });
 				}
 			}
 			using var archive = PmxAssetArchive.Open(path);
 			var vtf = archive.Read(Assert.Single(archive.WithExtension("vtf")));
-			Assert.Equal(4096, BitConverter.ToUInt16(vtf, 16));
+			Assert.Equal(2049, BitConverter.ToUInt16(vtf, 16));
 			Assert.Equal(2, BitConverter.ToUInt16(vtf, 18));
 			Assert.Equal(new byte[] { 255, 0, 0, 128 }, vtf[64..68]);
 			Assert.Equal(new byte[] { 0, 255, 0, 255 }, vtf[^4..]);
 			Assert.Contains(archive.Character.Model.Diagnostics, d => d.Code == "PMX_TEXTURE_RESIZED");
+			Assert.Contains("$translucent", Encoding.UTF8.GetString(archive.Read(Assert.Single(archive.WithExtension("vmt")))));
 		}
 		finally { File.Delete(path); }
 	}
@@ -155,7 +315,7 @@ public sealed class PmxAssetArchiveTests
 
 	private static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,
 		byte[]? vertexBones = null, int[]? parents = null, Dictionary<int, (int Bone, float Fraction)>? grants = null,
-		string texture = "贴图.tga")
+		string texture = "贴图.tga", string? secondTexture = null)
 	{
 		void Text(string s)
 		{
@@ -181,13 +341,21 @@ public sealed class PmxAssetArchiveTests
 			else { w.Write((byte)0); w.Write(vertexBones?[i] ?? (byte)0); }
 			w.Write(1f);
 		}
-		w.Write(3); w.Write(new byte[] { 0,1,2 });
-		w.Write(1); Text(texture);
-		w.Write(1); Text("肤"); Text("");
-		for (int i = 0; i < 4; i++) w.Write(1f);
-		w.Write(new byte[28 + 1 + 20]);
-		w.Write(new byte[] { 0,255,0,1,0 });
-		Text(""); w.Write(3);
+		w.Write(secondTexture is null ? 3 : 6); w.Write(new byte[] { 0,1,2 });
+		if (secondTexture is not null) w.Write(new byte[] { 0,1,2 });
+		w.Write(secondTexture is null ? 1 : 2); Text(texture);
+		if (secondTexture is not null) Text(secondTexture);
+		w.Write(secondTexture is null ? 1 : 2);
+		Material("肤", 0, 1, 1, 1);
+		if (secondTexture is not null) Material("衣", 1, .25f, .5f, .75f);
+		void Material(string name, byte index, float red, float green, float blue)
+		{
+			Text(name); Text("");
+			w.Write(red); w.Write(green); w.Write(blue); w.Write(1f);
+			w.Write(new byte[28 + 1 + 20]);
+			w.Write(new byte[] { index,255,0,1,0 });
+			Text(""); w.Write(3);
+		}
 		var bones = bonesOverride ?? (twist ? new[] { "右腕", "右腕捩２", "右ひじ", "右手捩3" } : ["左手首"]);
 		w.Write(bones.Length);
 		for (int i = 0; i < bones.Length; i++)

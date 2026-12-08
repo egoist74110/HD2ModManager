@@ -2,7 +2,7 @@ namespace HD2SourceModel;
 
 public sealed partial class PmxAssetArchive
 {
-	private static SourceGeometry BakeHighlightLayers(PmxModel pmx, Dictionary<int, Image> images, out HashSet<int> baked)
+	private static SourceGeometry BakeHighlightLayers(PmxModel pmx, Dictionary<int, SourceRgbaImage> images, out HashSet<int> baked)
 	{
 		var geometry = pmx.Geometry;
 		var skip = baked = [];
@@ -23,8 +23,8 @@ public sealed partial class PmxAssetArchive
 			if (j >= i || surface.Texture < 0 || uses[surface.Texture].Count() != 1 ||
 				surface.IndexCount == 0 || surface.IndexCount != layer.IndexCount ||
 				surface.Diffuse != (layer.Diffuse with { W = 1 }) || surface.DoubleSided != layer.DoubleSided) continue;
-			var target = images[surface.Texture];
-			var highlight = images[layer.Texture];
+			if (!images.TryGetValue(surface.Texture, out var target) || !images.TryGetValue(layer.Texture, out var highlight))
+				continue;
 			if (target.Width * (long)highlight.Height != target.Height * (long)highlight.Width) continue;
 			if (!SameSurface(geometry, starts[j], starts[i], starts[i + 1] - starts[i])) continue;
 			bool opaque = true;

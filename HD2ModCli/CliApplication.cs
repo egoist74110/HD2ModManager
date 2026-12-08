@@ -3180,6 +3180,8 @@ public static class CliApplication
 					normalFlipY: invocation.Options.NormalFlipY ?? false,
 					noDrawPolicy: ResolveNoDrawPolicy(invocation.Options),
 					worldNormalFactory: WorldNormal);
+				if (!SourceAssetArchive.IsEmbeddedCharacterPath(vpkPath))
+					materialConverter.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 			}
 
 			// **只测量、不动几何**：按每件自己的 UV 采一遍底色 alpha，把"裁下去会打穿"的件
@@ -4093,6 +4095,8 @@ public static class CliApplication
 		// ── 材质 / 贴图包：不出 Unit，只出这个 VPK 自己的材质与贴图 ──
 		if (!isModel)
 		{
+			if (matcapModel is not null)
+				materialConverter?.SetModelAlphaGeometry(matcapModel.Geometry, matcapModel.Model.MaterialPaths);
 			// 材质预设：这个材质 VPK 服务的是队列里那个模型，它声明了几套配色由**模型的 skin family 表**决定。
 			// 只有材质包、没有模型时给 null ⇒ 与以前一样，一个 VPK 一个材质 patch。
 			var presets = ResolveMaterialPresets(matcapModel, materialSource);
@@ -4121,6 +4125,8 @@ public static class CliApplication
 
 		var inputs = embedded is null ? SourceRetargetPipeline.LoadSource(full, modelStem)
 			: SourceRetargetPipeline.LoadSource(embedded, full, modelStem);
+		if (embedded is null)
+			materialConverter?.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 		var missingBaseTextures = VpkImportPlanner.FindMissingBaseTextures(materialSource, inputs.Model.MaterialPaths);
 		if (missingBaseTextures.Count != 0)
 			throw new MissingBaseTexturesException(missingBaseTextures);
@@ -4236,8 +4242,9 @@ public static class CliApplication
 		// 就不再是结论（部位是有的，只是没长在固定 bodypart 里），留着会让通知里出现
 		// 六条自相矛盾的告警。
 		var segmentationNotes = inputs.Model.Diagnostics
-			.Where(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED")
-			.Select(diagnostic => diagnostic.Message).ToList();
+			.Where(d => d.Code is "GLB_FINGERS_UNRESOLVED" or "GLB_TEXTURE_RESIZED" or "PMX_TEXTURE_RESIZED"
+				or "PMX_TEXTURE_RELOCATED" or "PMX_TEXTURE_MISSING" or "PMX_ZIP_ENCODING")
+			.Select(d => d.Code == "GLB_FINGERS_UNRESOLVED" ? d.Message : $"{d.Code} · {d.Message}").ToList();
 		// bodygroup 变体 → section 分段。只有 merge 那条路会给（其它模式把每个部件当独立 Unit，
 		// 变体天然分开，不需要按段再分一次）。
 		IReadOnlyDictionary<int, int>? variantByTriangle = null;

@@ -131,6 +131,25 @@ public sealed class GlbAssetArchiveTests
 	}
 
 	[Fact]
+	public void Open_ShrinksLargeImagesAndKeepsOriginalForReadback()
+	{
+		using var bitmap = new SkiaSharp.SKBitmap(4097, 2);
+		bitmap.Erase(SkiaSharp.SKColors.Red);
+		using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+		WithFile(TriangleFixture(image: png.ToArray()), path =>
+		{
+			using var archive = GlbAssetArchive.Open(path, retainOriginalImages: true);
+			var entry = archive.WithExtension("vtf").First();
+			var vtf = archive.Read(entry);
+			Assert.Equal(2049, BinaryPrimitives.ReadUInt16LittleEndian(vtf.AsSpan(16)));
+			Assert.Equal(1, BinaryPrimitives.ReadUInt16LittleEndian(vtf.AsSpan(18)));
+			var original = archive.ReadOriginalBaseImage(entry.FileName);
+			Assert.NotNull(original);
+			Assert.Equal((4097, 2), (original.Width, original.Height));
+		});
+	}
+
+	[Fact]
 	public void Open_DecodesEmbeddedJpegWithOpaqueAlpha()
 	{
 		var jpeg = Convert.FromBase64String(

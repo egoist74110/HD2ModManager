@@ -144,6 +144,18 @@ public sealed class SourceRegressionTests
 	}
 
 	[Fact]
+	public void AlphaReadbackCountsCoveredPixelsAfterTheAuthorFactor()
+	{
+		byte[] rgba = [0, 0, 0, 255, 0, 0, 0, 255];
+		var coverage = new System.Collections.BitArray(new[] { true, false });
+		var result = RegressionMetrics.Alpha("hidden", "atlas", 2, 1, rgba, 2, 1, [0, 255], 128, 127,
+			covered: coverage, alphaFactor: 0);
+		Assert.Null(result.OpaqueRatio);
+		Assert.Equal(1L, result.TransparentPixels);
+		Assert.Equal(1d, result.TransparentRatio);
+	}
+
+	[Fact]
 	public void ComparesDirectionsWithMetricTolerancesAndReportsLostMeasurements()
 	{
 		var old = new RegressionMetric("双腿独立", RegressionStatus.Pass, "", new()
@@ -170,6 +182,20 @@ public sealed class SourceRegressionTests
 			var sample = Assert.Single(RegressionManifest.Read(file, "V"));
 			Assert.Equal(["m.vpk", "n.vpk"], sample.Files.Select(Path.GetFileName));
 			Assert.Throws<InvalidDataException>(() => RegressionManifest.Read(file, "unknown"));
+		}
+		finally { File.Delete(file); }
+	}
+
+	[Fact]
+	public void AcceptsPmxEntryOnlyAsAnArchiveRelativePath()
+	{
+		var file = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"a","format":"pmx","files":["a.zip"],"entry":"黑衣/人物.pmx"}]}""");
+			Assert.Equal("黑衣/人物.pmx", Assert.Single(RegressionManifest.Read(file, null)).Entry);
+			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"a","format":"pmx","files":["a.zip"],"entry":"../人物.pmx"}]}""");
+			Assert.Throws<InvalidDataException>(() => RegressionManifest.Read(file, null));
 		}
 		finally { File.Delete(file); }
 	}

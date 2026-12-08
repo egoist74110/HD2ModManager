@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HD2ModAdaptation.PatchReconstruction;
@@ -49,7 +50,10 @@ internal static class RegressionTextures
 			.ToLookup(row => ReadId(row, "texture"), row => row.GetProperty("name").GetString() ?? "");
 		var warnings = VpkConversionReport.TryRead(modDirectory)?.Warnings ?? [];
 		var diagnostics = character.Model.Diagnostics.Where(item => item.Code.Contains("TEXTURE_RESIZED", StringComparison.Ordinal)).ToArray();
-		var details = diagnostics.Select(item => $"{item.Code} · {item.Message}").ToList();
+		var details = character.Model.Diagnostics
+			.Where(d => d.Code.Contains("TEXTURE_RESIZED", StringComparison.Ordinal) ||
+				d.Code is "PMX_TEXTURE_RELOCATED" or "PMX_TEXTURE_MISSING" or "PMX_ZIP_ENCODING" or "PMX_ALPHA_MODE")
+			.Select(d => $"{d.Code} · {d.Message}").ToList();
 		var failures = warnings.Where(IsTextureFailure).ToHashSet(StringComparer.Ordinal);
 		var undiagnosed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		var resized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -58,6 +62,7 @@ internal static class RegressionTextures
 		var textureCache = new Dictionary<ulong, Hd2TextureAsset>();
 		var opacityCache = new Dictionary<(ulong Texture, string Parent, float Threshold, float Scale), OpacityImage>();
 		var cutout = VpkConversionReport.TryRead(modDirectory)?.Settings.Cutout;
+		var surfacesByMaterial = patch.Surfaces.ToLookup(surface => surface.Material);
 
 		foreach (var materialId in patch.UsedMaterials.Order())
 		{
@@ -139,18 +144,30 @@ internal static class RegressionTextures
 					MaterialAppearance.ConvertAdditiveToAlpha(sourceRgba);
 					sourceMode = "VMT 加法混合亮度";
 				}
-				else if (sourceMaterial is { WantsTransparency: false, WantsAlphaToCoverage: false })
+				else if (sourceMaterial is { WantsTransparency: false, WantsAlphaToCoverage: false } &&
+					(opacitySlot < 0 || sourceMaterial.Value("$alphatest") is not null || sourceMaterial.Value("$translucent") is not null))
 				{
 					sourceRgba = (byte[])sourceRgba.Clone();
 					for (var pixel = 3; pixel < sourceRgba.Length; pixel += 4) sourceRgba[pixel] = 255;
 					sourceMode = "VMT 实心，底图 alpha 不参与透明";
 				}
+				else if (sourceMaterial is { WantsTransparency: false, WantsAlphaToCoverage: false })
+					sourceMode = "VMT 无透明声明，按 UV 覆盖的底图 alpha 推断";
 				var footprint = sample.Format == "pmx" && diagnostics.Any(item => item.Message.StartsWith(source.Name + "：", StringComparison.Ordinal))
 					? PmxFootprint(source.Width, source.Height, image.Width, image.Height) : 1;
-				var measurement = RegressionMetrics.Alpha(origin.Material, source.Name, source.Width, source.Height,
-					sourceRgba, image.Width, image.Height, image.Pixels, image.OpaqueMin, image.TransparentMax, footprint) with
+				var covered = ReadCoverage(surfacesByMaterial[materialId], source.Width, source.Height);
+				if (covered is null)
 				{
-					Interpretation = $"{sourceMode} → {material.ParentName} / {string.Join(", ", textureNames[effectiveId])}" +
+					alpha.Add(Unavailable(origin.Material, source.Name, "最终材质未取得可栅格化的 UV 范围"));
+					continue;
+				}
+				var measurement = RegressionMetrics.Alpha(origin.Material, source.Name, source.Width, source.Height,
+					sourceRgba, image.Width, image.Height, image.Pixels, image.OpaqueMin, image.TransparentMax,
+					footprint, covered, source.AlphaFactor) with
+				{
+					Interpretation = $"生效 UV 内{sourceMode}" +
+						(source.AlphaFactor != 1 ? $" × 漫反射 alpha {source.AlphaFactor:P2}" : "") +
+						$" → {material.ParentName} / {string.Join(", ", textureNames[effectiveId])}" +
 						(footprint > 1 ? $" · PMX 缩图仅统计 {footprint}×{footprint} 内 alpha 端点一致的像素块" : "")
 				};
 				alpha.Add(measurement);
@@ -233,6 +250,19 @@ internal static class RegressionTextures
 			opacityCache.Add(key, result);
 			return result;
 		}
+	}
+
+	private static BitArray? ReadCoverage(IEnumerable<RegressionSurface> surfaces, int width, int height)
+	{
+		var vertices = new List<SourceVertex>();
+		var triangles = new List<SourceTriangle>();
+		foreach (var surface in surfaces)
+		{
+			int start = vertices.Count;
+			vertices.AddRange(surface.Uvs.Select(uv => new SourceVertex(default, default, uv.U, uv.V, default, default, default)));
+			triangles.AddRange(surface.Faces.Select(face => new SourceTriangle(start + face.A, start + face.B, start + face.C, 0)));
+		}
+		return MaterialAlpha.Cover(width, height, vertices, triangles, topOriginV: true);
 	}
 
 	internal static (int Base, int Opacity) Slots(Hd2MaterialAsset material) => material.ParentName switch

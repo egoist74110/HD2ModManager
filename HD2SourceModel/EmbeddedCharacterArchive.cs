@@ -2,7 +2,10 @@ using System.Buffers.Binary;
 
 namespace HD2SourceModel;
 
-public sealed record SourceBaseImage(string Name, int Width, int Height, byte[] Rgba);
+public sealed record SourceBaseImage(string Name, int Width, int Height, byte[] Rgba)
+{
+	public float AlphaFactor { get; init; } = 1;
+}
 
 public abstract class EmbeddedCharacterArchive : ISourceAssetArchive
 {

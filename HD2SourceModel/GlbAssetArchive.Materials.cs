@@ -10,19 +10,17 @@ public sealed partial class GlbAssetArchive
 {
 	private sealed partial class Document
 	{
-		private const int MaxImageSide = 4096;
 		private const long MaxRetainedPixelBytes = 256 * 1024 * 1024;
 		private readonly Dictionary<string, MaterialEntry> _assets = new(StringComparer.OrdinalIgnoreCase);
 		private readonly Dictionary<int, (int Slot, bool Textured)> _materialSlots = [];
-		private readonly Dictionary<int, DecodedImage> _images = [];
+		private readonly Dictionary<int, SourceRgbaImage> _images = [];
+		private readonly Dictionary<int, Func<SourceRgbaImage>> _resizedOriginals = [];
 		private readonly Dictionary<TextureVariant, string> _textureNames = [];
 		private readonly List<SourceModelDiagnostic> _diagnostics = [];
 		private readonly List<string> _materialNames = [];
 		private long _pixelBytes;
 
 		private readonly record struct TextureVariant(int ImageIndex, Vector4 Factor, string AlphaMode, float Cutoff);
-
-		private sealed record DecodedImage(int Width, int Height, byte[] Pixels);
 
 		private (int Slot, bool Textured) GetMaterial(int index)
 		{
@@ -102,7 +100,7 @@ public sealed partial class GlbAssetArchive
 			return index;
 		}
 
-		private DecodedImage ReadImage(int index)
+		private SourceRgbaImage ReadImage(int index)
 		{
 			if (_images.TryGetValue(index, out var existing))
 				return existing;
@@ -120,20 +118,33 @@ public sealed partial class GlbAssetArchive
 				_ => throw Invalid($"图像 {index} 的内容与内嵌 PNG/JPEG 类型不符"),
 			};
 
-			using var stream = new MemoryStream(binary, view.Start, view.Length, writable: false);
+			var bytesInGlb = binary;
+			var result = DecodeImage(bytesInGlb, view.Start, view.Length, format, index);
+			var (width, height) = (result.Width, result.Height);
+			while (Math.Max(result.Width, result.Height) > SourceRgbaImage.MaxSide)
+				result = result.HalfSize();
+			if (width != result.Width || height != result.Height)
+			{
+				_resizedOriginals.Add(index, () => DecodeImage(bytesInGlb, view.Start, view.Length, format, index));
+				_diagnostics.Add(new("GLB_TEXTURE_RESIZED", $"images[{index}]：{width}×{height} → {result.Width}×{result.Height}"));
+			}
+			ReservePixels((long)result.Width * result.Height * 4);
+			_images.Add(index, result);
+			return result;
+		}
+
+		private static SourceRgbaImage DecodeImage(byte[] binary, int offset, int length, SKEncodedImageFormat format, int index)
+		{
+			using var stream = new MemoryStream(binary, offset, length, writable: false);
 			using var codec = SKCodec.Create(stream);
 			if (codec is null || codec.EncodedFormat != format)
 				throw Invalid($"图像 {index} 无法读取 PNG/JPEG 标头");
 			var info = codec.Info;
-			if (info.Width <= 0 || info.Height <= 0 || info.Width > MaxImageSide || info.Height > MaxImageSide)
-				throw Invalid($"图像 {index} 的尺寸超出 1–{MaxImageSide}");
-			ReservePixels((long)info.Width * info.Height * 4);
+			SourceRgbaImage.ValidateSize(info.Width, info.Height, $"GLB 图像 {index}");
 			var rgba = new SKImageInfo(info.Width, info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
 			if (codec.GetPixels(rgba, out var pixels) != SKCodecResult.Success || pixels.Length != info.Width * info.Height * 4)
 				throw Invalid($"图像 {index} 无法完整解码为 RGBA");
-			var result = new DecodedImage(info.Width, info.Height, pixels);
-			_images.Add(index, result);
-			return result;
+			return new(info.Width, info.Height, pixels);
 		}
 
 		private byte[] BuildBaseTexture(TextureVariant variant)

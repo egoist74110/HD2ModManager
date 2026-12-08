@@ -16,11 +16,11 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 	private const uint BinaryChunk = 0x004E4942;
 	private const double MetresPerInch = 0.0254;
 	private readonly Lazy<SourceCharacter> _character;
-	private readonly IReadOnlyDictionary<string, SourceBaseImage> _originalImages;
+	private readonly IReadOnlyDictionary<string, Func<SourceBaseImage>> _originalImages;
 	private GlbAssetArchive(
 		string name, SourceGeometry geometry, IReadOnlyList<string> materialNames,
 		Dictionary<string, MaterialEntry> entries, SourceModelDiagnostic[] diagnostics,
-		IReadOnlyDictionary<string, SourceBaseImage> originalImages) : base(entries)
+		IReadOnlyDictionary<string, Func<SourceBaseImage>> originalImages) : base(entries)
 	{
 		_originalImages = originalImages;
 		UnboundGeometry = geometry;
@@ -45,7 +45,7 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 	public override SourceBaseImage? ReadOriginalBaseImage(string textureStem)
 	{
 		ObjectDisposedException.ThrowIf(Disposed, this);
-		return _originalImages.GetValueOrDefault(textureStem);
+		return _originalImages.GetValueOrDefault(textureStem)?.Invoke();
 	}
 
 	public static GlbAssetArchive Open(string path) => Open(path, retainOriginalImages: false);
@@ -202,13 +202,19 @@ public sealed partial class GlbAssetArchive : EmbeddedCharacterArchive
 			if (_recoveredNormals + _fallbackNormals > 0)
 				AddWarning("GLB_NORMALS_REPAIRED",
 					$"GLB 提供的法线中，{_recoveredNormals} 个由相邻三角形恢复，{_fallbackNormals} 个无法从邻面恢复，使用朝上的法线。");
-			var originals = new Dictionary<string, SourceBaseImage>(StringComparer.OrdinalIgnoreCase);
+			var originals = new Dictionary<string, Func<SourceBaseImage>>(StringComparer.OrdinalIgnoreCase);
 			if (retainOriginalImages)
 			{
 				foreach (var (variant, textureName) in _textureNames.Where(pair => pair.Key.ImageIndex >= 0))
 				{
-					var image = _images[variant.ImageIndex];
-					originals.Add(textureName, new($"images[{variant.ImageIndex}]", image.Width, image.Height, image.Pixels));
+					var index = variant.ImageIndex;
+					var image = _images[index];
+					var readOriginal = _resizedOriginals.GetValueOrDefault(index);
+					originals.Add(textureName, () =>
+					{
+						var original = readOriginal?.Invoke() ?? image;
+						return new($"images[{index}]", original.Width, original.Height, original.Pixels);
+					});
 				}
 			}
 			return new GlbAssetArchive(name, new SourceGeometry(_vertices.AsReadOnly(), _triangles.AsReadOnly(), _parts.AsReadOnly()),

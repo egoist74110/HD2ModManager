@@ -159,6 +159,7 @@ internal static class VpkExtractor
 			Interlocked.Increment(ref bc7Count);
 		});
 		var matConverter = new SourceMaterialConverter(matSource, encoder, templates);
+		matConverter.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 
 		// EyeUv 只改变顶点 UV。先分区，材质转换只处理本次会写入的默认 bodygroup。
 		var splitResult = timing.Measure("几何分区",

@@ -72,6 +72,7 @@ public sealed class SourceMaterialSource
 	/// <c>null</c> 表示这是一个整批视图，没有"自身"的概念（旧路径 <c>source convert</c> 用的就是它）。
 	/// </summary>
 	public string? PrimaryVpkPath { get; }
+	internal bool HasEmbeddedPrimary => PrimaryVpkPath is { } path && embeddedAssets.ContainsKey(path);
 
 	/// <summary>主 VPK <b>自己定义</b>的材质名（不带扩展名）。整批视图里为空。</summary>
 	public IReadOnlyCollection<string> OwnedVmtNames => ownedVmts;

@@ -1,3 +1,4 @@
+using System.Collections;
 using HD2SourceModel;
 
 namespace HD2ModCli.Regression;
@@ -98,13 +99,16 @@ internal static class RegressionMetrics
 
 	public static AlphaResult Alpha(string material, string texture, int sourceWidth, int sourceHeight,
 		ReadOnlySpan<byte> sourceRgba, int width, int height, ReadOnlySpan<byte> opacity, int opaqueMin, int transparentMax,
-		int sourcePixelFootprint = 1)
+		int sourcePixelFootprint = 1, BitArray? covered = null, float alphaFactor = 1)
 	{
 		if (sourceWidth <= 0 || sourceHeight <= 0 || width <= 0 || height <= 0 ||
 			sourceRgba.Length != (long)sourceWidth * sourceHeight * 4 ||
 			(!opacity.IsEmpty && opacity.Length != (long)width * height))
 			throw new InvalidDataException("底色或不透明度图的像素数与尺寸不符。");
 		long opaque = 0, opaqueKept = 0, transparent = 0, transparentKept = 0;
+		Span<byte> alphaLookup = stackalloc byte[256];
+		for (int i = 0; i < alphaLookup.Length; i++)
+			alphaLookup[i] = (byte)Math.Round(Math.Clamp(i * alphaFactor, 0, 255));
 		for (var y = 0; y < sourceHeight; y += sourcePixelFootprint)
 		{
 			// Both images use texture-row order. Map source texel centers to the
@@ -113,9 +117,12 @@ internal static class RegressionMetrics
 				: y / sourcePixelFootprint) * width;
 			for (var x = 0; x < sourceWidth; x += sourcePixelFootprint)
 			{
-				var alpha = sourceRgba[((y * sourceWidth + x) * 4) + 3];
+				int pixel = y * sourceWidth + x;
+				if (sourcePixelFootprint == 1 && covered is not null && !covered[pixel]) continue;
+				var alpha = alphaLookup[sourceRgba[pixel * 4 + 3]];
 				if (alpha is not (0 or 255)) continue;
-				if (sourcePixelFootprint > 1 && !UniformFootprint(sourceRgba, sourceWidth, sourceHeight, x, y, sourcePixelFootprint, alpha))
+				if (sourcePixelFootprint > 1 && !UniformFootprint(sourceRgba, sourceWidth, sourceHeight, x, y,
+					sourcePixelFootprint, alpha, alphaLookup, covered))
 					continue;
 				var column = sourcePixelFootprint == 1 ? (int)(((2L * x + 1) * width) / (2L * sourceWidth)) : x / sourcePixelFootprint;
 				var value = opacity.IsEmpty ? 255 : opacity[targetRow + column];
@@ -132,15 +139,21 @@ internal static class RegressionMetrics
 			}
 		}
 		return new(material, texture, sourceWidth, sourceHeight, width, height, opaque, opaqueKept, transparent,
-			transparentKept, opaque + transparent == 0 ? "源图没有 alpha=0 或 alpha=255 的像素" : null);
+			transparentKept, opaque + transparent == 0 ? "测量区域没有生效 alpha=0 或 alpha=255 的像素" : null);
 	}
 
-	private static bool UniformFootprint(ReadOnlySpan<byte> rgba, int width, int height, int x, int y, int size, byte alpha)
+	private static bool UniformFootprint(ReadOnlySpan<byte> rgba, int width, int height, int x, int y, int size, byte alpha,
+		ReadOnlySpan<byte> alphaLookup, BitArray? covered)
 	{
+		bool anyCovered = covered is null;
 		for (var row = y; row < Math.Min(y + size, height); row++)
 			for (var col = x; col < Math.Min(x + size, width); col++)
-				if (rgba[((row * width + col) * 4) + 3] != alpha) return false;
-		return true;
+			{
+				int pixel = row * width + col;
+				if (alphaLookup[rgba[pixel * 4 + 3]] != alpha) return false;
+				anyCovered |= covered?[pixel] == true;
+			}
+		return anyCovered;
 	}
 
 	public static PhysicsResult Physics(IEnumerable<PhysBoneSpringRig.BoneBinding> bindings,

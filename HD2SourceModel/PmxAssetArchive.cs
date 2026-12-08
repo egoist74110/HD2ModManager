@@ -10,9 +10,11 @@ namespace HD2SourceModel;
 /// <summary>Self-contained MMD ZIP. Only entries referenced by the selected PMX are decoded.</summary>
 public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 {
+	private const int MaxEncodedTextureBytes = 1040 * 1024 * 1024;
 	private readonly SourceCharacter character;
 	private readonly string archivePath;
-	private readonly IReadOnlyDictionary<string, (string Entry, string Path)> originalImages;
+	private readonly bool useShiftJis;
+	private readonly IReadOnlyDictionary<string, (int Entry, string Path, float AlphaFactor)> originalImages;
 	public string ModelPath { get; }
 	public override SourceCharacter Character
 	{
@@ -20,24 +22,18 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 	}
 
 	private PmxAssetArchive(string modelPath, SourceCharacter character, Dictionary<string, MaterialEntry> assets,
-		string archivePath, IReadOnlyDictionary<string, (string Entry, string Path)> originalImages) : base(assets)
-		=> (ModelPath, this.character, this.archivePath, this.originalImages) = (modelPath, character, archivePath, originalImages);
+		string archivePath, bool useShiftJis, IReadOnlyDictionary<string, (int Entry, string Path, float AlphaFactor)> originalImages) : base(assets)
+		=> (ModelPath, this.character, this.archivePath, this.useShiftJis, this.originalImages) =
+			(modelPath, character, archivePath, useShiftJis, originalImages);
 
 	public override SourceBaseImage? ReadOriginalBaseImage(string textureStem)
 	{
 		ObjectDisposedException.ThrowIf(Disposed, this);
 		if (!originalImages.TryGetValue(textureStem, out var source)) return null;
-		using var archive = ZipFile.Open(archivePath, ZipArchiveMode.Read, LegacyZipEncoding);
-		var entry = archive.GetEntry(source.Entry) ?? throw new InvalidDataException($"PMX 缺少底色贴图：{source.Path}");
-		var image = Decode(ReadBytes(entry), source.Path);
-		return new(source.Path, image.Width, image.Height, image.Pixels);
-	}
-
-	private static readonly Encoding LegacyZipEncoding = ChineseEncoding();
-	private static Encoding ChineseEncoding()
-	{
-		Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-		return Encoding.GetEncoding(936);
+		using var archive = ZipFile.OpenRead(archivePath);
+		if (source.Entry >= archive.Entries.Count) throw new InvalidDataException($"PMX 缺少底色贴图：{source.Path}");
+		var image = Decode(ReadBytes(archive.Entries[source.Entry], MaxEncodedTextureBytes), source.Path);
+		return new(source.Path, image.Width, image.Height, image.Pixels) { AlphaFactor = source.AlphaFactor };
 	}
 
 	internal static bool ContainsModel(string path)
@@ -45,52 +41,84 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return false;
 		try
 		{
-			using var archive = ZipFile.Open(path, ZipArchiveMode.Read, LegacyZipEncoding);
-			return archive.Entries.Any(IsModel) && !archive.Entries.Any(e =>
-				e.Name.Contains(".patch_", StringComparison.OrdinalIgnoreCase) || e.Name.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase));
+			using var archive = ZipFile.OpenRead(path);
+			var (gbk, shiftJis) = ReadZipItems(path, archive);
+			return gbk.Concat(shiftJis).Any(e => IsModel(e.Path)) && !gbk.Concat(shiftJis).Any(e =>
+				e.Path.Contains(".patch_", StringComparison.OrdinalIgnoreCase) || e.Path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase));
 		}
-		catch (InvalidDataException) { return false; }
+		catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { return false; }
 	}
 
-	private static bool IsModel(ZipArchiveEntry entry) => entry.FullName.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
-		&& !entry.FullName.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase);
+	private static bool IsModel(string path) => path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
+		&& !path.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase);
 
-	public static PmxAssetArchive Open(string path)
+	public static PmxAssetArchive Open(string path, string? entryPath = null)
 	{
-		using var archive = ZipFile.Open(path, ZipArchiveMode.Read, LegacyZipEncoding);
-		var models = archive.Entries.Where(IsModel).ToArray();
-		if (models.Length != 1)
-			throw new InvalidDataException($"PMX ZIP 需要包含一个角色模型，当前找到 {models.Length} 个。");
-		var modelEntry = models[0];
-		var data = ReadBytes(modelEntry);
+		using var archive = ZipFile.OpenRead(path);
+		var (gbk, shiftJis) = ReadZipItems(path, archive);
+		var models = gbk.Where(e => IsModel(e.Path)).ToArray();
+		var alternateModels = shiftJis.Where(e => IsModel(e.Path)).ToArray();
+		var candidates = models.Concat(alternateModels).DistinctBy(e => e.Index).ToArray();
+		if (entryPath is not null && (string.IsNullOrWhiteSpace(entryPath) || Path.IsPathRooted(entryPath) ||
+			entryPath[0] is '/' or '\\' || entryPath.Replace('\\', '/').Split('/').Contains("..")))
+			throw new InvalidDataException($"PMX 条目必须是包内相对路径：{entryPath}");
+		var selected = entryPath is null
+			? candidates.Length == 1 ? gbk[candidates[0].Index] : null
+			: SelectModel(models, entryPath);
+		var alternateSelected = entryPath is null
+			? selected is null ? null : shiftJis[selected.Index]
+			: SelectModel(alternateModels, entryPath);
+		if (selected is null && alternateSelected is null)
+			throw new InvalidDataException($"PMX ZIP 需要选定一个角色模型，当前找到 {candidates.Length} 个。"
+				+ (entryPath is null ? "" : $"请求的条目：{entryPath}。")
+				+ $"候选：{string.Join("、", candidates.Select(e => NormalizePath(e.Path)))}");
+		if (selected is not null && alternateSelected is not null && selected.Index != alternateSelected.Index)
+			throw new InvalidDataException($"PMX 条目在不同文件名编码下对应不同模型：{entryPath}");
+
+		var data = ReadBytes((selected ?? alternateSelected!).Entry);
 		using var reader = new BinaryReader(new MemoryStream(data, writable: false));
 		var pmx = new PmxReader(reader).Read();
-		var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
-		foreach (var entry in archive.Entries.Where(e => e.Name.Length > 0))
-			if (!entries.TryAdd(NormalizePath(entry.FullName), entry))
-				throw new InvalidDataException($"PMX ZIP 包含重复文件：{entry.FullName}");
-
-		var modelPath = NormalizePath(modelEntry.FullName);
-		var folder = modelPath[..(modelPath.LastIndexOf('/') + 1)];
+		var referenced = pmx.Materials.Where(m => m.Texture >= 0).GroupBy(m => m.Texture).OrderBy(g => g.Key).ToArray();
+		var contents = selected is not null && IsModel(selected.Path) ? new ZipContents(gbk, selected) : null;
+		var alternateContents = alternateSelected is not null && IsModel(alternateSelected.Path) ? new ZipContents(shiftJis, alternateSelected) : null;
+		var references = referenced.Select(group => pmx.Textures[group.Key]);
+		bool useShiftJis = alternateContents is not null && (contents is null ||
+			alternateContents.ReferenceMatches(references).CompareTo(contents.ReferenceMatches(references)) > 0);
+		var selectedContents = (useShiftJis ? alternateContents : contents)!;
+		var diagnostics = new List<SourceModelDiagnostic> { new("PMX_BIND", "采用绑定网格、骨权重和漫反射材质。表情、描边和 toon/sphere 效果不参与普通潜兵写出。") };
+		if (useShiftJis)
+			diagnostics.Add(new("PMX_ZIP_ENCODING", "未标记为 UTF-8 的条目按 Shift-JIS 解码。"));
 		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 		hash.AppendData(data);
 		var plans = new Dictionary<int, TexturePlan>();
-		foreach (var group in pmx.Materials.Where(m => m.Texture >= 0).GroupBy(m => m.Texture).OrderBy(g => g.Key))
+		foreach (var group in referenced)
 		{
-			var texturePath = NormalizePath(folder + pmx.Textures[group.Key]);
-			if (!entries.TryGetValue(texturePath, out var entry)) throw new InvalidDataException($"PMX 缺少底色贴图：{texturePath}");
-			var bytes = ReadBytes(entry);
+			var reference = pmx.Textures[group.Key];
+			var expected = selectedContents.ReferencePath(reference);
+			var entry = ResolveTexture(selectedContents, reference);
+			if (entry is null)
+			{
+				diagnostics.Add(new("PMX_TEXTURE_MISSING", $"{expected}：{string.Join("、", group.Select(m => m.Name))} 改用漫反射纯色。"));
+				continue;
+			}
+			var texturePath = NormalizePath(entry.Path);
+			if (texturePath != expected)
+				diagnostics.Add(new("PMX_TEXTURE_RELOCATED", $"{expected} → {texturePath}"));
+			var bytes = ReadBytes(entry.Entry, MaxEncodedTextureBytes);
 			hash.AppendData(bytes);
 			var (width, height) = ReadSize(bytes, texturePath);
 			plans.Add(group.Key, new(entry, texturePath, width, height, group.Select(m => m.Diffuse).Distinct().Count()));
 		}
-		long solidBytes = pmx.Materials.Where(m => m.Texture < 0).Select(m => m.Diffuse).Distinct().Count() * 4L;
+		if (referenced.Length > 0 && plans.Count == 0)
+			throw new InvalidDataException("PMX 缺少全部底色贴图：" +
+				string.Join("、", referenced.Select(g => selectedContents.ReferencePath(pmx.Textures[g.Key]))));
+		long solidBytes = pmx.Materials.Where(m => !plans.ContainsKey(m.Texture)).Select(m => m.Diffuse).Distinct().Count() * 4L;
 		FitTextureBudget(plans.Values, solidBytes);
-		var images = new Dictionary<int, Image>();
+		var images = new Dictionary<int, SourceRgbaImage>();
 		foreach (var (index, plan) in plans)
 		{
-			var image = Decode(ReadBytes(plan.Entry), plan.Path);
-			while (image.Width != plan.Width || image.Height != plan.Height) image = HalfSize(image);
+			var image = Decode(ReadBytes(plan.Item.Entry, MaxEncodedTextureBytes), plan.Path);
+			while (image.Width != plan.Width || image.Height != plan.Height) image = image.HalfSize();
 			images.Add(index, image);
 		}
 		var geometry = BakeHighlightLayers(pmx, images, out var bakedLayers);
@@ -101,34 +129,38 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			var key = $"materials/{stem}.{ext}";
 			assets.Add(key, new(key, stem, ext, bytes));
 		}
-		var variants = new Dictionary<(int Index, Vector4 Factor), (string Name, bool Alpha)>();
-		var originalImages = new Dictionary<string, (string Entry, string Path)>(StringComparer.OrdinalIgnoreCase);
+		var variants = new Dictionary<(int Index, Vector4 Factor), (string Name, byte[] Vtf, int Width, int Height)>();
+		var originalImages = new Dictionary<string, (int Entry, string Path, float AlphaFactor)>(StringComparer.OrdinalIgnoreCase);
 		var names = new List<string>();
+		var trianglesByMaterial = geometry.Triangles.ToLookup(t => t.MaterialIndex);
+		var solid = new SourceRgbaImage(1, 1, [255, 255, 255, 255]);
 		foreach (var material in pmx.Materials)
 		{
-			var key = (material.Texture, material.Diffuse);
+			var image = images.GetValueOrDefault(material.Texture);
+			var key = (Texture: image is null ? -1 : material.Texture, material.Diffuse);
 			if (!variants.TryGetValue(key, out var variant))
 			{
-				var image = material.Texture < 0 ? new Image(1, 1, [255, 255, 255, 255]) : images[material.Texture];
-				var vtf = CreateRgbaVtf(image.Width, image.Height);
+				var pixels = image ?? solid;
+				var vtf = CreateRgbaVtf(pixels.Width, pixels.Height);
 				var factors = new[] { key.Diffuse.X, key.Diffuse.Y, key.Diffuse.Z, key.Diffuse.W };
-				bool alpha = false;
-				for (int i = 0; i < image.Pixels.Length; i++)
-				{
-					var value = (byte)Math.Round(Math.Clamp(image.Pixels[i] * factors[i % 4], 0, 255));
-					vtf[64 + i] = value;
-					if (i % 4 == 3 && value != 255) alpha = true;
-				}
-				variant = ($"{prefix}_t{variants.Count}", alpha);
+				for (int i = 0; i < pixels.Pixels.Length; i++)
+					vtf[64 + i] = (byte)Math.Round(Math.Clamp(pixels.Pixels[i] * factors[i % 4], 0, 255));
+				variant = ($"{prefix}_t{variants.Count}", vtf, pixels.Width, pixels.Height);
 				variants.Add(key, variant);
 				if (plans.TryGetValue(material.Texture, out var plan))
-					originalImages.Add(variant.Name, (plan.Entry.FullName, plan.Path));
+					originalImages.Add(variant.Name, (plan.Item.Index, plan.Path, material.Diffuse.W));
 				Add(variant.Name, "vtf", vtf);
 			}
 			var name = $"{prefix}_m{names.Count}";
 			var vmt = new StringBuilder().AppendLine("VertexLitGeneric").AppendLine("{")
 				.AppendLine($"\t\"$basetexture\" \"{variant.Name}\"");
-			if (variant.Alpha) vmt.AppendLine("\t\"$translucent\" \"1\"");
+			var alpha = MaterialAlpha.Measure(variant.Vtf.AsSpan(64), variant.Width, variant.Height,
+				geometry.Vertices, trianglesByMaterial[names.Count]);
+			if (alpha.Mode == MaterialAlphaMode.Cutout) vmt.AppendLine("\t\"$alphatest\" \"1\"");
+			if (alpha.Mode == MaterialAlphaMode.Translucent) vmt.AppendLine("\t\"$translucent\" \"1\"");
+			if (alpha.Total > 0 && image is not null)
+				diagnostics.Add(new("PMX_ALPHA_MODE", $"{name} / {material.Name} / {plans[material.Texture].Path}："
+					+ $"{alpha}，漫反射 alpha {material.Diffuse.W:P2}"));
 			if (material.DoubleSided) vmt.AppendLine("\t\"$nocull\" \"1\"");
 			Add(name, "vmt", Encoding.UTF8.GetBytes(vmt.AppendLine("}").ToString()));
 			names.Add(name);
@@ -138,7 +170,6 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		// records and their skinning nodes unique to the model when the runtime matches rigs.
 		var bones = pmx.Bones.Select(b => b.Jiggle is null ? b :
 			b with { Name = $"{prefix}_hair_{b.Index}_{b.Name}" }).ToArray();
-		var diagnostics = new List<SourceModelDiagnostic> { new("PMX_BIND", "采用绑定网格、骨权重和漫反射材质。表情、描边和 toon/sphere 效果不参与普通潜兵写出。") };
 		foreach (var plan in plans.Values.Where(p => p.Width != p.SourceWidth || p.Height != p.SourceHeight))
 			diagnostics.Add(new("PMX_TEXTURE_RESIZED", $"{plan.Path}：{plan.SourceWidth}×{plan.SourceHeight} → {plan.Width}×{plan.Height}"));
 		foreach (var layer in bakedLayers)
@@ -150,7 +181,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			[new(part.BodyPart, [new(part.Model, part.VertexCount, 0, [])])], names, diagnostics)
 		{ MaterialRefs = names.Select(n => new SourceMaterialRef(n, "", 0)).ToArray() };
 		var character = new SourceCharacter(model, geometry, part.VertexCount, false) { HasAuthoredPhysics = pmx.HasAuthoredPhysics };
-		return new(modelPath, character, assets, path, originalImages);
+		return new(selectedContents.ModelPath, character, assets, path, useShiftJis, originalImages);
 	}
 
 	private static string NormalizePath(string path)
@@ -166,17 +197,17 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		return string.Join('/', parts);
 	}
 
-	private static byte[] ReadBytes(ZipArchiveEntry entry)
+	private static byte[] ReadBytes(ZipArchiveEntry entry, int maxBytes = 128 * 1024 * 1024)
 	{
-		if (entry.Length is <= 0 or > 134_217_728) throw new InvalidDataException($"PMX 包文件大小无效：{entry.FullName}");
+		if (entry.Length <= 0 || entry.Length > maxBytes)
+			throw new InvalidDataException($"PMX 包文件大小无效：{entry.FullName}");
 		var bytes = new byte[(int)entry.Length];
 		using var stream = entry.Open();
 		stream.ReadExactly(bytes);
 		return bytes;
 	}
 
-	private sealed record Image(int Width, int Height, byte[] Pixels);
-	private sealed record TexturePlan(ZipArchiveEntry Entry, string Path, int SourceWidth, int SourceHeight, int Variants)
+	private sealed record TexturePlan(ZipItem Item, string Path, int SourceWidth, int SourceHeight, int Variants)
 	{
 		public int Width { get; private set; } = SourceWidth;
 		public int Height { get; private set; } = SourceHeight;
@@ -199,8 +230,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException($"无法读取 PMX 贴图：{path}");
 			(width, height) = (codec.Info.Width, codec.Info.Height);
 		}
-		if (width is <= 0 or > 8192 || height is <= 0 or > 8192)
-			throw new InvalidDataException($"PMX 源贴图 {path} 为 {width}×{height}，支持的单边范围为 1–8192。");
+		SourceRgbaImage.ValidateSize(width, height, $"PMX 源贴图 {path}");
 		return (width, height);
 	}
 
@@ -211,7 +241,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		int order = 0;
 		foreach (var p in plans)
 		{
-			while (Math.Max(p.Width, p.Height) > 4096) p.Halve();
+			while (Math.Max(p.Width, p.Height) > SourceRgbaImage.MaxSide) p.Halve();
 			decoded += p.Bytes;
 			total += p.Bytes * (1 + p.Variants);
 			largest.Enqueue(p, (-p.Bytes, order++));
@@ -227,52 +257,26 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		}
 	}
 
-	private static Image HalfSize(Image image)
-	{
-		int width = (image.Width + 1) / 2, height = (image.Height + 1) / 2;
-		var dst = new byte[width * height * 4];
-		var src = image.Pixels;
-		for (int y = 0; y < height; y++)
-		for (int x = 0; x < width; x++)
-		{
-			int r = 0, g = 0, b = 0, alpha = 0, count = 0;
-			for (int sy = y * 2; sy < Math.Min(y * 2 + 2, image.Height); sy++)
-			for (int sx = x * 2; sx < Math.Min(x * 2 + 2, image.Width); sx++)
-			{
-				int i = (sy * image.Width + sx) * 4, a = src[i + 3];
-				r += src[i] * a; g += src[i + 1] * a; b += src[i + 2] * a;
-				alpha += a; count++;
-			}
-			int at = (y * width + x) * 4;
-			if (alpha > 0)
-			{
-				dst[at] = (byte)((r + alpha / 2) / alpha);
-				dst[at + 1] = (byte)((g + alpha / 2) / alpha);
-				dst[at + 2] = (byte)((b + alpha / 2) / alpha);
-			}
-			dst[at + 3] = (byte)((alpha + count / 2) / count);
-		}
-		return new(width, height, dst);
-	}
-
-	private static Image Decode(byte[] data, string path)
+	private static SourceRgbaImage Decode(byte[] data, string path)
 	{
 		using var stream = new MemoryStream(data, writable: false);
-		if (path.EndsWith(".tga", StringComparison.OrdinalIgnoreCase)) return DecodeTga(stream);
+		if (path.EndsWith(".tga", StringComparison.OrdinalIgnoreCase)) return DecodeTga(stream, path);
 		using var codec = SKCodec.Create(stream) ?? throw new InvalidDataException($"无法读取 PMX 贴图：{path}");
 		var info = codec.Info;
+		SourceRgbaImage.ValidateSize(info.Width, info.Height, $"PMX 源贴图 {path}");
 		var rgba = new SKImageInfo(info.Width, info.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
 		if (codec.GetPixels(rgba, out var pixels) != SKCodecResult.Success)
 			throw new InvalidDataException($"PMX 贴图解码失败：{path}");
 		return new(info.Width, info.Height, pixels);
 	}
 
-	private static Image DecodeTga(Stream input)
+	private static SourceRgbaImage DecodeTga(Stream input, string path)
 	{
 		using var r = new BinaryReader(input);
 		int idLength = r.ReadByte(), colourMap = r.ReadByte(), type = r.ReadByte();
 		input.Position = 12;
 		int width = r.ReadUInt16(), height = r.ReadUInt16(), bits = r.ReadByte(), descriptor = r.ReadByte();
+		SourceRgbaImage.ValidateSize(width, height, $"PMX 源贴图 {path}");
 		if (colourMap != 0 || type is not (2 or 10) || bits is not (24 or 32) || (descriptor & 0xC0) != 0)
 			throw new InvalidDataException("仅支持 24/32 位真彩 TGA（原始或 RLE）。");
 		input.Position += idLength;

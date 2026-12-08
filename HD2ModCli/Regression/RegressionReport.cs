@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace HD2ModCli.Regression;
 
 /// <param name="Unsupported">非空时表示该样本的格式当前转换器还不支持：报告里显示原因并跳过，不读取文件。</param>
-internal sealed record RegressionSample(string Id, string Format, string[] Files, string? Unsupported = null);
+internal sealed record RegressionSample(string Id, string Format, string[] Files, string? Unsupported = null, string? Entry = null);
 
 internal sealed record RegressionManifest(int Version, string Root, RegressionSample[] Samples)
 {
@@ -52,6 +52,10 @@ internal sealed record RegressionManifest(int Version, string Root, RegressionSa
 				sample.Format is not ("pmx" or "glb" or "gma" or "vpk") || sample.Files is not { Length: > 0 } ||
 				(sample.Format != "vpk" && sample.Files.Length != 1))
 				throw new InvalidDataException($"清单样本无效或 ID 重复：{sample?.Id}");
+			if (sample.Entry is { } entry && (sample.Format != "pmx" || entry.Any(char.IsControl) ||
+				Path.IsPathRooted(entry) || !entry.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) ||
+				entry.Replace('\\', '/').Split('/').Contains("..")))
+				throw new InvalidDataException($"{sample.Id} 的 entry 必须是 ZIP 内的 PMX 相对路径：{entry}");
 			var extension = sample.Format == "pmx" ? ".zip" : "." + sample.Format;
 			var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (var file in sample.Files)

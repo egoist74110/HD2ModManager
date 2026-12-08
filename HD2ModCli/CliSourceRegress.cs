@@ -154,9 +154,12 @@ internal static class CliSourceRegress
 
 		try
 		{
-			using var archive = sample.Format == "glb"
-				? GlbAssetArchive.Open(sample.Files[0], retainOriginalImages: true)
-				: SourceAssetArchive.Open(sample.Files[0]);
+			using var archive = sample.Format switch
+			{
+				"glb" => (ISourceAssetArchive)GlbAssetArchive.Open(sample.Files[0], retainOriginalImages: true),
+				"pmx" => PmxAssetArchive.Open(sample.Files[0], sample.Entry),
+				_ => SourceAssetArchive.Open(sample.Files[0]),
+			};
 			var (character, _, _, _) = SourceAssetArchive.ReadCharacter(archive, sample.Files[0], null);
 			stage = "识别";
 			sourceBones = RegressionMetrics.Identify(character);
@@ -168,10 +171,18 @@ internal static class CliSourceRegress
 			var sampleRoot = Directory.CreateDirectory(Path.Combine(scratch, "sample-" + Guid.NewGuid().ToString("N")[..8])).FullName;
 			var paths = new StoragePaths(manager, Path.Combine(sampleRoot, "mods"));
 			Directory.CreateDirectory(paths.ModsDirectory);
-			var source = new VpkImportSource(sample.Files[0], sampleRoot, sample.Files, ownsStaging: false);
+			var sourceFiles = sample.Files;
+			if (sample.Entry is not null && archive is PmxAssetArchive pmx)
+			{
+				var selected = Path.Combine(sampleRoot, Path.GetFileName(sourceFiles[0]));
+				pmx.CopySelectedModel(selected);
+				sourceFiles = [selected];
+				details.Add($"PMX 入口 · {pmx.ModelPath}");
+			}
+			var source = new VpkImportSource(sourceFiles[0], sampleRoot, sourceFiles, ownsStaging: false);
 			var (import, packages) = await new VpkImportService(paths, workspace.GameDataRoot!, details.Add)
 				.ConvertAsync(source, Progress, token).ConfigureAwait(false);
-			var main = import.Items.FirstOrDefault(item => string.Equals(item.VpkPath, sample.Files[0], StringComparison.OrdinalIgnoreCase));
+			var main = import.Items.FirstOrDefault(item => string.Equals(item.VpkPath, sourceFiles[0], StringComparison.OrdinalIgnoreCase));
 			var package = packages.SingleOrDefault(item => item.IsModel &&
 				string.Equals(Path.GetFileName(item.Directory), main?.ModDirectoryName, StringComparison.OrdinalIgnoreCase));
 			if (package is null) throw new InvalidDataException(main?.Reason ?? "导入服务没有产出该主体的角色包。");
