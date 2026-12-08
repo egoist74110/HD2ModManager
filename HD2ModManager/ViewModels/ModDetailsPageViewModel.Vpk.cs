@@ -91,20 +91,19 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 	/// <summary>这个 Mod 是不是 VPK 版（有 <c>vpk2patch/</c> 载荷）。</summary>
 	public bool IsVpkMod { get; private set; }
 
-	/// <summary>这个 Mod 根上有没有来源 .vpk。没有就无法「用来源重构建」（转出来的分件模组就是这种）。</summary>
-	public bool HasSourceVpk { get; private set; }
+	/// <summary>这个 Mod 根上是否有可用于重构建的来源包。</summary>
+	public bool HasSourcePackage { get; private set; }
 
 	/// <summary>
 	/// 这个 Mod 是不是"根上来源 + 转换依据"那一档（<c>sectional-source.json</c>）。
 	/// <para>
-	/// 它与 <see cref="HasSourceVpk"/> 是**并列的两种来源**，不是互斥的两种 Mod：
-	/// 有 .vpk 走 VPK 转换机，有依据文件走 legacy2sectional。两者都有时以 .vpk 为准。
+	/// 有来源包时通过 vpk2patch 重构建，只有依据文件时通过 legacy2sectional 重构建。
 	/// </para>
 	/// </summary>
 	public bool HasSectionalSource { get; private set; }
 
 	/// <summary>有没有可用的重构建来源（任一形态）。</summary>
-	public bool HasRebuildSource => HasSourceVpk || HasSectionalSource;
+	public bool HasRebuildSource => HasSourcePackage || HasSectionalSource;
 
 	/// <summary>patch 工具（修复/换甲/规整/重打包/头盔合并）的总闸。VPK 版一律不显示。</summary>
 	public bool ShowPatchTools => CanUsePatchTools && !IsVpkMod;
@@ -466,9 +465,9 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		var directory = Path.Combine(_library.ModsRootDirectory, node.RelativePath);
 		// 来源包在不在，与"是不是分件模组"是两件事：转出来的分件模组没有来源 .vpk，
 		// 所以它没有"用来源重构建"这个动作。
-		HasSourceVpk = VpkRebuildService.FindSourceVpkCount(directory) != 0;
+		HasSourcePackage = VpkRebuildService.FindSourcePackageCount(directory) != 0;
 		// 另一档来源：根上有 patch + 转换依据（legacy2sectional 的输入）。
-		// 两者都在时以 .vpk 为准（见 HasSectionalSource 的注释）。
+		// 两者都在时以原包为准。
 		HasSectionalSource = SectionalSourceFile.Exists(directory);
 		OnPropertyChanged(nameof(HasSectionalSource));
 		OnPropertyChanged(nameof(HasRebuildSource));
@@ -1347,6 +1346,12 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 	private void WriteGroup(SectionGroup group, bool enabled)
 	{
 		var state = _vpkFile.State;
+		if (group.Source == SectionGroupSource.MaterialMorph)
+		{
+			state = AuthoredVisibility.Set(_sectionGroups.Groups, group, state, enabled);
+			ApplyVpkGroupState(state);
+			return;
+		}
 
 		// 互斥组：同名互斥组内最多一个开启。**开启**时把同组里已经开着的那些关掉。
 		// 这条就是"变体替换"的全部实现——基础件与各个变体同属一个互斥组，
@@ -1364,6 +1369,11 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 
 		foreach (var target in group.Members)
 			state = state.SetSectionsEnabled(target.Unit, target.Sections, enabled);
+		ApplyVpkGroupState(state);
+	}
+
+	private void ApplyVpkGroupState(VpkWardrobeState state)
+	{
 		_vpkFile = _vpkFile with { State = state };
 		// 树上显示的是同一份状态：不刷新就会出现"组开了、树上还关着"。
 		VpkTree?.RefreshChecks();

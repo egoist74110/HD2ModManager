@@ -1,0 +1,290 @@
+using System.IO.Compression;
+using System.Text.Json;
+using HD2ModCore.Domain;
+using HD2ModCore.Infrastructure;
+
+namespace HD2ModCore.Ias;
+
+public sealed record IasOfficialRole(Guid SourceId, ModNode Mod, bool Converted, bool Enabled);
+
+/// <summary>登记进库的 IAS 角色（主包 + 配套包）。<paramref name="Created"/> 为 false 表示覆盖了库里已有的同一个 Mod。</summary>
+public sealed record IasRegisteredRole(Guid ModId, bool Created);
+
+public sealed partial class IasDeploymentService
+{
+	private const string OfficialRoleTag = "IAS 2.0 角色 ";
+
+	public ModNodeId? FindOfficialBootstrap(LibrarySnapshot snapshot)
+	{
+		if (ManagedModId is not { } id || !snapshot.Nodes.TryGetValue(new(id), out var node)) return null;
+		return node.Metadata.SourcePackageGuid == "283aeb81-d5aa-43e7-b4bc-b870a6fe5e76" ||
+			(node.Metadata.Name == "IAS 官方引导包" && node.Metadata.Notes?.StartsWith("[IAS 系统]", StringComparison.Ordinal) == true)
+			? node.Id : null;
+	}
+
+	public IReadOnlyList<IasOfficialRole> ReadOfficialRoles(LibrarySnapshot snapshot, CancellationToken token)
+	{
+		var profileIds = Active(snapshot)?.Entries.Select(entry => entry.NodeId).ToHashSet() ?? [];
+		var roles = ConvertedRoles(snapshot).Select(item => new IasOfficialRole(item.Source, item.Node, true,
+			profileIds.Contains(item.Node.Id))).ToList();
+		var converted = roles.Select(role => role.SourceId).ToHashSet();
+		foreach (var node in snapshot.Nodes.Values)
+		{
+			token.ThrowIfCancellationRequested();
+			if (converted.Contains(node.Id.Value) || ReadOfficialRoleSource(node) is not null || ReadLibraryRole(node, token) is null) continue;
+			roles.Add(new(node.Id.Value, node, false, false));
+		}
+		return roles;
+	}
+
+	public Task SetOfficialBootstrapEnabledAsync(bool enabled, CancellationToken token) =>
+		ChangeAsync((_, snapshot) =>
+		{
+			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
+			var profile = RequireActive(snapshot);
+			var entries = profile.Entries.Select(entry => entry.NodeId);
+			var roles = ConvertedRoles(snapshot).Select(item => item.Node.Id).ToHashSet();
+			var next = SetEntries(snapshot, profile, enabled ? entries.Append(bootstrap) :
+				entries.Where(id => id != bootstrap && !roles.Contains(id)));
+			return Task.FromResult((next, true));
+		}, token, captureRuntime: false);
+
+	public Task RemoveOfficialBootstrapAsync(CancellationToken token) =>
+		ChangeAsync((tx, snapshot) =>
+		{
+			if (FindOfficialBootstrap(snapshot) is not { } bootstrap) return Task.FromResult((snapshot, false));
+			var roles = ConvertedRoles(snapshot).Select(item => item.Node.Id).ToHashSet();
+			var deploy = Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap || roles.Contains(entry.NodeId)) == true;
+			var next = tx.RemoveMods(snapshot, [bootstrap.Value]);
+			foreach (var profile in next.Profiles.ToArray())
+			{
+				if (profile.Entries.Any(entry => roles.Contains(entry.NodeId)))
+					next = SetEntries(next, profile, profile.Entries.Select(entry => entry.NodeId).Where(id => !roles.Contains(id)));
+			}
+			tx.CaptureManagedModRegistration();
+			File.Delete(At("library/managed-mod.json"));
+			return Task.FromResult((next, deploy));
+		}, token, captureRuntime: false);
+
+	public Task<string> SetOfficialRoleEnabledAsync(Guid source, bool enabled, string? officialDirectory, CancellationToken token) =>
+		ChangeAsync(async (tx, snapshot) =>
+		{
+			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
+			var profile = RequireActive(snapshot);
+			if (!profile.Entries.Any(entry => entry.NodeId == bootstrap)) throw new InvalidOperationException("请先在当前配置启用 IAS。");
+			var next = snapshot;
+			var existing = ConvertedRoles(snapshot).FirstOrDefault(item => item.Source == source).Node;
+			if (existing is null)
+			{
+				if (!enabled) return (snapshot, false, "角色尚未启用。");
+				if (string.IsNullOrEmpty(officialDirectory) || !snapshot.Nodes.TryGetValue(new(source), out var original))
+					throw new InvalidOperationException("找不到 IAS 2.0 客户端或源模型。");
+				var companion = ReadLibraryRole(original, token)?.CompanionPath;
+				if (companion is not null && Directory.Exists(companion))
+				{
+					var archive = Path.Combine(tx.Work, "companion.zip");
+					using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+						foreach (var file in IasLibraryScan.ReadFiles(companion, token))
+						{
+							token.ThrowIfCancellationRequested();
+							zip.CreateEntryFromFile(file, Path.GetRelativePath(companion, file).Replace('\\', '/'));
+						}
+					companion = archive;
+				}
+				var output = Path.Combine(tx.Export, "official-role.zip");
+				var model = await new ModExporter(_paths).ExportToZipAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
+				await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
+					string.Empty, tx.Backup, output, string.Empty, "2.0")
+				{
+					NativeRole = new(model, companion)
+				}, token).ConfigureAwait(false);
+				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,
+					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
+				next = imported.Snapshot;
+				existing = next.Nodes[imported.Roots.Single()];
+
+			}
+			var entries = profile.Entries.Select(entry => entry.NodeId).Where(id => id != existing.Id && (!enabled || id.Value != source));
+			next = SetEntries(next, RequireActive(next), enabled ? entries.Append(existing.Id) : entries);
+			return (next, true, enabled ? $"已启用『{existing.Metadata.Name}』。" : $"已停用『{existing.Metadata.Name}』。");
+		}, token, captureRuntime: false);
+
+	/// <summary>用官方 2.0 客户端自带的输入检查器给路径分类（rig / ready / ordinary / model / unsupported）。</summary>
+	public async Task<IReadOnlyList<IasOfficialInput>> InspectOfficialInputsAsync(string officialDirectory,
+		IReadOnlyList<string> paths, CancellationToken token)
+	{
+		if (paths.Count == 0) return [];
+		var work = At("temp/inspect-" + Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(work);
+		try
+		{
+			var request = new IasWorkerRequest("inspect-official-inputs", _game, officialDirectory, string.Empty, work,
+				string.Empty, string.Empty, "2.0") { InspectPaths = [.. paths] };
+			var value = await RunWorkerAsync(request, token, measure: false).ConfigureAwait(false);
+			return JsonSerializer.Deserialize<IasOfficialInput[]>(value ?? "[]") ?? [];
+		}
+		finally { IasFileTree.Delete(work); }
+	}
+
+	/// <summary>
+	/// 把一组 IAS 主包 + 配套包登记进管理器库，成为 <see cref="ReadOfficialRoles"/> 认得的角色
+	/// （主包进库，配套包放在主包目录里，与 1.x 库角色同一形状）。不碰 IAS 1.x、不部署。
+	/// 1.x 包、普通护甲回退打包、各源格式打包产出共用这一步。
+	/// </summary>
+	public Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(IReadOnlyList<string> paths, string? name,
+		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+		RegisterOfficialLibraryRoleAsync(work => IasCharacterPackage.Read(paths, work, token), name, token, verifyOrigin);
+
+	public Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(IReadOnlyList<IasInputContents> prepared, string? name,
+		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+		RegisterOfficialLibraryRoleAsync(work => Task.FromResult(IasCharacterPackage.ReadPrepared(prepared, work, token)),
+			name, token, verifyOrigin);
+
+	private async Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(Func<string, Task<IasCharacterPackage>> read,
+		string? name, CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin)
+	{
+		EnsureGameStopped();
+		var work = At("temp/register-" + Guid.NewGuid().ToString("N"));
+		try
+		{
+			var package = await read(work).ConfigureAwait(false);
+			return await ChangeAsync<IasRegisteredRole>(async (tx, snapshot) =>
+			{
+				var registeredIds = GetRoles().SelectMany(role => role.OwnedModIds ?? role.ModIds).ToHashSet();
+				var imported = await IasTiming.MeasureAsync("导入模组库", () => tx.ImportAsync(snapshot, package.Main,
+					name ?? package.Name, RoleLabel, null, token, null, package.CompanionZip, registeredIds)).ConfigureAwait(false);
+				if (imported.Roots.Length != 1) throw new InvalidDataException("IAS 主包含有多个主体，无法登记为一个角色。");
+				var id = imported.Roots[0];
+				return (imported.Snapshot, false, new IasRegisteredRole(id.Value, !snapshot.Nodes.ContainsKey(id)));
+			}, token, captureRuntime: false, validate: verifyOrigin).ConfigureAwait(false);
+		}
+		finally { IasFileTree.Delete(work); }
+	}
+
+	/// <summary>把普通 Mod（目录）导入库里，不打任何角色标记。</summary>
+	public Task<IasRegisteredRole> ImportLibraryModAsync(string input, string? name, CancellationToken token,
+		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+		ChangeAsync<IasRegisteredRole>(async (tx, snapshot) =>
+		{
+			var imported = await tx.ImportAsync(snapshot, input, name, null, null, token).ConfigureAwait(false);
+			if (imported.Roots.Length != 1) throw new InvalidDataException("拖入的 Mod 含有多个主体，请分别拖入。");
+			return (imported.Snapshot, false, new IasRegisteredRole(imported.Roots[0].Value, true));
+		}, token, captureRuntime: false, validate: verifyOrigin);
+
+	/// <summary>
+	/// 导入已经是 IAS 2.0 的成品包并在当前配置启用。库里记 <c>[IAS 2.0 角色 &lt;自己的编号&gt;]</c>，
+	/// 这样它直接被当作已转换的角色，不会再被转换。库里已有同编号的 2.0 角色时只启用。
+	/// </summary>
+	public Task<(Guid Id, string Name)> ImportOfficialReadyAsync(string input, string? name, CancellationToken token,
+		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+		ChangeAsync<(Guid Id, string Name)>(async (tx, snapshot) =>
+		{
+			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
+			var profile = RequireActive(snapshot);
+			if (!profile.Entries.Any(entry => entry.NodeId == bootstrap)) throw new InvalidOperationException("请先在当前配置启用 IAS。");
+			var next = snapshot;
+			ModNode node;
+			var manifestId = ReadManifestId(input);
+			var existing = manifestId is null ? null : snapshot.Nodes.Values.FirstOrDefault(item =>
+				ReadOfficialRoleSource(item) == item.Id.Value &&
+				Guid.TryParse(item.Metadata.SourcePackageGuid, out var packageId) && packageId == manifestId);
+			if (existing is not null) node = existing;
+			else
+			{
+				var imported = await tx.ImportAsync(snapshot, input, name, OfficialRoleTag.TrimEnd(), null, token,
+					labelWithId: true).ConfigureAwait(false);
+				if (imported.Roots.Length != 1) throw new InvalidDataException("IAS 2.0 包含有多个主体，请分别拖入。");
+				next = imported.Snapshot;
+				node = next.Nodes[imported.Roots[0]];
+			}
+			var entries = RequireActive(next).Entries.Select(entry => entry.NodeId).Where(id => id != node.Id).Append(node.Id);
+			return (SetEntries(next, RequireActive(next), entries), true, (node.Id.Value, node.Metadata.Name));
+		}, token, captureRuntime: false, validate: verifyOrigin);
+
+	/// <summary>从库里移除这些 Mod（转换失败后清理刚登记的临时条目）。</summary>
+	public Task RemoveLibraryModsAsync(IEnumerable<Guid> ids, CancellationToken token)
+	{
+		var list = ids.ToArray();
+		return ChangeAsync((tx, snapshot) => Task.FromResult((tx.RemoveMods(snapshot, list), false)), token, captureRuntime: false);
+	}
+
+	/// <summary>当前配置里已启用的 2.0 角色所占的原版护甲（来自各角色配套包），给底子分配避让用。</summary>
+	public IReadOnlyList<IasArchiveOwner> ReadOfficialArchiveOwners(LibrarySnapshot snapshot, CancellationToken token)
+	{
+		var owners = new List<IasArchiveOwner>();
+		foreach (var role in ReadOfficialRoles(snapshot, token).Where(role => role.Enabled))
+		{
+			if (!snapshot.Nodes.TryGetValue(new(role.SourceId), out var source)) continue;
+			var archives = ReadLibraryRole(source, token)?.Archives ?? [];
+			if (archives.Length != 0)
+				owners.Add(new(role.SourceId.ToString("N"), role.Mod.Metadata.Name, true, archives));
+		}
+		return owners;
+	}
+
+	/// <summary>
+	/// 打包源模型 / 普通护甲需要 1.x 的 Generator。已装 IAS 1.x 就用它；没有就把它单独下载到
+	/// <c>ias/packaging-tools</c>（官方整包里取 Generator，不激活、不部署、不碰任何配置）。
+	/// </summary>
+	public async Task<string> EnsurePackagingGeneratorAsync(IProgress<IasProgress>? progress, CancellationToken token)
+	{
+		if (GeneratorDirectory is { } installed && Directory.Exists(installed)) return installed;
+		var root = At("packaging-tools");
+		Directory.CreateDirectory(root);
+		IasPaths.RejectLink(root);
+		if (Directory.EnumerateDirectories(root, "generator-*").Where(IsComplete).OrderDescending().FirstOrDefault() is { } cached)
+			return cached;
+
+		var feed = await _feed.GetLatestAsync(progress, token).ConfigureAwait(false);
+		var release = feed.Latest ?? throw new InvalidDataException(feed.Message);
+		var store = new IasComponentStore(new StoragePaths(root), _http, _game);
+		var package = await store.DownloadAsync(release, progress, token).ConfigureAwait(false);
+		var export = Path.Combine(root, "core-" + Guid.NewGuid().ToString("N"));
+		var target = Path.Combine(root, "generator-" + release.Version);
+		var stage = target + ".staging";
+		try
+		{
+			await store.ExportCoreAsync(release, package, export, progress, token).ConfigureAwait(false);
+			IasFileTree.Delete(stage);
+			IasFileTree.Extract(IasFileTree.Under(export, IasPaths.RuntimeArchive("Generator")), stage, token);
+			IasFileTree.Delete(target);
+			Directory.Move(stage, target);
+			File.WriteAllText(Path.Combine(target, ".complete"), release.Version);
+			return target;
+		}
+		finally
+		{
+			IasFileTree.Delete(export);
+			IasFileTree.Delete(stage);
+			try { File.Delete(package); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+		}
+
+		static bool IsComplete(string directory) => File.Exists(Path.Combine(directory, ".complete"));
+	}
+
+	private static Guid? ReadManifestId(string input)
+	{
+		var manifest = Path.Combine(input, "manifest.json");
+		if (!File.Exists(manifest)) return null;
+		try
+		{
+			using var document = JsonDocument.Parse(File.ReadAllBytes(manifest));
+			return document.RootElement.ValueKind == JsonValueKind.Object &&
+				document.RootElement.TryGetProperty("Guid", out var id) && id.TryGetGuid(out var guid) ? guid : null;
+		}
+		catch (JsonException) { return null; }
+	}
+
+	private static IEnumerable<(Guid Source, ModNode Node)> ConvertedRoles(LibrarySnapshot snapshot) =>
+		snapshot.Nodes.Values.Where(node => node.Metadata.Kind == ModNodeKind.Standard)
+			.Select(node => (Source: ReadOfficialRoleSource(node), Node: node))
+			.Where(item => item.Source.HasValue).Select(item => (item.Source!.Value, item.Node));
+
+	private static Guid? ReadOfficialRoleSource(ModNode node)
+	{
+		var notes = node.Metadata.Notes;
+		var prefix = "[" + OfficialRoleTag;
+		return notes is not null && notes.StartsWith(prefix, StringComparison.Ordinal) && notes.IndexOf(']') == prefix.Length + 32 &&
+			Guid.TryParseExact(notes.AsSpan(prefix.Length, 32), "N", out var id) ? id : null;
+	}
+}

@@ -88,8 +88,12 @@ public static class CliApplication
 		if (command.Length == 2 && command[0] == "ias" && command[1] is "feed" or "download" or "status")
 			return await CliIasFeedCommands.RunAsync(command[1], invocation.Options.IasGameRoot is { } iasGame
 				? invocation.Options with { GameData = Path.Combine(Path.GetFullPath(iasGame), "data") } : invocation.Options).ConfigureAwait(false);
+		if (command.Length >= 2 && command[0] == "ias" && command[1] == "review")
+			return await CliIasReview.RunAsync(invocation).ConfigureAwait(false);
 		if (command.Length >= 2 && command[0] == "ias" && command[1] == "pack")
 			return await CliIasPackaging.RunAsync(command, invocation).ConfigureAwait(false);
+		if (command.Length >= 2 && command[0] == "ias" && command[1] is "convert2" or "inspect2")
+			return await CliIasOfficial.RunAsync(command[1], invocation).ConfigureAwait(false);
 		if (command.Length == 3 && command[0] == "ias" && command[1] == "convert")
 			return await CliIasConversion.ConvertAsync(invocation.Command[2], invocation.Options.GameData, invocation.Options.Output,
 				invocation.Options.IasTargetArmor, invocation.Options.IasTargetHelmet, invocation.Options.ManagerRoot,
@@ -2183,7 +2187,7 @@ public static class CliApplication
 			// 单独成命令是为了能"只看这一件事"：容器格式出错时不必跑完整导入。
 			var vpkPath = invocation.Command[2];
 			if (!File.Exists(vpkPath))
-				throw new CliUserException("VpkNotFound", $"找不到 VPK 文件：{vpkPath}");
+				throw new CliUserException("VpkNotFound", $"找不到来源文件：{vpkPath}");
 			var stem = command.Length == 4 ? invocation.Command[3] : null;
 			var target = RequireOutput(invocation.Options, "source physbone");
 			var directory = Path.GetFullPath(target);
@@ -2430,11 +2434,14 @@ public static class CliApplication
 			Console.WriteLine($"已写入：{embedGpu}");
 			return 0;
 		}
+		if (command is ["source", "regress"])
+			return await CliSourceRegress.RunAsync(invocation.Options).ConfigureAwait(false);
+
 		if (command.Length is 3 or 4 && command[0] == "source" && command[1] == "inspect")
 		{
 			var vpkPath = invocation.Command[2];
 			if (!File.Exists(vpkPath))
-				throw new CliUserException("VpkNotFound", $"找不到 VPK 文件：{vpkPath}");
+				throw new CliUserException("VpkNotFound", $"找不到来源文件：{vpkPath}");
 
 			var stem = command.Length == 4 ? invocation.Command[3] : null;
 			var inspection = SourceModelInspector.Inspect(vpkPath, stem);
@@ -2466,10 +2473,10 @@ public static class CliApplication
 			// 整批构成**解析集合**，但**产出仍然是"每个 VPK 一个 patch"**，谁也不替谁多带东西。
 			//
 			// 为什么只有一条命令：用户/agent 不该需要先判断"这个 VPK 是模型还是材质"。
-			// 含 `.mdl` → 出 unit patch；只有 `.vmt`/`.vtf` → 出材质/贴图 patch。
+			// GLB 和含模型的封包出 unit patch，纯材质封包出材质/贴图 patch。
 			if (command.Length < 2 && string.IsNullOrWhiteSpace(invocation.Options.VpkList))
 				throw new CliUserException("VpkRequired",
-					"用法：hd2mod vpk2patch <vpk1> [<vpk2> ...] --output <目录> "
+					"用法：hd2mod vpk2patch <VPK/GMA/GLB/PMX ZIP来源文件> [<来源文件> ...] --output <目录> "
 					+ "[--avatar-toc <avatar Unit 的 TocData>] [--game-data <游戏 data 目录>] "
 					+ "[--material-source <目录或 VPK>] [--components merge|all|none|<名字,...>] [--json] "
 					+ "（VPK 多到命令行放不下时用 --vpk-list <清单文件>，每行一个路径）");
@@ -2478,10 +2485,10 @@ public static class CliApplication
 			var vpkPaths = new List<string>();
 			var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			// 清单文件与位置参数合起来用：清单解决"命令行太长"，位置参数保持原来的用法。
-			foreach (var path in command.Skip(1).Concat(ReadPathList(invocation.Options.VpkList, "--vpk-list")))
+			foreach (var path in invocation.Command.Skip(1).Concat(ReadPathList(invocation.Options.VpkList, "--vpk-list")))
 			{
 				if (!File.Exists(path))
-					throw new CliUserException("VpkNotFound", $"找不到 VPK 文件：{path}");
+					throw new CliUserException("VpkNotFound", $"找不到来源文件：{path}");
 				if (seenPaths.Add(Path.GetFullPath(path)))
 					vpkPaths.Add(Path.GetFullPath(path));
 			}
@@ -2565,7 +2572,7 @@ public static class CliApplication
 				.Where(path => !switchPaths.Contains(Path.GetFullPath(path)))
 				.ToArray();
 
-			var batch = SourceMaterialSource.Open(resolutionPaths);
+			var batch = SourceMaterialSource.Open(resolutionPaths.Where(path => !SourceAssetArchive.IsEmbeddedCharacterPath(path)));
 			foreach (var failure in batch.Failures)
 				Console.Error.WriteLine($"⚠️ 解析集合里这个包打不开：{failure}");
 			if (componentSwitches.Count != 0)
@@ -2580,10 +2587,12 @@ public static class CliApplication
 			RetargetInputs? matcapModel = null;
 			foreach (var path in vpkPaths)
 			{
+				// GLB 材质自包含，不参与 Source 材质包的 matcap 解析。
+				if (SourceAssetArchive.IsEmbeddedCharacterPath(path)) continue;
 				try
 				{
-					using var probe = VpkArchive.Open(path);
-					if (!probe.WithExtension("mdl").Any())
+					using var probe = SourceAssetArchive.Open(path);
+					if (!SourceAssetArchive.HasModel(probe))
 						continue;
 					matcapModel = SourceRetargetPipeline.LoadSource(path, null);
 					break;
@@ -2732,15 +2741,15 @@ public static class CliApplication
 			var physBoneReports = new List<object>();
 			foreach (var outcome in physBoneEnabled ? results : [])
 			{
-				if (outcome.Package.TocPath is null || string.IsNullOrWhiteSpace(outcome.MdlPath))
+				if (outcome.Package.TocPath is null || string.IsNullOrWhiteSpace(outcome.MdlPath)
+					|| SourceAssetArchive.IsEmbeddedCharacterPath(outcome.VpkPath))
 					continue;
 				var gpuPath = outcome.Package.TocPath + ".gpu_resources";
 				if (!File.Exists(gpuPath))
 					continue;
 				try
 				{
-					var stem = Path.GetFileNameWithoutExtension(outcome.MdlPath);
-					var inspection = SourceModelInspector.Inspect(outcome.VpkPath, stem);
+					var inspection = SourceModelInspector.Inspect(outcome.VpkPath, outcome.MdlPath);
 					if (inspection.JiggleBones.Count == 0)
 						continue;
 					if (!string.Equals(inspection.ModelPath, outcome.MdlPath, StringComparison.OrdinalIgnoreCase))
@@ -3013,7 +3022,9 @@ public static class CliApplication
 			// merge 模式下只用合并给的说明：切分那句"部位 X 没有任何三角形"在补位成功之后
 			// 就不再是结论（部位是有的，只是没长在固定 bodypart 里），留着会让通知里出现
 			// 六条自相矛盾的告警。
-			var segmentationNotes = new List<string>();
+			var segmentationNotes = inputs.Model.Diagnostics
+				.Where(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED")
+				.Select(diagnostic => diagnostic.Message).ToList();
 			if (string.IsNullOrWhiteSpace(wanted) || wanted.Equals("merge", StringComparison.OrdinalIgnoreCase))
 			{
 				var merged = SourceSegmentation.MergeComponentsIntoBodyParts(inputs.Geometry, split.Groups);
@@ -3165,7 +3176,7 @@ public static class CliApplication
 					matcapBakeGain: invocation.Options.MatcapGain ?? 1.0,
 					alphaExperiment: ResolveAlphaExperiment(invocation.Options),
 					ditherScale: invocation.Options.DitherScale ?? 1,
-					ditherDensity: invocation.Options.DitherDensity ?? 0.75,
+					ditherDensity: ResolveDitherDensity(invocation.Options, inputs.MdlPath.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)),
 					ditherPattern: ResolveDitherPattern(invocation.Options),
 					metalRoughness: invocation.Options.MetalRoughness ?? MaterialAppearance.DefaultMetalRoughness,
 					metalCutout: ResolveMetalCutout(invocation.Options),
@@ -3173,6 +3184,8 @@ public static class CliApplication
 					normalFlipY: invocation.Options.NormalFlipY ?? false,
 					noDrawPolicy: ResolveNoDrawPolicy(invocation.Options),
 					worldNormalFactory: WorldNormal);
+				if (!SourceAssetArchive.IsEmbeddedCharacterPath(vpkPath))
+					materialConverter.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 			}
 
 			// **只测量、不动几何**：按每件自己的 UV 采一遍底色 alpha，把"裁下去会打穿"的件
@@ -3227,7 +3240,8 @@ public static class CliApplication
 				eyeFrame: EyeFrame.FromBones(inputs.Model.Bones),
 				noDrawPolicy: ResolveNoDrawPolicy(invocation.Options),
 				idNamespace: ResolveIdNamespace(invocation.Options),
-				mergeHeadIntoTorso: MergeHeadIntoArmour(invocation.Options)).ConfigureAwait(false);
+				mergeHeadIntoTorso: MergeHeadIntoArmour(invocation.Options),
+				flipVForUnit: SourceAssetArchive.IsEmbeddedCharacterPath(inputs.VpkPath)).ConfigureAwait(false);
 
 			if (segmentationNotes.Count != 0)
 				package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };
@@ -3802,6 +3816,11 @@ public static class CliApplication
 	/// <summary>
 	/// 抖动阈值图案（--dither-pattern）。不传 = 交错梯度噪声（无可见结构）。
 	/// </summary>
+	// PMX stores coverage in the diffuse alpha channel. The Source convention
+	// of thinning translucent cloth would also perforate opaque skin on a shared atlas.
+	private static double ResolveDitherDensity(CliGlobalOptions options, bool isPmx) =>
+		options.DitherDensity ?? (isPmx ? 1.0 : 0.75);
+
 	private static DitherPattern ResolveDitherPattern(CliGlobalOptions options)
 		=> options.DitherPattern?.Trim().ToLowerInvariant() switch
 		{
@@ -3985,7 +4004,14 @@ public static class CliApplication
 		bool isModel;
 		// 逐 VPK 的结论优先（`--treat-as-list`），其次才是整次调用统一给的 `--treat-as`。
 		var declaredTreatAs = treatAs ?? options.TreatAs;
-		if (string.Equals(declaredTreatAs, "model", StringComparison.OrdinalIgnoreCase))
+		using var embedded = SourceAssetArchive.IsEmbeddedCharacterPath(full) ? SourceAssetArchive.OpenEmbeddedCharacter(full) : null;
+		if (embedded is not null)
+		{
+			if (string.Equals(declaredTreatAs, "material", StringComparison.OrdinalIgnoreCase))
+				throw new CliUserException("InvalidTreatAs", "该文件是自包含的角色来源，请按模型转换。");
+			isModel = true;
+		}
+		else if (string.Equals(declaredTreatAs, "model", StringComparison.OrdinalIgnoreCase))
 		{
 			isModel = true;
 		}
@@ -3995,12 +4021,13 @@ public static class CliApplication
 		}
 		else
 		{
-			using var probe = VpkArchive.Open(full);
-			isModel = probe.WithExtension("mdl").Any();
+			using var probe = SourceAssetArchive.Open(full);
+			isModel = SourceAssetArchive.HasModel(probe);
 		}
 
 		// 作用域视图：自身优先、整批兜底。**"只含自己的资源"能成立，全靠它。**
-		var scope = scopedMaterials ? materialBatch.ScopedTo(full) : null;
+		var scope = embedded is not null ? SourceMaterialSource.ScopeEmbedded(embedded, full)
+			: scopedMaterials ? materialBatch.ScopedTo(full) : null;
 		if (!isModel && scope is not null && scope.OwnedVmtNames.Count == 0 && scope.OwnedVtfNames.Count == 0)
 			throw new CliUserException("VpkNotConvertible",
 				$"{Path.GetFileName(full)} 里既没有 .mdl，也没有 .vmt/.vtf —— 没有可转换的内容。");
@@ -4024,7 +4051,7 @@ public static class CliApplication
 			// 只有真的命中 matcap 规则（tint ≥ 0.9）的材质才会被解码。
 			IReadOnlyDictionary<string, double[]>? matcapMeans = null;
 			Func<string, UvNormalMap?>? WorldNormal = null;
-			if (matcapModel is not null)
+			if (embedded is null && matcapModel is not null)
 			{
 				var names = new List<string>(matcapModel.Model.MaterialPaths);
 				if (scope is not null)
@@ -4057,7 +4084,7 @@ public static class CliApplication
 				options.MatcapGain ?? 1.0,
 				ResolveAlphaExperiment(options),
 				options.DitherScale ?? 1,
-				options.DitherDensity ?? 0.75,
+				ResolveDitherDensity(options, embedded is PmxAssetArchive),
 				ResolveDitherPattern(options),
 				options.MetalRoughness ?? MaterialAppearance.DefaultMetalRoughness,
 				ResolveMetalCutout(options),
@@ -4072,6 +4099,8 @@ public static class CliApplication
 		// ── 材质 / 贴图包：不出 Unit，只出这个 VPK 自己的材质与贴图 ──
 		if (!isModel)
 		{
+			if (matcapModel is not null)
+				materialConverter?.SetModelAlphaGeometry(matcapModel.Geometry, matcapModel.Model.MaterialPaths);
 			// 材质预设：这个材质 VPK 服务的是队列里那个模型，它声明了几套配色由**模型的 skin family 表**决定。
 			// 只有材质包、没有模型时给 null ⇒ 与以前一样，一个 VPK 一个材质 patch。
 			var presets = ResolveMaterialPresets(matcapModel, materialSource);
@@ -4098,7 +4127,10 @@ public static class CliApplication
 			?? throw new CliUserException("GameDataRequired",
 				"转换需要 --game-data <游戏 data 目录>：外壳 Unit 与 avatar 骨架都从游戏本体读。");
 
-		var inputs = SourceRetargetPipeline.LoadSource(full, modelStem);
+		var inputs = embedded is null ? SourceRetargetPipeline.LoadSource(full, modelStem)
+			: SourceRetargetPipeline.LoadSource(embedded, full, modelStem);
+		if (embedded is null)
+			materialConverter?.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 		var missingBaseTextures = VpkImportPlanner.FindMissingBaseTextures(materialSource, inputs.Model.MaterialPaths);
 		if (missingBaseTextures.Count != 0)
 			throw new MissingBaseTexturesException(missingBaseTextures);
@@ -4213,7 +4245,10 @@ public static class CliApplication
 		// merge 模式下只用合并给的说明：切分那句"部位 X 没有任何三角形"在补位成功之后
 		// 就不再是结论（部位是有的，只是没长在固定 bodypart 里），留着会让通知里出现
 		// 六条自相矛盾的告警。
-		var segmentationNotes = new List<string>();
+		var segmentationNotes = inputs.Model.Diagnostics
+			.Where(d => d.Code is "GLB_FINGERS_UNRESOLVED" or "GLB_TEXTURE_RESIZED" or "PMX_TEXTURE_RESIZED"
+				or "PMX_TEXTURE_RELOCATED" or "PMX_TEXTURE_MISSING" or "PMX_ZIP_ENCODING")
+			.Select(d => d.Code == "GLB_FINGERS_UNRESOLVED" ? d.Message : $"{d.Code} · {d.Message}").ToList();
 		// bodygroup 变体 → section 分段。只有 merge 那条路会给（其它模式把每个部件当独立 Unit，
 		// 变体天然分开，不需要按段再分一次）。
 		IReadOnlyDictionary<int, int>? variantByTriangle = null;
@@ -4348,7 +4383,9 @@ public static class CliApplication
 			// bodygroup 变体：让同一个材质下的不同变体各成一段，并把非默认变体标成"默认关"。
 			variantByTriangle: variantByTriangle,
 			defaultOffVariants: defaultOffVariants,
-				onProgress: ReportAssembleProgress).ConfigureAwait(false);
+			onProgress: ReportAssembleProgress,
+			// GLB source sampling uses bottom-origin V; the Unit samples the unchanged image from the top.
+			flipVForUnit: SourceAssetArchive.IsEmbeddedCharacterPath(inputs.VpkPath)).ConfigureAwait(false);
 
 		if (segmentationNotes.Count != 0)
 			package = package with { Warnings = [.. package.Warnings, .. segmentationNotes] };
@@ -4378,6 +4415,9 @@ public static class CliApplication
 						StringComparer.OrdinalIgnoreCase);
 				// 逐节的源材质名：能分开"共用一张底色的几个部件"（猫耳 / 尾巴 / 白衣服都指 C_White_A）。
 				// 没有它，组件开关只能落到"按材质 id 反查到的第一个名字"上，关一个会连带关一片。
+				var hiddenMaterials = inputs.Model.VisibilityOptions.Where(option => !option.DefaultEnabled)
+					.SelectMany(option => option.Materials).Select(i => inputs.Model.MaterialPaths[i])
+					.ToHashSet(StringComparer.OrdinalIgnoreCase);
 				var sectionNames = package.Units
 					.Where(unit => unit.IsValid && unit.SectionSources.Count != 0)
 					.GroupBy(unit => unit.UnitId, StringComparer.OrdinalIgnoreCase)
@@ -4390,7 +4430,7 @@ public static class CliApplication
 									? string.Empty
 									: "0x" + source.MaterialId.ToString("x16", System.Globalization.CultureInfo.InvariantCulture))
 							{
-								DefaultDisabled = source.DefaultDisabled,
+								DefaultDisabled = source.DefaultDisabled || hiddenMaterials.Contains(source.MaterialName),
 							})
 							.ToArray(),
 						StringComparer.OrdinalIgnoreCase);
@@ -4528,6 +4568,10 @@ public static class CliApplication
 		IReadOnlyList<MeshGroup> groups)
 	{
 		var definitions = new List<CliSectionGroupResolver.ComponentSwitchDefinition>();
+		foreach (var option in model.VisibilityOptions.OrderBy(o => o.Materials.Min()))
+			definitions.Add(new(option.Name, "PMX 作者材质开关",
+				option.Materials.Select(index => model.MaterialPaths[index]).ToArray(),
+				SectionGroupSource.MaterialMorph, option.ExclusiveGroup));
 		foreach (var group in groups)
 		{
 			if (group.Kind != MeshGroupKind.Component) continue;
@@ -4604,7 +4648,7 @@ public static class CliApplication
 	/// 谁都得从头查。
 	/// </para>
 	/// </summary>
-	private static string ResolveBoneHashPath(CliGlobalOptions options, CliWorkspace workspace)
+	internal static string ResolveBoneHashPath(CliGlobalOptions options, CliWorkspace workspace)
 	{
 		var candidates = new List<string?>
 		{
@@ -4700,7 +4744,7 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			$"vpk2patch 规划：{plan.Candidates.Count} 个 VPK → 转换 {plan.Convertible.Count} 个，跳过 {plan.Skipped.Count} 个。",
+			$"vpk2patch 规划：{plan.Candidates.Count} 个来源包 → 转换 {plan.Convertible.Count} 个，跳过 {plan.Skipped.Count} 个。",
 		};
 
 		// 分组先讲：用户关心的是"会得到几个主体、每个主体带哪些材质"，
@@ -4767,6 +4811,7 @@ public static class CliApplication
 			// 降级问题：包写出来了，但这些没到位。**不能只放在 human 输出里**——
 			// 管理器要靠它决定"导入成功但需要提示用户"。
 			warnings = package.Warnings,
+			legFit = package.LegFit,
 			// 跳过：源侧自己写着"别画"（$no_draw）。不是问题，别和警告混在一起。
 			skipped = package.Skipped,
 			// **材质总账**：模型要多少、真实落地多少、差的是哪三类。
@@ -4873,7 +4918,7 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			$"vpk2patch：{results.Count + failures.Count} 个 VPK → {results.Count} 个 patch → {outputRoot}",
+			$"vpk2patch：{results.Count + failures.Count} 个来源包 → {results.Count} 个 patch → {outputRoot}",
 		};
 		if (matcapModelPath is not null)
 			lines.Add($"  matcap 的几何来源（队列里的模型）：{Path.GetFileName(matcapModelPath)}");
@@ -5062,15 +5107,16 @@ public static class CliApplication
 			+ string.Join(Environment.NewLine, problems.Select((problem, index) => $"  {index + 1}. {problem}")));
 	}
 
-	/// <summary>批次里有没有模型包（含 <c>.mdl</c>）。判据与转换时用的那条一致。</summary>
+	/// <summary>批次里有没有角色来源模型。</summary>
 	private static bool ContainsModel(IReadOnlyList<string> vpkPaths)
 	{
 		foreach (var path in vpkPaths)
 		{
+			if (SourceAssetArchive.IsEmbeddedCharacterPath(path) && File.Exists(path)) return true;
 			try
 			{
-				using var probe = VpkArchive.Open(Path.GetFullPath(path));
-				if (probe.WithExtension("mdl").Any()) return true;
+				using var probe = SourceAssetArchive.Open(Path.GetFullPath(path));
+				if (SourceAssetArchive.HasModel(probe)) return true;
 			}
 			catch (Exception exception) when (exception is IOException or InvalidDataException
 				or UnauthorizedAccessException or NotSupportedException)
@@ -6806,13 +6852,28 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			$"源模型：{inspection.ModelPath}（MDL v{inspection.Version}，{inspection.ModelName}）",
-			$"  顶点文件：{inspection.VertexPath}",
-			$"  索引文件：{inspection.IndexPath}（strip group 步长 {(inspection.UsedV7IndexStride ? "v7 / 33 字节" : "v6 / 25 字节")}）",
+			inspection.Format is "glb" or "pmx"
+				? $"源模型：{inspection.ModelPath}（{inspection.Format.ToUpperInvariant()}，{inspection.ModelName}）"
+				: $"源模型：{inspection.ModelPath}（MDL v{inspection.Version}，{inspection.ModelName}）",
+		};
+		if (inspection.Format == "mdl")
+		{
+			lines.Add($"  顶点文件：{inspection.VertexPath}");
+			lines.Add($"  索引文件：{inspection.IndexPath}（strip group 步长 {(inspection.UsedV7IndexStride ? "v7 / 33 字节" : "v6 / 25 字节")}）");
+		}
+		lines.AddRange([
 			$"  骨骼：{inspection.BoneCount} 根（有名字 {inspection.NamedBoneCount} 根），jiggle 骨 {inspection.JiggleBoneCount} 根",
 			$"  bodypart：{inspection.BodyPartCount} 个，材质：{inspection.MaterialCount} 个",
 			$"  几何：LOD0 顶点 {inspection.Lod0VertexCount}，装配后顶点 {inspection.GeometryVertexCount}，三角形 {inspection.TriangleCount}",
-		};
+		]);
+
+		if (inspection.RigRecognition is { } rig)
+		{
+			lines.Add($"  骨骼识别把握：{(rig.HighConfidence ? "高" : "低")}");
+			lines.AddRange(rig.Parts.Select(part =>
+				$"    {part.Label} · {part.ValveName} ← {part.SelectedBone?.SourceName ?? "缺骨"} · " +
+				$"{(part.HighConfidence ? "高" : "低")} · {string.Join("；", part.Evidence.Concat(part.Reasons))}"));
+		}
 
 		if (inspection.JiggleParents.Count > 0)
 		{
@@ -9021,7 +9082,7 @@ public static class CliApplication
 	}
 
 	private const string HelpText = """
-		hd2mod physics analyze <Mod 目录、VPK 或 Patch 路径...> [--json] [--output <JSON 文件>]
+		hd2mod physics analyze <Mod 目录、VPK/GMA/GLB/PMX ZIP 或 Patch 路径...> [--json] [--output <JSON 文件>]
 		hd2mod physics apply <Mod 目录> --output <新目录> [--parts auto | <部位ID,...>] [--overwrite]
 
 HD2 Mod Manager 命令行
@@ -9033,7 +9094,9 @@ HD2 Mod Manager 命令行
 	  hd2mod doctor --manager-root <管理器目录> --library <Mod库目录> --json
 	  hd2mod status --manager-root <管理器目录> --json
 	  hd2mod game locate [--manager-root <管理器目录>] --json
-	  hd2mod ias pack hd2|l4d2 <patch目录或VPK> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--material-vpk <文件>（l4d2，可重复）]
+	  hd2mod ias pack hd2|l4d2|source <patch目录或源角色文件（VPK/GMA/GLB/FBX/VRM/Unity 包/PMX zip/VRChat zip）> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--material-vpk <文件>（l4d2，可重复）]
+	  hd2mod ias convert2 <模型> [--rig <配套包.zip>] --output <输出.zip> --manager-root <目录> [--client <IAS 2.0 客户端目录>]
+	  hd2mod ias inspect2 <路径...> --manager-root <目录> [--client <IAS 2.0 客户端目录>] [--json]
 	  hd2mod ias install|uninstall|add <路径...>|remove <id>|list --manager-root <目录> --game-root <目录>
 	  hd2mod ias to-standard <id> --manager-root <目录> --game-root <目录> [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet | --full-body-on-helmet]
 	  hd2mod ias convert <源目录> --game-data <目录> --output <目录> [--manager-root <已安装 IAS 的管理器目录>] [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet | --full-body-on-helmet]
@@ -9213,9 +9276,13 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import validate --plan import-plan.json --manager-root <管理器目录> --json
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
-	  hd2mod source inspect <VPK文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
-	  hd2mod source retarget <VPK文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
-	  hd2mod vpk presets <VPK文件> [<VPK文件> ...] --json
+	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP/VRChat ZIP/FBX/VRM/Unity包> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod ias review <IAS_MainMod.zip> [--companion <*.hd2irpack.zip>] [--source <源模型>] --out <目录> [--id <名称>] [--blender] --manager-root <管理器目录>
+	    IAS 角色包的指骨/手臂/双腿/物理评审：读回主包最终补丁，在包自带比例骨架上套原版站立/持枪/步行动作，
+	    指标与 source regress 同口径；--source 对照源模型物理骨；--blender 另出四张 PNG 和 poses.blend。IAS 运行时有手部 IK，离线回放没有。
+	  hd2mod source regress --out <目录> [--manifest <samples.local.json>] [--baseline <json>] [--accept] [--only <id,...>] [--blender]
+	  hd2mod source retarget <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
+	  hd2mod vpk presets <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --json
 	    只读诊断：列出每个模型有几套**材质预设**（mdl 的 skin family 表 = m_nSkin），
 	    每套换了哪些槽位、来源材质在不在这次给的包里。**不产物、不改文件。**
 	    L4N 生态里作者会把多套配色打进**同一个材质 VPK**，靠这张表切换；
@@ -9236,7 +9303,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	                    使用前必须明确告知用户「这是实验功能、可能让 Mod 与本工具的正常产物不一致」。
 	    --disabled <unit:1,2;unit:3>
 	                    要烘成关闭状态的 section（**来源** Unit 键空间，与 wardrobe.json 存的一致）。
-	  hd2mod vpk2patch <VPK文件> [<VPK文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
+	  hd2mod vpk2patch <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --output <输出根目录> [--avatar-toc <avatar Unit TocData>] [--game-data <游戏data目录>] [--material-source <分号分隔的 VPK 或目录>] [--components merge|all|none|<名字,名字>] [--shoulder-twist on|off] [--shoulder-fix on|off] [--knee-blend on|off] [--json]
 	    把**一批** VPK 逐个翻译成 patch：每个 VPK 出**一个** patch，只含它自己的资源。
 	    自动识别类型：含 .mdl → 出 unit patch（零材质零贴图）；只有 .vmt/.vtf → 出材质/贴图 patch。
 	    整批构成**解析集合**：材质 VPK 从队列里找模型（算 matcap 平均色要几何），

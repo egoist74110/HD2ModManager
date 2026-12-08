@@ -1,0 +1,229 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Text;
+
+namespace HD2SourceModel.Tests;
+
+public sealed class AvatarAssetArchiveTests
+{
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
+	public void StandaloneFbxImportsSkinAndBindsIsolatedUnweightedVerticesToMeshOwner(int unweighted)
+	{
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".fbx");
+		try
+		{
+			File.WriteAllBytes(path, Fbx("Hips", unweighted));
+			using var archive = SourceAssetArchive.OpenEmbeddedCharacter(path);
+			var character = archive.Character;
+			var hips = Assert.Single(character.Model.Bones, b => b.Name == "ValveBiped.Bip01_Pelvis");
+			var owner = Assert.Single(character.Model.Bones, b => b.OriginalName == "Mesh");
+			Assert.Equal(24, character.Geometry.Vertices.Count);
+			Assert.Equal(24 - unweighted, character.Geometry.Vertices.Count(v => v.Weight0.BoneIndex == hips.Index));
+			Assert.Equal(unweighted, character.Geometry.Vertices.Count(v => v.Weight0 == new SourceVertexWeight(owner.Index, 1)));
+			Assert.Equal(unweighted > 0, character.Model.Diagnostics.Any(d => d.Code == "AVATAR_UNWEIGHTED_VERTICES"));
+
+			File.WriteAllBytes(path, Fbx("Hips", 3));
+			var error = Assert.Throws<InvalidDataException>(() => SourceAssetArchive.OpenEmbeddedCharacter(path));
+			Assert.Contains("3/24", error.Message);
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public void UnityPackageReadsPathnamesBeforeAssetsAndUsesFbxMeta()
+	{
+		using var buffer = new MemoryStream();
+		using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+		using (var tar = new TarWriter(gzip))
+		{
+			var model = Guid.NewGuid().ToString("N");
+			var unrelated = Guid.NewGuid().ToString("N");
+			var texture = Guid.NewGuid().ToString("N");
+			Write(model, "asset", Fbx("CustomJoint", 0));
+			Write(model, "asset.meta", "- boneName: CustomJoint\n  humanName: Hips\n"u8.ToArray());
+			// This asset exceeds the retained-item limit but should only be streamed past.
+			using (var oversizedScene = new ZeroFilledStream(257L << 20))
+				tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, $"{unrelated}/asset") { DataStream = oversizedScene });
+			Write(texture, "asset", [4, 5, 6]);
+			Write(model, "pathname", Encoding.UTF8.GetPreamble().Concat("Assets/Model.fbx\r\nignored"u8.ToArray()).ToArray());
+			Write(unrelated, "pathname", "Assets/Scene.unity"u8.ToArray());
+			Write(texture, "pathname", "Assets/Albedo.PNG\n"u8.ToArray());
+
+			void Write(string guid, string kind, byte[] data)
+			{
+				using var stream = new MemoryStream(data);
+				tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, $"{guid}/{kind}") { DataStream = stream });
+			}
+		}
+
+		var bytes = buffer.ToArray();
+		var package = AvatarPackage.ReadUnity(() => new MemoryStream(bytes, writable: false));
+		Assert.Equal(new[] { "Assets/Albedo.PNG", "Assets/Model.fbx", "Assets/Model.fbx.meta" }, package.Paths.Order());
+		Assert.Equal(new byte[] { 4, 5, 6 }, package.Read("Assets/Albedo.PNG"));
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".unitypackage");
+		try
+		{
+			File.WriteAllBytes(path, bytes);
+			using var archive = Assert.IsType<AvatarAssetArchive>(SourceAssetArchive.OpenEmbeddedCharacter(path));
+			Assert.Equal("Assets/Model.fbx", archive.ModelPath);
+			var hips = Assert.Single(archive.Character.Model.Bones, b => b.Name == "ValveBiped.Bip01_Pelvis");
+			Assert.Equal("CustomJoint", hips.OriginalName);
+			Assert.All(archive.Character.Geometry.Vertices, v => Assert.Equal(new SourceVertexWeight(hips.Index, 1), v.Weight0));
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Theory]
+	[InlineData("""{"nodes":[]}""", "extensions")]
+	[InlineData("""{"extensions":{} }""", "nodes")]
+	[InlineData("""{"nodes":[],"extensions":{"VRMC_vrm":{}}}""", "VRMC_vrm.humanoid")]
+	[InlineData("""{"nodes":[],"extensions":{"VRM":{"humanoid":{}}}}""", "VRM.humanoid.humanBones")]
+	[InlineData("""{"nodes":[],"extensions":{"VRMC_vrm":{"humanoid":{"humanBones":{"hips":{}}}}}}""", "humanBones[hips].node")]
+	[InlineData("""{"nodes":[],"extensions":{"VRM":{"humanoid":{"humanBones":[{"node":0}]}}}}""", "humanBones[0].bone")]
+	[InlineData("""{"nodes":[{}],"extensions":{"VRM":{"humanoid":{"humanBones":[{"node":0,"bone":"hips"}]}}}}""", "nodes[0].name")]
+	public void MissingVrmFieldIdentifiesItsPath(string json, string field)
+	{
+		using var document = System.Text.Json.JsonDocument.Parse(json);
+		var bytes = GlbAssetArchiveTests.BuildGlb(document.RootElement, []);
+		var error = Assert.Throws<InvalidDataException>(() => AvatarHumanoid.ReadRoles("model.vrm", bytes, new(), out _));
+		Assert.Contains(field, error.Message);
+	}
+
+	private static byte[] Fbx(string joint, int unweighted)
+	{
+		const int vertices = 24;
+		const string identity = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
+		var points = string.Join(",", Enumerable.Range(0, vertices)
+			.Select(i => $"{i / 3 * 2 + (i % 3 == 1 ? 1 : 0)},{(i % 3 == 2 ? 1 : 0)},0"));
+		var polygons = string.Join(",", Enumerable.Range(0, vertices).Select(i => i % 3 == 2 ? -i - 1 : i));
+		var indexes = string.Join(",", Enumerable.Range(0, vertices - unweighted));
+		var weights = string.Join(",", Enumerable.Repeat(1, vertices - unweighted));
+		return Encoding.UTF8.GetBytes($$"""
+			; FBX 7.4.0 project file
+			FBXHeaderExtension:  {
+				FBXHeaderVersion: 1003
+				FBXVersion: 7400
+			}
+			GlobalSettings:  {
+				Properties70:  {
+					P: "UnitScaleFactor", "double", "Number", "",100
+				}
+			}
+			Objects:  {
+				Geometry: 1, "Geometry::Mesh", "Mesh" {
+					Vertices: *72 { a: {{points}} }
+					PolygonVertexIndex: *24 { a: {{polygons}} }
+				}
+				Model: 2, "Model::Mesh", "Mesh" {
+					Version: 232
+				}
+				Model: 3, "Model::{{joint}}", "LimbNode" {
+					Version: 232
+				}
+				Deformer: 4, "Deformer::Skin", "Skin" {
+					Version: 101
+				}
+				Deformer: 5, "SubDeformer::Cluster", "Cluster" {
+					Version: 100
+					Indexes: *{{vertices - unweighted}} { a: {{indexes}} }
+					Weights: *{{vertices - unweighted}} { a: {{weights}} }
+					Transform: *16 { a: {{identity}} }
+					TransformLink: *16 { a: {{identity}} }
+				}
+			}
+			Connections:  {
+				C: "OO",1,2
+				C: "OO",2,0
+				C: "OO",3,0
+				C: "OO",4,1
+				C: "OO",5,4
+				C: "OO",3,5
+			}
+			""");
+	}
+
+	private sealed class ZeroFilledStream(long length) : Stream
+	{
+		public override bool CanRead => true;
+		public override bool CanSeek => true;
+		public override bool CanWrite => false;
+		public override long Length => length;
+		public override long Position { get; set; }
+
+		public override int Read(byte[] buffer, int offset, int count)
+		{
+			int read = (int)Math.Min(count, Length - Position);
+			buffer.AsSpan(offset, read).Clear();
+			Position += read;
+			return read;
+		}
+
+		public override long Seek(long offset, SeekOrigin origin) =>
+			Position = offset + (origin switch
+			{
+				SeekOrigin.Begin => 0,
+				SeekOrigin.Current => Position,
+				SeekOrigin.End => Length,
+				_ => throw new ArgumentOutOfRangeException(nameof(origin))
+			});
+		public override void Flush() { }
+		public override void SetLength(long value) => throw new NotSupportedException();
+		public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+	}
+
+	[Fact]
+	public void CentreSkirtChainFollowsTheSideThatAlreadyDrivesThePanel()
+	{
+		var thigh = new AvatarAssetArchive.Panel(1, 2, System.Numerics.Vector3.UnitX, -System.Numerics.Vector3.UnitX);
+		var panels = new Dictionary<int, AvatarAssetArchive.Panel>
+		{
+			[8] = thigh,
+			[9] = thigh with { AnchorSide = -1 },
+		};
+		var result = AvatarAssetArchive.ResolvePanelWeights([new(8, .9f), new(9, .1f)],
+			System.Numerics.Vector3.UnitX, panels);
+		Assert.Contains(new SourceVertexWeight(2, .9f), result);
+		Assert.Contains(new SourceVertexWeight(9, .1f), result);
+		Assert.DoesNotContain(result, w => w.BoneIndex == 1);
+	}
+	[Fact]
+	public void ZippedVrmUsesAuthoredJointRolesAndInverseBind()
+	{
+		using var buffer = new MemoryStream();
+		using var writer = new BinaryWriter(buffer);
+		foreach (float p in new float[] { 0,0,0, 1,0,0, 0,1,0 }) writer.Write(p);
+		writer.Write(new byte[12]);
+		for (int i = 0; i < 3; i++) foreach (float w in new float[] { 1,0,0,0 }) writer.Write(w);
+		foreach (float m in new float[] { 1,0,0,0, 0,1,0,0, 0,0,1,0, -1,0,0,1 }) writer.Write(m);
+		var bytes = GlbAssetArchiveTests.BuildGlb(new
+		{
+			asset = new { version = "2.0" }, scene = 0, scenes = new[] { new { nodes = new[] { 0,1 } } },
+			nodes = new object[] { new { name = "skin", mesh = 0, skin = 0 }, new { name = "arbitrary", translation = new[] { 2,0,0 } } },
+			extensions = new { VRM = new { humanoid = new { humanBones = new[] { new { bone = "hips", node = 1 } } } } },
+			skins = new[] { new { joints = new[] { 1 }, inverseBindMatrices = 3 } },
+			meshes = new[] { new { primitives = new[] { new { attributes = new { POSITION = 0, JOINTS_0 = 1, WEIGHTS_0 = 2 } } } } },
+			buffers = new[] { new { byteLength = buffer.Length } },
+			bufferViews = new[] { (0,36), (36,12), (48,48), (96,64) }.Select(p => new { buffer = 0, byteOffset = p.Item1, byteLength = p.Item2 }),
+			accessors = new[] { (0,5126,3,"VEC3"),(1,5121,3,"VEC4"),(2,5126,3,"VEC4"),(3,5126,1,"MAT4") }
+				.Select(a => new { bufferView = a.Item1, componentType = a.Item2, count = a.Item3, type = a.Item4 })
+		}, buffer.ToArray());
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".zip");
+		try
+		{
+			using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+			using (var stream = zip.CreateEntry("avatar/avatar.vrm").Open()) stream.Write(bytes);
+			Assert.True(SourceAssetArchive.IsSupportedPath(path));
+			using var archive = SourceAssetArchive.Open(path);
+			var (character, modelPath, _, _) = SourceAssetArchive.ReadCharacter(archive, path);
+			Assert.Equal("avatar/avatar.vrm", modelPath);
+			var pelvis = Assert.Single(character.Model.Bones, b => b.Name == "ValveBiped.Bip01_Pelvis");
+			Assert.Equal("arbitrary", pelvis.OriginalName);
+			Assert.Equal(2 / 0.0254, pelvis.WorldOrigin.X, 4);
+			Assert.Equal(1 / 0.0254, character.Geometry.Vertices.Min(v => v.Position.X), 4);
+			Assert.All(character.Geometry.Vertices, v => Assert.Equal(new SourceVertexWeight(pelvis.Index, 1), Assert.Single(v.Influences())));
+		}
+		finally { File.Delete(path); }
+	}
+}

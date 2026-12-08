@@ -205,6 +205,26 @@ public sealed class IasFeedTests
 	}
 
 	[Fact]
+	public async Task LocalComponentStatusDoesNotFetchTheLegacyFeed()
+	{
+		using var sandbox = new Sandbox();
+		using var http = Client(_ => throw new InvalidOperationException("The legacy feed must not be requested."));
+		var store = sandbox.Store(http);
+		var status = new IasStatusService(store, new IasFeedClient(http));
+
+		var missing = await status.InspectAsync(sandbox.Game, fetchWhenMissing: true, checkFeed: false);
+		Assert.IsType<IasModuleState.NotInstalled>(missing.State);
+		Assert.Null(missing.Feed);
+
+		var sample = sandbox.CreatePackage();
+		await store.ExtractCoreAsync(sample.Release, sample.Package);
+		await store.ActivateAsync(sample.Release.Version);
+		var installed = await status.InspectAsync(sandbox.Game, fetchWhenMissing: true, checkFeed: false);
+		Assert.Equal(new IasModuleState.Installed(sample.Release.Version), installed.State);
+		Assert.Null(installed.Feed);
+	}
+
+	[Fact]
 	public async Task ActivatesAndCleansOldVersionAndRemovalKeepsOtherIasData()
 	{
 		using var sandbox = new Sandbox();

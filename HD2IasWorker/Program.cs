@@ -17,10 +17,20 @@ try
 {
 	var request = JsonSerializer.Deserialize<IasWorkerRequest>(Console.In.ReadToEnd())
 		?? throw new InvalidDataException("缺少 IAS worker 请求。");
-	var load = System.Diagnostics.Stopwatch.StartNew();
-	var official = new OfficialIas(request);
-	OfficialIas.Timing("加载官方 DLL", load.Elapsed);
-	response = new(true, official.Run());
+	if (request.Command == "convert-official-role")
+	{
+		await OfficialRoleConverter.RunAsync(request);
+		response = new(true);
+	}
+	else if (request.Command == "inspect-official-inputs")
+		response = new(true, JsonSerializer.Serialize(await OfficialRoleConverter.InspectAsync(request)));
+	else
+	{
+		var load = System.Diagnostics.Stopwatch.StartNew();
+		var official = new OfficialIas(request);
+		OfficialIas.Timing("加载官方 DLL", load.Elapsed);
+		response = new(true, official.Run());
+	}
 }
 catch (Exception exception)
 {
@@ -34,6 +44,84 @@ output.WriteLine(JsonSerializer.Serialize(response));
 return response.Success ? 0 : 1;
 
 sealed class ReShadeConflictException(string message) : InvalidOperationException(message);
+
+static class OfficialRoleConverter
+{
+	internal static async Task RunAsync(IasWorkerRequest request)
+	{
+		var inputs = request.NativeRole ?? throw new InvalidDataException("缺少 IAS 2.0 模型转换源。");
+		await WithClientAsync(request, async client =>
+		{
+			var method = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetMethod("Run",
+				[typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(Action<string>), typeof(CancellationToken)]);
+			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
+			var conversion = method.Invoke(null, [
+				request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
+				(Action<string>)Console.Error.WriteLine, CancellationToken.None
+			]) as Task ?? throw new InvalidOperationException("IAS 2.0 转换器未返回任务。");
+			await conversion;
+			return 0;
+		}).ConfigureAwait(false);
+	}
+
+	// 调用官方客户端自己的输入检查器（internal 嵌套类 PatchConversion.InputInspector），
+	// 每个路径得到 kind（rig / ready / ordinary / model / unsupported）和 detail。
+	internal static Task<IasOfficialInput[]> InspectAsync(IasWorkerRequest request)
+	{
+		var paths = request.InspectPaths ?? throw new InvalidDataException("缺少要检查的 IAS 2.0 输入。");
+		return WithClientAsync(request, async client =>
+		{
+			var type = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetNestedType("InputInspector",
+				BindingFlags.NonPublic | BindingFlags.Public);
+			var read = type?.GetMethod("Read", [typeof(string[]), typeof(Action<string>), typeof(CancellationToken)]);
+			if (type is null || read is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供输入检查入口。");
+			var inspector = Activator.CreateInstance(type, nonPublic: true)!;
+			try
+			{
+				var task = read.Invoke(inspector, [paths, (Action<string>)Console.Error.WriteLine, CancellationToken.None]) as Task
+					?? throw new InvalidOperationException("IAS 2.0 输入检查器未返回任务。");
+				await task;
+				var items = (IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!;
+				var result = new List<IasOfficialInput>();
+				foreach (var item in items)
+				{
+					var itemType = item.GetType();
+					result.Add(new((string)itemType.GetProperty("Path")!.GetValue(item)!,
+						(string)itemType.GetProperty("Kind")!.GetValue(item)!,
+						itemType.GetProperty("Detail")!.GetValue(item) as string));
+				}
+				return result.ToArray();
+			}
+			finally { (inspector as IDisposable)?.Dispose(); }
+		});
+	}
+
+	private static async Task<T> WithClientAsync<T>(IasWorkerRequest request, Func<Assembly, Task<T>> action)
+	{
+		var app = Path.GetFullPath(Path.Combine(request.Components, "app"));
+		var dll = Path.Combine(app, "HD2综合护甲系统.dll");
+		if (!File.Exists(dll))
+		{
+			app = Path.GetFullPath(request.Components);
+			dll = Path.Combine(app, "HD2综合护甲系统.dll");
+		}
+		if (!File.Exists(dll)) throw new FileNotFoundException("找不到 IAS 2.0 官方转换器。", dll);
+		AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", Path.TrimEndingDirectorySeparator(app) + Path.DirectorySeparatorChar);
+		AssemblyLoadContext.Default.Resolving += Resolve;
+		try
+		{
+			var client = AssemblyLoadContext.Default.LoadFromAssemblyPath(dll);
+			return await action(client).ConfigureAwait(false);
+		}
+		finally { AssemblyLoadContext.Default.Resolving -= Resolve; }
+
+		Assembly? Resolve(AssemblyLoadContext context, AssemblyName name)
+		{
+			var path = Path.Combine(app, name.Name + ".dll");
+			return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
+		}
+	}
+}
 
 sealed class OfficialIas
 {

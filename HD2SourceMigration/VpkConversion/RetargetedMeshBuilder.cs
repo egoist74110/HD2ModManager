@@ -28,7 +28,8 @@ public static class RetargetedMeshBuilder
 		RetargetResult result,
 		UnitTransformInfo avatarTransformInfo,
 		IReadOnlyDictionary<int, int>? variantByTriangle = null,
-		IReadOnlySet<int>? defaultOffVariants = null)
+		IReadOnlySet<int>? defaultOffVariants = null,
+		bool flipVForUnit = false, bool fitNativeBody = false)
 	{
 		ArgumentNullException.ThrowIfNull(group);
 		ArgumentNullException.ThrowIfNull(geometry);
@@ -104,7 +105,7 @@ public static class RetargetedMeshBuilder
 				result.Output[sourceIndex],
 				normals[i],
 				source.U,
-				source.V,
+				flipVForUnit ? 1f - source.V : source.V,
 				influencesByVertex[i]);
 		}
 
@@ -115,6 +116,8 @@ public static class RetargetedMeshBuilder
 				key.Variant >= 0 && defaultOffVariants is not null && defaultOffVariants.Contains(key.Variant)))
 			.ToArray();
 
+		NativeHandFit.Apply(vertices, sections, i => result.Aligned[group.VertexIndices[i]], avatarTransformInfo, result.NativeFittedHands);
+		if (fitNativeBody) NativeJointSkin.Apply(vertices, sections, avatarTransformInfo, result.SkinReviewPoses);
 		return new RetargetedMesh(vertices, sections);
 	}
 
@@ -150,7 +153,7 @@ public static class RetargetedMeshBuilder
 		// 必须在**归一化之前**做：它按"三根臂骨占多少"重新切分，前提是权重还是原始比例。
 		// 判据用**最终位置**与**最终骨架的骨头**，所以放在这里（两者都已就绪）。
 		if (byHash.Count > 0)
-			ForearmWeightReweight.Apply(byHash, finalPosition, avatarTransformInfo);
+			ForearmWeightReweight.Apply(byHash, finalPosition, avatarTransformInfo, result.NativeFittedHands);
 		fingerWeights.Apply(byHash, finalPosition, MaxInfluences);
 		jointWeights?.Apply(byHash, finalPosition, MaxInfluences);
 		shoulderWeights?.Apply(byHash, finalPosition, MaxInfluences);
@@ -158,7 +161,12 @@ public static class RetargetedMeshBuilder
 		if (byHash.Count == 0)
 			return [];
 
-		var ordered = byHash.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).Take(MaxInfluences).ToArray();
+		return PackWeights(byHash);
+	}
+
+	internal static IReadOnlyList<RetargetedInfluence> PackWeights(IEnumerable<KeyValuePair<uint, double>> weights)
+	{
+		var ordered = weights.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key).Take(MaxInfluences).ToArray();
 		var total = ordered.Sum(pair => pair.Value);
 		if (total <= 0)
 			return [];
@@ -235,6 +243,13 @@ public static class RetargetedMeshBuilder
 			finalPositions[i] = output[sourceIndex];
 		}
 
+		return TransportNormals(sourcePositions, sourceNormals, finalPositions, buckets);
+	}
+
+	internal static Vec3[] TransportNormals(Vec3[] sourcePositions, Vec3[] sourceNormals, Vec3[] finalPositions,
+		IEnumerable<IReadOnlyList<(int A, int B, int C)>> buckets)
+	{
+		int count = sourcePositions.Length;
 		var accumulated = new Vec3[count];
 		var weights = new double[count];
 		foreach (var bucket in buckets)

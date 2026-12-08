@@ -60,10 +60,21 @@ internal sealed class FingerJointWeights
 
 		// Center each transition on the pivot, where the two adjacent bone transforms agree.
 		var middle = Ramp(Vec3.Dot(point - finger.Middle, finger.MiddleAxis));
-		var distal = Ramp(Vec3.Dot(point - finger.Distal, finger.DistalAxis));
+		var distalDistance = Vec3.Dot(point - finger.Distal, finger.DistalAxis);
+		var distal = Ramp(distalDistance);
 		var firstWeight = (1 - middle) * total;
 		var secondWeight = middle * (1 - distal) * total;
 		var thirdWeight = middle * distal * total;
+		// A short digit can end before the native distal pivot. Fade its source tip weight
+		// into the standard pivot blend as the mesh approaches that pivot.
+		var sourceTip = weights.GetValueOrDefault(finger.Third) * (1 - Ramp(distalDistance + BlendWidth * .5));
+		if (sourceTip > thirdWeight)
+		{
+			var remainingScale = (total - sourceTip) / (total - thirdWeight);
+			firstWeight *= remainingScale;
+			secondWeight *= remainingScale;
+			thirdWeight = sourceTip;
+		}
 		var newCount = (firstWeight > 0 ? 1 : 0) + (secondWeight > 0 ? 1 : 0) + (thirdWeight > 0 ? 1 : 0);
 		if (weights.Count - count + newCount > influenceLimit)
 			return;

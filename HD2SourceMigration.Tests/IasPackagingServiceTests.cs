@@ -8,7 +8,7 @@ public sealed class IasPackagingServiceTests : IDisposable
 	private readonly string root = Directory.CreateTempSubdirectory("ias-pack-tests-").FullName;
 
 	[Theory]
-	[InlineData("extension", "必须是存在的 .vpk")]
+	[InlineData("extension", "受支持角色源文件")]
 	[InlineData("name", "模型名称")]
 	[InlineData("id", "全零")]
 	[InlineData("gender", "骨架性别")]
@@ -50,6 +50,99 @@ public sealed class IasPackagingServiceTests : IDisposable
 		Assert.Contains(result.Errors, error => error.Contains("HD2SDK-AQ-Edition") && error.Contains("resource_binding_targets.json"));
 		if (isVpk)
 			Assert.Contains(result.Errors, error => error.Contains("texconv.exe") && error.Contains("github.com/microsoft/DirectXTex"));
+	}
+
+	[Theory]
+	[InlineData("a.gma")]
+	[InlineData("a.glb")]
+	[InlineData("a.fbx")]
+	[InlineData("a.vrm")]
+	[InlineData("a.unitypackage")]
+	[InlineData("a.pmx.zip")]
+	[InlineData("a.vpk")]
+	public async Task SourceFormatsPassInputValidation(string fileName)
+	{
+		var source = Path.Combine(root, fileName);
+		File.WriteAllBytes(source, []);
+
+		var result = await new IasPackagingService(new FailingLocator()).ConvertSourceAsync(source, Options());
+
+		Assert.Equal("stub-dependencies", Assert.Single(result.Errors));
+	}
+
+	[Theory]
+	[InlineData("a.txt")]
+	[InlineData("a.zip")]
+	[InlineData("a.obj")]
+	public async Task UnsupportedSourceExtensionIsRejectedWithSupportedList(string fileName)
+	{
+		var source = Path.Combine(root, fileName);
+		File.WriteAllBytes(source, []);
+
+		var result = await new IasPackagingService(new FailingLocator()).ConvertSourceAsync(source, Options());
+
+		var error = Assert.Single(result.Errors);
+		Assert.Contains("受支持角色源文件", error);
+		Assert.Contains(".gma", error);
+		Assert.Contains(".unitypackage", error);
+	}
+
+	[Fact]
+	public async Task EmbeddedSourceIgnoresMaterialVpksAndL4d2DirectoryWithWarning()
+	{
+		var source = Path.Combine(root, "model.glb");
+		File.WriteAllBytes(source, []);
+		var options = Options() with
+		{
+			MaterialVpkPaths = [Path.Combine(root, "missing_material.vpk")],
+			L4d2Directory = Path.Combine(root, "missing-l4d2"),
+		};
+
+		var result = await new IasPackagingService(new FailingLocator()).ConvertSourceAsync(source, options);
+
+		Assert.Equal("stub-dependencies", Assert.Single(result.Errors));
+		Assert.Contains(result.Warnings, warning => warning.Contains("自包含") && warning.Contains("已忽略"));
+	}
+
+	[Fact]
+	public async Task GmaAndVpkStillValidateMaterialVpks()
+	{
+		foreach (var fileName in new[] { "a.gma", "a.vpk" })
+		{
+			var source = Path.Combine(root, fileName);
+			File.WriteAllBytes(source, []);
+			var options = Options() with { MaterialVpkPaths = [Path.Combine(root, "missing_material.vpk")] };
+
+			var result = await new IasPackagingService(new FailingLocator()).ConvertSourceAsync(source, options);
+
+			Assert.Contains("材质来源必须是存在的 .vpk 文件", Assert.Single(result.Errors));
+			Assert.Empty(result.Warnings);
+		}
+	}
+
+	[Theory]
+	[InlineData("a.vpk", false)]
+	[InlineData("a.gma", false)]
+	[InlineData("a.glb", true)]
+	[InlineData("a.fbx", true)]
+	[InlineData("a.vrm", true)]
+	[InlineData("a.unitypackage", true)]
+	[InlineData("a.pmx.zip", true)]
+	public void UvVerticalFlipFollowsNormalModRule(string fileName, bool flips) =>
+		Assert.Equal(flips, VpkExtractor.FlipsV(fileName));
+
+	[Fact]
+	public void UnitTipBonesFollowOnlyTheExtraBonesTheUnitCarries()
+	{
+		var tips = new Dictionary<string, HD2SourceMigration.Retarget.RetargetExtraBone>(StringComparer.Ordinal);
+		foreach (var name in new[] { "Choker", "Strap", "Hair" })
+			tips[name] = new HD2SourceMigration.Retarget.RetargetExtraBone(name + "_HD2PB_Tip", 1, 0, default);
+
+		// 只带 Hair 的 Unit 不能拿到 Choker / Strap 的末端骨，否则链只剩末端、官方 2.0 转换器会拒绝整包。
+		Assert.Equal(["Hair_HD2PB_Tip"], VpkExtractor.TipNamesForSelectedExtras(["Hair", "Hair"], tips));
+		Assert.Empty(VpkExtractor.TipNamesForSelectedExtras(["Spine_Unrelated"], tips));
+		Assert.Equal(["Choker_HD2PB_Tip", "Hair_HD2PB_Tip"],
+			VpkExtractor.TipNamesForSelectedExtras(["Choker", "Hair"], tips));
 	}
 
 	[Fact]
@@ -142,6 +235,12 @@ public sealed class IasPackagingServiceTests : IDisposable
 	}
 
 	public void Dispose() => Directory.Delete(root, recursive: true);
+
+	private sealed class FailingLocator : IasDependencyLocator
+	{
+		public IasDependencyResolution Locate(IasPackagingOptions options, bool requiresTexconv) =>
+			new(null, ["stub-dependencies"]);
+	}
 
 	private sealed class StubLocator(string path) : IasDependencyLocator
 	{

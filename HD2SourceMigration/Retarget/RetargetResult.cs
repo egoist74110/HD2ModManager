@@ -79,6 +79,9 @@ public sealed record RetargetResult(
 	IReadOnlyDictionary<string, string> JiggleAnchors,
 	RetargetMetrics Metrics)
 {
+	internal IReadOnlySet<string> NativeFittedHands { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+	internal IReadOnlyList<IReadOnlyDictionary<uint, Mat4>> SkinReviewPoses { get; init; } = [];
+
 	internal bool ShoulderTwist { get; init; }
 
 	internal bool ShoulderFix { get; init; }

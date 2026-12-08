@@ -188,23 +188,23 @@ public static class PhysBoneContainerEmbedder
 		{
 			if (!File.Exists(explicitPath))
 			{
-				reason = $"来源 VPK 不存在：{explicitPath}";
+				reason = $"找不到来源文件：{explicitPath}";
 				return null;
 			}
 
 			return explicitPath;
 		}
 
-		var found = Directory.EnumerateFiles(modDirectory, "*.vpk", SearchOption.TopDirectoryOnly).ToArray();
+		var found = Directory.EnumerateFiles(modDirectory).Where(HD2SourceModel.SourceAssetArchive.IsSupportedPath).ToArray();
 		if (found.Length == 1)
 			return found[0];
 		if (found.Length == 0)
 		{
-			reason = $"Mod 目录里既没有 {PhysBoneRigSidecar.FileName} 也没有 .vpk，无从取物理参数";
+			reason = $"Mod 目录里找不到 {PhysBoneRigSidecar.FileName} 或来源模型文件";
 			return null;
 		}
 
-		reason = "Mod 目录里有多个 .vpk，判断不出哪一个是这套护甲的来源（"
+		reason = "Mod 目录里有多个来源包，判断不出哪一个是这套护甲的来源（"
 			+ string.Join("、", found.Select(Path.GetFileName))
 			+ "）；重新导入一次即可带上来源 rig";
 		return null;

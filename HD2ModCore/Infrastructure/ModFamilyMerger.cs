@@ -83,9 +83,7 @@ public sealed class ModFamilyMerger
 			var payload = ModNodePayloadLayout.TryGetExistingVpkPatchDirectory(directory);
 			var isModel = payload is not null
 				&& File.Exists(Path.Combine(payload, VpkCustomModelFile.FileName));
-			var sources = Directory
-				.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly)
-				.Where(path => !IsVolume(path))
+			var sources = SourcePackageFiles.Enumerate(directory)
 				.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
 				.ToArray();
 			if (sources.Length == 0) continue;
@@ -158,7 +156,7 @@ public sealed class ModFamilyMerger
 			foreach (var material in family.Materials)
 			{
 				var materialDirectory = Path.Combine(modsRootDirectory, material.DirectoryName);
-				foreach (var source in material.SourceVpks)
+				foreach (var source in material.SourceVpks.SelectMany(SourcePackageFiles.EnumeratePayload))
 				{
 					var target = Path.Combine(modelDirectory, Path.GetFileName(source));
 					if (File.Exists(target))
@@ -206,16 +204,9 @@ public sealed class ModFamilyMerger
 			rebuilt.Add(family.Model.DirectoryName);
 			merged++;
 			notes.Add($"{family.Model.DirectoryName}：并进 {family.Materials.Count} 个材质包、"
-				+ $"{family.Materials.Sum(item => item.SourceVpks.Count)} 个 VPK，已重构建。");
+				+ $"{family.Materials.Sum(item => item.SourceVpks.Count)} 个来源包，已重构建。");
 		}
 
 		return new ModFamilyMergeOutcome(merged, moved, rebuilt, notes, errors);
-	}
-
-	/// <summary>纯数字分卷（<c>xxx_001.vpk</c>）：由 <c>_dir.vpk</c> 引用，单列出来会被重复转换。</summary>
-	private static bool IsVolume(string path)
-	{
-		var stem = Path.GetFileNameWithoutExtension(path);
-		return stem.Length > 4 && stem[^4] == '_' && stem[^3..].All(char.IsAsciiDigit);
 	}
 }

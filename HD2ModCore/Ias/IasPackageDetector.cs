@@ -3,7 +3,7 @@ using HD2ModCore.Infrastructure;
 
 namespace HD2ModCore.Ias;
 
-public enum IasInputKind { IasPackage, PatchMod, L4d2Vpk, Unsupported, Archive }
+public enum IasInputKind { IasPackage, PatchMod, L4d2Vpk, Unsupported, Archive, SourceModel }
 
 public static class IasPackageDetector
 {
@@ -16,7 +16,7 @@ public static class IasPackageDetector
 	// 拖动期间只检查入口，目录和压缩包留到放下后识别。
 	public static bool MayAccept(string path)
 	{
-		try { return Directory.Exists(path) || File.Exists(path) && (IsVpk(path) || IsArchive(path, out _)); }
+		try { return Directory.Exists(path) || File.Exists(path) && (IsVpk(path) || IsSourceModel(path) || IsArchive(path, out _)); }
 		catch (IOException) { return false; }
 		catch (UnauthorizedAccessException) { return false; }
 	}
@@ -28,6 +28,8 @@ public static class IasPackageDetector
 		{
 			if (Directory.Exists(path)) return ClassifyNames(Directory.EnumerateFiles(path, "*", SafeEnumeration));
 			if (!File.Exists(path)) return IasInputKind.Unsupported;
+			// PMX / VRChat 源模型本身就是 zip，必须先于“压缩包”判断。
+			if (IsSourceModel(path)) return IasInputKind.SourceModel;
 			if (IsArchive(path, out _))
 				return ClassifyNames(Extractor.ListAsync(path).GetAwaiter().GetResult());
 			if (IsVpk(path)) return IasInputKind.L4d2Vpk;
@@ -67,6 +69,47 @@ public static class IasPackageDetector
 	internal static bool IsMarker(string path) =>
 		Path.GetFileName(path).Equals("mod_group.json", StringComparison.OrdinalIgnoreCase);
 
+	/// <summary>
+	/// 角色源模型文件：.gma、.glb、.fbx、.vrm、.unitypackage、.pmx.zip，以及含 PMX / VRChat 模型的 zip。
+	/// 求生 VPK 不算（它有自己的主体分组流程）。
+	/// </summary>
+	public static bool IsSourceModel(string path)
+	{
+		try { return !IsVpk(path) && File.Exists(path) && HD2SourceModel.SourceAssetArchive.IsSupportedPath(path); }
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException) { return false; }
+	}
+
+	/// <summary>源文件的格式名：求生 VPK / GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat。</summary>
+	public static string DescribeSourceFormat(string path)
+	{
+		var name = path.ToLowerInvariant();
+		if (name.EndsWith(".vpk", StringComparison.Ordinal)) return "求生 VPK";
+		if (name.EndsWith(".gma", StringComparison.Ordinal)) return "GMod";
+		if (name.EndsWith(".pmx.zip", StringComparison.Ordinal)) return "PMX";
+		if (name.EndsWith(".glb", StringComparison.Ordinal)) return "GLB";
+		if (name.EndsWith(".fbx", StringComparison.Ordinal)) return "FBX";
+		if (name.EndsWith(".vrm", StringComparison.Ordinal)) return "VRM";
+		if (name.EndsWith(".unitypackage", StringComparison.Ordinal)) return "Unity 包";
+		if (name.EndsWith(".zip", StringComparison.Ordinal) && File.Exists(path))
+		{
+			try
+			{
+				using var zip = ZipFile.OpenRead(path);
+				return zip.Entries.Any(entry => entry.FullName.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) ? "PMX" : "VRChat";
+			}
+			catch (Exception error) when (error is IOException or InvalidDataException) { }
+		}
+		return "源模型";
+	}
+
+	/// <summary>源模型的默认显示名：文件名去掉扩展名；.pmx.zip 一并去掉 .pmx。</summary>
+	public static string SourceDisplayName(string path)
+	{
+		var stem = Path.GetFileNameWithoutExtension(path);
+		return path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) && stem.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
+			? stem[..^4] : stem;
+	}
+
 	public static bool IsVpk(string path) => path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
 
 	public static bool IsNamedMain(string path)
@@ -102,6 +145,11 @@ public static class IasPackageDetector
 		!path.EndsWith(".gpu_resources", StringComparison.OrdinalIgnoreCase) &&
 		!path.EndsWith(".stream", StringComparison.OrdinalIgnoreCase);
 
+	// 只看文件名：目录或压缩包里的 .gma / .glb / .fbx / .vrm / .unitypackage / .pmx.zip。
+	private static bool HasSourceModelExtension(string entry) =>
+		entry.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
+		Path.GetExtension(entry).ToLowerInvariant() is ".gma" or ".glb" or ".fbx" or ".vrm" or ".unitypackage";
+
 	private static IasInputKind ClassifyNames(IEnumerable<string> entries)
 	{
 		var kind = IasInputKind.Unsupported;
@@ -112,6 +160,7 @@ public static class IasPackageDetector
 				return IasInputKind.IasPackage;
 			if (IsPatchPayload(entry)) kind = IasInputKind.PatchMod;
 			else if (kind != IasInputKind.PatchMod && IsVpk(entry)) kind = IasInputKind.L4d2Vpk;
+			else if (kind is IasInputKind.Unsupported or IasInputKind.Archive && HasSourceModelExtension(entry)) kind = IasInputKind.SourceModel;
 			else if (kind == IasInputKind.Unsupported &&
 				Path.GetExtension(entry).ToLowerInvariant() is ".zip" or ".rar" or ".7z") kind = IasInputKind.Archive;
 		}

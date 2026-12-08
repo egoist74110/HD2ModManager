@@ -17,6 +17,11 @@ public sealed record IasPackArguments
 	public bool WithPhysics { get; init; } = true;
 	public bool AutoPhysics { get; init; }
 
+	/// <summary>只设置了 --id（ias review 只用它）。</summary>
+	internal bool IsReviewOnly => Generator is null && AqSdk is null && Texconv is null && RigGender is null &&
+		L4d2Directory is null && MaterialVpkPaths.Count == 0 && ModelStem is null && BodyArchive is null &&
+		HelmetArchive is null && WithPhysics && !AutoPhysics;
+
 	internal IasPackArguments WithValue(string option, string value)
 	{
 		return option switch
@@ -40,7 +45,7 @@ internal static class CliIasPackaging
 {
 	internal static async Task<int> RunAsync(string[] command, CliInvocation invocation)
 	{
-		const string usage = "hd2mod ias pack hd2|l4d2 <输入> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>] [--material-vpk <文件>（l4d2，可重复）] [--model-stem <路径>] [--body-archive <归档> --helmet-archive <归档>（l4d2）] [--json]";
+		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：.vpk/.gma/.glb/.fbx/.vrm/.unitypackage/PMX zip/VRChat zip） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--model-stem <路径>] [--body-archive <归档> --helmet-archive <归档>（l4d2）] [--json]";
 		if (command.Length == 3 && command[2] == "help")
 		{
 			if (invocation.Options.Json) CliOutput.WriteJson(new { help = usage });
@@ -48,15 +53,15 @@ internal static class CliIasPackaging
 			return 0;
 		}
 		var global = invocation.Options;
-		if (command.Length != 4 || command[2] is not ("hd2" or "l4d2")
+		if (command.Length != 4 || command[2] is not ("hd2" or "l4d2" or "source")
 			|| string.IsNullOrWhiteSpace(global.Output) || string.IsNullOrWhiteSpace(global.GameData))
 			throw new CliUserException("InvalidIasPackArguments", usage);
 
 		var pack = global.IasPack ?? new();
 		if (command[2] == "hd2" && pack.MaterialVpkPaths.Count != 0)
-			throw new CliUserException("InvalidIasPackArguments", "--material-vpk 仅用于 l4d2。");
+			throw new CliUserException("InvalidIasPackArguments", "--material-vpk 仅用于 l4d2 / source。");
 		if (command[2] == "hd2" && (pack.BodyArchive is not null || pack.HelmetArchive is not null))
-			throw new CliUserException("InvalidIasPackArguments", "底子护甲和头盔参数仅用于 l4d2。普通 Mod 按自身归档匹配。");
+			throw new CliUserException("InvalidIasPackArguments", "底子护甲和头盔参数仅用于 l4d2 / source。普通 Mod 按自身归档匹配。");
 		var gender = pack.RigGender?.ToLowerInvariant() switch
 		{
 			null or "female" => IasRigGender.Female,
@@ -97,7 +102,7 @@ internal static class CliIasPackaging
 		{
 			result = command[2] == "hd2"
 				? await service.ConvertPatchModAsync(invocation.Command[3], options, ct: cancellation.Token).ConfigureAwait(false)
-				: await service.ConvertL4d2VpkAsync(invocation.Command[3], options, ct: cancellation.Token).ConfigureAwait(false);
+				: await service.ConvertSourceAsync(invocation.Command[3], options, ct: cancellation.Token).ConfigureAwait(false);
 		}
 		finally { Console.CancelKeyPress -= cancel; }
 

@@ -702,6 +702,39 @@ public sealed class SourceMaterialConverter
 	/// 没有底色是**真失败**，不能悄悄跳过（那会让模型引用一个没写出去的材质 id）。
 	/// </summary>
 	public IReadOnlyCollection<string>? ModelMaterialNames { get; set; }
+	private IReadOnlyList<SourceVertex>? alphaVertices;
+	private ILookup<string, SourceTriangle>? alphaTriangles;
+	private HashSet<string>? explicitlyMaskedAtlases;
+
+	public void SetModelAlphaGeometry(SourceGeometry geometry, IReadOnlyList<string> materials)
+	{
+		alphaVertices = geometry.Vertices;
+		alphaTriangles = geometry.Triangles.Where(t => t.MaterialIndex >= 0 && t.MaterialIndex < materials.Count)
+			.ToLookup(t => CutoutMesh.StemOf(materials[t.MaterialIndex]), StringComparer.OrdinalIgnoreCase);
+		explicitlyMaskedAtlases = new(StringComparer.OrdinalIgnoreCase);
+		var include = source.CreateIncludeReader();
+		foreach (var group in alphaTriangles)
+		{
+			if (!source.TryReadVmt(group.Key, out var bytes)) continue;
+			var vmt = VmtDocument.Parse(bytes, include);
+			if ((vmt.WantsAlphaTest || vmt.WantsTranslucency) && vmt.BaseTexture is { } texture)
+				explicitlyMaskedAtlases.Add(VmtDocument.NormalizePath(texture));
+		}
+	}
+
+	internal static MaterialAlphaMode ResolveAlphaIntent(VmtDocument vmt, MaterialAlpha measured, bool atlasHasExplicitOpacity = false)
+	{
+		// Alpha-to-coverage modifies alpha testing; it does not enable transparency on its own.
+		if (vmt.WantsTranslucency || (vmt.WantsAlphaTest && vmt.WantsAlphaToCoverage)) return MaterialAlphaMode.Translucent;
+		if (vmt.WantsAlphaTest) return MaterialAlphaMode.Cutout;
+		// If the author explicitly enabled alpha on other uses of this atlas,
+		// an unmarked material sharing it uses Source's opaque default.
+		if (atlasHasExplicitOpacity || vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null ||
+			vmt.IsEnabled("$basealphaenvmapmask") || vmt.IsEnabled("$basemapalphaphongmask") ||
+			vmt.IsEnabled("$blendtintbybasealpha") || vmt.IsEnabled("$selfillum"))
+			return MaterialAlphaMode.Opaque;
+		return measured.Mode;
+	}
 
 	/// <summary>
 	/// 纯色贴图的编码结果，按"名字 + 颜色"缓存。
@@ -1170,7 +1203,7 @@ public sealed class SourceMaterialConverter
 		=> alphaExperiment != AlphaExperiment.None && useAlphaClip;
 
 	/// <summary><c>translucent</c> 模板的变量 id（SDK <c>hashlists/shadervariables.txt</c>）。</summary>
-	private const uint TranslucentOpacityBaseVariableId = 0xab58e70d;
+	internal const uint TranslucentOpacityBaseVariableId = 0xab58e70d;
 
 	private const uint TranslucentBaseColorVariableId = 0xcb577b8f;
 
@@ -1629,7 +1662,7 @@ public sealed class SourceMaterialConverter
 	/// （texconv 不认 RGB888 这种没有 DXGI 对应的布局），否则整条路会卡在"这张贴图是未压缩的"。
 	/// </para>
 	/// </summary>
-	private static byte[] BuildSourceDds(VtfFile vtf)
+	internal static byte[] BuildSourceDds(VtfFile vtf)
 	{
 		var dxgi = VtfFile.ToDxgi(vtf.HighResFormat);
 		return dxgi is not null
@@ -2595,6 +2628,12 @@ public sealed class SourceMaterialConverter
 		var sourceBaseRgba = rgba;
 		var sourceBaseWidth = vtf.Width;
 		var sourceBaseHeight = vtf.Height;
+		// VVD UVs already match HD2's top-origin write-out convention.
+		var alpha = hasSourceOpacity && !vmt.WantsAdditive && alphaVertices is not null && alphaTriangles is not null
+			? MaterialAlpha.Measure(rgba, vtf.Width, vtf.Height, alphaVertices, alphaTriangles[stem], topOriginV: true)
+			: default;
+		var alphaIntent = ResolveAlphaIntent(vmt, alpha,
+			explicitlyMaskedAtlases?.Contains(VmtDocument.NormalizePath(baseTexture)) == true);
 
 		// matcap 承载表面 = **tint 高 ∧ 底色没有自己的外观 ∧ alpha 不承担形状**。
 		//
@@ -2728,39 +2767,21 @@ public sealed class SourceMaterialConverter
 		// `rgba` 早已被换成 matcap 图像，于是"保留源底色"实际保留的是**那张金属球面图**
 		// （亮度与亮银接近）—— 用户实测"MourningVeil 无变化"，因为确实几乎没变。
 		// 修正办法不是调数值，而是把顺序理顺：**先知道模板能不能表达金属，再决定要不要换底色**。
-		// **裁切意图：只声明 `$alphatest` 的件不算"要裁"。**
-		//
-		// 这是从实机结果反推、并用包里数据验证过的（2026-11-14）：
-		//
-		//   · 结果：L4D2 里耳坠 / 项链 / 头冠这些件**必定完整渲染**（用户实机对照确认）；
-		//   · 数据 1：`mat_metal1_earings` 的底图 `Mat_Metal`（DXT5）在它自己 UV 覆盖的
-		//     37,412 个 texel 里有 **40.8% 的 alpha < 128** —— 若按底图 alpha 硬裁，
-		//     这些件必然被打出大片洞，与"完整渲染"直接矛盾；
-		//   · 数据 2：同件声明的 `$mask1`（`Mat_Metal_mask1`，1024² DXT5）**A 通道 min=max=255**，
-		//     即"处处不透明"；
-		//   · 文档：`$mask1` 的通道约定是 R=matcap 蒙版 / G=lightwarp V / B=matcap2 蒙版 / A=AO，
-		//     且未打包的通道默认纯白。
-		//
-		// ⇒ NekoToon 的 `$alphatest` 取样的是 **mask 那一路**，不是底图 alpha。用底图 alpha 去裁
-		// 就是我们"耳坠被打洞"的根因。
-		//
-		// 反过来，`$translucent`（混合）按定义用底图 alpha —— 胸部纹身的图案正来自那里，
-		// 所以那一类必须保留裁切。两条实测互相印证。
-		//
-		// 要回到"`$alphatest` 也按底图 alpha 裁"：`HD2_CUTOUT_ALPHATEST=cut`。
-		fullyTransparent = !IsGeometryCut(stem)
-			&& vmt.WantsTransparency
-			&& !vmt.WantsAdditive
-			&& baseAlpha.IsEffectivelyTransparent;
+		// A standalone material pack has no UVs. Retain its legacy near-empty
+		// translucency fallback. Model conversions keep the source color texture.
+		fullyTransparent = alphaVertices is null && !source.HasEmbeddedPrimary && !IsGeometryCut(stem)
+			&& vmt.WantsTranslucency && !vmt.WantsAlphaTest && !vmt.WantsAdditive && baseAlpha.IsEffectivelyTransparent;
+		var declaredAlpha = vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null;
+		if (alpha.Total > 0 && (declaredAlpha ? alphaIntent != alpha.Mode : alphaIntent != MaterialAlphaMode.Opaque))
+			notices.Add(declaredAlpha
+				? $"SOURCE_ALPHA_DECLARATION · {stem} / {baseTexture}：VMT={alphaIntent}，UV alpha={alpha}；保留 VMT 声明。"
+				: $"SOURCE_ALPHA_MODE · {stem} / {baseTexture}：{alpha}");
 
-		var wantsCutout = vmt.WantsTranslucency
-			|| vmt.WantsAlphaToCoverage
-			|| vmt.WantsAdditive
-			|| (vmt.WantsAlphaTest && !AlphatestDisabled);
-
-		var provisionalUseAlphaClip = !fullyTransparent
-			&& !IsGeometryCut(stem)
-			&& ShouldUseAlphaClip(wantsCutout, hasSourceOpacity, baseAlpha, vmt.WantsAlphaTest, vmt.WantsAdditive);
+		var wantsAlphaClip = !fullyTransparent && !IsGeometryCut(stem) && hasSourceOpacity &&
+			(vmt.WantsAdditive
+				? ShouldUseAlphaClip(true, true, baseAlpha, vmt.WantsAlphaTest, wantsAdditive: true)
+				: alphaIntent != MaterialAlphaMode.Opaque && (!AlphatestDisabled || alphaIntent != MaterialAlphaMode.Cutout || !vmt.WantsAlphaTest));
+		var provisionalUseAlphaClip = wantsAlphaClip;
 		if (provisionalUseAlphaClip && matcapIsMetal && metalCutout == MetalCutoutPolicy.MetalWins)
 			provisionalUseAlphaClip = false;   // MetalWins 会放弃镂空、回到 advanced
 		var provisionalTemplate = ResolveTemplate(provisionalUseAlphaClip);
@@ -2982,74 +3003,8 @@ public sealed class SourceMaterialConverter
 		var emissionTexture = vmt.Value("$emissiontexture");
 		var emissionTint = MaterialAppearance.ParseTint(vmt.Value("$emissiontint"));
 
-		bool useAlphaClip;
+		var useAlphaClip = wantsAlphaClip;
 		{
-			// 模板选择：**VMT 开关 ∧ 贴图真有 alpha** 才切 alphaclip。
-			// 只看开关会误判——装饰件常写 `$alphatest 1` 但贴图是 1×1 无 alpha（M7 就漏了 3 组）。
-			//
-			// ⚠️ **Albedo 模式下不切 alphaclip，理由有两条，都指向同一个结论：**
-			//
-			// 1. 语义上：源侧这些材质写着 `$alphatest 1`，但镂空信息在**底色的 alpha** 里，
-			//    而它们的底色是 1×1 不透明占位图（实测 `Ornament_metal_Underwear.vtf` 91 字节）
-			//    —— 也就是说源侧**实际什么都没裁掉**。matcap 是光泽图，不是遮罩。
-			//    照抄"没裁"才是忠实的；拿 matcap 的 alpha 当遮罩会把金属件穿出洞。
-			// 2. 不变量上：金 / 银两版的 `11.vtf` 内容不同。模板判定一旦依赖内容，
-			//    两版就会得到不同的 TOC —— 而它们必须同号互换。
-			// Metal 模式同样不切 alphaclip：底色将被整片归一成 F0，源侧的 alpha 不再有意义。
-			//
-			// ⚠️ **`$translucent` 仍然映射到 alphaclip —— 这是实机 A/B 逼出来的结论，别"修正"它。**
-			//
-			// 我曾认为"`$translucent` 是 alpha 混合、HD2 表达不了，当硬裁会删掉 58.8% 的
-			// 像素"，于是把它改成"退成不透明（advanced）"。实机结果是：
-			// **布料件（袖套 / 美甲底布）整片不见了，改动之前是好的。**
-			// 拿发布版二进制做同参数 A/B 也证实：发布版把这些布料做成 alphaclip，显示正常；
-			// 改成 advanced 之后看不见。也就是说那些 alpha 图案不是"多余的花纹"，
-			// 而是这些件**唯一**的形状来源；不透明反而露出了不该画的整片 UV 区域。
-			//
-			// 所以这里按"源侧要不要透明"来判（`WantsTransparency`），与发布版一致。
-			// `WantsAlphaTest` / `WantsTranslucency` 的区分仍然保留（报告里要说清是哪种），
-			// 但**不改变模板选择**。
-			// ⚠️ **金属件现在也会走 alphaclip**（曾经在这里被强行关掉）。
-			//
-			// 当时关掉的理由是"Metal 模式下底色会被整片归一成 F0，源侧的 alpha 不再有意义"。
-			// 现在不再一刀切：**镂空和金属在 HD2 里无法共存**（见 <see cref="MetalCutoutPolicy"/>），
-			// 所以取舍交给 `--metal-cutout`：默认保镂空，可选保金属。
-			// 实测 MourningVeil 的金属饰品全是 `$alphatest 1` + alpha 镂空，
-			// 一刀切成 advanced 就等于既没有镂空也没有金属——那是最坏的一种。
-			// 几何已裁过（--cutout-geometry）就不再做 alpha 测试：洞已经在网格里了，
-			// 再裁一遍等于把边啃掉，而且白白失去 advanced 的金属度。
-			// **几乎全透明**的件单独成一档：不镂空、不抖动，交给 translucent 纯色透明材质。
-			// 判据只看数据（像素占比），不看材质名；`$additive` 除外（黑底必须靠 alphaclip 逐像素裁掉）。
-			fullyTransparent = !IsGeometryCut(stem)
-				&& vmt.WantsTransparency
-				&& !vmt.WantsAdditive
-				&& baseAlpha.IsEffectivelyTransparent;
-
-			// 「几乎全不透明」的件：源侧写了透明键，但 alpha 实质上是不透明的
-			// （≥95% 像素 alpha ≥ 250）。按不透明处理，否则会变成"半透明 + 一脸雀斑"。
-			if (!fullyTransparent
-				&& vmt.WantsTransparency
-				&& baseAlpha.IsEffectivelyOpaque
-				&& !IsGeometryCut(stem))
-			{
-				notices.Add(
-					$"{stem}：源侧写了透明键（$alphatest/$translucent/$additive），但底色 {1 - baseAlpha.Coverage:P0} 的像素"
-					+ "是不透明的 —— 按**不透明**处理（不做镂空、也不抖动，避免出现半透明与噪点）。");
-			}
-			useAlphaClip = !fullyTransparent
-				&& !IsGeometryCut(stem)
-				// **没有真底图的件不做镂空。**
-				//
-				// 这类件的 `textureName` 会被改写成 `<matcap>_f0`（合成底色），而遮罩仍然是从
-				// `SourceBaseRgba` 采的 —— 那份像素在这个分支里**不是这件的底图**。于是所有走
-				// "合成底色"的件共用同一张别人的 alpha：
-				//   实测（2026-11-14，人眼对照图 mask-vs-real.png）：
-				//     mat_metal1_earings / mat_accmetal_necklace 都落到 matcap_metal11_f0，
-				//     两者拿到同一张遮罩 0xbc21456cdb7e0902，其内容逐像素等于 `Mat_ACCMetal` 的 alpha
-				//     （平均绝对差 0.0、一致 100%），而它们的底图分别是 `Mat_Metal` / `Mat_ACCMetal`。
-				//   结果就是"裁切位置和件没关系"——耳坠、月牙被打出假洞。
-				&& ShouldUseAlphaClip(vmt.WantsTransparency, hasSourceOpacity, baseAlpha, vmt.WantsAlphaTest, vmt.WantsAdditive);
-
 			// 诊断：这条链上"整件消失"的每一次都只能靠猜，所以把判据的四个输入打出来。
 			// `HD2MOD_CUTOUT_DEBUG=1` 时每个材质一行（走 Console，管线可能会吞，见下）。
 			//
@@ -3141,19 +3096,6 @@ public sealed class SourceMaterialConverter
 					+ "做不出镂空遮罩，已按不透明处理（保住底色与金属度，不会整片消失）。");
 			}
 
-			// 源侧要透明、底图也在，但 alpha **几乎整片是透明的** ⇒ 这不是"半透明"，
-			// 而是"没有可用的镂空数据"。必须说出来：这一档以前会走 alphaclip，遮罩几乎全黑，
-			// **整件东西在游戏里干净地消失**，而报告里一个字都没有
-			// （实测：`二阶堂希罗` 的裙子 hirocloth2，10 张遮罩 R 均值 1、可见像素 0.47%）。
-			if (!useAlphaClip && hasSourceOpacity && vmt.WantsTransparency
-				&& !vmt.WantsAlphaTest && !vmt.WantsAdditive && baseAlpha.VisibleCoverage < AlphaStats.MinimumVisibleCoverage)
-			{
-				notices.Add(
-					$"{stem}：源侧声明了 $translucent，但底色 alpha 几乎整片透明"
-					+ $"（只有 {baseAlpha.VisibleCoverage:P1} 的像素可见）—— 已按不透明处理。"
-					+ "若照 alpha 裁，这一件会被整片裁光（遮罩几乎全黑），在游戏里直接消失。");
-			}
-
 			// "既要镂空又是金属"只能二选一：选 MetalWins 就放弃镂空、走 advanced 换回金属度。
 			if (useAlphaClip && matcapIsMetal && metalCutout == MetalCutoutPolicy.MetalWins)
 			{
@@ -3165,22 +3107,7 @@ public sealed class SourceMaterialConverter
 			}
 		}
 
-		// 半透明落地方式的说明。**必须说出来**——否则用户只会看到"袖套没透明"，
-		// 或者更糟：以为我们又把东西弄丢了。
-		//
-		// ⚠️ **2026-11-14 改口径：纯 `$translucent` 不再做镂空，按不透明处理。**
-		//
-		// 原来的做法是抖动（点阵近似半透明）。在"每件都有自己的镂空图"上还行，但在这类
-		// **多件共用一张装饰件图集**的模型上会把整片打穿：实测 MourningVeil 的
-		// `mat_clothop_on_earings` / `mat_clothop_on_necklace`（底图都是 `Mat_Metal` 那张
-		// 装饰件图集，alpha 里 42% 是图集空白）——用户实机截图是"挂钟耳坠和胸前月牙被打出
-		// 一堆不该有的洞"。把遮罩换成纯白（完全不裁）后同一批件立刻正常，判定就在遮罩上。
-		//
-		// 语义上也站得住：`$translucent` 是**混合**，HD2 的 `alphaclip` 只能**硬裁**；
-		// 拿混合用的 alpha 去硬裁，等于把"半透明"读成"没有"。而 `$alphatest` 的 alpha
-		// 本来就是硬裁语义，照搬是正确的 —— 所以只放行 `$alphatest`。
-		//
-		// 想恢复抖动近似：`HD2_TRANSLUCENT_CUTOUT=1`。
+		// Report the approximation and retain the explicit cutout override.
 		if (useAlphaClip && vmt.WantsAdditive)
 		{
 			notices.Add(baseAlpha.IsEmpty
@@ -3302,7 +3229,7 @@ public sealed class SourceMaterialConverter
 			// 抖动是**默认**的半透明落地方式，但只给"源侧真的要半透明"的材质：
 			// `$translucent`（想混合，HD2 表达不了）与 `$allowalphatocoverage`（源侧自己就在抖）。
 			// 纯 `$alphatest` 继续硬裁——那是 Source 的原语义（低于参考值丢弃），蕾丝/镂空靠它。
-			UseDither: useAlphaClip && vmt.WantsDitheredTransparency)
+			UseDither: useAlphaClip && (vmt.WantsAdditive ? vmt.WantsDitheredTransparency : alphaIntent == MaterialAlphaMode.Translucent))
 		{
 			BumpTexture = bumpTextureName,
 			MatcapKeepsBaseColour = metalKeepsBaseColour,
@@ -4263,6 +4190,8 @@ public sealed class SourceMaterialConverter
 	/// </summary>
 	private static byte DitherAlpha(byte alpha, int pixelIndex, int width, double gain, int dotScale, double density, DitherPattern pattern)
 	{
+		if (alpha >= MaterialAlpha.OpaqueMin) return 255;
+		if (alpha <= MaterialAlpha.TransparentMax) return 0;
 		const int lowCut = 13;    // ≈5%
 		const int highCut = 242;  // ≈95%
 		var scaled = gain == 1.0 ? alpha : Math.Min(255.0, alpha * gain);

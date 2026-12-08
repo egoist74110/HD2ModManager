@@ -12,6 +12,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModCore.Ias;
+using HD2ModCore.Updates;
 using HD2ModManager.Controls.Actions;
 using HD2ModManager.Enums;
 using HD2ModManager.Services;
@@ -77,6 +78,7 @@ namespace HD2ModManager.ViewModels
         private IIasModuleService? _iasService;
         private IasOperationQueue? _iasQueue;
         private HttpClient? _iasHttp;
+        private readonly IasInstallerUpdateService _iasInstallerUpdates;
         private readonly OptionActivationStore _iasOptionActivations;
         private WorkspaceMode _currentMode;
         private WorkspacePageType _leftPageType;
@@ -268,6 +270,13 @@ namespace HD2ModManager.ViewModels
             _messageCenter = new MessageCenterService(_notificationService, _backgroundTasks);
             // 程序自身更新：启动检查与每日检查；没有部署/导入等后台任务时才允许自动安装。
             AppUpdateService.Initialize(_notificationService, () => !_backgroundTasks.Tasks.Any(task => task.IsActive && !task.IsInformationCenter));
+            _iasInstallerUpdates = new IasInstallerUpdateService(_notificationService,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HD2ModManager", "IasUpdate"),
+                new UpdateNetwork(() => AppUpdateService.Instance?.Updater.View().Prefs.Network ?? UpdateNetworkSettings.Default),
+                () => IasInstallerUpdateService.ReadOfficialVersion() ??
+                    (Version.TryParse(IasComponentStore.GetInstalled(SettingsService.CreateStoragePaths())?.Version, out var version)
+                        ? version : null), DeployOfficialIasAsync, GameProcessProbe.IsGameRunning);
+            _iasInstallerUpdates.Start();
             _informationCenter.ProductionStarted += OnInformationProductionStarted;
             _informationCenter.DiagnosticRecorded += OnInformationDiagnosticRecorded;
             _bottomBar = new BottomBarCoordinator(_selection, _libraryService, _profileService, _notificationService, RefreshCurrentPage);
@@ -1175,7 +1184,8 @@ namespace HD2ModManager.ViewModels
                     }
                     var inputType = iasPackage is not null ? "Ias" : Path.GetExtension(item.Path).ToLowerInvariant() switch
                     {
-                        ".vpk" => "Vpk", ".zip" or ".7z" or ".rar" => "Archive", ".patch" => "Patch", _ => "Other",
+                        ".vpk" => "Vpk", ".gma" => "Gma", ".glb" => "Glb",
+                        ".zip" or ".7z" or ".rar" => "Archive", ".patch" => "Patch", _ => "Other",
                     };
                     using var diagnostic = DiagnosticOperations.Begin(DiagnosticAction.Import, code: inputType);
                     var task = _backgroundTasks.Enqueue(
@@ -1370,6 +1380,7 @@ namespace HD2ModManager.ViewModels
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             await StopIasQueueBeforeCloseAsync();
+            await _iasInstallerUpdates.StopAsync();
             try
             {
                 if (_armorRegistryWorkspacePage is not null)
@@ -1674,8 +1685,8 @@ namespace HD2ModManager.ViewModels
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "选择要导入的 Mod 压缩包",
-                Filter = "Mod Archives|*.zip;*.rar;*.7z|All Files|*.*",
+                Title = "选择要导入的 Mod 文件",
+                Filter = "Mod 文件（压缩包、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*",
                 Multiselect = true,
             };
             if (dialog.ShowDialog() == true)
@@ -2549,7 +2560,15 @@ namespace HD2ModManager.ViewModels
             return _iasWorkspacePage ??= new IasPageViewModel(_iasService,
                 new Views.IasPageDialogs(), _notificationService, FindIasCreatedModName, OpenIasCreatedMod, _iasQueue,
                 SettingsService.GetIasVpkTargets(), SettingsService.SetIasVpkTargets,
-                () => Navigate(WorkspaceMode.Settings), OpenIasLibraryMod);
+                () => Navigate(WorkspaceMode.Settings), OpenIasLibraryMod, _iasInstallerUpdates);
+        }
+
+        private Task<IasOperationResult> DeployOfficialIasAsync(string package, IProgress<IasPageProgress> progress, CancellationToken token)
+        {
+            _iasService ??= CreateIasService();
+            return _iasService is IasModuleService service
+                ? service.DeployOfficialBootstrapAsync(package, progress, token)
+                : Task.FromResult(new IasOperationResult(false, "演示环境无法部署官方 IAS。", []));
         }
 
         private IIasModuleService CreateIasService()
@@ -2571,6 +2590,7 @@ namespace HD2ModManager.ViewModels
                 getBuiltInLuaEnabled: SettingsService.GetBuiltInLuaEnabled,
                 turnOffManagerFeatures: TurnOffIasConflictingFeaturesAsync,
                 optionActivations: _iasOptionActivations,
+                getOfficialDirectory: IasInstallerUpdateService.ReadOfficialDirectory,
                 readArmorIcons: async (catalog, ct) => (await ArmorRegistryPageViewModel
                     .ReadArmorDisplayFactsAsync(_libraryService, catalog, ct).ConfigureAwait(false))
                     .ToDictionary(pair => pair.Key, pair => pair.Value.ImagePath, StringComparer.OrdinalIgnoreCase));
@@ -2694,7 +2714,7 @@ namespace HD2ModManager.ViewModels
             page.PageActions.Add(new PageActionViewModel(PageActionKind.ValidateLibrary, "校验 Mod 库", ValidateModLibraryCommand, order: 40));
             // 库里所有 VPK 转换产物一起重出一遍：转换器改了行为之后，让用户逐个点进详情页
             // 重建一百多个 Mod 是不现实的（而且一定会漏掉几个，然后对着旧产物查半天）。
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.RebuildAllVpk, "一键重构所有 VPK 模组", RebuildAllVpkModsCommand, order: 50));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.RebuildAllVpk, "一键重构所有转换模组", RebuildAllVpkModsCommand, order: 50));
         }
 
         /// <summary>
@@ -2725,7 +2745,7 @@ namespace HD2ModManager.ViewModels
                 return;
             }
 
-            StartBulkVpkRebuild(targets, "一键重构", "一键重构所有 VPK 模组");
+            StartBulkVpkRebuild(targets, "一键重构", "一键重构所有转换模组");
         }
 
         /// <summary>
@@ -2801,7 +2821,7 @@ namespace HD2ModManager.ViewModels
                 "转换并编译新导入的 Mod",
                 $"{targets.Count} 个条目，并发 {concurrency}",
                 origin: "导入",
-                userVisibleReason: "刚导入的条目里只有来源 VPK，需要转换出 sectional 并编译出生效层。",
+                userVisibleReason: "刚导入的条目只有来源包，需要转换部件并编译生效补丁。",
                 suggestedAction: "完成后重启游戏生效。",
                 retry: () => RunImportRebuildAsync(targets),
                 presentation: BackgroundTaskPresentation.Foreground);
@@ -2910,7 +2930,7 @@ namespace HD2ModManager.ViewModels
             // 底栏的「取消」与消息中心的取消都算：两个 token 合成一个。
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.CancellationToken, operation.Token);
 
-            task.MarkRunning("正在重构建 VPK 类模组");
+            task.MarkRunning("正在重构建转换模组");
             try
             {
                 var result = await VpkBulkRebuildService.RunAsync(

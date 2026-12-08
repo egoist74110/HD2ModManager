@@ -99,18 +99,17 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 				extractRoot,
 				cancellationToken,
 				Path.GetFileNameWithoutExtension(full)).ConfigureAwait(false);
-			// 包里只有 .vpk 说明它本该走"VPK 来源"那条路（见 VpkImportService.TryPrepareAsync）。
+			// 只有来源包时通常由 VpkImportService.TryPrepareAsync 处理。
 			// 走到这里意味着那条路没能接手（7-Zip 列不出目录、解压失败、或转换前准备失败），
 			// 而下面那句 "No importable patch…" 完全指不到真正的原因——用户只会以为包是坏的。
 			if (units.Count == 0)
 			{
-				var vpkCount = CountVpkFiles(extractRoot);
-				if (vpkCount != 0)
+				var sourceCount = CountSourcePackages(extractRoot);
+				if (sourceCount != 0)
 				{
 					throw new InvalidDataException(
-						$"这个压缩包里只有 {vpkCount} 个 .vpk，管理器没能按 VPK 来源处理它"
-						+ "（压缩包打不开，或 VPK 转换的准备阶段失败了，原因见消息中心）。"
-						+ "可以把里面的 .vpk 单独拖进管理器重试一次。");
+						$"管理器没能处理这个压缩包里的 {sourceCount} 个来源文件（VPK、GMA 或 GLB）。"
+						+ "可以把来源包单独拖进管理器重试。");
 				}
 			}
 
@@ -214,30 +213,15 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 			// 由重构建（转换 + 编译）产出，导入阶段用不着它们已经存在。
 			// 以前这里要求"根上或载荷层里已经有 patch"，于是"先建条目、再重构建"这条链
 			// 在第一步就被判成"没有可导入内容"。
-			|| HasSourceVpk(sourceRootDirectory);
+			|| ObjectTreeImporter.HasSourcePackage(sourceRootDirectory);
 
-	private static bool HasSourceVpk(string directory)
+	/// <summary>统计目录及子目录内的来源包，用于报告导入失败。</summary>
+	private static int CountSourcePackages(string directory)
 	{
 		try
 		{
 			return Directory.Exists(directory)
-				&& Directory.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly).Any();
-		}
-		catch (Exception exception) when (exception is IOException
-			or UnauthorizedAccessException
-			or DirectoryNotFoundException)
-		{
-			return false;
-		}
-	}
-
-	/// <summary>数一数目录里（含子目录）有几个 <c>.vpk</c>。只用于给出"这包其实是 VPK 来源"的提示。</summary>
-	private static int CountVpkFiles(string directory)
-	{
-		try
-		{
-			return Directory.Exists(directory)
-				? Directory.EnumerateFiles(directory, "*.vpk", SearchOption.AllDirectories).Count()
+				? SourcePackageFiles.Enumerate(directory, SearchOption.AllDirectories, includeVolumes: true).Count()
 				: 0;
 		}
 		catch (IOException)
@@ -934,7 +918,7 @@ public sealed class ModLibraryImporter : IModLibraryImporter
 				|| (string.IsNullOrEmpty(NormalizeRelativePath(node.RelativePath))
 					&& (ExternalInstallFileFactsService.HasRecognizedFiles(sourceRootDirectory)
 						// 根上只有来源 VPK 也是合法条目：载荷由重构建产出（转换 → 编译）。
-						|| ObjectTreeImporter.HasSourceVpk(sourceRootDirectory))))
+						|| ObjectTreeImporter.HasSourcePackage(sourceRootDirectory))))
 			.OrderBy(node => NormalizeRelativePath(node.RelativePath), StringComparer.OrdinalIgnoreCase)
 			.ToArray();
 		if (payloadNodes.Length == 0)

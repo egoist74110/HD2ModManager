@@ -110,6 +110,7 @@ public sealed class VpkGroupItemViewModel : BaseViewModel
 	/// <summary>状态提示。空字符串表示一切正常（界面据此隐藏那行小字）。</summary>
 	public string StateHint => state switch
 	{
+		VpkGroupState.Shared when entry.Source == SectionGroupSource.MaterialMorph => "作者的选项涉及同一部件。切换配色时保留配饰的开关状态。",
 		VpkGroupState.Shared => "与别的组共用同一块几何：只能一起开关。",
 		VpkGroupState.Stale => "这块在当前产物里找不到——多半换过目标护甲，或者重新转换过。",
 		_ => string.Empty,

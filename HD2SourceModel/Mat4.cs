@@ -70,6 +70,15 @@ public readonly struct Mat4(
 			0, 0, 0, 1);
 	}
 
+	internal static Mat4 FromBoneDirection(Vec3 origin, Vec3 direction)
+	{
+		var x = direction.Normalized();
+		var reference = Math.Abs(x.Y) < .9 ? new Vec3(0, 1, 0) : new Vec3(0, 0, 1);
+		var z = Vec3.Cross(x, reference).Normalized();
+		var y = Vec3.Cross(z, x);
+		return new(x.X, y.X, z.X, origin.X, x.Y, y.Y, z.Y, origin.Y, x.Z, y.Z, z.Z, origin.Z, 0, 0, 0, 1);
+	}
+
 	public Mat4 Transposed() => new(
 		M11, M21, M31, M41,
 		M12, M22, M32, M42,

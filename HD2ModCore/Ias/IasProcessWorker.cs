@@ -10,6 +10,9 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 	private const int MaxWindowsPath = 259;
 	private const int ReservedStagePath = 140;
 
+	/// <summary>worker 进程的 stderr 诊断输出（官方转换器 / 检查器的日志）。命令行用它显示转换日志。</summary>
+	public Action<string>? Diagnostics { get; init; }
+
 	public Task<IasWorkerResponse> RunAsync(IasWorkerRequest request, CancellationToken cancellationToken) =>
 		RunInTemporaryDirectoryAsync(start => RunProcessAsync(start, request, cancellationToken), cancellationToken);
 
@@ -52,14 +55,15 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		var sourceExe = Path.Combine(sourceDirectory, "HD2IasWorker.exe");
 		if (!File.Exists(sourceExe)) throw new FileNotFoundException("未找到 IAS 部署 worker。", sourceExe);
 		var copy = Stopwatch.StartNew();
-		var readOnly = request.Command == "archive-occupancy" && request.Argument == "*" ||
+		var nativeRole = request.Command is "convert-official-role" or "inspect-official-inputs";
+		var readOnly = nativeRole || request.Command == "archive-occupancy" && request.Argument == "*" ||
 			request.IsolatedRead && request.Command is "companion-archives" or "retarget-patch-keys";
 		var destination = readOnly ? start.Environment["TEMP"]! : workerDirectory;
 		Directory.CreateDirectory(destination);
 		if (readOnly)
 		{
 			// 扫描沿用已安装的运行依赖，worker 本身和日志只写一次性目录。
-			if (Directory.Exists(workerDirectory))
+			if (!nativeRole && Directory.Exists(workerDirectory))
 				foreach (var file in Directory.EnumerateFiles(workerDirectory))
 					IasFileTree.Copy(file, IasFileTree.Under(destination, Path.GetFileName(file)));
 			start.FileName = Path.Combine(destination, "HD2IasWorker.exe");
@@ -111,6 +115,7 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 				System.Globalization.CultureInfo.InvariantCulture, out var value))
 				IasTiming.Record($"官方 IAS：{request.Command}：{stage}", TimeSpan.FromMilliseconds(value));
 		}
+		if (diagnostics.Length > 0) Diagnostics?.Invoke(diagnostics);
 		if (diagnostics.Length > 0)
 		{
 			var log = IasFileTree.Under(request.Backup, $"worker-{request.Command}.log");

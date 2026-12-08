@@ -1,4 +1,5 @@
 using HD2SourceMigration.VpkConversion;
+using HD2SourceModel;
 
 namespace HD2SourceMigration.Tests;
 
@@ -25,6 +26,36 @@ namespace HD2SourceMigration.Tests;
 /// </summary>
 public sealed class MaterialCutoutDecisionTests
 {
+	[Theory]
+	[InlineData("$alphatest 1", MaterialAlphaMode.Cutout)]
+	[InlineData("$translucent 1", MaterialAlphaMode.Translucent)]
+	[InlineData("$alphatest 0", MaterialAlphaMode.Opaque)]
+	[InlineData("$translucent 0 $alphatest 0 $allowalphatocoverage 1 $selfillum 1", MaterialAlphaMode.Opaque)]
+	[InlineData("$alphatest 1 $allowalphatocoverage 1", MaterialAlphaMode.Translucent)]
+	[InlineData("", MaterialAlphaMode.Translucent)]
+	public void AuthorDeclarationsTakePrecedenceOverMeasuredAlpha(string declaration, MaterialAlphaMode expected)
+	{
+		var vmt = VmtDocument.Parse(System.Text.Encoding.UTF8.GetBytes($"VertexLitGeneric {{ {declaration} }}"));
+		var alpha = new MaterialAlpha(70, 10, 20);
+		Assert.Equal(expected, SourceMaterialConverter.ResolveAlphaIntent(vmt, alpha));
+	}
+
+	[Fact]
+	public void KeepsOpaqueMaterialOnAnAtlasUsedByAnExplicitlyTransparentMaterial()
+	{
+		var vmt = VmtDocument.Parse("VertexLitGeneric { }"u8);
+		Assert.Equal(MaterialAlphaMode.Opaque,
+			SourceMaterialConverter.ResolveAlphaIntent(vmt, new MaterialAlpha(70, 10, 20), atlasHasExplicitOpacity: true));
+	}
+
+	[Fact]
+	public void DitherDensityOnlyAffectsIntermediateAlpha()
+	{
+		byte[] rgba = [0, 0, 0, 255, 0, 0, 0, 250, 0, 0, 0, 5, 0, 0, 0, 0];
+		var mask = SourceMaterialConverter.BuildOpacityMaskPixels(rgba, 4, 1, inAlpha: false, inverted: false,
+			dithered: true, ditherGain: 1.35, ditherScale: 1, ditherDensity: .05, ditherPattern: DitherPattern.Bayer);
+		Assert.Equal(new byte[] { 255, 255, 0, 0 }, Enumerable.Range(0, 4).Select(i => mask[i * 4]));
+	}
 	/// <summary>alpha 有形状：动态范围够大、覆盖率达到阈值。</summary>
 	private static AlphaStats ShapedAlpha() => new(Min: 0, Max: 255, Coverage: 0.4);
 

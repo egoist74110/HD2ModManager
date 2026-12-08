@@ -24,11 +24,19 @@ public sealed class IasOperationQueue(BackgroundTaskService tasks, IIasModuleSer
 
     public Task Enqueue(string operation, string name, string[] keys,
         Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute)
+        => Enqueue(operation, name, keys, execute, requiresClosedGame: true);
+
+    internal Task EnqueueInstallerDownload(string key,
+        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute)
+        => Enqueue("下载安装 IAS", "官方安装器", [key], execute, requiresClosedGame: false);
+
+    private Task Enqueue(string operation, string name, string[] keys,
+        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute, bool requiresClosedGame)
     {
         if (IsStopping || Contains(keys)) return Task.CompletedTask;
         var task = tasks.Enqueue(BackgroundTaskKind.IasOperation, $"{operation}：{name}",
             origin: "IAS", presentation: BackgroundTaskPresentation.Foreground);
-        var item = new IasQueuedOperation(operation, name, task, keys, execute);
+        var item = new IasQueuedOperation(operation, name, task, keys, execute, requiresClosedGame);
         _waiting.Add(item);
         task.PropertyChanged += OnWaitingTaskChanged;
         Changed?.Invoke(this, EventArgs.Empty);
@@ -97,7 +105,7 @@ public sealed class IasOperationQueue(BackgroundTaskService tasks, IIasModuleSer
             try
             {
                 token.ThrowIfCancellationRequested();
-                if (service.IsGameRunning()) throw new IasGameRunningException();
+                if (item.RequiresClosedGame && service.IsGameRunning()) throw new IasGameRunningException();
                 result = await item.Execute(progress, token);
                 if (result.Success) task.MarkCompleted(result.Message);
                 else task.MarkFailed(result.Message);
@@ -131,19 +139,21 @@ public sealed class IasOperationQueue(BackgroundTaskService tasks, IIasModuleSer
 public sealed class IasQueuedOperation
 {
     internal IasQueuedOperation(string operation, string name, BackgroundTaskItem task, string[] keys,
-        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute)
+        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute, bool requiresClosedGame)
     {
         Operation = operation;
         Name = name;
         Task = task;
         Keys = keys;
         Execute = execute;
+        RequiresClosedGame = requiresClosedGame;
     }
 
     public string Operation { get; }
     public string Name { get; }
     public BackgroundTaskItem Task { get; }
     internal string[] Keys { get; }
+    internal bool RequiresClosedGame { get; }
     internal Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> Execute { get; }
     internal TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

@@ -14,7 +14,7 @@ internal static class CliPhysicsAnalysis
 	{
 		var args = invocation.Command.Skip(2).Select(Path.GetFullPath).ToArray();
 		if (args.Length == 0)
-			throw new CliUserException("InvalidArguments", "physics analyze <Mod 目录、VPK 或 Patch 路径...> [--json] [--output <JSON 文件>]");
+			throw new CliUserException("InvalidArguments", "physics analyze <Mod 目录、VPK/GMA/GLB 或 Patch 路径...> [--json] [--output <JSON 文件>]");
 		var analyzer = new ModPhysicsAnalyzer();
 		ModPhysicsAnalysis result;
 		if (args.Length > 1)

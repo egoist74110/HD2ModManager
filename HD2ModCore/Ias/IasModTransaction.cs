@@ -57,7 +57,7 @@ internal sealed class IasModTransaction : IDisposable
 	internal async Task<(LibrarySnapshot Snapshot, ModNodeId[] Roots, ModNodeId[] All)> ImportAsync(
 		LibrarySnapshot snapshot, string input, string? name, string? label, Guid? replacement,
 		CancellationToken token, IasRole? roleReplacement = null, string? companion = null,
-		IReadOnlySet<Guid>? registeredIds = null)
+		IReadOnlySet<Guid>? registeredIds = null, bool labelWithId = false)
 	{
 		if (File.Exists(input))
 		{
@@ -146,7 +146,8 @@ internal sealed class IasModTransaction : IDisposable
 				Metadata = node.Metadata with
 				{
 					Name = existingNode?.Metadata.Name ?? (isRoot && roots.Length == 1 && name is not null ? name : node.Metadata.Name),
-					Notes = isRoot ? EnsureLabel(existingNode?.Metadata.Notes ?? node.Metadata.Notes, label) :
+					Notes = isRoot ? EnsureLabel(existingNode?.Metadata.Notes ?? node.Metadata.Notes,
+						labelWithId && label is not null ? $"{label} {targetId.Value:N}" : label) :
 						existingNode?.Metadata.Notes ?? node.Metadata.Notes,
 					CreatedUtc = existingNode?.Metadata.CreatedUtc ?? node.Metadata.CreatedUtc,
 					HostModGuids = node.Metadata.HostModGuids?.Select(MapId).ToArray(),
@@ -282,6 +283,8 @@ internal sealed class IasModTransaction : IDisposable
 		Capture("library");
 		_runtimeCaptured = true;
 	}
+
+	internal void CaptureManagedModRegistration() => Capture("library/managed-mod.json");
 
 	internal void CaptureShaderToggler()
 	{

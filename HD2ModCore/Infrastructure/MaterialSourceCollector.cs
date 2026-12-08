@@ -71,7 +71,7 @@ public static class MaterialSourceCollector
 			candidates.Add(new MaterialSourceCandidate(
 				directory,
 				name,
-				Directory.EnumerateFiles(directory, "*.vpk", SearchOption.TopDirectoryOnly).ToArray(),
+				SourcePackageFiles.Enumerate(directory).ToArray(),
 				matched,
 				// "纯材质" = 没有任何 unit。允许它还带别的资源，但只有命中的那些会被取用。
 				report.Patches.All(patch => patch.UnitCount == 0)));

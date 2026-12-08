@@ -8,6 +8,9 @@ public sealed record IasInputContents(
 	IReadOnlyList<string> Vpks, bool HasNamedMain)
 {
 	public bool HasExplicitMain { get; init; }
+
+	/// <summary>角色源模型（GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat zip），每个文件一次转换；不含 .vpk。</summary>
+	public IReadOnlyList<string> Sources { get; init; } = [];
 }
 
 // 解压与识别共用一个短暂存目录。调用方在添加或取消后统一清理。
@@ -45,10 +48,11 @@ public sealed class IasDropWorkspace : IDisposable
 		var main = new List<string>();
 		var companions = new List<string>();
 		var vpks = new List<string>();
+		var sources = new List<string>();
 		var namedMain = false;
 		var explicitMain = false;
 		await ScanAsync(Path.GetFullPath(input), 0).ConfigureAwait(false);
-		return new(input, main, companions, vpks, namedMain) { HasExplicitMain = explicitMain };
+		return new(input, main, companions, vpks, namedMain) { HasExplicitMain = explicitMain, Sources = sources };
 
 		async Task ScanAsync(string path, int depth)
 		{
@@ -60,6 +64,12 @@ public sealed class IasDropWorkspace : IDisposable
 				return;
 			}
 			if (!File.Exists(path)) throw new FileNotFoundException("找不到 IAS 导入文件。", path);
+			// PMX / VRChat 源模型本身是 zip：先认出来，不能当普通压缩包解开。
+			if (IasPackageDetector.IsSourceModel(path))
+			{
+				sources.Add(path);
+				return;
+			}
 			if (IasPackageDetector.IsArchive(path, out var isZip))
 			{
 				if (depth == MaxArchiveDepth) throw new InvalidDataException("IAS 包嵌套层数过多。");

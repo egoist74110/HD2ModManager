@@ -71,8 +71,7 @@ internal static class CliVpkPresets
 			foreach (var note in result.Notes)
 				Console.Error.WriteLine(note);
 			throw new CliUserException("NoModelFound",
-				"这几个 VPK 里没有可解析的 .mdl，读不出材质预设。"
-				+ "材质包本身不含模型 —— 请把**模型 VPK**一起指过来（同一个 Mod 的模型与材质是两个文件）。");
+				"找不到可读取的角色模型。请指定包含模型的 VPK、GMA、GLB 或 PMX ZIP；VPK 材质分包可一并传入。");
 		}
 
 		if (options.Json) CliOutput.WriteJson(Project(result, ok: true));
@@ -92,7 +91,14 @@ internal static class CliVpkPresets
 		{
 			try
 			{
-				using var archive = VpkArchive.Open(path);
+				using var archive = SourceAssetArchive.Open(path);
+				if (archive is EmbeddedCharacterArchive embedded)
+				{
+					var ownMaterials = embedded.WithExtension("vmt")
+						.ToDictionary(entry => entry.FileName, entry => entry.Path, StringComparer.OrdinalIgnoreCase);
+					models.Add(Describe(Path.GetFileName(path), Path.GetFileName(path), embedded.Character.Model, ownMaterials));
+					continue;
+				}
 				foreach (var entry in archive.Entries)
 				{
 					if (!entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
@@ -108,9 +114,10 @@ internal static class CliVpkPresets
 
 		foreach (var path in vpkPaths)
 		{
+			if (SourceAssetArchive.IsEmbeddedCharacterPath(path)) continue;
 			try
 			{
-				using var archive = VpkArchive.Open(path);
+				using var archive = SourceAssetArchive.Open(path);
 				foreach (var entry in archive.WithExtension("mdl"))
 				{
 					string stem = entry.Path[..^4];

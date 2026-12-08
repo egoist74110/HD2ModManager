@@ -65,7 +65,13 @@ internal static class VpkExtractor
 		var nameByHash = BuildHashLookup(boneNames);
 		var rig = Hd2RigReader.FromTransformInfo(stockAvatarTransform, boneNames);
 
-		var inputs = SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
+		// 自包含来源（GLB / PMX / FBX / VRM / Unity 包 / VRChat zip）：只开一次档案，模型和材质都从这一份读，
+		// 与普通 Mod 路径（CliApplication.ConvertVpkAsync）同一规则；.vpk / .gma 仍走原来的按路径打开。
+		using var embedded = SourceAssetArchive.IsEmbeddedCharacterPath(vpkPath)
+			? timing.Measure("打开来源包", () => SourceAssetArchive.OpenEmbeddedCharacter(vpkPath)) : null;
+		var inputs = embedded is null
+			? SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record)
+			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
 
 		var customSolution = timing.Measure("几何重定向", () => CustomProportionRetarget.Solve(inputs, rig));
 		var iasRetarget = customSolution.Retarget;
@@ -148,8 +154,10 @@ internal static class VpkExtractor
 		if (pak01 is not null)
 			matSources = matSources.Append(pak01);
 		var readSources = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
-		var matSource = timing.Measure("索引 VPK 材质与贴图", () => SourceMaterialSource.Open(matSources,
-			materialVpks.Count == 0 ? null : path => readSources.TryAdd(path, 0)));
+		var matSource = embedded is not null
+			? timing.Measure("索引来源包材质与贴图", () => SourceMaterialSource.ScopeEmbedded(embedded, vpkPath))
+			: timing.Measure("索引 VPK 材质与贴图", () => SourceMaterialSource.Open(matSources,
+				materialVpks.Count == 0 ? null : path => readSources.TryAdd(path, 0)));
 		warnings.AddRange(matSource.Failures.Select(failure => $"无法索引材质来源：{failure}"));
 		long bc7Ticks = 0;
 		int bc7Count = 0;
@@ -158,7 +166,11 @@ internal static class VpkExtractor
 			Interlocked.Add(ref bc7Ticks, elapsed.Ticks);
 			Interlocked.Increment(ref bc7Count);
 		});
-		var matConverter = new SourceMaterialConverter(matSource, encoder, templates);
+		// 与普通 Mod 路径一致：PMX 的抖动透明默认点阵密度为 1.0；自包含来源没有 VMT，不设模型 alpha 几何。
+		var matConverter = new SourceMaterialConverter(matSource, encoder, templates,
+			ditherDensity: embedded is PmxAssetArchive ? 1.0 : 0.75);
+		if (embedded is null)
+			matConverter.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 
 		// EyeUv 只改变顶点 UV。先分区，材质转换只处理本次会写入的默认 bodygroup。
 		var splitResult = timing.Measure("几何分区",
@@ -181,7 +193,7 @@ internal static class VpkExtractor
 			headerTemplateTocData: stockBodyManifest.TocBytes,
 			outputDirectory: matOutDir,
 			patchFileName: null,
-			modelKey: Path.GetFileNameWithoutExtension(vpkPath),
+			modelKey: embedded is null ? Path.GetFileNameWithoutExtension(vpkPath) : Path.GetFileName(inputs.ModelStem),
 			cancellationToken: cancellationToken,
 			sourceMaterialNames: inputs.Model.MaterialPaths,
 			materialConverter: matConverter,
@@ -212,6 +224,9 @@ internal static class VpkExtractor
 		Directory.CreateDirectory(pointUnitsDir);
 
 		var unitsStart = System.Diagnostics.Stopwatch.GetTimestamp();
+		// V 方向：自包含来源（GLB/PMX/FBX/VRM 等）的 UV 与引擎贴图行序相反，写几何时翻 UV（不翻图片）。
+		// 与普通 Mod 路径一致：flipVForUnit = IsEmbeddedCharacterPath。
+		var flipV = FlipsV(vpkPath);
 		var bodyUnitsMeta = await BuildDomainUnitsAsync(
 			domain: "BODY",
 			archiveName: bodyArchive,
@@ -231,6 +246,7 @@ internal static class VpkExtractor
 			authoredDir: authoredUnitsDir,
 			pointDir: pointUnitsDir,
 			withPreviewGeometry: withIasPhysics && tipBoneByJiggleName.Count > 0,
+			flipV: flipV,
 			cancellationToken: cancellationToken).ConfigureAwait(false);
 
 		var helmetUnitsMeta = await BuildDomainUnitsAsync(
@@ -252,6 +268,7 @@ internal static class VpkExtractor
 			authoredDir: authoredUnitsDir,
 			pointDir: pointUnitsDir,
 			withPreviewGeometry: false,
+			flipV: flipV,
 			cancellationToken: cancellationToken).ConfigureAwait(false);
 		timing.Record("编写身体与头盔 Unit", System.Diagnostics.Stopwatch.GetElapsedTime(unitsStart));
 
@@ -288,6 +305,19 @@ internal static class VpkExtractor
 		return [.. warnings, .. matPkgResult.Warnings];
 
 	}
+
+	/// <summary>一个 Unit 该带的末端骨名：只含它已选中的合成骨各自的末端骨。</summary>
+	internal static IReadOnlyList<string> TipNamesForSelectedExtras(
+		IEnumerable<string> selectedExtraNames,
+		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName) =>
+		selectedExtraNames
+			.Where(tipBoneByJiggleName.ContainsKey)
+			.Select(name => tipBoneByJiggleName[name].Name)
+			.Distinct(StringComparer.Ordinal)
+			.ToArray();
+
+	/// <summary>写 Unit 几何时是否翻 V：与普通 Mod 路径同一规则（自包含来源翻，.vpk/.gma 不翻）。</summary>
+	internal static bool FlipsV(string sourcePath) => SourceAssetArchive.IsEmbeddedCharacterPath(sourcePath);
 
 	private static void SolveGripBones(Hd2Rig stockRig, Dictionary<int, Mat4> customWorld)
 	{
@@ -475,6 +505,7 @@ internal static class VpkExtractor
 		string authoredDir,
 		string pointDir,
 		bool withPreviewGeometry,
+		bool flipV,
 		CancellationToken cancellationToken)
 	{
 		var authoredRecords = new List<object>();
@@ -493,7 +524,7 @@ internal static class VpkExtractor
 			if (matchingNatives is null)
 				throw new InvalidDataException($"IAS 底子归档 {archiveName} 缺少可接收 {region} 几何的格子（{string.Join("、", slots)}）。");
 
-			var builtMesh = RetargetedMeshBuilder.Build(meshGroup, geometry, iasRetarget, fullCustomTransform);
+			var builtMesh = RetargetedMeshBuilder.Build(meshGroup, geometry, iasRetarget, fullCustomTransform, flipVForUnit: flipV);
 			var uvNorm = UvTileNormalizer.Apply(builtMesh);
 			builtMesh = uvNorm.Mesh;
 
@@ -508,7 +539,9 @@ internal static class VpkExtractor
 				{
 					// 在 IAS 256 节点限制内时，每个 Unit 都保留完整的共享链。
 					unitTransformInfo = fullCustomTransform;
-					selectedTipNames.AddRange(tipBoneByJiggleName.Values.Select(t => t.Name));
+					// 末端骨只跟这个 Unit 真正带的合成骨走：官方 2.0 转换器要求一条链在一个 Unit 里
+					// 要么整条都在、要么一根都不在，给没带链的 Unit 单留末端骨会让整包转换失败。
+					selectedTipNames.AddRange(TipNamesForSelectedExtras(selection.Extras.Select(e => e.Name), tipBoneByJiggleName));
 				}
 				else
 				{

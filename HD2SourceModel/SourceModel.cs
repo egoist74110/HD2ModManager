@@ -99,6 +99,7 @@ public sealed record SourceBone(
 	string? Namespace = null)
 {
 	public bool HasName => !string.IsNullOrEmpty(Name);
+	public string? OriginalName { get; init; }
 
 	/// <summary>
 	/// 没有可读名字时的占位名。名字读不出来的骨（头发/裙摆/大袖子的 helper）数量很大，
@@ -274,6 +275,8 @@ public sealed record SourceMaterialRef(string Name, string Folder, int Priority)
 /// <summary>
 /// MDL 文件的解析结果（骨架 + bodypart 结构 + 材质路径），还不含顶点数据。
 /// </summary>
+public sealed record SourceVisibilityOption(string Name, int[] Materials, string? ExclusiveGroup, bool DefaultEnabled);
+
 public sealed record SourceModelDocument(
 	int Version,
 	string Name,
@@ -284,6 +287,7 @@ public sealed record SourceModelDocument(
 	IReadOnlyList<SourceModelDiagnostic> Diagnostics)
 {
 	public IEnumerable<SourceBone> JiggleBones => Bones.Where(bone => bone.Jiggle is not null);
+	public IReadOnlyList<SourceVisibilityOption> VisibilityOptions { get; init; } = [];
 
 	/// <summary>
 	/// mdl 头部声明的材质目录（<c>cdtextures</c>），**有序**：引擎按这个顺序解析材质名。

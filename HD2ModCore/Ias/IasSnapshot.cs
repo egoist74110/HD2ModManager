@@ -22,7 +22,7 @@ internal sealed class IasSnapshot(string previous, string root, StoragePaths pat
 
 	internal string Target(Entry entry) => (entry.Copy, entry.Node) switch
 	{
-		("Runtime" or "library" or "components", null) => IasFileTree.Under(root, entry.Copy),
+		("Runtime" or "library" or "library/managed-mod.json" or "components", null) => IasFileTree.Under(root, entry.Copy),
 		("manager/library.json" or "manager/profiles.json" or "manager/option-activations.json", null) =>
 			IasFileTree.Under(ModsRoot, Path.GetFileName(entry.Copy)),
 		("game/ShaderToggler.ini", null) => IasFileTree.Under(game, "bin/ShaderToggler.ini"),

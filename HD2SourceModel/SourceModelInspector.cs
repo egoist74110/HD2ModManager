@@ -101,6 +101,10 @@ public sealed record SourceModelInspection(
 	IReadOnlyList<SourceJiggleWeightFact> JiggleWeights,
 	IReadOnlyList<SourceModelDiagnostic> Diagnostics)
 {
+	/// <summary>模型的原始几何格式。</summary>
+	public string Format { get; init; } = "mdl";
+	public SourceRigReport? RigRecognition { get; init; }
+
 	/// <summary>
 	/// mdl 声明的材质目录（<c>cdtextures</c>，有序）。**这是"模型从哪些目录找材质"的权威答案**，
 	/// 引擎按顺序找 <c>materials/&lt;目录&gt;/&lt;名字&gt;.vmt</c>，第一个存在的胜出。
@@ -126,20 +130,16 @@ public static class SourceModelInspector
 	public static SourceModelInspection Inspect(string vpkPath, string? modelStem = null)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(vpkPath);
-		using var archive = VpkArchive.Open(vpkPath);
+		using var archive = SourceAssetArchive.Open(vpkPath);
 		return Inspect(archive, Path.GetFullPath(vpkPath), modelStem);
 	}
 
 	/// <summary>检查一个已经打开的 VPK 里的模型（便于一次打开、多次检查）。</summary>
-	public static SourceModelInspection Inspect(VpkArchive archive, string vpkPath, string? modelStem = null)
+	public static SourceModelInspection Inspect(ISourceAssetArchive archive, string vpkPath, string? modelStem = null)
 	{
 		ArgumentNullException.ThrowIfNull(archive);
-		var files = SourceModelLocator.Resolve(archive, modelStem);
-
-		var model = SourceModelReader.Read(archive.Read(files.Mdl));
-		var vertices = SourceVertexReader.Read(archive.Read(files.Vvd), out _, out var lod0VertexCount);
-		var indexBodyParts = SourceIndexReader.Read(archive.Read(files.Vtx), out _, out var usedV7);
-		var geometry = SourceGeometryBuilder.Build(model, vertices, indexBodyParts);
+		var (character, modelPath, vertexPath, indexPath) = SourceAssetArchive.ReadCharacter(archive, vpkPath, modelStem);
+		var (model, geometry, lod0VertexCount, usedV7) = character;
 
 		var jiggleParents = model.JiggleBones
 			.GroupBy(bone => ParentName(model, bone))
@@ -159,9 +159,9 @@ public static class SourceModelInspector
 
 		return new SourceModelInspection(
 			vpkPath,
-			files.Mdl.Path,
-			files.Vvd.Path,
-			files.Vtx.Path,
+			modelPath,
+			vertexPath,
+			indexPath,
 			model.Version,
 			model.Name,
 			model.Checksum,
@@ -181,6 +181,8 @@ public static class SourceModelInspector
 			jiggleWeights,
 			model.Diagnostics)
 		{
+			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", AvatarAssetArchive => "vrchat", _ => "mdl" },
+			RigRecognition = character.RecognizeRig(),
 			MaterialFolders = model.MaterialFolders,
 			MaterialRefs = model.MaterialRefs.Select(reference => reference.Path).ToArray(),
 		};

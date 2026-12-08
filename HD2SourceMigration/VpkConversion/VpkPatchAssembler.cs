@@ -285,6 +285,7 @@ public sealed record VpkPackageResult(
 	/// </para>
 	/// </summary>
 	public IReadOnlyList<string> Warnings { get; init; } = [];
+	public IReadOnlyList<NativeLegFitResult> LegFit { get; init; } = [];
 
 	/// <summary>
 	/// <b>跳过</b>的东西：源侧本来就写着"别画"（<c>$no_draw</c>），不是问题，也不该进 <see cref="Warnings"/>。
@@ -484,7 +485,8 @@ public sealed class VpkPatchAssembler
 		// bodygroup 变体 → section 分段（见 SourceSegmentation.MergeResult 的两个同名字段）。
 		// 给了它，同一个材质下的不同变体会各成一段，并且非默认变体带上"默认关"标记。
 		IReadOnlyDictionary<int, int>? variantByTriangle = null,
-		IReadOnlySet<int>? defaultOffVariants = null)
+		IReadOnlySet<int>? defaultOffVariants = null,
+		bool flipVForUnit = false)
 	{
 		ArgumentNullException.ThrowIfNull(plans);
 		ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
@@ -734,8 +736,14 @@ public sealed class VpkPatchAssembler
 		Parallel.For(0, effectivePlans.Count, VpkParallel.Options, planIndex =>
 		{
 			var plan = effectivePlans[planIndex];
-			var mesh = RetargetedMeshBuilder.Build(
-				plan.Group, geometry!, retarget!, transformInfo!, variantByTriangle, defaultOffVariants);
+			meshes[planIndex] = RetargetedMeshBuilder.Build(
+				plan.Group, geometry!, retarget!, transformInfo!, variantByTriangle, defaultOffVariants, flipVForUnit, fitNativeBody: true);
+		});
+		var legFit = meshes.Length == 0 ? [] : NativeLegFit.Apply(meshes, transformInfo!, retarget!.SkinReviewPoses);
+		Parallel.For(0, effectivePlans.Count, VpkParallel.Options, planIndex =>
+		{
+			var plan = effectivePlans[planIndex];
+			var mesh = meshes[planIndex];
 			// 裙摆离体清空（默认关）。见 SkirtClearance：那片布 64% 刚性蒙在 hips 上，
 			// 运行时没有任何杠杆能推动它，只能在几何上把它偏出来。
 			if (skirtClearanceAmount > 0)
@@ -906,6 +914,7 @@ public sealed class VpkPatchAssembler
 			Materials = materialOutcomes,
 			Textures = textureOutcomes,
 			Warnings = warnings,
+			LegFit = legFit,
 			Skipped = skipped,
 			MaterialGap = materialGap,
 		};

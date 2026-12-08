@@ -154,6 +154,24 @@ public sealed class SectionGroupModelTests : IDisposable
 	}
 
 	[Fact]
+	public void OutfitSwitchKeepsRemovedAccessoryOffAndOnlyShowsTheActiveColour()
+	{
+		SectionGroup Group(string name, int[] indices, string? exclusive = null) =>
+			new(name, "", [], [new(UnitA, indices)]) { Source = SectionGroupSource.MaterialMorph, ExclusiveGroup = exclusive };
+		var red = Group("Red", [0,1], "colour");
+		var blue = Group("Blue", [2,3], "colour");
+		var ring = Group("Ring", [1,3]);
+		SectionGroup[] groups = [red, blue, ring];
+		var state = VpkWardrobeState.Empty.SetSectionsEnabled(UnitA, [2,3], false);
+		state = AuthoredVisibility.Set(groups, ring, state, false);
+		state = AuthoredVisibility.Set(groups, blue, state, true);
+		Assert.Equal(new[] { 0,1,3 }, state.Disabled[UnitA].Order());
+		state = AuthoredVisibility.Set(groups, ring, state, true);
+		Assert.Equal(new[] { 0,1 }, state.Disabled[UnitA].Order());
+		Assert.Equal(state, AuthoredVisibility.Set(groups, blue, state, false));
+	}
+
+	[Fact]
 	public void Translate_ClearsMembersWhenNothingMaps()
 	{
 		var document = SectionGroupFileTests.CreateDocument();

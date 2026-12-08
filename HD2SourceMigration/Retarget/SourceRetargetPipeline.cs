@@ -32,20 +32,22 @@ public static class SourceRetargetPipeline
 	{
 		ArgumentNullException.ThrowIfNull(vpkPath);
 		var start = Stopwatch.GetTimestamp();
-		using var archive = VpkArchive.Open(vpkPath);
-		var files = SourceModelLocator.Resolve(archive, modelStem);
-		var stem = files.Mdl.Path[..^4];
-		var mdl = archive.Read(files.Mdl);
-		var vvd = archive.Read(files.Vvd);
-		var vtx = archive.Read(files.Vtx);
-		recordTiming?.Invoke("识别与解包 VPK 模型", Stopwatch.GetElapsedTime(start));
-		start = Stopwatch.GetTimestamp();
-		var model = SourceModelReader.Read(mdl);
-		var vertices = SourceVertexReader.Read(vvd, out _, out _);
-		var index = SourceIndexReader.Read(vtx, out _, out _);
-		var geometry = SourceGeometryBuilder.Build(model, vertices, index);
+		using var archive = SourceAssetArchive.Open(vpkPath);
+		recordTiming?.Invoke("打开来源包", Stopwatch.GetElapsedTime(start));
+		return LoadSource(archive, vpkPath, modelStem, recordTiming);
+	}
+
+	internal static RetargetInputs LoadSource(
+		ISourceAssetArchive archive, string vpkPath, string? modelStem, Action<string, TimeSpan>? recordTiming = null)
+	{
+		var start = Stopwatch.GetTimestamp();
+		var (character, modelPath, _, _) = SourceAssetArchive.ReadCharacter(archive, vpkPath, modelStem);
+		var (model, geometry, _, _) = character;
+		var recognition = character.RecognizeRig();
+		recognition.ThrowIfLowConfidence(modelPath);
+		model = SourceRigRecognition.ApplySelection(model, recognition);
 		recordTiming?.Invoke("解析源模型", Stopwatch.GetElapsedTime(start));
-		return new RetargetInputs(vpkPath, stem, files.Mdl.Path, model, geometry, Hd2Rig.Empty);
+		return new RetargetInputs(vpkPath, modelPath[..^4], modelPath, model, geometry, Hd2Rig.Empty);
 	}
 
 	/// <summary>
