@@ -3,6 +3,7 @@ using System.Text;
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Ias;
 using AdaptationLuaAssetKeys = HD2ModAdaptation.PatchReconstruction.Lua.LuaAssetKeys;
 using AdaptationLuaResourceFormat = HD2ModAdaptation.PatchReconstruction.Lua.LuaResourceFormat;
 using AdaptationPatchEntryPayloadReader = HD2ModAdaptation.PatchReconstruction.PatchEntryPayloadReader;
@@ -174,6 +175,69 @@ public sealed class LuaDeploymentLoaderPackageTests
 			Assert.Empty(result.GeneratedPatchGroups);
 			Assert.Contains(result.PatchIndex.FilesByNode[firstNode], file => file.FilePath == firstPath);
 			Assert.Contains(result.PatchIndex.FilesByNode[secondNode], file => file.FilePath == secondPath);
+		}
+		finally
+		{
+			TryDelete(directory);
+		}
+	}
+
+	[Fact]
+	public async Task NativeBoot_LoadsIasAndBothHudsAndRejectsOtherBootProviders()
+	{
+		var directory = CreateScratch();
+		try
+		{
+			LuaDeploymentService.BuiltInLuaEnabled = true;
+			LuaDeploymentService.MappingMode = ArmorMappingMode.ExclusiveLuaEntry;
+			var archive = $"{AdaptationLuaAssetKeys.BootArchiveId:x16}";
+			var gameData = Directory.CreateDirectory(Path.Combine(directory, "game", "data")).FullName;
+			await File.WriteAllBytesAsync(Path.Combine(gameData, archive),
+				BuildLuaPatch(60, (AdaptationLuaAssetKeys.BootFileId, "return"u8.ToArray())));
+
+			var ias = ModNodeId.New();
+			var hud = ModNodeId.New();
+			var iasPatch = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "ias")).FullName, archive + ".patch_0");
+			var hudPatch = Path.Combine(Directory.CreateDirectory(Path.Combine(directory, "hud")).FullName, archive + ".patch_0");
+			var originalIas = BuildLuaPatch(
+				(AdaptationLuaAssetKeys.BootFileId, "error('do not run the original IAS boot')"u8.ToArray()),
+				(IasBootSource.SolverId, "return {}"u8.ToArray()),
+				(IasBootSource.StarterId, "-- HD2-Addon: mods/ias_patch/legacy_start\nrawget(_G, 'CowboyBingusModLoader').after_startup(function() IAS_FIXTURE = true end)"u8.ToArray()));
+			await File.WriteAllBytesAsync(iasPatch, originalIas);
+			await File.WriteAllBytesAsync(hudPatch, BuildLuaPatch(
+				(HudBootSources.HuddleId, "-- HD2-Addon: mods/rosensterner/minimal_hud\n-- HUDDLE-FIXTURE"u8.ToArray()),
+				(HudBootSources.PixelHudId, "-- HD2-Addon: mods/hd2demo/ds2_hud\nlocal CFG = { stub = {} }\nfunction get_mission()\n    return CFG.stub\nend\n-- PIXEL-FIXTURE"u8.ToArray())));
+
+			var profile = CreateProfile(ias, hud);
+			var snapshot = CreateSnapshot(profile, ias, hud);
+			var nodes = snapshot.Nodes.ToDictionary();
+			nodes[ias] = nodes[ias] with { Metadata = nodes[ias].Metadata with { SourcePackageGuid = IasDeploymentService.OfficialBootstrapPackageGuid } };
+			snapshot = snapshot with { Nodes = nodes };
+			var index = CreateIndex(ias, iasPatch, hud, hudPatch);
+			var mods = Path.Combine(directory, "mods");
+			var service = new LuaDeploymentService();
+			var facts = new Dictionary<ModNodeId, ModContentFacts>();
+			var plan = await service.PlanAsync(profile, snapshot, index, mods, gameData, facts);
+			var result = await service.MaterializeAsync(profile, snapshot, index, mods, gameData, facts, LuaDeploymentValidationMode.CompileOnly);
+			Assert.False(result.HasErrors, string.Join(Environment.NewLine, result.Issues.Select(issue => issue.Message)));
+			var generated = Assert.Single(result.GeneratedPatchGroups);
+			Assert.Equal(int.MaxValue, generated.PlacementOrder);
+			var actual = Assert.Single(generated.Files, file => file.SidecarKind == PatchSidecarKind.Base);
+			Assert.Contains(Assert.Single(plan.GeneratedPatchGroups).Files, file => file.FilePath == actual.FilePath && file.Length == actual.Length);
+			var boot = Assert.Single(await new AdaptationPatchTocScanner().ScanEntriesAsync(actual.FilePath));
+			var payload = (await new AdaptationPatchEntryPayloadReader().ReadPayloadAsync(boot)).TocData;
+			var source = Encoding.UTF8.GetString(payload.AsSpan(8));
+			Assert.Contains("IAS_FIXTURE", source, StringComparison.Ordinal);
+			Assert.Contains("HUDDLE-FIXTURE", source, StringComparison.Ordinal);
+			Assert.Contains("PIXEL-FIXTURE", source, StringComparison.Ordinal);
+			Assert.DoesNotContain("do not run the original IAS boot", source, StringComparison.Ordinal);
+			Assert.Contains(result.PatchIndex.FilesByNode[ias], file => file.FilePath == iasPatch);
+			Assert.Equal(originalIas, await File.ReadAllBytesAsync(iasPatch));
+
+			await File.WriteAllBytesAsync(hudPatch, BuildLuaPatch((AdaptationLuaAssetKeys.BootFileId, "return"u8.ToArray())));
+			var conflict = await service.PlanAsync(profile, snapshot, index, mods, gameData, facts);
+			Assert.Contains(conflict.Issues, issue => issue.Code == "LuaBootEntryConflict");
+			Assert.Empty(conflict.GeneratedPatchGroups);
 		}
 		finally
 		{

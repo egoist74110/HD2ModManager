@@ -54,7 +54,7 @@ internal static class HudBootSources
 					var index = source.IndexOf(fallback, StringComparison.Ordinal);
 					if (index < 0 || source.IndexOf(fallback, index + fallback.Length, StringComparison.Ordinal) >= 0)
 						throw new InvalidDataException("像素 HUD 的数据降级入口与已适配的版本不一致。");
-					source = source.Insert(index, "\n    CFG.stub.mission = HD2NativeHudMission");
+					source = source.Insert(index, "\n    CFG.stub.mission = HD2NativeHudMission\n    CFG.stub.player = HD2NativeHudPlayer\n    CFG.stub.player_ammo = HD2NativeHudPlayer");
 					var patchEntries = await new AdaptationPatchTocScanner().ScanEntriesAsync(entry.SourceFilePath, cancellationToken).ConfigureAwait(false);
 					foreach (var module in PixelDisplayModules)
 					{
@@ -66,7 +66,7 @@ internal static class HudBootSources
 						modules.Append("[\"").Append(module).Append("\"]=").Append(LongString(moduleSource)).AppendLine(",");
 					}
 					issues.Add(new CoreIssue(CoreIssueSeverity.Info, "PixelHudNativeDataFallback",
-						"像素 HUD 使用游戏场景状态绘制，依赖 Data Hub 的数据使用模组自带的占位显示。"));
+						"像素 HUD 从游戏 Lua 读取本地玩家的血量、针剂和手雷。其余依赖 Data Hub 的数据使用模组自带的降级显示。"));
 				}
 				sources.Append("{id=\"").Append(name).Append("\",source=").Append(LongString(source))
 					.Append(",modules={").Append(modules).AppendLine("}},");
