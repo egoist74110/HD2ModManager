@@ -51,6 +51,32 @@ public sealed class IasDeploymentTests
 	}
 
 	[Theory]
+	[InlineData("miku.gma")]
+	[InlineData("luo.pmx.zip")]
+	public async Task IasPageRoutesSourceModelsIntoTheVpkStyleConversionInsteadOfSkippingThem(string name)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		// 空的缓存 SDK：底子查询失败，说明源模型走了和求生 VPK 一样的“先找底子”流程，没有被当作不支持的文件跳过。
+		Directory.CreateDirectory(Path.Combine(fixture.Ias, "dependencies", "aqsdk-86b7252"));
+		var path = Path.Combine(fixture.Root, name);
+		if (name.EndsWith(".zip", StringComparison.Ordinal))
+		{
+			using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+			using var stream = zip.CreateEntry("luo/model.pmx").Open();
+			stream.WriteByte(1);
+		}
+		else File.WriteAllText(path, "gma");
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http);
+		var result = await module.AddDroppedAsync(fixture.Service, fixture.Paths, [path],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.False(result.Success);
+		Assert.StartsWith($"添加「{name}」失败：", result.Message);
+		Assert.DoesNotContain(result.Warnings, warning => warning.Contains("已跳过不支持的文件"));
+		Assert.Empty(fixture.Service.GetRoles());
+	}
+
+	[Theory]
 	[InlineData("ordinary.zip")]
 	[InlineData("main")]
 	public async Task IasPageKeepsOrdinaryPatchConversionForInputsWithoutAnExplicitMainName(string name)
@@ -73,12 +99,382 @@ public sealed class IasDeploymentTests
 	}
 #endif
 
+#if WINDOWS
+	// ---- IAS 2.0 模式拖入 ----
+
+	private static async Task<(HD2ModManager.Services.Ias.IasModuleService Module, string Client)> OfficialAsync(Fixture fixture)
+	{
+		await fixture.Service.DeployOfficialBootstrapAsync(WriteBootstrap(fixture.Root), (_, _, _) => Task.FromResult(false), default);
+		fixture.Worker.Requests.Clear();
+		var client = Directory.CreateDirectory(Path.Combine(fixture.Root, "client")).FullName;
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http,
+			getOfficialDirectory: () => client)
+		{
+			// 测试机上没有 Generator / AQ SDK：打包链路由这个接缝代替，每次给一份新的主包 + 配套包。
+			OfficialPackaging = (request, _) =>
+			{
+				fixture.Packaged.Add(request);
+				var directory = Directory.CreateDirectory(Path.Combine(fixture.Root, "packaged-" + Guid.NewGuid().ToString("N"))).FullName;
+				var main = Path.Combine(directory, "IAS_MainMod.zip");
+				var companion = Path.Combine(directory, "IAS_Companion.hd2irpack.zip");
+				using (var zip = ZipFile.Open(main, ZipArchiveMode.Create))
+					Write(zip, "a7c4c9d700000000.patch_0", "packaged-" + request.Name);
+				using (var zip = ZipFile.Open(companion, ZipArchiveMode.Create))
+					Write(zip, "mod_group.json", JsonSerializer.Serialize(new { name = request.Name, id = "packaged-" + request.Name }));
+				return Task.FromResult(new HD2SourceMigration.IasPackaging.IasPackagingResult(main, companion, Guid.NewGuid(),
+					request.Name, ["打包警告"], []));
+			}
+		};
+		return (module, client);
+	}
+
+	private static string WriteOrdinaryMod(Fixture fixture, string name)
+	{
+		var path = Path.Combine(fixture.Root, name);
+		File.Copy(fixture.Pair[0], path, overwrite: true);
+		return path;
+	}
+
+	private static string[] OfficialNotes(LibrarySnapshot snapshot) =>
+		snapshot.Nodes.Values.Select(node => node.Metadata.Notes ?? "").ToArray();
+
+	[Fact]
+	public async Task OfficialDropOfAnIasPairRegistersALibraryRoleAndConvertsItWithItsCompanion()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, client) = await OfficialAsync(fixture);
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		var conversion = Assert.Single(fixture.Worker.Conversions);
+		Assert.NotNull(conversion.Companion);
+		Assert.Equal(client, Assert.Single(fixture.Worker.Requests, request => request.Command == "convert-official-role").Components);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(role.Converted);
+		Assert.True(role.Enabled);
+		// 库里有：引导包、登记的 1.x 形角色（带配套包）、转换出的 2.0 包。
+		Assert.Equal(3, snapshot.Nodes.Count);
+		Assert.Contains(snapshot.Nodes.Values, node => node.Metadata.Notes?.StartsWith("[IAS 角色]", StringComparison.Ordinal) == true);
+		// 不碰 IAS 1.x：没有登记、没有 1.x worker 命令。
+		Assert.Empty(fixture.Service.GetRoles());
+		Assert.DoesNotContain(fixture.Worker.Requests, request => request.Command is "import" or "set-enabled" or "regenerate");
+		Assert.Empty(fixture.Packaged);
+	}
+
+	[Fact]
+	public async Task OfficialDropOfAnOrdinaryModImportsItAndConvertsWithoutACompanion()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "ordinary");
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [WriteOrdinaryMod(fixture, "armor.zip")],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		Assert.Null(Assert.Single(fixture.Worker.Conversions).Companion);
+		Assert.Empty(fixture.Packaged);
+		Assert.Single(fixture.Worker.Inspected);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(role.Converted && role.Enabled);
+		// 原普通 Mod 留在库里作为转换源：引导包 + 原 Mod + 2.0 包。
+		Assert.Equal(3, snapshot.Nodes.Count);
+		Assert.Equal("armor", snapshot.Nodes[new(role.SourceId)].Metadata.Name);
+	}
+
+	[Fact]
+	public async Task OfficialOrdinaryModFallsBackToTheCompanionPackagingWhenTheConverterNeedsARigPack()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "ordinary");
+		fixture.Worker.ConvertFailure = inputs => inputs.Companion is null ? "无法从原装备匹配模型骨骼，请选择配套 IAS 骨骼包" : null;
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [WriteOrdinaryMod(fixture, "armor.zip")],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		Assert.Equal(2, fixture.Worker.Conversions.Count);
+		Assert.Null(fixture.Worker.Conversions[0].Companion);
+		Assert.NotNull(fixture.Worker.Conversions[1].Companion);
+		var request = Assert.Single(fixture.Packaged);
+		Assert.Equal("PatchMod", request.Kind.ToString());
+		Assert.Contains(result.Warnings, warning => warning.Contains("改用 IAS 打包"));
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		Assert.True(Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default)).Converted);
+		// 试官方「普通替换」时导入的原 Mod 已清掉：引导包 + 登记的角色 + 2.0 包。
+		Assert.Equal(3, snapshot.Nodes.Count);
+	}
+
+	[Fact]
+	public async Task OfficialModelPatchesSkipTheOrdinaryAttemptAndPackageDirectly()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "model");
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [WriteOrdinaryMod(fixture, "model.zip")],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		Assert.NotNull(Assert.Single(fixture.Worker.Conversions).Companion);
+		Assert.Single(fixture.Packaged);
+	}
+
+	[Fact]
+	public async Task OfficialUnsupportedModReportsTheInspectorReasonAndLeavesTheLibraryAlone()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "unsupported", "未找到可识别的护甲部件。");
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [WriteOrdinaryMod(fixture, "weapon.zip")],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.False(result.Success);
+		Assert.Contains("未找到可识别的护甲部件。", result.Message);
+		Assert.Empty(fixture.Worker.Conversions);
+		Assert.Single((await fixture.Service.LoadModsAsync(default)).Nodes);
+	}
+
+	[Fact]
+	public async Task OfficialReadyPackageIsImportedAsAnAlreadyConvertedRoleAndEnabled()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "ready");
+		var ready = Path.Combine(fixture.Root, "ready.zip");
+		var id = Guid.NewGuid();
+		using (var zip = ZipFile.Open(ready, ZipArchiveMode.Create))
+		{
+			Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = id, Name = "Ready" }));
+			Write(zip, "a7c4c9d700000000.patch_0", "ready-patch");
+		}
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [ready],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		Assert.Empty(fixture.Worker.Conversions);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(role.Converted && role.Enabled);
+		Assert.Equal(role.Mod.Id.Value, role.SourceId);
+		Assert.StartsWith($"[IAS 2.0 角色 {role.SourceId:N}]", role.Mod.Metadata.Notes);
+
+		// 再拖一次同一个成品包只是启用，不重复导入也不报错。
+		var again = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [ready],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.True(again.Success, again.Message);
+		Assert.Equal(2, (await fixture.Service.LoadModsAsync(default)).Nodes.Count);
+	}
+
+	[Theory]
+	[InlineData("miku.gma", "SourceModel")]
+	[InlineData("luo.pmx.zip", "SourceModel")]
+	public async Task OfficialSourceModelsGoThroughPackagingThenTheSharedRegisterAndConvertStep(string name, string kind)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		var path = Path.Combine(fixture.Root, name);
+		if (name.EndsWith(".zip", StringComparison.Ordinal))
+		{
+			using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+			using var stream = zip.CreateEntry("luo/model.pmx").Open();
+			stream.WriteByte(1);
+		}
+		else File.WriteAllText(path, "gma");
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [path],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		var request = Assert.Single(fixture.Packaged);
+		Assert.Equal(kind, request.Kind.ToString());
+		Assert.Equal(Path.GetFullPath(path), Path.GetFullPath(request.Input));
+		Assert.NotNull(Assert.Single(fixture.Worker.Conversions).Companion);
+		Assert.Contains("打包警告", result.Warnings);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(role.Converted && role.Enabled);
+		Assert.Equal(Path.GetFileNameWithoutExtension(name.Replace(".pmx.zip", "")), snapshot.Nodes[new(role.SourceId)].Metadata.Name);
+	}
+
+	[Fact]
+	public async Task OfficialConversionFailureKeepsTheConverterTextAndRemovesTheRegisteredEntry()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.ConvertFailure = _ => "转换失败：（model_profile.py 第 166 行）";
+		var path = Path.Combine(fixture.Root, "miku.gma");
+		File.WriteAllText(path, "gma");
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [path],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.False(result.Success);
+		Assert.Contains("model_profile.py 第 166 行", result.Message);
+		Assert.StartsWith("添加「miku.gma」失败：", result.Message);
+		Assert.Single((await fixture.Service.LoadModsAsync(default)).Nodes);
+	}
+
+	[Fact]
+	public async Task OfficialAddFromTheLibraryConvertsTheLibraryEntryItselfAndFallsBackToPackaging()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		var folder = Path.Combine(fixture.Root, "plain");
+		ZipFile.ExtractToDirectory(fixture.Pair[0], folder);
+		var imported = await fixture.Service.ImportLibraryModAsync(folder, "库里的护甲", default);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var node = snapshot.Nodes[new(imported.ModId)];
+		var dir = Path.Combine(fixture.Paths.ModsDirectory, node.RelativePath);
+		var facts = await HD2ModManager.Services.Ias.IasLibraryCandidateReader.InspectAsync(dir, default);
+		fixture.Worker.ConvertFailure = inputs => inputs.Companion is null ? "使用私有部件编号的模型请选择配套 IAS 骨骼包" : null;
+
+		var result = await module.AddLibraryModInOfficialModeAsync(fixture.Service, fixture.Paths, node, facts, dir,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null, (_, _) => Task.CompletedTask);
+
+		Assert.True(result.Success, result.Message);
+		Assert.Equal(2, fixture.Worker.Conversions.Count);
+		Assert.NotNull(fixture.Worker.Conversions[1].Companion);
+		// 库里的原 Mod 是用户自己的，回退打包后仍然保留。
+		var after = await fixture.Service.LoadModsAsync(default);
+		Assert.Contains(after.Nodes.Values, item => item.Id == node.Id);
+		Assert.Equal("库里的护甲", after.Nodes[node.Id].Metadata.Name);
+		Assert.True(Assert.Single(fixture.Service.ReadOfficialRoles(after, default)).Converted);
+	}
+
+	[Fact]
+	public async Task OfficialAddNeedsTheClientAndAnEnabledBootstrapBeforeDoingAnyWork()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var noClient = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http);
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => noClient.AddInOfficialModeAsync(fixture.Service,
+			fixture.Paths, fixture.Pair, new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null));
+		Assert.Contains("找不到 IAS 2.0 客户端", error.Message);
+
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http,
+			getOfficialDirectory: () => fixture.Root);
+		error = await Assert.ThrowsAsync<InvalidOperationException>(() => module.AddInOfficialModeAsync(fixture.Service,
+			fixture.Paths, fixture.Pair, new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null));
+		Assert.Contains("请先部署 IAS 2.0 引导包", error.Message);
+		Assert.Empty(fixture.Worker.Conversions);
+	}
+
+	[Fact]
+	public async Task RegisteringALibraryRoleIsTheSharedStepAndTheRoleIsFoundAsAnUnconvertedOfficialRole()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		await OfficialAsync(fixture);
+
+		var registered = await fixture.Service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "示例角色", default);
+
+		Assert.True(registered.Created);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.False(role.Converted);
+		Assert.Equal(registered.ModId, role.SourceId);
+		Assert.Equal("示例角色", role.Mod.Metadata.Name);
+		Assert.Empty(fixture.Worker.Conversions);
+		Assert.Empty(fixture.Service.GetRoles());
+	}
+
+	[Fact]
+	public async Task OfficialInputInspectionGoesThroughTheWorkerVerbAndReturnsKindAndDetail()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = path => new(path, path.EndsWith("a", StringComparison.Ordinal) ? "rig" : "unsupported", "细节");
+
+		var items = await fixture.Service.InspectOfficialInputsAsync(client, ["x/a", "x/b"], default);
+
+		Assert.Equal(["rig", "unsupported"], items.Select(item => item.Kind));
+		Assert.Equal("细节", items[1].Detail);
+		var request = Assert.Single(fixture.Worker.Requests, item => item.Command == "inspect-official-inputs");
+		Assert.Equal(client, request.Components);
+		Assert.Equal(["x/a", "x/b"], request.InspectPaths!);
+	}
+
+	[Fact]
+	public async Task OfficialModeNoLongerReturnsTheNotReadySeamMessage()
+	{
+		var source = File.ReadAllText(FindRepoFile("HD2ModManager/Services/Ias/IasModuleService.cs"));
+		Assert.DoesNotContain("将在下一步接入", source);
+		Assert.DoesNotContain("OfficialModeNotReadyMessage", source);
+	}
+
+	private static string FindRepoFile(string relative)
+	{
+		var dir = AppContext.BaseDirectory;
+		while (dir is not null && !File.Exists(Path.Combine(dir, relative))) dir = Path.GetDirectoryName(dir);
+		return Path.Combine(dir ?? throw new FileNotFoundException(relative), relative);
+	}
+#endif
+
 	private const string ReShadeConflict = "游戏 bin/dxgi.dll 无法识别为 ReShade，可能属于其他 Mod。请先核对这个文件的来源；本次安装未覆盖任何文件。";
 	private const string Dp8Helmet = "59d238094a164c88";
 	private const string RetargetOriginal = "b186eae3f2b61509";
 	private const string RetargetBody = "e4e41c5f9c3848f0";
 	private const string RetargetOther = "74bc9cf98d65b1bf";
 	private const string RetargetRejected = "27d61c15acfeaa0e";
+
+	[Theory]
+	[InlineData(false, "native-boot")]
+	[InlineData(true, "mdl-boot")]
+	public async Task OfficialBootstrapReplacesManagedDataAndDeploysTheSelectedVariant(bool useMdl, string expected)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var role = (await fixture.AddDirectAsync()).Role;
+		var before = fixture.DeployCalls;
+		fixture.Worker.Requests.Clear();
+		var package = WriteBootstrap(fixture.Root);
+
+		await fixture.Service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(useMdl), default);
+
+		Assert.Equal(before + 1, fixture.DeployCalls);
+		Assert.Empty(fixture.Worker.Requests);
+		Assert.Equal(fixture.ManagedId, fixture.Service.ManagedModId);
+		Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+		Assert.Equal(role.Id, Assert.Single(fixture.Service.GetRoles()).Id);
+		var actual = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath, "9ba626afa44a3aa3.patch_0");
+		Assert.Equal(expected, File.ReadAllText(actual));
+		Assert.False(Directory.Exists(fixture.Snapshot));
+	}
+
+	[Fact]
+	public async Task OfficialBootstrapRestoresTheOldPackageWhenDeploymentFails()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var profiles = File.ReadAllBytes(fixture.Paths.ProfilesPath);
+		var package = WriteBootstrap(fixture.Root);
+		fixture.FailProfileDeploy = true;
+
+		await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.DeployOfficialBootstrapAsync(
+			package, (_, _, _) => Task.FromResult(false), default));
+
+		Assert.Equal(fixture.ManagedId, fixture.Service.ManagedModId);
+		Assert.Equal(profiles, File.ReadAllBytes(fixture.Paths.ProfilesPath));
+		var actual = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath, "9ba626afa44a3aa3.patch_0");
+		Assert.Equal("original", File.ReadAllText(actual));
+		Assert.False(Directory.Exists(fixture.Snapshot));
+	}
+
+	private static string WriteBootstrap(string directory)
+	{
+		var package = Path.Combine(directory, "Game.zip");
+		var id = Guid.NewGuid();
+		using var zip = ZipFile.Open(package, ZipArchiveMode.Create);
+		Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = id, Name = "Native" }));
+		Write(zip, "9ba626afa44a3aa3.patch_0", "native-boot");
+		Write(zip, "MDL/manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = id, Name = "MDL" }));
+		Write(zip, "MDL/9ba626afa44a3aa3.patch_0", "mdl-boot");
+		return package;
+	}
 
 	[Theory]
 	[InlineData(true)]
@@ -1324,6 +1720,9 @@ public sealed class IasDeploymentTests
 		internal Guid ManagedId { get; } = Guid.NewGuid();
 		internal HttpClient Http { get; } = new();
 		internal bool FailProfileDeploy { get; set; }
+#if WINDOWS
+		internal List<HD2ModManager.Services.Ias.IasModuleService.OfficialPackagingRequest> Packaged { get; } = [];
+#endif
 		internal bool GameRunning { get; set; }
 		internal int DeployCalls { get; private set; }
 		internal FakeWorker Worker { get; private set; } = null!;
@@ -1473,6 +1872,10 @@ public sealed class IasDeploymentTests
 		internal bool ReadRetargetArchives { get; set; }
 		internal Dictionary<string, string[]> RoleArchives { get; } = new(StringComparer.Ordinal);
 		internal string? RegenerateError { get; set; }
+		internal List<IasNativeRoleInputs> Conversions { get; } = [];
+		internal List<string[]> Inspected { get; } = [];
+		internal Func<string, IasOfficialInput>? Inspect { get; set; }
+		internal Func<IasNativeRoleInputs, string?>? ConvertFailure { get; set; }
 		private string GraphicsPath => Path.Combine(runtime, "graphics.json");
 		private IasGraphicsState ReadGraphics() => File.Exists(GraphicsPath)
 			? JsonSerializer.Deserialize<IasGraphicsState>(File.ReadAllText(GraphicsPath))! : new(false, IasDlssMode.Off);
@@ -1484,6 +1887,20 @@ public sealed class IasDeploymentTests
 			Requests.Add(request);
 			switch (request.Command)
 			{
+				case "inspect-official-inputs":
+					Inspected.Add(request.InspectPaths!);
+					return Task.FromResult(new IasWorkerResponse(true, JsonSerializer.Serialize(request.InspectPaths!.Select(path =>
+						Inspect is null ? new IasOfficialInput(path, "ordinary") : Inspect(path) with { Path = path }).ToArray())));
+				case "convert-official-role":
+					Conversions.Add(request.NativeRole!);
+					if (ConvertFailure?.Invoke(request.NativeRole!) is { } failure)
+						return Task.FromResult(new IasWorkerResponse(false, Error: failure));
+					using (var zip = ZipFile.Open(request.Export, ZipArchiveMode.Create))
+					{
+						Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Converted" }));
+						Write(zip, "a7c4c9d700000000.patch_0", "converted-" + Conversions.Count);
+					}
+					return Task.FromResult(new IasWorkerResponse(true));
 				case "companion-archives":
 					Assert.True(File.Exists(request.Argument));
 					if (ReadRetargetArchives && request.Argument!.EndsWith("IAS_Companion.hd2irpack.zip", StringComparison.Ordinal))

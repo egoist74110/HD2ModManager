@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using HD2ModAdaptation.PatchReconstruction;
+using HD2SourceModel;
 
 namespace HD2SourceMigration.IasPackaging;
 
@@ -37,9 +38,21 @@ public sealed class IasPackagingService
 		PatchExtractor.ReadTargetArchivesAsync(patchFiles,
 			new IasPackagingDependencies("", sdkDirectory, null).BindingCatalog, token);
 
+	/// <summary>求生 VPK 入口；等同 <see cref="ConvertSourceAsync"/>，保留给既有调用方。</summary>
 	public Task<IasPackagingResult> ConvertL4d2VpkAsync(string vpkPath, IasPackagingOptions options,
 		IProgress<string>? progress = null, CancellationToken ct = default) =>
-		ConvertAsync(vpkPath, options, isVpk: true, progress, ct);
+		ConvertSourceAsync(vpkPath, options, progress, ct);
+
+	/// <summary>
+	/// 源角色文件入口：接受 <see cref="SourceAssetArchive.IsSupportedPath"/> 认可的全部格式
+	/// （.vpk、.gma、.glb、.fbx、.vrm、.unitypackage、PMX zip、VRChat zip），共用同一条 VPK→IAS 转换链。
+	/// </summary>
+	public Task<IasPackagingResult> ConvertSourceAsync(string sourcePath, IasPackagingOptions options,
+		IProgress<string>? progress = null, CancellationToken ct = default) =>
+		ConvertAsync(sourcePath, options, isVpk: true, progress, ct);
+
+	internal const string SourceInputRequirement =
+		"输入必须是存在的受支持角色源文件（.vpk、.gma、.glb、.fbx、.vrm、.unitypackage，或含 PMX / VRChat 模型的 .zip）。";
 
 	private async Task<IasPackagingResult> ConvertAsync(string input, IasPackagingOptions options, bool isVpk,
 		IProgress<string>? progress, CancellationToken ct)
@@ -58,13 +71,17 @@ public sealed class IasPackagingService
 			ct.ThrowIfCancellationRequested();
 			ArgumentNullException.ThrowIfNull(options);
 			input = NormalizePath(input, "输入路径");
-			if (isVpk ? !File.Exists(input) || !Path.GetExtension(input).Equals(".vpk", StringComparison.OrdinalIgnoreCase)
+			if (isVpk ? !File.Exists(input) || !SourceAssetArchive.IsSupportedPath(input)
 				: !Directory.Exists(input))
-				throw new ArgumentException(isVpk ? "输入必须是存在的 .vpk 文件。" : "输入必须是存在的 patch 目录。");
+				throw new ArgumentException(isVpk ? SourceInputRequirement : "输入必须是存在的 patch 目录。");
+			// 自包含来源（GLB / FBX / VRM / Unity 包 / PMX zip / VRChat zip）自带材质；求生 VPK 与 GMod 才需要材质 VPK / L4D2 目录。
+			var embedded = isVpk && SourceAssetArchive.IsEmbeddedCharacterPath(input);
+			if (embedded && (options.L4d2Directory is not null || options.MaterialVpkPaths.Count != 0))
+				warnings.Add($"「{Path.GetFileName(input)}」是自包含的角色来源，已忽略 Left 4 Dead 2 目录与材质 VPK 参数。");
 			var gameData = NormalizePath(options.GameDataDirectory, "游戏 data 目录");
 			if (!Directory.Exists(gameData))
 				throw new DirectoryNotFoundException($"找不到游戏 data 目录：{gameData}");
-			name = options.Name ?? (isVpk ? Path.GetFileNameWithoutExtension(input) : Path.GetFileName(input));
+			name = options.Name ?? (isVpk ? SourceDisplayName(input) : Path.GetFileName(input));
 			if (string.IsNullOrWhiteSpace(name) || name.Any(char.IsControl))
 				throw new ArgumentException("模型名称不能为空或包含控制字符。");
 			if (!Enum.IsDefined(options.RigGender))
@@ -77,9 +94,9 @@ public sealed class IasPackagingService
 			var destination = NormalizePath(options.OutputDirectory, "输出目录");
 			if (Path.Exists(destination))
 				throw new IOException($"输出路径已存在：{destination}");
-			var l4d2Directory = isVpk && options.L4d2Directory is not null
+			var l4d2Directory = isVpk && !embedded && options.L4d2Directory is not null
 				? NormalizePath(options.L4d2Directory, "Left 4 Dead 2 目录") : null;
-			var materialVpks = isVpk ? options.MaterialVpkPaths
+			var materialVpks = isVpk && !embedded ? options.MaterialVpkPaths
 				.Select(path => NormalizePath(path, "材质 VPK 路径")).ToArray() : [];
 			foreach (var path in materialVpks)
 			{
@@ -91,7 +108,7 @@ public sealed class IasPackagingService
 
 			var resolution = dependencyLocator.Locate(options, isVpk);
 			if (resolution.Dependencies is not { } tools || resolution.Errors.Count > 0)
-				return new(null, null, null, name, [], resolution.Errors);
+				return new(null, null, null, name, warnings.ToArray(), resolution.Errors);
 
 			foreach (var directory in new[] { gameData, tools.GeneratorDirectory, tools.AqSdkDirectory,
 				isVpk ? null : input, l4d2Directory, options.GeneratorDirectory })
@@ -245,6 +262,14 @@ public sealed class IasPackagingService
 			throw new InvalidOperationException($"IAS 打包失败（退出码 {process.ExitCode}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}");
 		return JsonSerializer.Deserialize<string[]>(await File.ReadAllTextAsync(warningsPath, ct).ConfigureAwait(false))
 			?? throw new InvalidDataException("IAS 打包警告文件格式无效。");
+	}
+
+	// 默认模型名：文件名去扩展名；"xxx.pmx.zip" 同时去掉 ".pmx"。
+	private static string SourceDisplayName(string input)
+	{
+		var stem = Path.GetFileNameWithoutExtension(input);
+		return input.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) && stem.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
+			? stem[..^4] : stem;
 	}
 
 	private static string NormalizePath(string path, string label) =>

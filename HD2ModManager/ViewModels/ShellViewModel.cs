@@ -12,6 +12,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModCore.Ias;
+using HD2ModCore.Updates;
 using HD2ModManager.Controls.Actions;
 using HD2ModManager.Enums;
 using HD2ModManager.Services;
@@ -77,6 +78,7 @@ namespace HD2ModManager.ViewModels
         private IIasModuleService? _iasService;
         private IasOperationQueue? _iasQueue;
         private HttpClient? _iasHttp;
+        private readonly IasInstallerUpdateService _iasInstallerUpdates;
         private readonly OptionActivationStore _iasOptionActivations;
         private WorkspaceMode _currentMode;
         private WorkspacePageType _leftPageType;
@@ -268,6 +270,13 @@ namespace HD2ModManager.ViewModels
             _messageCenter = new MessageCenterService(_notificationService, _backgroundTasks);
             // 程序自身更新：启动检查与每日检查；没有部署/导入等后台任务时才允许自动安装。
             AppUpdateService.Initialize(_notificationService, () => !_backgroundTasks.Tasks.Any(task => task.IsActive && !task.IsInformationCenter));
+            _iasInstallerUpdates = new IasInstallerUpdateService(_notificationService,
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HD2ModManager", "IasUpdate"),
+                new UpdateNetwork(() => AppUpdateService.Instance?.Updater.View().Prefs.Network ?? UpdateNetworkSettings.Default),
+                () => IasInstallerUpdateService.ReadOfficialVersion() ??
+                    (Version.TryParse(IasComponentStore.GetInstalled(SettingsService.CreateStoragePaths())?.Version, out var version)
+                        ? version : null), DeployOfficialIasAsync, GameProcessProbe.IsGameRunning);
+            _iasInstallerUpdates.Start();
             _informationCenter.ProductionStarted += OnInformationProductionStarted;
             _informationCenter.DiagnosticRecorded += OnInformationDiagnosticRecorded;
             _bottomBar = new BottomBarCoordinator(_selection, _libraryService, _profileService, _notificationService, RefreshCurrentPage);
@@ -1371,6 +1380,7 @@ namespace HD2ModManager.ViewModels
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             await StopIasQueueBeforeCloseAsync();
+            await _iasInstallerUpdates.StopAsync();
             try
             {
                 if (_armorRegistryWorkspacePage is not null)
@@ -2550,7 +2560,15 @@ namespace HD2ModManager.ViewModels
             return _iasWorkspacePage ??= new IasPageViewModel(_iasService,
                 new Views.IasPageDialogs(), _notificationService, FindIasCreatedModName, OpenIasCreatedMod, _iasQueue,
                 SettingsService.GetIasVpkTargets(), SettingsService.SetIasVpkTargets,
-                () => Navigate(WorkspaceMode.Settings), OpenIasLibraryMod);
+                () => Navigate(WorkspaceMode.Settings), OpenIasLibraryMod, _iasInstallerUpdates);
+        }
+
+        private Task<IasOperationResult> DeployOfficialIasAsync(string package, IProgress<IasPageProgress> progress, CancellationToken token)
+        {
+            _iasService ??= CreateIasService();
+            return _iasService is IasModuleService service
+                ? service.DeployOfficialBootstrapAsync(package, progress, token)
+                : Task.FromResult(new IasOperationResult(false, "演示环境无法部署官方 IAS。", []));
         }
 
         private IIasModuleService CreateIasService()
@@ -2572,6 +2590,7 @@ namespace HD2ModManager.ViewModels
                 getBuiltInLuaEnabled: SettingsService.GetBuiltInLuaEnabled,
                 turnOffManagerFeatures: TurnOffIasConflictingFeaturesAsync,
                 optionActivations: _iasOptionActivations,
+                getOfficialDirectory: IasInstallerUpdateService.ReadOfficialDirectory,
                 readArmorIcons: async (catalog, ct) => (await ArmorRegistryPageViewModel
                     .ReadArmorDisplayFactsAsync(_libraryService, catalog, ct).ConfigureAwait(false))
                     .ToDictionary(pair => pair.Key, pair => pair.Value.ImagePath, StringComparer.OrdinalIgnoreCase));

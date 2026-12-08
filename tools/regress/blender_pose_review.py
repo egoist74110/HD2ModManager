@@ -139,6 +139,30 @@ def make_mesh(rig, names, points, uvs, weights, faces, material):
     return obj
 
 
+# Avatar bones that make up the character's body. Tails, manes, ears and other custom
+# appendages are skinned to non-avatar bones and therefore never drive the framing.
+BODY_BONES = {"hips", "spine1", "spine2", "chest", "neck", "head"} | {
+    side + part
+    for side in ("l_", "r_")
+    for part in ("clavicle", "shoulder", "elbow", "hand", "thigh", "knee", "foot", "ball", "toe")
+}
+
+
+def body_frame(scene, rig, body_points, bind_heads, frame, ratio):
+    """Frame on the posed body bones, padded by the bind-pose gap between body skin and bones on each side."""
+    scene.frame_set(frame)
+    heads = [rig.matrix_world @ rig.pose.bones[n].head for n in BODY_BONES if n in rig.pose.bones]
+    low = Vector([min(h[i] for h in heads) for i in range(3)])
+    high = Vector([max(h[i] for h in heads) for i in range(3)])
+    skin_low = Vector([min(p[i] for p in body_points) for i in range(3)])
+    skin_high = Vector([max(p[i] for p in body_points) for i in range(3)])
+    below = Vector([max(0.0, bind_heads[0][i] - skin_low[i]) for i in range(3)])
+    above = Vector([max(0.0, skin_high[i] - bind_heads[1][i]) for i in range(3)])
+    low, high = low - below, high + above
+    extent = high - low
+    return (low + high) * 0.5, 1.12 * max(extent.z, ratio * max(extent.x, extent.y))
+
+
 def aim(camera, center, offset, scale):
     camera.location = center + offset
     camera.rotation_euler = (-offset).to_track_quat("-Z", "Y").to_euler()
@@ -160,7 +184,13 @@ def main(folder):
     materials = {row["id"]: make_material(folder, row, images) for row in data["materials"]}
     seen = set()
     bounds = []
+    frame_body = bool(data.get("frameBody"))
+    body_points = []
     for index, material, points, uvs, weights, faces in read_surfaces(folder / "geometry.bin"):
+        if frame_body:
+            for point, weight_row in zip(points, weights):
+                if weight_row and rigs[index][1][max(weight_row, key=lambda item: item[1])[0]] in BODY_BONES:
+                    body_points.append(point)
         visible = []
         for face in faces:
             # Body and first-person arms can carry the same surface. Collapse
@@ -223,8 +253,19 @@ def main(folder):
         scene.render.filepath = str(folder / name)
         bpy.ops.render.render(write_still=True)
 
-    render("stand-front.png", 10, center, front * 4, scale)
-    render("rifle-side.png", 20, center, side * 4, scale)
+    full_body = {10: (center, scale), 20: (center, scale)}
+    if frame_body and body_points:
+        # Long tails or wide appendages stretch the whole-mesh bounds off the body. Frame the
+        # body (pelvis, spine, arms, legs, head) at each pose instead; the aspect ratio of the
+        # render is 640:720 and ortho_scale spans the taller side.
+        scene.frame_set(1)
+        bind_heads = [rig.matrix_world @ rig.pose.bones[n].head for n in BODY_BONES if n in rig.pose.bones]
+        bind_heads = (Vector([min(h[i] for h in bind_heads) for i in range(3)]),
+                      Vector([max(h[i] for h in bind_heads) for i in range(3)]))
+        ratio = scene.render.resolution_y / scene.render.resolution_x
+        full_body = {frame: body_frame(scene, rig, body_points, bind_heads, frame, ratio) for frame in full_body}
+    render("stand-front.png", 10, full_body[10][0], front * 4, full_body[10][1])
+    render("rifle-side.png", 20, full_body[20][0], side * 4, full_body[20][1])
     for label, prefix, sign in [("left", "l_", 1), ("right", "r_", -1)]:
         wrist = rig.pose.bones[prefix + "hand"].head
         middle = rig.pose.bones[prefix + "middle_finger3"].head

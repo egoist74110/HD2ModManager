@@ -206,6 +206,12 @@ internal static class RegressionLegs
 	private static Side SourceSide(string? name) => name?.StartsWith(RegressionMetrics.ValvePrefix, StringComparison.OrdinalIgnoreCase) == true
 		? LegSide(name[RegressionMetrics.ValvePrefix.Length..].ToLowerInvariant(), source: true) : Side.Other;
 
+	/// <summary>目标骨所属的腿：沿父链找到第一个左右腿骨，返回 "l"/"r"，不属于腿则 null。</summary>
+	internal static string? TargetLegSide(HD2SourceMigration.Hd2Rig rig, int index) => TargetSide(rig, index) switch
+	{
+		Side.Left => "l", Side.Right => "r", _ => null
+	};
+
 	private static Side TargetSide(HD2SourceMigration.Hd2Rig rig, int index)
 	{
 		while (index >= 0 && index < rig.Bones.Count)

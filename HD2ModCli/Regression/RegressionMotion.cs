@@ -49,20 +49,51 @@ internal sealed class RegressionMotion
 		return new(rig, motion.Sample(IasFitMotion.Action.Stand, 0), motion.Sample(IasFitMotion.Action.Rifle, 0), walk);
 	}
 
+	/// <param name="stockProportions">
+	/// 默认 true：模型已拟合到原版骨架，肩缝和持枪手腕直接与原版对照。
+	/// false 用于 IAS 自带比例的骨架：这两项不适用，其余指标不变。
+	/// </param>
 	public RegressionMetric[] Measure(IReadOnlyList<RegressionSurface> surfaces,
-		IReadOnlyList<RegressionLegs.FootVertex> feet, CancellationToken token)
+		IReadOnlyList<RegressionLegs.FootVertex> feet, CancellationToken token, bool stockProportions = true)
 	{
-		var rigs = surfaces.Select(surface => surface.Rig).Distinct().ToDictionary(rig => rig, rig => new IasFitRig(rig.Info, null));
+		var rigs = surfaces.Select(surface => surface.Rig).Distinct().ToDictionary(rig => rig, rig => rig.CreateSkin());
 		var stand = rigs.ToDictionary(row => row.Key, row => row.Value.Palette(Stand));
 		var rifle = rigs.ToDictionary(row => row.Key, row => row.Value.Palette(Rifle));
 		return
 		[
-			AnchorMetric(MetricNames[0], "shoulder", Stand, stand, seam: true),
-			AnchorMetric(MetricNames[1], "hand", Rifle, rifle, seam: false),
+			stockProportions ? AnchorMetric(MetricNames[0], "shoulder", Stand, stand, seam: true)
+				: new(MetricNames[0], RegressionStatus.Unavailable, "IAS 自带比例，不与原版站姿比对"),
+			stockProportions ? AnchorMetric(MetricNames[1], "hand", Rifle, rifle, seam: false)
+				: new(MetricNames[1], RegressionStatus.Unavailable, "IAS 自带比例，见持枪手腕偏移（参考）"),
 			.. Stretch(surfaces, stand, rifle, token),
 			WalkFollow(feet, rigs, token),
 			FootPlacement(feet)
 		];
+	}
+
+	public Dictionary<RegressionRig, Mat4[]> RiflePalettes(IReadOnlyList<RegressionSurface> surfaces) =>
+		surfaces.Select(surface => surface.Rig).Distinct().ToDictionary(rig => rig, rig => rig.CreateSkin().Palette(Rifle));
+
+	/// <summary>
+	/// 持枪姿势下，骨架自身手关节位置与原版手关节位置的距离。IAS 运行时有手部 IK 补偿，离线回放没有，
+	/// 所以只作参考，不判失败。
+	/// </summary>
+	public RegressionMetric HandOffsets(Dictionary<RegressionRig, Mat4[]> rifle)
+	{
+		var values = new Dictionary<string, double>();
+		foreach (var side in Sides)
+		{
+			var name = side + "_hand";
+			if (avatar.Find(name) is not { } original || !Rifle.TryGetValue(Hd2NameHash.Of(name), out var delta)) continue;
+			var stock = delta.TransformPoint(original.WorldOrigin);
+			var distances = rifle.Where(row => row.Key.Rig.Find(name) is not null)
+				.Select(row => 1000 * Vec3.Distance(row.Value[row.Key.Rig.Find(name)!.Index].TransformPoint(row.Key.Rig.Find(name)!.WorldOrigin), stock)).ToArray();
+			if (distances.Length > 0) values.Add(side, distances.Max());
+		}
+		return new(RegressionIas.HandOffsetName, values.Count == 2 ? RegressionStatus.Pass : RegressionStatus.Unavailable,
+			"持枪时手腕相对原版手腕，" + string.Join(" / ", Sides.Select(side => values.TryGetValue(side, out var mm)
+				? FormattableString.Invariant($"{side.ToUpperInvariant()} {mm:F1} mm") : $"{side.ToUpperInvariant()} —")) +
+			"；IAS 运行时有手部 IK，离线回放没有，不计失败", values);
 	}
 
 	private RegressionMetric AnchorMetric(string name, string joint, Dictionary<uint, Mat4> pose,

@@ -20,7 +20,7 @@ public sealed class IasStatusService(IasComponentStore store, IasFeedClient feed
 		(await InspectAsync(gameRoot, false, cancellationToken).ConfigureAwait(false)).State;
 
 	public async Task<(IasModuleState State, IasFeedResult? Feed)> InspectAsync(string? gameRoot, bool fetchWhenMissing,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default, bool checkFeed = true)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		if (store.CurrentProgress is { } active)
@@ -30,7 +30,7 @@ public sealed class IasStatusService(IasComponentStore store, IasFeedClient feed
 		{
 			var installed = store.GetInstalled();
 			if (installed is null)
-				return (new IasModuleState.NotInstalled(), fetchWhenMissing
+				return (new IasModuleState.NotInstalled(), checkFeed && fetchWhenMissing
 					? await feed.GetLatestAsync(cancellationToken: cancellationToken).ConfigureAwait(false) : null);
 			if (!string.IsNullOrWhiteSpace(gameRoot))
 			{
@@ -39,6 +39,8 @@ public sealed class IasStatusService(IasComponentStore store, IasFeedClient feed
 				if (compatibility.Status != IasGameCompatibilityStatus.Compatible)
 					return (new IasModuleState.GameMismatch(compatibility, installed.Version), null);
 			}
+			if (!checkFeed)
+				return (new IasModuleState.Installed(installed.Version), null);
 			var result = await feed.GetLatestAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
 			if (store.CurrentProgress is { } progress)
 				return (new IasModuleState.Busy(progress), null);

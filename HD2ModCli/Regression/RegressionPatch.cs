@@ -14,7 +14,9 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 	IReadOnlySet<ulong> UsedMaterials, IReadOnlyList<FinalVertex> Vertices, IReadOnlyList<RegressionSurface> Surfaces,
 	IReadOnlyList<PhysBoneSpringRig.BoneBinding> Springs, IReadOnlySet<string> Bones, IReadOnlySet<ulong> PreviewUnits)
 {
-	public static async Task<RegressionPatch> ReadAsync(string directory, UnitBoneNames knownNames, CancellationToken token)
+	/// <param name="requireLayout">普通 Mod 的低污染布局文件必须存在；IAS 主包没有它，此时预览单元为空（即全部可见表面）。</param>
+	public static async Task<RegressionPatch> ReadAsync(string directory, UnitBoneNames knownNames, CancellationToken token,
+		bool requireLayout = true)
 	{
 		if (!Directory.Exists(directory)) throw new InvalidDataException("标准重构建没有产出 Overwrite 生效层。");
 		var scanner = new PatchTocScanner();
@@ -118,7 +120,8 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 			if (finalHashes.Contains((uint)(StingrayHash.Murmur64A(spring.Name) >> 32)))
 				finalBones.Add(spring.Name);
 		var previewUnits = new HashSet<ulong>();
-		using var layout = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "low-pollution-layout.json")));
+		var layoutPath = Path.Combine(directory, "low-pollution-layout.json");
+		using var layout = JsonDocument.Parse(requireLayout || File.Exists(layoutPath) ? File.ReadAllText(layoutPath) : "{}");
 		if (layout.RootElement.TryGetProperty("units", out var unitList))
 		{
 			var roles = unitList.EnumerateArray().ToLookup(unit => unit.GetProperty("role").GetString());
@@ -162,6 +165,9 @@ internal sealed class RegressionRig(Hd2Rig rig, UnitTransformInfo info)
 {
 	public Hd2Rig Rig { get; } = rig;
 	public UnitTransformInfo Info { get; } = info;
+	/// <summary>IAS 独立骨架：保留自身骨长，只套用原版动作的旋转。普通 Mod 为 null，行为不变。</summary>
+	public HD2SourceMigration.IasConversion.IasRigProfile? Independent { get; set; }
+	internal HD2SourceMigration.IasConversion.IasFitRig CreateSkin() => new(Info, Independent);
 }
 internal readonly record struct RegressionUv(float U, float V);
 internal sealed record RegressionSurface(ulong Unit, ulong Material, RegressionRig Rig, FinalVertex[] Vertices,

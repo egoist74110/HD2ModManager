@@ -15,13 +15,13 @@
             <Setter Property="Fill" Value="{StaticResource IasStatusGray}"/>
             <Setter Property="Visibility" Value="Visible"/>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding StatusColor}" Value="Green">
+                <DataTrigger Binding="{Binding InstallerStatusColor}" Value="Green">
                     <Setter Property="Fill" Value="{StaticResource StatusSuccess}"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding StatusColor}" Value="Blue">
+                <DataTrigger Binding="{Binding InstallerStatusColor}" Value="Blue">
                     <Setter Property="Fill" Value="{StaticResource StatusInfo}"/>
                 </DataTrigger>
-                <DataTrigger Binding="{Binding StatusColor}" Value="Yellow">
+                <DataTrigger Binding="{Binding InstallerStatusColor}" Value="Yellow">
                     <Setter Property="Fill" Value="{StaticResource StatusWarning}"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding StatusColor}" Value="Red">
@@ -64,7 +64,7 @@
     <ScrollViewer Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
             <TextBlock Text="IAS 综合护甲系统" Style="{StaticResource AppPageTitle}"/>
-            <TextBlock Text="管理器帮你下载、安装和导入 IAS；穿什么外观，仍在游戏里按 F4 用 IAS 面板选。"
+            <TextBlock Text="下载后会自动安装 IAS 并部署到当前配置。进游戏按 F4 选外观。"
                        Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,12"/>
             <TextBlock Text="{Binding GameRunningNotice}" Style="{StaticResource AppSupportingText}"
                        Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" Margin="0,0,0,12"
@@ -134,23 +134,24 @@
                                 </Path.Style>
                             </Path>
                         </Grid>
-                        <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="1" Text="{Binding InstallerStatusText}" FontWeight="SemiBold"
                                    TextWrapping="Wrap" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <CheckBox Content="启用 IAS" Style="{StaticResource AppToggleSwitch}" Margin="12,0,0,0"
                                       IsChecked="{Binding IasEnabled, Mode=TwoWay}" IsEnabled="{Binding CanToggleIas}"
                                       Visibility="{Binding ShowIasToggle, Converter={StaticResource BoolToVis}}"/>
-                            <Button Style="{StaticResource AppPrimaryButton}" Margin="12,0,0,0"
-                                    Content="{Binding PrimaryActionText}" Command="{Binding PrimaryCommand}"
-                                    Visibility="{Binding HasPrimaryAction, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="检查更新" Style="{StaticResource AppSecondaryButton}" Margin="12,0,0,0"
+                                    Command="{Binding CheckInstallerUpdateCommand}"/>
+                            <Button Content="{Binding InstallerActionText}" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"
+                                    Command="{Binding DownloadInstallerCommand}"
+                                    Visibility="{Binding ShowInstallerAction, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="卸载 IAS" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
+                                    Command="{Binding UninstallCommand}"
+                                    Visibility="{Binding ShowUninstallIas, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock Text="{Binding StatusDetail}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
-                               Visibility="{Binding HasStatusDetail, Converter={StaticResource BoolToVis}}"/>
-                    <TextBlock Text="{Binding InstalledCompatibility}" Style="{StaticResource AppSupportingText}" Margin="20,4,0,0"
-                               Visibility="{Binding HasInstalledVersion, Converter={StaticResource BoolToVis}}"/>
-                    <TextBlock Text="下载来源与程序更新相同，可在设置里改。" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
-                               Visibility="{Binding ShowDownloadSource, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Text="{Binding InstallerStatusDetail}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
+                               Visibility="{Binding HasInstallerStatusDetail, Converter={StaticResource BoolToVis}}"/>
 
                     <Grid Margin="20,8,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
@@ -226,8 +227,7 @@
                                 </TextBlock.Style>
                             </TextBlock>
                             <Expander Visibility="{Binding HasResultWarnings, Converter={StaticResource BoolToVis}}"
-                                      IsExpanded="{Binding AreWarningsExpanded, Mode=TwoWay}"
-                                      IsEnabled="{Binding ElementName=OfficialButton, Path=IsEnabled}">
+                                      IsExpanded="{Binding AreWarningsExpanded, Mode=TwoWay}">
                                 <Expander.Header>
                                     <TextBlock Text="{Binding ResultText}" Style="{StaticResource IasResultText}"/>
                                 </Expander.Header>
@@ -251,20 +251,6 @@
                         </Grid>
                     </Border>
 
-                    <Expander Header="查看更新说明" Margin="20,8,0,0" IsEnabled="{Binding ElementName=OfficialButton, Path=IsEnabled}"
-                              Visibility="{Binding HasReleaseNotes, Converter={StaticResource BoolToVis}}">
-                        <Border Background="{StaticResource AppSurfaceBrush}" CornerRadius="6" Padding="10" Margin="0,6,0,0">
-                            <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" scroll:SmoothScrollBehavior.IsEnabled="True">
-                                <TextBlock Text="{Binding ReleaseNotes}" TextWrapping="Wrap"/>
-                            </ScrollViewer>
-                        </Border>
-                    </Expander>
-                    <StackPanel Orientation="Horizontal" Margin="12,6,0,0">
-                        <Button x:Name="OfficialButton" Content="打开官方页面" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
-                        <TextBlock Text="·" VerticalAlignment="Center" Visibility="{Binding HasInstalledVersion, Converter={StaticResource BoolToVis}}"/>
-                        <Button Content="卸载 IAS" Style="{StaticResource AppQuietButton}" Command="{Binding UninstallCommand}"
-                                Visibility="{Binding HasInstalledVersion, Converter={StaticResource BoolToVis}}"/>
-                    </StackPanel>
                 </StackPanel>
             </Border>
 

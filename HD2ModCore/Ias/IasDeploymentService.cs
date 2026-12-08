@@ -47,6 +47,7 @@ public sealed partial class IasDeploymentService
 	private readonly IIasWorker _worker;
 	private readonly IasComponentStore _components;
 	private readonly IasFeedClient _feed;
+	private readonly HttpClient _http;
 	private readonly JsonModLibraryStore _store;
 	private readonly OptionActivationStore? _optionActivations;
 	private readonly IProfileMutationService _profiles = new ProfileMutationService();
@@ -66,6 +67,7 @@ public sealed partial class IasDeploymentService
 		_root = paths.IasDirectory;
 		_components = new(paths, http, _game);
 		_feed = new(http);
+		_http = http;
 		_worker = worker;
 		_isGameRunning = isGameRunning;
 		_deploy = deploy;
@@ -79,8 +81,8 @@ public sealed partial class IasDeploymentService
 	public string? GeneratorDirectory => _components.GetInstalled() is { } installed
 		? Expanded(installed, "Generator") : null;
 	public IasInstalled? GetInstalled() => _components.GetInstalled();
-	public Task<(IasModuleState State, IasFeedResult? Feed)> GetComponentStatusAsync(CancellationToken token) =>
-		new IasStatusService(_components, _feed).InspectAsync(_game, true, token);
+	public Task<(IasModuleState State, IasFeedResult? Feed)> GetComponentStatusAsync(CancellationToken token, bool checkFeed = true) =>
+		new IasStatusService(_components, _feed).InspectAsync(_game, true, token, checkFeed);
 	public async Task<LibrarySnapshot> LoadModsAsync(CancellationToken token) =>
 		await _store.TryLoadReadOnlyAsync(token).ConfigureAwait(false) ?? new(1, DateTimeOffset.UtcNow,
 			new Dictionary<ModNodeId, ModNode>(), []);

@@ -59,6 +59,7 @@ public sealed record IasPageStatus(
     string? Message,            // FeedUnavailable / Error 的原因
     string? Detail)             // GameMismatch 的细节
 {
+    public bool UsesOfficialBootstrap { get; init; }
     public bool EnabledInActiveProfile { get; init; }
     public bool PhysicsOn { get; init; }
     public bool BuiltInLuaOn { get; init; }
@@ -85,7 +86,8 @@ public sealed record IasCharacterInfo(string Id, string Name, string? IconPath, 
 }
 
 /// <summary>库里 Mod 的来源：决定转换走哪条路。</summary>
-public enum IasLibrarySource { Standard, L4d2Vpk, CustomModel }
+/// <remarks>L4d2Vpk 只有求生 VPK；SourceModel 是根上有 GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat 等源文件，具体格式见 <see cref="IasLibraryCandidate.SourceFormat"/>。</remarks>
+public enum IasLibrarySource { Standard, L4d2Vpk, CustomModel, SourceModel }
 
 /// <summary>
 /// 「从库里选 Mod 转 IAS」对话框的一张卡片。除四个位置参数外，其余字段都只在能从数据里读到时才填。
@@ -93,6 +95,8 @@ public enum IasLibrarySource { Standard, L4d2Vpk, CustomModel }
 public sealed record IasLibraryCandidate(string ModId, string Name, string? ThumbnailPath, string KindText)
 {
     public IasLibrarySource Source { get; init; } = IasLibrarySource.Standard;
+    /// <summary>Source 为 SourceModel 时的具体格式名（GMod / PMX / GLB …）。</summary>
+    public string? SourceFormat { get; init; }
     /// <summary>是否在当前配置里启用。</summary>
     public bool InActiveProfile { get; init; }
     /// <summary>套在哪件护甲上（护甲目录里的名字）。</summary>
@@ -109,6 +113,7 @@ public sealed record IasLibraryCandidate(string ModId, string Name, string? Thum
     public string SourceText => Source switch
     {
         IasLibrarySource.L4d2Vpk => "求生 VPK",
+        IasLibrarySource.SourceModel => SourceFormat is { Length: > 0 } format ? format : "源模型",
         IasLibrarySource.CustomModel => "素体",
         _ => "普通 Mod",
     };
@@ -129,13 +134,13 @@ public sealed record IasLibraryCandidate(string ModId, string Name, string? Thum
         Number?.Contains(query.Trim(), StringComparison.OrdinalIgnoreCase) == true;
 }
 
-public enum IasDropItemKind { IasPackage, PatchMod, L4d2Vpk, Unsupported, Archive }
+public enum IasDropItemKind { IasPackage, PatchMod, L4d2Vpk, Unsupported, Archive, SourceModel }
 public sealed record IasDropClassification(IReadOnlyList<(string Path, IasDropItemKind Kind)> Items)
 {
     public int PairedItems { get; init; }
     public int Supported => Items.Count(i => i.Kind != IasDropItemKind.Unsupported) - Math.Max(0, PairedItems - 1);
     public int Unsupported => Items.Count(i => i.Kind == IasDropItemKind.Unsupported);
-    public bool NeedsConversion => Items.Any(i => i.Kind is IasDropItemKind.PatchMod or IasDropItemKind.L4d2Vpk);
+    public bool NeedsConversion => Items.Any(i => i.Kind is IasDropItemKind.PatchMod or IasDropItemKind.L4d2Vpk or IasDropItemKind.SourceModel);
 }
 
 public sealed record IasPageProgress(string Title, double? Percent, string? Detail, bool CanCancel);

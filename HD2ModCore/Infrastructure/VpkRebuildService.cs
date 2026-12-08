@@ -605,6 +605,10 @@ public static class VpkRebuildService
 	public static IReadOnlyList<string> FindSourceVpkPaths(string modDirectory)
 		=> FindSourcePackages(modDirectory).Where(SourcePackageFiles.IsVpk).ToArray();
 
+	/// <summary>Mod 根上全部受支持的角色源文件（VPK、GMA、GLB、FBX、VRM、Unity 包、PMX / VRChat zip）。</summary>
+	public static IReadOnlyList<string> FindSourcePackagePaths(string modDirectory)
+		=> FindSourcePackages(modDirectory);
+
 	private static List<string> FindSourcePackages(string modDirectory)
 		=> string.IsNullOrWhiteSpace(modDirectory) || !Directory.Exists(modDirectory)
 			? []

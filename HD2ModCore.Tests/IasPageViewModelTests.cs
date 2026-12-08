@@ -1,11 +1,15 @@
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using HD2ModCore.Ias;
 using HD2ModCore.Domain;
+using HD2ModCore.Updates;
 using HD2ModManager.Enums;
 using HD2ModManager.Services;
 using HD2ModManager.Services.Ias;
@@ -136,6 +140,36 @@ public sealed class IasPageViewModelTests
         using var page = CreatePage(service);
         page.EnterAsync().GetAwaiter().GetResult();
         Save("groups-and-conflict", "和『Milfy SR-64』占同一件护甲（SR-64 煤渣砖）");
+
+        using (var installer = new InstallerFixture())
+        using (var mismatchPage = CreatePage(new ServiceStub(IasStatusKind.GameMismatch, "1.6.4") { GameRunning = true },
+            installerUpdates: installer.Updates))
+        {
+            mismatchPage.EnterAsync().GetAwaiter().GetResult();
+            Assert.True(mismatchPage.GameRunning);
+            Save("official-download", "可更新至 IAS 2.0.0", mismatchPage, interact: canvas =>
+            {
+                var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
+                var download = Assert.Single(buttons, button => Equals(button.Content, "更新 IAS"));
+                Assert.Same(mismatchPage.DownloadInstallerCommand, download.Command);
+                Assert.True(download.IsEnabled);
+                Assert.True(Assert.Single(buttons, button => Equals(button.Content, "检查更新")).IsEnabled);
+            });
+        }
+
+        using (var installer = new InstallerFixture { InstalledVersion = new(2, 0, 0) })
+        using (var officialPage = CreatePage(new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true },
+            installerUpdates: installer.Updates))
+        {
+            officialPage.EnterAsync().GetAwaiter().GetResult();
+            Save("official-deployed", "IAS 已部署到当前配置", officialPage, interact: canvas =>
+            {
+                var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
+                Assert.True(Assert.Single(buttons, button => Equals(button.Content, "卸载 IAS")).IsEnabled);
+                Assert.DoesNotContain(buttons, button => Equals(button.Content, "下载 IAS"));
+                Assert.DoesNotContain(buttons, button => Equals(button.Content, "部署 IAS"));
+            });
+        }
 
         const string armorCarrierLabel = "头盔并进护甲（只占护甲位，不用穿头盔）";
         const string helmetCarrierLabel = "头盔带全身（需同时穿目标护甲和头盔）";
@@ -326,7 +360,7 @@ public sealed class IasPageViewModelTests
         await page.EnterAsync();
 
         Assert.True(page.GameRunning);
-        Assert.Equal(IasGameRunningException.Notice, page.GameRunningNotice);
+        Assert.Equal("检测到 Helldivers 2 正在运行。请先退出游戏再部署或修改 IAS。", page.GameRunningNotice);
         Assert.False(page.PrimaryCommand.CanExecute(null));
         Assert.False(page.UninstallCommand.CanExecute(null));
         Assert.False(page.TurnOffPhysicsCommand.CanExecute(null));
@@ -353,14 +387,14 @@ public sealed class IasPageViewModelTests
 
     [Theory]
     [InlineData(IasStatusKind.Checking, null, "Gray", "正在检查…", null, null, false)]
-    [InlineData(IasStatusKind.NotInstalled, null, "Gray", "IAS 未安装", "将从 IAS 官方 GitHub 下载约 249 MB，默认仅启用护甲部件。", "安装 IAS", false)]
-    [InlineData(IasStatusKind.Installed, "1.6.4", "Green", "已安装 1.6.4", "已是最新版本。", null, true)]
-    [InlineData(IasStatusKind.UpdateAvailable, "1.6.4", "Blue", "有新版本 1.6.5", "当前 1.6.4。", "更新", true)]
-    [InlineData(IasStatusKind.GameMismatch, "1.6.4", "Yellow", "游戏已更新，IAS 尚未适配", "等 IAS 作者发布新版本后再更新。游戏版本信息。", null, false)]
+    [InlineData(IasStatusKind.NotInstalled, null, "Gray", "旧版 IAS 未安装", "安装旧版时会下载约 249 MB，默认仅启用护甲部件。", "安装旧版 IAS", false)]
+    [InlineData(IasStatusKind.Installed, "1.6.4", "Green", "已安装 1.6.4", null, null, true)]
+    [InlineData(IasStatusKind.UpdateAvailable, "1.6.4", "Blue", "旧版组件可更新至 1.6.5", "当前 1.6.4。", "更新旧版 IAS", true)]
+    [InlineData(IasStatusKind.GameMismatch, "1.6.4", "Yellow", "旧版 IAS 与当前游戏不兼容", "游戏版本信息。", null, false)]
     [InlineData(IasStatusKind.MissingMdl3, "1.6.4", "Yellow", "缺少前置 MDL3", "先在首页把 MDL3 加进当前配置。", null, false)]
     [InlineData(IasStatusKind.NotInProfile, "1.6.4", "Gray", "IAS 已停用（当前配置）", "IAS 和角色都已从当前配置撤下，部件和角色都还在，打开开关即可恢复。", null, false)]
-    [InlineData(IasStatusKind.FeedUnavailable, "1.6.4", "Gray", "已安装 1.6.4", "暂时连不上 IAS 官方源：连接超时。", "重试", true)]
-    [InlineData(IasStatusKind.FeedUnavailable, null, "Gray", "IAS 未安装", "暂时连不上 IAS 官方源：连接超时。", "重试", false)]
+    [InlineData(IasStatusKind.FeedUnavailable, "1.6.4", "Gray", "已安装 1.6.4", "暂时连不上 IAS 旧版更新源：连接超时。", "重试", true)]
+    [InlineData(IasStatusKind.FeedUnavailable, null, "Gray", "旧版 IAS 未安装", "暂时连不上 IAS 旧版更新源：连接超时。", "重试", false)]
     [InlineData(IasStatusKind.Error, null, "Red", "出错了", "连接超时。", "重试", false)]
     public async Task StatusTable(IasStatusKind kind, string? version, string color, string title, string? detail, string? action, bool ready)
     {
@@ -378,10 +412,10 @@ public sealed class IasPageViewModelTests
         Assert.Equal(page.ShowIasToggle, page.CanToggleIas);
         Assert.Equal(ready, page.CanToggleCharacter);
         Assert.Equal(kind is IasStatusKind.NotInstalled or IasStatusKind.UpdateAvailable, page.ShowDownloadSource);
-        Assert.Equal(ready ? "把 IAS Mod、普通护甲 Mod 或求生 VPK 拖到窗口任意位置" : kind switch
+        Assert.Equal(ready ? "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/VRChat 模型拖到窗口任意位置" : kind switch
         {
             IasStatusKind.Checking => "正在检查 IAS 状态…",
-            IasStatusKind.GameMismatch => "游戏更新后 IAS 暂不可用，等 IAS 更新后再添加角色",
+            IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
             IasStatusKind.MissingMdl3 => "先把 MDL3 加进当前配置",
             IasStatusKind.NotInProfile => "先打开 IAS",
             _ => "先安装 IAS 才能添加角色"
@@ -508,7 +542,7 @@ public sealed class IasPageViewModelTests
         Assert.True(page.ConvertCharacterCommand.CanExecute(row));
         Assert.True(page.RemoveCharacterCommand.CanExecute(row));
         Assert.True(page.CanToggleIas);
-        Assert.Equal("更新", page.PrimaryActionText);
+        Assert.Equal("更新旧版 IAS", page.PrimaryActionText);
         Assert.Null(dialogs.LastConfirmation);
     }
 
@@ -652,7 +686,6 @@ public sealed class IasPageViewModelTests
             Assert.True(page.ChooseLibraryModCommand.CanExecute(null));
             Assert.True(page.ConvertCharacterCommand.CanExecute(row));
             Assert.True(page.RemoveCharacterCommand.CanExecute(row));
-            Assert.False(page.OpenOfficialPageCommand.CanExecute(null));
             Assert.False(page.OpenCreatedModCommand.CanExecute(null));
             Assert.True(page.CancelCommand.CanExecute(null));
             Assert.True(page.CanAcceptDrop);
@@ -686,7 +719,7 @@ public sealed class IasPageViewModelTests
 
     [Theory]
     [InlineData(IasStatusKind.NotInstalled, "先安装 IAS 才能添加角色")]
-    [InlineData(IasStatusKind.GameMismatch, "游戏更新后 IAS 暂不可用，等 IAS 更新后再添加角色")]
+    [InlineData(IasStatusKind.GameMismatch, "旧版 IAS 与当前游戏不兼容，无法添加旧版角色")]
     public async Task UnavailablePageHighlightsStatusWithoutImporting(IasStatusKind kind, string message)
     {
         var service = new ServiceStub(kind);
@@ -1726,9 +1759,209 @@ public sealed class IasPageViewModelTests
     }
 
     private static IasPageViewModel CreatePage(ServiceStub service, DialogStub? dialogs = null,
-        NotificationService? notifications = null, IasOperationQueue? queue = null)
+        NotificationService? notifications = null, IasOperationQueue? queue = null, IasInstallerUpdateService? installerUpdates = null)
         => new(service, dialogs ?? new DialogStub(null), notifications ?? new NotificationService(), _ => null, _ => { },
-            queue ?? new IasOperationQueue(new BackgroundTaskService(), service));
+            queue ?? new IasOperationQueue(new BackgroundTaskService(), service), installerUpdates: installerUpdates);
+
+    [Fact]
+    public async Task OfficialIasChecksDailyAcrossRestartsAndAllowsManualChecks()
+    {
+        using var fixture = new InstallerFixture();
+        await fixture.Updates.CheckAsync();
+        await fixture.Updates.CheckAsync();
+        Assert.Equal(1, fixture.ReleaseRequests);
+        Assert.True(fixture.Updates.HasUpdate);
+        Assert.Contains("2.0.0", Assert.Single(fixture.Notifications.History).Message);
+
+        fixture.RestartUpdater();
+        await fixture.Updates.CheckAsync();
+        Assert.Equal(1, fixture.ReleaseRequests);
+        Assert.Equal("2.0.0", fixture.Updates.LatestVersion);
+        await fixture.Updates.CheckAsync(manual: true);
+        Assert.Equal(2, fixture.ReleaseRequests);
+        fixture.Clock.Today = fixture.Clock.Today.AddDays(1);
+        await fixture.Updates.CheckAsync();
+        Assert.Equal(3, fixture.ReleaseRequests);
+        Assert.Single(fixture.Notifications.History);
+    }
+
+    [Fact]
+    public async Task UpdateInstallsWhileGameIsRunningAndDeploysAfterExit()
+    {
+        using var fixture = new InstallerFixture { GameRunning = true };
+        var module = new ServiceStub(IasStatusKind.GameMismatch, "1.6.4") { GameRunning = true };
+        using var page = CreatePage(module, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+        Assert.Equal("更新 IAS", page.InstallerActionText);
+        Assert.True(page.CheckInstallerUpdateCommand.CanExecute(null));
+
+        var update = page.DownloadInstallerAsync();
+        await fixture.Installed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, fixture.DeployCalls);
+        Assert.False(update.IsCompleted);
+        fixture.GameRunning = false;
+        module.GameRunning = false;
+        await update.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(1, fixture.AssetRequests);
+        Assert.Equal(1, fixture.InstallerRuns);
+        Assert.Equal(1, fixture.DeployCalls);
+        Assert.Contains("已安装并部署", page.ResultText);
+        Assert.Equal("IAS 已安装，等待部署", page.InstallerStatusText);
+        Assert.Equal("部署 IAS", page.InstallerActionText);
+        Assert.True(page.ShowUninstallIas);
+    }
+
+    [Fact]
+    public async Task DeployedOfficialBootstrapEnablesRoleControlsAndShowsUninstallInsteadOfDownload()
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed)
+            { UsesOfficialBootstrap = true, CharacterEnabled = false };
+        using var page = CreatePage(service, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        Assert.Equal("IAS 已部署到当前配置", page.InstallerStatusText);
+        Assert.True(page.ShowIasToggle);
+        Assert.True(page.ShowUninstallIas);
+        Assert.False(page.ShowInstallerAction);
+        Assert.True(page.UninstallCommand.CanExecute(null));
+        Assert.True(page.CanToggleCharacter);
+        await page.SetCharacterEnabledAsync(Assert.Single(page.Characters), true);
+        Assert.Equal(("character", true), Assert.Single(service.ToggleCalls));
+    }
+
+    [Fact]
+    public async Task OfficialModeAcceptsDropsAndShowsTheNormalPromptAndVpkTargets()
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true, CharacterEnabled = false };
+        using var page = CreatePage(service, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        Assert.True(page.CanAcceptDrop);
+        Assert.True(page.UpdateWindowDrop([AppContext.BaseDirectory]));
+        Assert.Equal("松开后加入 IAS 队列", page.DropText);
+        page.ClearWindowDrop();
+        Assert.Contains("GMod/PMX/GLB/VRChat", page.DropText);
+        Assert.Contains("求生 VPK", page.DropText);
+        await page.HandleWindowDropAsync([AppContext.BaseDirectory]);
+        Assert.Equal(1, service.AddCalls);
+    }
+
+    [Fact]
+    public async Task BadInstallerDigestNeverRunsAnInstaller()
+    {
+        using var fixture = new InstallerFixture { WrongDigest = true };
+        var progress = new Progress<IasPageProgress>();
+        var error = await Assert.ThrowsAsync<UpdateException>(() => fixture.Updates.DownloadAndInstallAsync(progress, default));
+        Assert.Equal(UpdateErrorCode.DigestMismatch, error.Code);
+        Assert.Equal(0, fixture.InstallerRuns);
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.exe", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task CancelledInstallerDownloadCanBeRetriedWithoutLaunchingAnIncompleteFile()
+    {
+        using var fixture = new InstallerFixture();
+        using var cancellation = new CancellationTokenSource();
+        fixture.OnAssetRequest = cancellation.Cancel;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            fixture.Updates.DownloadAndInstallAsync(new Progress<IasPageProgress>(), cancellation.Token));
+        Assert.Equal(0, fixture.InstallerRuns);
+        Assert.Empty(Directory.GetFiles(fixture.Root, "*.exe", SearchOption.AllDirectories));
+
+        fixture.OnAssetRequest = null;
+        Assert.True((await fixture.Updates.DownloadAndInstallAsync(new Progress<IasPageProgress>(), default)).Success);
+        Assert.Equal(1, fixture.InstallerRuns);
+    }
+
+    private sealed class InstallerFixture : IDisposable
+    {
+        private const string Name = "HD2-IAS_2.0.0_Setup_x64.exe";
+        private const string Url = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases/download/V2.0.0/" + Name;
+        private static readonly byte[] Content = [4, 2, 8, 6];
+        public Version InstalledVersion { get; set; } = new(1, 6, 4);
+
+        public InstallerFixture() => Updates = CreateUpdater();
+
+        public string Root { get; } = Directory.CreateTempSubdirectory("ias-installer-test-").FullName;
+        public InstallerClock Clock { get; } = new();
+        public NotificationService Notifications { get; } = new();
+        public IasInstallerUpdateService Updates { get; private set; }
+        public int ReleaseRequests { get; private set; }
+        public int AssetRequests { get; private set; }
+        public int InstallerRuns { get; private set; }
+        public int DeployCalls { get; private set; }
+        public bool GameRunning { get; set; }
+        public TaskCompletionSource Installed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool WrongDigest { get; init; }
+        public Action? OnAssetRequest { get; set; }
+
+        public void RestartUpdater()
+        {
+            Updates.StopAsync().GetAwaiter().GetResult();
+            Updates = CreateUpdater();
+        }
+
+        private IasInstallerUpdateService CreateUpdater() =>
+            new(Notifications, Root, new UpdateNetwork(() => UpdateNetworkSettings.Default, Fetch),
+                () => InstalledVersion, Deploy, () => GameRunning, Clock, RunInstaller);
+
+        private Task<HttpResponseMessage> Fetch(string url, IReadOnlyDictionary<string, string>? headers, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (url == Url)
+            {
+                AssetRequests++;
+                OnAssetRequest?.Invoke();
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Content) });
+            }
+            Assert.EndsWith("/releases/latest", url);
+            ReleaseRequests++;
+            var digest = WrongDigest ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(Content));
+            var release = JsonSerializer.Serialize(new
+            {
+                tag_name = "V2.0.0", draft = false, prerelease = false,
+                assets = new[] { new { name = Name, browser_download_url = Url, size = Content.Length, digest = $"sha256:{digest}" } }
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(release) });
+        }
+
+        private Task<string> RunInstaller(string path, CancellationToken token)
+        {
+            Assert.Equal(Name, Path.GetFileName(path));
+            Assert.Equal(Content, File.ReadAllBytes(path));
+            InstallerRuns++;
+            InstalledVersion = new Version(2, 0, 0);
+            Installed.TrySetResult();
+            return Task.FromResult("Game.zip");
+        }
+
+        private Task<IasOperationResult> Deploy(string package, IProgress<IasPageProgress> progress, CancellationToken token)
+        {
+            Assert.Equal("Game.zip", package);
+            Assert.False(GameRunning);
+            DeployCalls++;
+            return Task.FromResult(new IasOperationResult(true, "deployed", []));
+        }
+
+        public void Dispose()
+        {
+            Updates.StopAsync().GetAwaiter().GetResult();
+            Directory.Delete(Root, recursive: true);
+        }
+    }
+
+    private sealed class InstallerClock : TimeProvider
+    {
+        public DateTimeOffset Today { get; set; } = new(2026, 12, 8, 1, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Today;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
 
     private static IasPageStatus Status(IasStatusKind kind, string? version)
         => new(kind, version, "1.6.5", 249 * 1024 * 1024, null, "https://example.com/releases", "连接超时。", "游戏版本信息。");
@@ -1808,6 +2041,7 @@ public sealed class IasPageViewModelTests
         public bool EnabledInActiveProfile { get; set; } = kind is IasStatusKind.Installed or IasStatusKind.UpdateAvailable ||
             kind == IasStatusKind.FeedUnavailable && version is not null;
         public bool PhysicsOn { get; set; }
+        public bool UsesOfficialBootstrap { get; init; }
         public bool BuiltInLuaOn { get; set; }
         public bool CharacterEnabled { get; set; } = true;
         public IasCharacterInfo? AdditionalCharacter { get; init; }
@@ -1844,6 +2078,7 @@ public sealed class IasPageViewModelTests
             return ReadStatus?.Invoke(StatusReads, ct) ?? Task.FromResult(Status(kind, version) with
             {
                 EnabledInActiveProfile = EnabledInActiveProfile,
+                UsesOfficialBootstrap = UsesOfficialBootstrap,
                 PhysicsOn = PhysicsOn,
                 BuiltInLuaOn = BuiltInLuaOn,
                 MappingInUse = MappingInUse,

@@ -88,8 +88,12 @@ public static class CliApplication
 		if (command.Length == 2 && command[0] == "ias" && command[1] is "feed" or "download" or "status")
 			return await CliIasFeedCommands.RunAsync(command[1], invocation.Options.IasGameRoot is { } iasGame
 				? invocation.Options with { GameData = Path.Combine(Path.GetFullPath(iasGame), "data") } : invocation.Options).ConfigureAwait(false);
+		if (command.Length >= 2 && command[0] == "ias" && command[1] == "review")
+			return await CliIasReview.RunAsync(invocation).ConfigureAwait(false);
 		if (command.Length >= 2 && command[0] == "ias" && command[1] == "pack")
 			return await CliIasPackaging.RunAsync(command, invocation).ConfigureAwait(false);
+		if (command.Length >= 2 && command[0] == "ias" && command[1] is "convert2" or "inspect2")
+			return await CliIasOfficial.RunAsync(command[1], invocation).ConfigureAwait(false);
 		if (command.Length == 3 && command[0] == "ias" && command[1] == "convert")
 			return await CliIasConversion.ConvertAsync(invocation.Command[2], invocation.Options.GameData, invocation.Options.Output,
 				invocation.Options.IasTargetArmor, invocation.Options.IasTargetHelmet, invocation.Options.ManagerRoot,
@@ -9090,7 +9094,9 @@ HD2 Mod Manager 命令行
 	  hd2mod doctor --manager-root <管理器目录> --library <Mod库目录> --json
 	  hd2mod status --manager-root <管理器目录> --json
 	  hd2mod game locate [--manager-root <管理器目录>] --json
-	  hd2mod ias pack hd2|l4d2 <patch目录或VPK> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--material-vpk <文件>（l4d2，可重复）]
+	  hd2mod ias pack hd2|l4d2|source <patch目录或源角色文件（VPK/GMA/GLB/FBX/VRM/Unity 包/PMX zip/VRChat zip）> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--material-vpk <文件>（l4d2，可重复）]
+	  hd2mod ias convert2 <模型> [--rig <配套包.zip>] --output <输出.zip> --manager-root <目录> [--client <IAS 2.0 客户端目录>]
+	  hd2mod ias inspect2 <路径...> --manager-root <目录> [--client <IAS 2.0 客户端目录>] [--json]
 	  hd2mod ias install|uninstall|add <路径...>|remove <id>|list --manager-root <目录> --game-root <目录>
 	  hd2mod ias to-standard <id> --manager-root <目录> --game-root <目录> [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet | --full-body-on-helmet]
 	  hd2mod ias convert <源目录> --game-data <目录> --output <目录> [--manager-root <已安装 IAS 的管理器目录>] [--target-armor <archive|itemId>] [--target-helmet <archive|itemId>] [--merge-helmet | --full-body-on-helmet]
@@ -9271,6 +9277,9 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
 	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP/VRChat ZIP/FBX/VRM/Unity包> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod ias review <IAS_MainMod.zip> [--companion <*.hd2irpack.zip>] [--source <源模型>] --out <目录> [--id <名称>] [--blender] --manager-root <管理器目录>
+	    IAS 角色包的指骨/手臂/双腿/物理评审：读回主包最终补丁，在包自带比例骨架上套原版站立/持枪/步行动作，
+	    指标与 source regress 同口径；--source 对照源模型物理骨；--blender 另出四张 PNG 和 poses.blend。IAS 运行时有手部 IK，离线回放没有。
 	  hd2mod source regress --out <目录> [--manifest <samples.local.json>] [--baseline <json>] [--accept] [--only <id,...>] [--blender]
 	  hd2mod source retarget <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
 	  hd2mod vpk presets <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --json

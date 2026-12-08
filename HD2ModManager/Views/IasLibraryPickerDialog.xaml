@@ -303,7 +303,7 @@
                                  IsChecked="{Binding Filter, Mode=TwoWay, Converter={StaticResource EnumEquals}, ConverterParameter={x:Static vm:IasLibraryFilter.Current}}"/>
                     <RadioButton Content="普通 Mod" GroupName="LibraryFilter" Style="{StaticResource SegmentButton}"
                                  IsChecked="{Binding Filter, Mode=TwoWay, Converter={StaticResource EnumEquals}, ConverterParameter={x:Static vm:IasLibraryFilter.Standard}}"/>
-                    <RadioButton Content="求生 VPK" GroupName="LibraryFilter" Style="{StaticResource SegmentButton}"
+                    <RadioButton Content="源模型" GroupName="LibraryFilter" Style="{StaticResource SegmentButton}"
                                  IsChecked="{Binding Filter, Mode=TwoWay, Converter={StaticResource EnumEquals}, ConverterParameter={x:Static vm:IasLibraryFilter.Vpk}}"/>
                     <RadioButton Content="素体" GroupName="LibraryFilter" Style="{StaticResource SegmentButton}"
                                  IsChecked="{Binding Filter, Mode=TwoWay, Converter={StaticResource EnumEquals}, ConverterParameter={x:Static vm:IasLibraryFilter.Body}}"/>

@@ -14,7 +14,7 @@ internal static class RegressionBlender
 	private static readonly string[] Deliverables = ["poses.blend", "stand-front.png", "rifle-side.png", "rifle-left-hand.png", "rifle-right-hand.png"];
 
 	public static async Task<string[]> RunAsync(RegressionPatch patch, RegressionMotion motion, string id, string scratch,
-		string output, string? texconv, string? cutout, CancellationToken token)
+		string output, string? texconv, string? cutout, CancellationToken token, bool frameBody = false)
 	{
 		var executable = Environment.GetEnvironmentVariable("HD2_BLENDER") ?? DefaultBlender;
 		if (!File.Exists(executable)) throw new FileNotFoundException("找不到 Blender。可用 HD2_BLENDER 指定可执行文件。", executable);
@@ -95,9 +95,10 @@ internal static class RegressionBlender
 			id,
 			materials = descriptions,
 			walkFps = RegressionMotion.WalkFps,
+			frameBody,
 			rigs = rigs.Select(rig =>
 			{
-				var skin = new IasFitRig(rig.Info, null);
+				var skin = rig.CreateSkin();
 				return new
 				{
 					bones = rig.Rig.Bones.Select(bone => new

@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HD2ModCore.Domain;
+using HD2ModCore.Ias;
 using HD2ModCore.Infrastructure;
 
 namespace HD2ModManager.Services.Ias;
@@ -10,9 +11,12 @@ namespace HD2ModManager.Services.Ias;
 /// <param name="Source">Standard 表示既没有来源 VPK 也不是素体，是否可转由资产内容决定。</param>
 /// <param name="SourceVpks">Mod 根上的来源 VPK，只有 L4d2Vpk 才非空。</param>
 /// <param name="HasConversionReport">根上有 vpk2patch.json：说明这个 Mod 是 VPK 转出来的。</param>
+/// <param name="SourceFormat">Source 为 SourceModel 时的格式名（GMod / PMX …），多种格式用「/」连接。</param>
+/// <param name="SourcePackages">Mod 根上全部受支持的源文件（含 VPK）。</param>
 /// <param name="HasRootPatches">Mod 根上直接放着来源补丁（原始 Mod 的 patch）；独立素体只有转换产物目录，没有。</param>
 internal sealed record IasLibraryModFacts(IasLibrarySource Source, IReadOnlyList<string> SourceVpks,
-    bool HasConversionReport, int MaterialPackCount, uint? WardrobeTargetItemId, bool HasRootPatches = false);
+    bool HasConversionReport, int MaterialPackCount, uint? WardrobeTargetItemId, bool HasRootPatches = false,
+    string? SourceFormat = null, IReadOnlyList<string>? SourcePackages = null);
 
 /// <summary>
 /// 「从库里选 Mod 转 IAS」的识别规则：全部按现有存储判定与结构文件读，不看 Mod 名字。
@@ -27,8 +31,11 @@ internal static partial class IasLibraryCandidateReader
     public static async Task<IasLibraryModFacts> InspectAsync(string modDirectory, CancellationToken ct)
     {
         // 来源 VPK 在根上 = 存储形态 Vpk2Patch：与重构建、详情页用的是同一个判定。
-        var vpks = VpkRebuildService.FindSourceVpkPaths(modDirectory);
-        var source = vpks.Count != 0 ? IasLibrarySource.L4d2Vpk
+        var packages = VpkRebuildService.FindSourcePackagePaths(modDirectory);
+        var vpks = packages.Where(SourcePackageFiles.IsVpk).ToArray();
+        var others = packages.Where(path => !SourcePackageFiles.IsVpk(path)).ToArray();
+        var source = others.Length != 0 ? IasLibrarySource.SourceModel
+            : vpks.Length != 0 ? IasLibrarySource.L4d2Vpk
             : VpkCustomModelFile.TryReadModel(modDirectory) is not null ? IasLibrarySource.CustomModel
             : IasLibrarySource.Standard;
         var report = File.Exists(VpkConversionReport.GetPath(modDirectory));
@@ -42,7 +49,9 @@ internal static partial class IasLibraryCandidateReader
                 !string.Equals(patch.OptionName, SectionalPatchManifest.BuiltInMaterialOptionName, StringComparison.Ordinal)) ?? 0;
             target = ReadWardrobeTargetItemId(modDirectory);
         }
-        return new(source, vpks, report, materialPacks, target, HasRootPatches(modDirectory));
+        var format = source == IasLibrarySource.SourceModel
+            ? string.Join("/", others.Select(IasPackageDetector.DescribeSourceFormat).Distinct(StringComparer.Ordinal)) : null;
+        return new(source, vpks, report, materialPacks, target, HasRootPatches(modDirectory), format, packages);
     }
 
     /// <summary>

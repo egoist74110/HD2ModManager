@@ -144,7 +144,8 @@ public sealed class IasLibraryPickerViewModel : BaseViewModel
         {
             IasLibraryFilter.Current => candidate.InActiveProfile,
             IasLibraryFilter.Standard => candidate.Source == IasLibrarySource.Standard,
-            IasLibraryFilter.Vpk => candidate.Source == IasLibrarySource.L4d2Vpk,
+            // 页签「源模型」：求生 VPK 与 GMod / PMX / GLB / VRChat 等源文件导入的 Mod。
+            IasLibraryFilter.Vpk => candidate.Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel,
             IasLibraryFilter.Body => candidate.Source == IasLibrarySource.CustomModel,
             _ => true,
         };

@@ -18,6 +18,11 @@ public sealed record ModAssetStructureFacts(
 	[JsonIgnore]
 	public bool ContainsLua => Assets.Any(asset => asset.IsLua);
 
+	// 任何 Lua 类型的资源都算：包括 Data Hub / MDL3 附加脚本（FileId 是脚本名的哈希），
+	// 不只是游戏启动脚本 Boot。给列表筛选用；ContainsLua 仍只代表 Boot（部署语义不变）。
+	[JsonIgnore]
+	public bool ContainsLuaScript => Assets.Any(asset => asset.IsLua || asset.AssetKey.TypeId == LuaAssetFacts.BootTypeId);
+
 	[JsonIgnore]
 	public int LuaEntryCount => Assets
 		.Where(asset => asset.IsLua)
