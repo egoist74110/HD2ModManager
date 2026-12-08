@@ -20,8 +20,15 @@ public static class Hd2RigReader
 		GameDataPackageResolver game, CancellationToken ct = default)
 	{
 		var rig = FromTransformInfo(avatar, names);
-		var standing = await IasFitMotion.TryReadStandingAsync(game, avatar, ct).ConfigureAwait(false);
-		return rig with { StandingPose = standing };
+		try
+		{
+			var poses = await IasFitMotion.ReadSkinReviewAsync(game, avatar, ct).ConfigureAwait(false);
+			return rig with { StandingPose = poses[0], SkinReviewPoses = poses };
+		}
+		catch (Exception e) when (e is IOException or InvalidDataException)
+		{
+			return rig with { StandingPose = await IasFitMotion.TryReadStandingAsync(game, avatar, ct).ConfigureAwait(false) };
+		}
 	}
 
 	/// <summary>

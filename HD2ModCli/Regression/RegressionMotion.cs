@@ -19,7 +19,7 @@ internal sealed class RegressionMotion
 	private const double WalkP95LimitMm = 30;
 	private const string HandStretchName = "手部拉伸";
 	private const string ArmStretchName = "手臂拉伸";
-	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", HandStretchName, ArmStretchName, "步行跟随"];
+	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", HandStretchName, ArmStretchName, "步行跟随", "足底定位"];
 	private static readonly string[] Sides = ["l", "r"];
 	private readonly Hd2Rig avatar;
 
@@ -60,7 +60,8 @@ internal sealed class RegressionMotion
 			AnchorMetric(MetricNames[0], "shoulder", Stand, stand, seam: true),
 			AnchorMetric(MetricNames[1], "hand", Rifle, rifle, seam: false),
 			.. Stretch(surfaces, stand, rifle, token),
-			WalkFollow(feet, rigs, token)
+			WalkFollow(feet, rigs, token),
+			FootPlacement(feet)
 		];
 	}
 
@@ -202,6 +203,36 @@ internal sealed class RegressionMotion
 			else right += influence.Weight;
 		}
 		return (fingers > 0.08 ? 1 : 0) | (left > 0.30f ? 2 : 0) | (right > 0.30f ? 4 : 0);
+	}
+
+	internal static RegressionMetric FootPlacement(IReadOnlyList<RegressionLegs.FootVertex> feet)
+	{
+		var summaries = new List<string>();
+		var values = new Dictionary<string, double>();
+		var status = RegressionStatus.Pass;
+		foreach (var side in Sides)
+		{
+			var offsets = new List<double>();
+			foreach (var foot in feet.Where(f => f.Side == side))
+			{
+				var rig = foot.Surface.Rig.Rig;
+				if (rig.Find(side + "_foot") is not { } ankle || rig.Find(side + "_knee") is not { } knee) continue;
+				var shin = knee.WorldOrigin.Z - ankle.WorldOrigin.Z;
+				if (shin > 0) offsets.Add((foot.Surface.Vertices[foot.Index].Position.Z - ankle.WorldOrigin.Z) / shin);
+			}
+			if (offsets.Count == 0)
+			{
+				if (status == RegressionStatus.Pass) status = RegressionStatus.Unavailable;
+				summaries.Add($"{side} 缺少源脚面对应点");
+				continue;
+			}
+			offsets.Sort();
+			var sole = offsets[(offsets.Count - 1) / 100];
+			if (sole >= .5 || sole <= -1) status = RegressionStatus.Fail;
+			values[side + ".error"] = Math.Abs(sole);
+			summaries.Add($"{side} 足底相对踝高 {sole:F2} 倍小腿长");
+		}
+		return new("足底定位", status, string.Join(" / ", summaries), values);
 	}
 
 	private RegressionMetric WalkFollow(IReadOnlyList<RegressionLegs.FootVertex> feet,

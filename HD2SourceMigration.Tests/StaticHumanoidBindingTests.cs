@@ -55,6 +55,44 @@ public sealed class StaticHumanoidBindingTests
 	}
 
 	[Fact]
+	public void UpperThighCalfInfluenceMovesToThighButKneeIsPreserved()
+	{
+		var method = typeof(StaticHumanoidBinder).GetMethod("LimitCalfWeight",
+			System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+		var vertex = new SourceVertex(Vec3.Zero, new(0, 1, 0), 0, 0,
+			new(0, .245f), new(1, .473f), new(2, .282f));
+		SourceVertex At(double t) => (SourceVertex)method.Invoke(null, [vertex, t, 1, 2])!;
+		var upper = At(.4);
+		Assert.DoesNotContain(upper.Influences(), w => w.BoneIndex == 2 && w.Weight > 0);
+		Assert.Equal(.755f, upper.Influences().Single(w => w.BoneIndex == 1).Weight, 5);
+		Assert.Equal(vertex, At(1));
+	}
+
+	[Fact]
+	public void StaticBindingDoesNotLetCalfPullTheUpperThigh()
+	{
+		var mesh = Humanoid(.22, longSkirt: true);
+		var reference = StaticHumanoidBinder.Bind("reference", mesh, ["cloth"]);
+		SourceBone Bone(string name) => reference.Model.Bones.Single(b => b.Name == "ValveBiped.Bip01_" + name);
+		var probes = new List<SourceVertex>();
+		foreach (var side in new[] { "L_", "R_" })
+		{
+			var hip = Bone(side + "Thigh").WorldOrigin;
+			var knee = Bone(side + "Calf").WorldOrigin;
+			foreach (var depth in new[] { -.2, -.1, 0, .1, .2 })
+			foreach (var lateral in new[] { -.1, -.05, 0, .05, .1 })
+			{
+				var point = hip + (knee - hip) * .44 + new Vec3(lateral, depth, 0);
+				probes.Add(new(point, new(0, 1, 0), 0, 0, default, default, default));
+			}
+		}
+		var bound = StaticHumanoidBinder.Bind("probes", mesh with { Vertices = [..mesh.Vertices, ..probes] }, ["cloth"]);
+		foreach (var vertex in bound.Geometry.Vertices.Skip(mesh.Vertices.Count))
+			Assert.DoesNotContain(vertex.Influences(), w => w.Weight > .0001 &&
+				bound.Model.Bones[w.BoneIndex].Name?.EndsWith("Calf", StringComparison.Ordinal) == true);
+	}
+
+	[Fact]
 	public void RejectsTorsoWithNoSeparatedLegs()
 	{
 		var mesh = Humanoid(0);

@@ -169,7 +169,9 @@ internal static class CliSourceRegress
 				$"{recognized}/{sourceBones.Length}", sourceBones.ToDictionary(part => part.Part,
 					part => part.Bones.Any(bone => bone.IncludingChildren > 0) ? 1d : 0d)));
 			metrics.Add(new("识别把握", recognition.HighConfidence ? RegressionStatus.Pass : RegressionStatus.Fail,
-				recognition.HighConfidence ? "高" : "低 · " + string.Join("；", recognition.Parts.Select(part => part.Problem).OfType<string>())));
+				recognition.HighConfidence
+					? archive is GlbAssetArchive ? "静态网格推定骨架，17 项结构检查通过" : "源骨架 17 项结构检查通过"
+					: "低 · " + string.Join("；", recognition.Parts.Select(part => part.Problem).OfType<string>())));
 			recognition.ThrowIfLowConfidence();
 			var (workspace, manager, texconv) = host.Value;
 			var sampleRoot = Directory.CreateDirectory(Path.Combine(scratch, "sample-" + Guid.NewGuid().ToString("N")[..8])).FullName;
@@ -220,6 +222,7 @@ internal static class CliSourceRegress
 			units = readback.Units;
 			var legMeasurement = RegressionLegs.Measure(character, readback.Surfaces, mod, archive is EmbeddedCharacterArchive);
 			legs = legMeasurement.Legs;
+			metrics.Add(ReadKneeSurfaceCoverage(mod, sourceFiles[0]));
 			weights = RegressionMetrics.Weights(readback.Vertices);
 			physics = RegressionMetrics.Physics(readback.Springs, readback.Bones,
 				character.HasAuthoredPhysics || character.Model.Bones.Any(bone => bone.Jiggle is not null));
@@ -250,6 +253,9 @@ internal static class CliSourceRegress
 				blenderFiles = await RegressionBlender.RunAsync(readback, actions, sample.Id, sampleRoot,
 					blenderOutput, texconv, cutout, token).ConfigureAwait(false);
 			}
+			if (character.Model.VisibilityOptions.Count != 0)
+				metrics.Add(await RegressionVisibility.MeasureAsync(character.Model, readback, node.Id.Value.ToString("N"),
+					mod, new VpkHostContext(workspace.GameDataRoot, paths) { LowPollutionMode = true }, details, token));
 			return Result(metrics.Any(metric => metric.Status == RegressionStatus.Fail) ? RegressionStatus.Fail : RegressionStatus.Pass, null, null);
 		}
 		catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
@@ -262,6 +268,23 @@ internal static class CliSourceRegress
 		RegressionSampleResult Result(RegressionStatus status, string? at, string? error) =>
 			new(sample.Id, sample.Format, status, at, error, units, metrics, sourceBones, legs, weights, alpha, physics, [.. details.Distinct()], blenderFiles,
 				MeasurementVersion: 2);
+	}
+
+	private static RegressionMetric ReadKneeSurfaceCoverage(string directory, string sourcePath)
+	{
+		using var report = JsonDocument.Parse(File.ReadAllText(VpkConversionReport.GetPath(directory)));
+		foreach (var patch in report.RootElement.GetProperty("patches").EnumerateArray())
+		{
+			if (!string.Equals(patch.GetProperty("name").GetString(), Path.GetFileName(sourcePath), StringComparison.OrdinalIgnoreCase) ||
+				!patch.TryGetProperty("legFit", out var field)) continue;
+			var sides = field.Deserialize<NativeLegFitResult[]>(RegressionReport.Json) ?? [];
+			var counts = sides.ToDictionary(s => s.Side, s => (double)s.KneeSurfacePoints);
+			var summary = string.Join(" / ", sides.Select(s => s.KneeSurfacePoints == 0
+				? $"{s.Side} 0 点（{s.Reason}）" : $"{s.Side} {s.KneeSurfacePoints} 点"));
+			return new("可露凯膝面", counts.GetValueOrDefault("l") > 0 && counts.GetValueOrDefault("r") > 0 ?
+				RegressionStatus.Pass : RegressionStatus.Fail, summary, counts);
+		}
+		return new("可露凯膝面", RegressionStatus.Unavailable, "转换包缺少左右膝面拟合记录");
 	}
 
 	private static void Progress(string message) => Console.Error.WriteLine("  " + message);

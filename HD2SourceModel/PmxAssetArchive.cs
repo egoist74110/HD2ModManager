@@ -88,6 +88,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		var diagnostics = new List<SourceModelDiagnostic> { new("PMX_BIND", "采用绑定网格、骨权重和漫反射材质。表情、描边和 toon/sphere 效果不参与普通潜兵写出。") };
 		if (useShiftJis)
 			diagnostics.Add(new("PMX_ZIP_ENCODING", "未标记为 UTF-8 的条目按 Shift-JIS 解码。"));
+		if (pmx.RepairedFootWeights > 0)
+			diagnostics.Add(new("PMX_FOOT_WEIGHT_REPAIRED", $"按同材质重合顶点还原了 {pmx.RepairedFootWeights} 个远离脚部的蒙皮权重。"));
 		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 		hash.AppendData(data);
 		var plans = new Dictionary<int, TexturePlan>();
@@ -133,11 +135,15 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		var originalImages = new Dictionary<string, (int Entry, string Path, float AlphaFactor)>(StringComparer.OrdinalIgnoreCase);
 		var names = new List<string>();
 		var trianglesByMaterial = geometry.Triangles.ToLookup(t => t.MaterialIndex);
+		var revealable = pmx.VisibilityOptions.Where(o => o.ExclusiveGroup != null || !o.DefaultEnabled)
+			.SelectMany(o => o.Materials).ToHashSet();
 		var solid = new SourceRgbaImage(1, 1, [255, 255, 255, 255]);
 		foreach (var material in pmx.Materials)
 		{
 			var image = images.GetValueOrDefault(material.Texture);
-			var key = (Texture: image is null ? -1 : material.Texture, material.Diffuse);
+			var diffuse = material.Diffuse;
+			if (diffuse.W == 0 && revealable.Contains(names.Count)) diffuse.W = 1;
+			var key = (Texture: image is null ? -1 : material.Texture, Diffuse: diffuse);
 			if (!variants.TryGetValue(key, out var variant))
 			{
 				var pixels = image ?? solid;
@@ -148,7 +154,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 				variant = ($"{prefix}_t{variants.Count}", vtf, pixels.Width, pixels.Height);
 				variants.Add(key, variant);
 				if (plans.TryGetValue(material.Texture, out var plan))
-					originalImages.Add(variant.Name, (plan.Item.Index, plan.Path, material.Diffuse.W));
+					originalImages.Add(variant.Name, (plan.Item.Index, plan.Path, diffuse.W));
 				Add(variant.Name, "vtf", vtf);
 			}
 			var name = $"{prefix}_m{names.Count}";
@@ -179,7 +185,10 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		if (pmx.ReducedWeights > 0) diagnostics.Add(new("PMX_WEIGHTS", $"{pmx.ReducedWeights} 个顶点保留最高三条权重并归一化。"));
 		var model = new SourceModelDocument(2, pmx.Name, 0, bones,
 			[new(part.BodyPart, [new(part.Model, part.VertexCount, 0, [])])], names, diagnostics)
-		{ MaterialRefs = names.Select(n => new SourceMaterialRef(n, "", 0)).ToArray() };
+		{
+			MaterialRefs = names.Select(n => new SourceMaterialRef(n, "", 0)).ToArray(),
+			VisibilityOptions = pmx.VisibilityOptions,
+		};
 		var character = new SourceCharacter(model, geometry, part.VertexCount, false) { HasAuthoredPhysics = pmx.HasAuthoredPhysics };
 		return new(selectedContents.ModelPath, character, assets, path, useShiftJis, originalImages);
 	}
@@ -257,7 +266,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		}
 	}
 
-	private static SourceRgbaImage Decode(byte[] data, string path)
+	internal static SourceRgbaImage Decode(byte[] data, string path)
 	{
 		using var stream = new MemoryStream(data, writable: false);
 		if (path.EndsWith(".tga", StringComparison.OrdinalIgnoreCase)) return DecodeTga(stream, path);

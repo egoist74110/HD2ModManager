@@ -8,6 +8,7 @@ public sealed record SourceRigPartRecognition(
 	IReadOnlyList<string> Evidence, IReadOnlyList<string> Reasons)
 {
 	public bool HighConfidence => Reasons.Count == 0;
+	public IReadOnlyList<int> CompetingBones { get; init; } = [];
 	public string? Problem => HighConfidence ? null : $"{Label}：{string.Join("，", Reasons)}";
 }
 
@@ -42,9 +43,24 @@ public static class SourceRigRecognition
 	private static readonly Dictionary<string, int> PartIndices = Parts.Select((part, i) => (Name: Prefix + part.Name, Index: i))
 		.ToDictionary(x => x.Name, x => x.Index, StringComparer.OrdinalIgnoreCase);
 
-	public static SourceRigReport Analyze(SourceModelDocument model, SourceGeometry geometry) =>
-		Analyze(model.Bones, geometry.Vertices.SelectMany((vertex, index) =>
+	public static SourceRigReport Analyze(SourceModelDocument model, SourceGeometry geometry)
+	{
+		var report = Analyze(model.Bones, geometry.Vertices.SelectMany((vertex, index) =>
 			vertex.Influences().Select(weight => (Vertex: index, weight))), bone => bone.Name);
+		var parts = report.Parts.ToArray();
+		foreach (var side in Sides)
+		{
+			int foot = PartIndices[Prefix + side + "Foot"];
+			if (parts[foot - 4].SelectedBone is not { } thigh || parts[foot - 2].SelectedBone is not { } knee ||
+				parts[foot].SelectedBone is not { } ankle) continue;
+			var support = SourceFootSupport.Measure(model.Bones, geometry, thigh.Index, knee.Index, ankle.Index);
+			var part = parts[foot];
+			parts[foot] = support is null
+				? part with { Reasons = [.. part.Reasons, "髋膝踝顺序或踝部附近的足部蒙皮无法验证"] }
+				: part with { Evidence = [.. part.Evidence, $"踝部附近有 {support.VertexCount} 个足部蒙皮顶点，足底高度 {support.SoleZ:F3} 源单位"] };
+		}
+		return new(parts);
+	}
 
 	// Format adapters may supply alternate names and original influences before reducing them.
 	internal static SourceRigReport Analyze(IReadOnlyList<SourceBone> bones,
@@ -89,6 +105,7 @@ public static class SourceRigRecognition
 			.ThenByDescending(c => PartIndex(c.Bone.Name) >= 0).FirstOrDefault()).ToArray();
 		double? midline = chosen[0]?.Bone.WorldOrigin.X;
 		var byIndex = groups.SelectMany(group => group).ToDictionary(candidate => candidate.Bone.Index);
+		var alternatives = Parts.Select(_ => new HashSet<int>()).ToArray();
 		SelectPair(first: 3, count: 4);
 		SelectPair(first: 11, count: 3);
 
@@ -96,6 +113,9 @@ public static class SourceRigRecognition
 		var reasons = Parts.Select(_ => new List<string>()).ToArray();
 		for (var part = 0; part < Parts.Length; part++)
 		{
+			if (alternatives[part].Count > 1)
+				reasons[part].Add("多条带权骨链同时满足左右位置、层级及骨长，候选为 " +
+					string.Join("、", alternatives[part].Select(i => $"{byIndex[i].BoneEvidence.SourceName}[{i}]")));
 			if (chosen[part] is not { } candidate)
 			{
 				reasons[part].Add($"缺少候选骨 {Prefix + Parts[part].Name}");
@@ -138,7 +158,7 @@ public static class SourceRigRecognition
 
 		return new(Parts.Select((part, i) => new SourceRigPartRecognition(part.Name, part.Label, Prefix + part.Name,
 			chosen[i]?.BoneEvidence, chosen[i]?.WeightedVertices ?? 0, chosen[i]?.WeightedChildren ?? [],
-			evidence[i], reasons[i])).ToArray());
+			evidence[i], reasons[i]) { CompetingBones = alternatives[i].Count > 1 ? alternatives[i].Order().ToArray() : [] }).ToArray());
 
 		void Check(int part, bool passed, string basis, string reason) =>
 			(passed ? evidence[part] : reasons[part]).Add(passed ? basis : reason);
@@ -169,15 +189,25 @@ public static class SourceRigRecognition
 			var right = Chains(first + 1, count);
 			var leftValid = left.Where(chain => Valid(chain, 0)).ToArray();
 			var rightValid = right.Where(chain => Valid(chain, 1)).ToArray();
+			bool found = false;
 			foreach (var l in leftValid)
 			foreach (var r in rightValid)
 			{
 				if (!Enumerable.Range(0, count - 1).All(i =>
 					LengthDifference(l[i], l[i + 1], r[i], r[i + 1]) <= MaxLengthDifference)) continue;
-				Use(l, first);
-				Use(r, first + 1);
-				return;
+				if (!found)
+				{
+					Use(l, first);
+					Use(r, first + 1);
+					found = true;
+				}
+				for (int i = 0; i < count; i++)
+				{
+					alternatives[first + i * 2].Add(l[i].Bone.Index);
+					alternatives[first + i * 2 + 1].Add(r[i].Bone.Index);
+				}
 			}
+			if (found) return;
 			Use(leftValid.FirstOrDefault() ?? left.FirstOrDefault(), first);
 			Use(rightValid.FirstOrDefault() ?? right.FirstOrDefault(), first + 1);
 		}

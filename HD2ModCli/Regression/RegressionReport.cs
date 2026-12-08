@@ -49,14 +49,14 @@ internal sealed record RegressionManifest(int Version, string Root, RegressionSa
 				continue;
 			}
 			if (sample is null || string.IsNullOrWhiteSpace(sample.Id) || !ids.Add(sample.Id) ||
-				sample.Format is not ("pmx" or "glb" or "gma" or "vpk") || sample.Files is not { Length: > 0 } ||
+				sample.Format is not ("pmx" or "glb" or "gma" or "vpk" or "vrchat") || sample.Files is not { Length: > 0 } ||
 				(sample.Format != "vpk" && sample.Files.Length != 1))
 				throw new InvalidDataException($"清单样本无效或 ID 重复：{sample?.Id}");
 			if (sample.Entry is { } entry && (sample.Format != "pmx" || entry.Any(char.IsControl) ||
 				Path.IsPathRooted(entry) || !entry.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) ||
 				entry.Replace('\\', '/').Split('/').Contains("..")))
 				throw new InvalidDataException($"{sample.Id} 的 entry 必须是 ZIP 内的 PMX 相对路径：{entry}");
-			var extension = sample.Format == "pmx" ? ".zip" : "." + sample.Format;
+			var extension = sample.Format is "pmx" or "vrchat" ? ".zip" : "." + sample.Format;
 			var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (var file in sample.Files)
 			{
@@ -102,7 +102,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 		Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
 	};
 
-	public static readonly string[] MetricNames = ["识别完整", "识别把握", "双腿独立", "权重合法", "透明", "物理链", "贴图", .. RegressionMotion.MetricNames];
+	public static readonly string[] MetricNames = ["识别完整", "识别把握", "双腿独立", "可露凯膝面", "权重合法", "透明", "物理链", "贴图", "部件开关", .. RegressionMotion.MetricNames];
 
 	// P0 allows at most one tenth of a percentage point between runs for pixel/vertex
 	// ratios (BC7 quantization and tessellation boundaries). Weight error has one
@@ -173,6 +173,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 					"权重合法" when key == "maxError" => now > before + WeightErrorTolerance,
 					"权重合法" or "贴图" => now > before,
 					"肩缝站姿" or "持枪手腕" or "步行跟随" => now > before + 0.001,
+					"足底定位" => false, // Sole-to-ankle distance varies with shoe design. Compare pass/fail.
 					"手部拉伸" or "手臂拉伸" when key.EndsWith(".max", StringComparison.Ordinal) => now > before + 0.001,
 					"手部拉伸" or "手臂拉伸" => now > before,
 					_ => now < before
@@ -199,6 +200,11 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 			foreach (var name in MetricNames)
 			{
 				var metric = sample.Metrics.FirstOrDefault(metric => metric.Name == name);
+				if (name == "部件开关" && metric is null && sample.Error is null && sample.ReadbackUnits > 0)
+				{
+					md.Append(" 无 PMX 材质开关 |");
+					continue;
+				}
 				var status = metric?.Status ?? (sample.Status == RegressionStatus.Missing ? RegressionStatus.Missing : RegressionStatus.Unavailable);
 				var marker = metric?.Regressions is { Count: > 0 } ? "**✗** " : "";
 				md.Append($" {marker}{Label(status)}{(metric is null ? "" : $"（{Cell(metric.Summary)}）")} |");

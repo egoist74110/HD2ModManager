@@ -5,7 +5,11 @@ namespace HD2SourceModel;
 
 internal sealed record PmxMaterial(string Name, Vector4 Diffuse, int Texture, bool DoubleSided, int IndexCount);
 internal sealed record PmxModel(string Name, SourceBone[] Bones, SourceGeometry Geometry, string[] Textures,
-	PmxMaterial[] Materials, int ReducedWeights, bool HasAuthoredPhysics);
+	PmxMaterial[] Materials, int ReducedWeights, bool HasAuthoredPhysics)
+{
+	public int RepairedFootWeights { get; init; }
+	public IReadOnlyList<SourceVisibilityOption> VisibilityOptions { get; init; } = [];
+}
 
 /// <summary>PMX 2.x bind geometry. The destination uses ordinary linear skinning and three source influences.</summary>
 internal sealed partial class PmxReader(BinaryReader reader)
@@ -62,12 +66,17 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		var candidateNames = bones.Select(CandidateName).ToArray();
 		var recognition = SourceRigRecognition.Analyze(bones, rawVertices.SelectMany((vertex, index) =>
 			vertex.Weights.Select(weight => (Vertex: index, weight))), bone => candidateNames[bone.Index]);
+		// Renaming would hide the competing chain from subsequent checks.
+		if (recognition.Parts.Any(p => p.CompetingBones.Count != 0)) recognition.ThrowIfLowConfidence(name);
 		bones = SourceRigRecognition.ApplySelection(bones, recognition);
-		var hasAuthoredPhysics = ReadAccessoryPhysics(bones, lengths);
+		var options = new List<SourceVisibilityOption>();
+		var hasAuthoredPhysics = ReadAccessoryPhysics(bones, lengths, materials, options);
 		var drivers = SkinDrivers(bones, candidateNames, grants);
 		var vertices = rawVertices.Select(vertex => BindVertex(vertex, drivers)).ToArray();
+		var repaired = RepairCoincidentFootWeights(vertices, triangles, bones);
 		var part = new SourceGeometryPart("PMX", name, 0, vertices.Length, 0, triangles.Length) { BodyPartIndex = 0, ModelIndex = 0 };
-		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights, hasAuthoredPhysics);
+		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights, hasAuthoredPhysics)
+			{ RepairedFootWeights = repaired, VisibilityOptions = options };
 	}
 
 	private int Count(int max, int minStride)
@@ -181,6 +190,24 @@ internal sealed partial class PmxReader(BinaryReader reader)
 				if (grant.Fraction is > 0 and <= 1 && grant.Bone >= 0 && names[grant.Bone].StartsWith(name[0]) &&
 					bones[grant.Bone].ParentIndex == parent && deform[grant.Bone])
 					drivers[bone.Index] = new(proximal, drivers[grant.Bone].Primary, grant.Fraction);
+			}
+		}
+		// Rigid accessories under a superseded control joint move with its
+		// selected skin joint. The control's nearest named ancestor can be the pelvis.
+		var children = bones.ToLookup(b => b.ParentIndex);
+		foreach (var control in bones)
+		{
+			var target = drivers[control.Index].Primary;
+			if (target == control.Index || candidateNames[control.Index] != bones[target].Name ||
+				control.Name == bones[target].Name) continue;
+			var pending = new Stack<SourceBone>(children[control.Index]);
+			while (pending.TryPop(out var child))
+			{
+				if (candidateNames[child.Index]?.StartsWith(SourceRigRecognition.Prefix, StringComparison.Ordinal) == true ||
+					child.Jiggle is not null || grants[child.Index].Fraction != 0 ||
+					drivers[child.Index].Primary != child.Index) continue;
+				drivers[child.Index] = new(target, -1);
+				foreach (var next in children[child.Index]) pending.Push(next);
 			}
 		}
 		return drivers;

@@ -137,7 +137,7 @@ internal sealed class NativeHandSurface
 	}
 
 	// Voronoi-region closest point on a nondegenerate triangle, returned as barycentric coordinates.
-	private static Vec3 Closest(Vec3 p, Vec3 a, Vec3 b, Vec3 c)
+	internal static Vec3 Closest(Vec3 p, Vec3 a, Vec3 b, Vec3 c)
 	{
 		var ab = b - a;
 		var ac = c - a;

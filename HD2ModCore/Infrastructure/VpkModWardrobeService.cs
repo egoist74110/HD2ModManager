@@ -24,6 +24,7 @@ public sealed record VpkWardrobeFile(
 	bool AutoSkipFailedTargets = false)
 {
 	public static VpkWardrobeFile Default { get; } = new(false, VpkWardrobeState.Empty);
+	public IReadOnlyList<string> SeededDefaultUnits { get; init; } = [];
 
 	/// <summary>
 	/// 专属切换的目标列表（多选，P5）。<see cref="Targets"/> 为空而有单个 <see cref="TargetItemId"/> 的旧文件读成只有一项的列表；
@@ -230,7 +231,11 @@ public sealed class VpkModWardrobeService
 
 			return new VpkWardrobeFile(
 				enabled, new VpkWardrobeState(disabled), targetArchiveId, targetName, headMerge, targetItemId, exclusive,
-				targets.Count == 0 ? null : targets, autoSkip);
+				targets.Count == 0 ? null : targets, autoSkip)
+			{
+				SeededDefaultUnits = root.TryGetProperty("seededDefaultUnits", out var seeded) && seeded.ValueKind == JsonValueKind.Array
+					? seeded.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray() : [],
+			};
 		}
 		catch (Exception exception) when (exception is IOException or JsonException)
 		{
@@ -246,8 +251,7 @@ public sealed class VpkModWardrobeService
 	/// 过膝袜/小裙子/背心会全部同时冒出来。
 	/// </para>
 	/// <para>
-	/// <b>只对"状态里还没有条目的 unit"生效。</b><c>Disabled</c> 是 deny 列表，"有这个 unit"就等于
-	/// "用户动过它"。动过的 unit 一律不碰：那是用户的选择，重建不该覆盖。
+	/// 每个 unit 只初始化一次。另存已初始化标记，因为用户启用全部部件后禁用列表会清空。
 	/// </para>
 	/// </summary>
 	/// <returns>写进去了就返回一句给用户看的说明；没变化/没数据返回 <c>null</c>。</returns>
@@ -280,22 +284,25 @@ public sealed class VpkModWardrobeService
 			StringComparer.Ordinal);
 
 		var changed = new List<string>();
+		var seeded = file.SeededDefaultUnits.ToHashSet(StringComparer.Ordinal);
 		foreach (var (unit, indices) in wanted)
 		{
+			if (!seeded.Add(unit)) continue;
 			if (disabled.ContainsKey(unit))
 				continue;   // 用户动过这个 unit，交给用户
 			disabled[unit] = indices.ToHashSet();
 			changed.Add(unit);
 		}
 
-		if (changed.Count == 0)
+		if (seeded.Count == file.SeededDefaultUnits.Count)
 			return null;
 
 		var state = new VpkWardrobeState(disabled.ToDictionary(
 			pair => pair.Key,
 			pair => (IReadOnlyCollection<int>)pair.Value.Order().ToArray(),
 			StringComparer.Ordinal));
-		await WriteAsync(modDirectory, file with { State = state }, cancellationToken).ConfigureAwait(false);
+		await WriteAsync(modDirectory, file with { State = state, SeededDefaultUnits = seeded.Order().ToArray() }, cancellationToken).ConfigureAwait(false);
+		if (changed.Count == 0) return null;
 		return $"源侧默认关闭的部件已按初值写进 wardrobe.json（{changed.Count} 个 unit）——"
 			+ "它们在游戏里默认不画，要显示请在组件开关里打开。";
 	}
@@ -307,6 +314,7 @@ public sealed class VpkModWardrobeService
 		{
 			schema = Schema,
 			componentTreeEnabled = file.ComponentTreeEnabled,
+			seededDefaultUnits = file.SeededDefaultUnits.Count == 0 ? null : file.SeededDefaultUnits,
 			headMergeIntoBody = file.HeadMergeIntoBody,
 			targetArmorArchiveId = file.TargetArmorArchiveId,
 			targetArmorName = file.TargetArmorName,

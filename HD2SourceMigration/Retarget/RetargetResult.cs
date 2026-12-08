@@ -80,6 +80,7 @@ public sealed record RetargetResult(
 	RetargetMetrics Metrics)
 {
 	internal IReadOnlySet<string> NativeFittedHands { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+	internal IReadOnlyList<IReadOnlyDictionary<uint, Mat4>> SkinReviewPoses { get; init; } = [];
 
 	internal bool ShoulderTwist { get; init; }
 

@@ -22,20 +22,22 @@ public interface ISourceAssetArchive : IDisposable
 public static class SourceAssetArchive
 {
 	public static bool IsSupportedPath(string path) =>
-		HasSourceExtension(path) || PmxAssetArchive.ContainsModel(path);
+		HasSourceExtension(path) || PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
 	public static bool HasSourceExtension(string path) =>
-		IsGlbPath(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
+		IsGlbPath(path) || AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ||
 		path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
 
 	public static bool IsGlbPath(string path) => path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase);
 
 	public static bool IsEmbeddedCharacterPath(string path) => IsGlbPath(path) ||
-		path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) || PmxAssetArchive.ContainsModel(path);
+		AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
+		PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
 	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path) =>
-		IsGlbPath(path) ? GlbAssetArchive.Open(path) : PmxAssetArchive.Open(path);
+		IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
+			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path);
 
 	public static ISourceAssetArchive Open(string path)
 	{
@@ -52,7 +54,7 @@ public static class SourceAssetArchive
 	{
 		if (archive is EmbeddedCharacterArchive embedded)
 		{
-			var modelPath = embedded is PmxAssetArchive pmx ? pmx.ModelPath : archivePath;
+			var modelPath = embedded switch { PmxAssetArchive pmx => pmx.ModelPath, AvatarAssetArchive avatar => avatar.ModelPath, _ => archivePath };
 			var stem = Path.GetFileNameWithoutExtension(modelPath);
 			if (!string.IsNullOrWhiteSpace(modelStem)
 				&& !stem.Contains(Path.GetFileNameWithoutExtension(modelStem), StringComparison.OrdinalIgnoreCase))

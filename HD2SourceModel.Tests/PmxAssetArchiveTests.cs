@@ -5,6 +5,34 @@ namespace HD2SourceModel.Tests;
 
 public sealed class PmxAssetArchiveTests
 {
+	[Fact]
+	public void OnlyExplicitLocalVisibilityChangesBecomePartSwitches()
+	{
+		using var bytes = new MemoryStream();
+		using var writer = new BinaryWriter(bytes);
+		WriteModel(writer, secondTexture: "coat.tga");
+		writer.Write(3);
+		Morph("隐藏衣", 1, -1);
+		Morph("透過", -1, -1);
+		Morph("光泽", 0, 0);
+		writer.Write(0); writer.Write(0); writer.Write(0);
+		bytes.Position = 0;
+		using var reader = new BinaryReader(bytes);
+		var part = Assert.Single(new PmxReader(reader).Read().VisibilityOptions);
+		Assert.Equal("衣", part.Name);
+		Assert.True(part.DefaultEnabled);
+		Assert.Equal(new[] { 1 }, part.Materials);
+
+		void Morph(string name, sbyte material, float alphaDelta)
+		{
+			var text = Encoding.UTF8.GetBytes(name);
+			writer.Write(text.Length); writer.Write(text); writer.Write(0);
+			writer.Write((byte)4); writer.Write((byte)8); writer.Write(1);
+			writer.Write(material); writer.Write((byte)1);
+			writer.Write(new byte[12]); writer.Write(alphaDelta); writer.Write(new byte[96]);
+		}
+	}
+
 	[Theory]
 	[InlineData("model/tex/skin.tga", "model/tex/skin.tga", false)]
 	[InlineData("model/TEX/SKIN.TGA", "model/TEX/SKIN.TGA", true)]
@@ -311,6 +339,42 @@ public sealed class PmxAssetArchiveTests
 		Assert.Equal(new[] { new SourceVertexWeight(5, .5f), new SourceVertexWeight(7, .5f) },
 			vertices[1].Influences().OrderBy(w => w.BoneIndex));
 		Assert.Equal(new SourceVertexWeight(4, 1), Assert.Single(vertices[2].Influences()));
+	}
+
+	[Fact]
+	public void StaticAccessoryOnControlKneeFollowsSelectedSkinKnee()
+	{
+		using var bytes = new MemoryStream();
+		using var writer = new BinaryWriter(bytes);
+		string[] names = ["下半身", "左足", "左ひざ", "左足首", "左足D", "左ひざD", "左足首D", "buckle", "strap"];
+		WriteModel(writer, bonesOverride: names, vertexBones: [4, 5, 6, 7, 8], parents: [-1, 0, 1, 2, 0, 4, 5, 8, 2],
+			grants: new() { [4] = (1, 1), [5] = (2, 1), [6] = (3, 1) });
+		bytes.Position = 0;
+		using var reader = new BinaryReader(bytes);
+		var model = new PmxReader(reader).Read();
+		Assert.Equal("ValveBiped.Bip01_L_Calf", model.Bones[5].Name);
+		Assert.All(model.Geometry.Vertices.Skip(3), v => Assert.Equal(new SourceVertexWeight(5, 1), Assert.Single(v.Influences())));
+	}
+
+	[Fact]
+	public void DistantFootCopiesRequireUnambiguousSpringWeightsInEveryMaterial()
+	{
+		var spring = new SourceJiggleBone(1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+		SourceBone Bone(int id, string name, double z, bool dynamic = false)
+		{
+			var rest = Mat4.FromBoneDirection(new(0, 0, z), new(0, 0, 1));
+			return new(id, name, -1, rest.Inverse(), rest, dynamic ? spring : null);
+		}
+		SourceBone[] bones = [Bone(0, "ValveBiped.Bip01_L_Foot", 0), Bone(1, "ValveBiped.Bip01_L_Calf", 1),
+			Bone(2, "strand", 2, true), Bone(3, "other strand", 2, true)];
+		SourceVertex Vertex(int bone, double z = 2) => new(new(0, 0, z), default, 0, 0, new(bone, 1), default, default);
+		SourceVertex[] vertices = [Vertex(0), Vertex(2), Vertex(0), Vertex(3), Vertex(0, 0), Vertex(2, 0)];
+		SourceTriangle[] faces = [new(0, 1, 2, 0), new(2, 3, 1, 1), new(4, 5, 1, 2)];
+		Assert.Equal(1, PmxReader.RepairCoincidentFootWeights(vertices, faces, bones));
+		Assert.Equal(Vertex(2), vertices[0]);
+		Assert.Equal(Vertex(0), vertices[2]);
+		Assert.Equal(Vertex(0, 0), vertices[4]);
 	}
 
 	internal static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,

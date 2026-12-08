@@ -216,6 +216,25 @@ public sealed partial class Retargeter
 		}
 
 		_sole = soleCount > 0 ? soleSum / soleCount : Vec3.Zero;
+		if (_options.Skeleton == RetargetSkeleton.Native)
+		{
+			var contacts = new List<Vec3>(2);
+			foreach (string side in new[] { "L_", "R_" })
+			{
+				if (!_shortByName.TryGetValue(side + "Thigh", out var thigh) ||
+					!_shortByName.TryGetValue(side + "Calf", out var calf) ||
+					!_shortByName.TryGetValue(side + "Foot", out var foot)) continue;
+				var support = SourceFootSupport.Measure(_model.Bones, _geometry, thigh, calf, foot)
+					?? throw new InvalidDataException($"{side}Foot 没有与髋、膝和踝位置相符的足部蒙皮。");
+				contacts.Add(support.Contact * RetargetConstants.InchesToMetres);
+			}
+			if (contacts.Count == 2)
+			{
+				var ground = contacts.MinBy(p => _alignment.Transform(p).Z);
+				// Keep the existing contact-band average when a foot actually touches that band.
+				if (Math.Abs(_alignment.Transform(ground - _sole).Z) > 0.01) _sole = ground;
+			}
+		}
 		_sourceHeadJoint = _shortByName.TryGetValue("Head1", out var headIndex)
 			? _sourceWorldMetres[headIndex].Origin
 			: Vec3.Zero;
@@ -470,6 +489,7 @@ public sealed partial class Retargeter
 			KneeBlend = _options.KneeBlend,
 			DepthAdjustedKnees = depthAdjustedKnees,
 			NativeFittedHands = fittedHands,
+			SkinReviewPoses = _rig.SkinReviewPoses,
 		};
 	}
 

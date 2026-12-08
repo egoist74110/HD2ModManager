@@ -10,6 +10,22 @@ namespace HD2ModCli.Tests;
 
 public sealed class SourceRegressionTests
 {
+	[Theory]
+	[InlineData(0.0, true)]
+	[InlineData(0.64, false)]
+	public void VerifiesFinalFootPlacementEvenWhenTheVerticesFollowTheirAnkle(double height, bool fitted)
+	{
+		var ankle = Mat4.FromSource3x4([1,0,0,0, 0,1,0,0, 0,0,1,.10f]);
+		var knee = Mat4.FromSource3x4([1,0,0,0, 0,1,0,0, 0,0,1,.52f]);
+		var rig = new RegressionRig(new Hd2Rig([
+			new(0, "l_foot", 0, ankle), new(1, "l_knee", 1, knee),
+			new(2, "r_foot", 2, ankle), new(3, "r_knee", 3, knee)]), UnitTransformInfo.Empty);
+		var mesh = new RegressionSurface(0, 0, rig, [new(new(0, 0, height), [])], [], []);
+		var metric = RegressionMotion.FootPlacement([new(mesh, 0, "l"), new(mesh, 0, "r")]);
+		Assert.Equal(fitted ? RegressionStatus.Pass : RegressionStatus.Fail, metric.Status);
+		Assert.Equal(RegressionStatus.Unavailable, RegressionMotion.FootPlacement([]).Status);
+	}
+
 	[Fact]
 	public void RecognizesOnlyBonesThatHavePositiveVertexWeights()
 	{
@@ -211,6 +227,8 @@ public sealed class SourceRegressionTests
 			Assert.Equal("VRChat 包", Assert.Single(samples, sample => sample.Id == "u").Unsupported);
 			Assert.Null(Assert.Single(samples, sample => sample.Id == "p").Unsupported);
 			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"u","format":"vrchat","files":["a/b.zip"]}]}""");
+			Assert.Null(Assert.Single(RegressionManifest.Read(file, null)).Unsupported);
+			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"u","format":"unknown","files":["a/b.zip"]}]}""");
 			Assert.Throws<InvalidDataException>(() => RegressionManifest.Read(file, null));
 		}
 		finally { File.Delete(file); }

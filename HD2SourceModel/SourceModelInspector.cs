@@ -181,7 +181,7 @@ public static class SourceModelInspector
 			jiggleWeights,
 			model.Diagnostics)
 		{
-			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", _ => "mdl" },
+			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", AvatarAssetArchive => "vrchat", _ => "mdl" },
 			RigRecognition = character.RecognizeRig(),
 			MaterialFolders = model.MaterialFolders,
 			MaterialRefs = model.MaterialRefs.Select(reference => reference.Path).ToArray(),

@@ -4,11 +4,11 @@ internal sealed partial class PmxReader
 {
 	private sealed record RigidBody(int Bone, byte Mode, float Damping, Vec3 Center);
 
-	private bool ReadAccessoryPhysics(SourceBone[] bones, double[] lengths)
+	private bool ReadAccessoryPhysics(SourceBone[] bones, double[] lengths, PmxMaterial[] materials, List<SourceVisibilityOption> options)
 	{
 		// Geometry-only inputs accepted by older versions can end at the bone table.
 		if (Remaining == 0) return false;
-		SkipMorphsAndDisplayFrames();
+		ReadMorphsAndDisplayFrames(materials, options);
 		var bodies = new RigidBody[Count(65_536, 69 + globals[5])];
 		for (int i = 0; i < bodies.Length; i++)
 		{
@@ -88,19 +88,22 @@ internal sealed partial class PmxReader
 		return result;
 	}
 
-	private void SkipMorphsAndDisplayFrames()
+	private void ReadMorphsAndDisplayFrames(PmxMaterial[] materials, List<SourceVisibilityOption> options)
 	{
 		var morphs = Count(131_072, 14);
 		for (int i = 0; i < morphs; i++)
 		{
-			Text(); Text(); Skip(1);
-			var stride = reader.ReadByte() switch
+			var name = Text(); Text(); Skip(1);
+			var type = reader.ReadByte();
+			var stride = type switch
 			{
 				0 or 9 => globals[6] + 4, 1 => globals[2] + 12, 2 => globals[5] + 28,
 				>= 3 and <= 7 => globals[2] + 16, 8 => globals[4] + 113, 10 => globals[7] + 25,
 				_ => throw new InvalidDataException("未知 PMX 变形类型。"),
 			};
-			Skip(Count(12_000_000, stride) * stride);
+			var count = Count(12_000_000, stride);
+			if (type == 8) ReadVisibility(name, count, materials, options);
+			else Skip(count * stride);
 		}
 
 		var frames = Count(65_536, 13);

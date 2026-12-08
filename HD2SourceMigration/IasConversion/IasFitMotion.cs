@@ -60,6 +60,17 @@ public sealed class IasFitMotion
 	internal static Task<IasFitMotion> ReadAsync(GameDataPackageResolver game, CancellationToken ct) =>
 		ReadClipsAsync(game, ClipIds, null, ct);
 
+	internal static async Task<IReadOnlyList<IReadOnlyDictionary<uint, Mat4>>> ReadSkinReviewAsync(
+		GameDataPackageResolver game, UnitTransformInfo avatar, CancellationToken ct)
+	{
+		var motion = await ReadClipsAsync(game, ClipIds, avatar, ct).ConfigureAwait(false);
+		var poses = new List<IReadOnlyDictionary<uint, Mat4>> { motion.Sample(Action.Stand, 0), motion.Sample(Action.Rifle, 0) };
+		int steps = Math.Max(1, (int)Math.Ceiling(motion.Duration(Action.Walk) * 60));
+		for (int i = 0; i <= steps; i++)
+			poses.Add(motion.Sample(Action.Walk, Math.Min(1, i / (60 * motion.Duration(Action.Walk)))));
+		return poses;
+	}
+
 	internal static async Task<IReadOnlyDictionary<uint, Mat4>?> TryReadStandingAsync(GameDataPackageResolver game,
 		UnitTransformInfo avatar, CancellationToken ct)
 	{

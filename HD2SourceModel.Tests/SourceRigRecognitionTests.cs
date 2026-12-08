@@ -24,6 +24,33 @@ public sealed class SourceRigRecognitionTests
 		AssertHigh(SourceRigRecognition.Analyze(model, geometry));
 	}
 
+	[Fact]
+	public void FootSupportUsesTheSelectedSkinAndIgnoresALowHeadAttachment()
+	{
+		var (model, geometry) = ValveRig();
+		var foot = geometry.Vertices[9];
+		var skin = new SourceVertex[] {
+			foot with { Position = new(1, 0, -.25) },
+			geometry.Vertices[2] with { Position = new(1, 0, -20) },
+			foot with { Position = new(1, 0, -15) }
+		};
+		var support = SourceFootSupport.Measure(model.Bones, geometry with { Vertices = skin }, 7, 8, 9);
+		Assert.NotNull(support);
+		Assert.Equal(1, support.VertexCount);
+		Assert.Equal(-.25, support.SoleZ);
+	}
+
+	[Fact]
+	public void FootNamesAndPositiveWeightsAreInsufficientWhenTheSkinIsAboveTheKnee()
+	{
+		var (model, geometry) = ValveRig();
+		var skin = geometry.Vertices.ToArray();
+		skin[9] = skin[9] with { Position = new(1, 0, 5) };
+		var report = SourceRigRecognition.Analyze(model, geometry with { Vertices = skin });
+		Assert.Contains("足部蒙皮", report.Parts.Single(p => p.Part == "L_Foot").Problem);
+		Assert.True(report.Parts.Single(p => p.Part == "R_Foot").HighConfidence);
+	}
+
 	[Theory]
 	[InlineData("上半身")]
 	[InlineData("上半身１")]
@@ -88,6 +115,19 @@ public sealed class SourceRigRecognitionTests
 		var report = SourceRigRecognition.Analyze(model with { Bones = bones }, geometry);
 		var error = Assert.Throws<InvalidDataException>(() => report.ThrowIfLowConfidence("synthetic.mdl"));
 		Assert.Contains("右手：缺少候选骨 ValveBiped.Bip01_R_Hand", error.Message);
+	}
+
+	[Fact]
+	public void RefusesTwoEquallyPlausibleWeightedFootBones()
+	{
+		var (model, geometry) = ValveRig();
+		var foot = model.Bones.Single(b => b.Name == Prefix + "R_Foot");
+		var second = foot with { Index = model.Bones.Count };
+		var vertex = geometry.Vertices.First(v => v.Weight0.BoneIndex == foot.Index);
+		var result = SourceRigRecognition.Analyze(model with { Bones = [.. model.Bones, second] },
+			geometry with { Vertices = [.. geometry.Vertices, vertex with { Weight0 = new(second.Index, 1) }] });
+		Assert.False(result.HighConfidence);
+		Assert.Equal(new[] { foot.Index, second.Index }, result.Parts.Single(p => p.Part == "R_Foot").CompetingBones);
 	}
 
 	[Fact]

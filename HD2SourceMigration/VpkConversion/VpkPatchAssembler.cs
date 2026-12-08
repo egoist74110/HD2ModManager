@@ -285,6 +285,7 @@ public sealed record VpkPackageResult(
 	/// </para>
 	/// </summary>
 	public IReadOnlyList<string> Warnings { get; init; } = [];
+	public IReadOnlyList<NativeLegFitResult> LegFit { get; init; } = [];
 
 	/// <summary>
 	/// <b>跳过</b>的东西：源侧本来就写着"别画"（<c>$no_draw</c>），不是问题，也不该进 <see cref="Warnings"/>。
@@ -735,8 +736,14 @@ public sealed class VpkPatchAssembler
 		Parallel.For(0, effectivePlans.Count, VpkParallel.Options, planIndex =>
 		{
 			var plan = effectivePlans[planIndex];
-			var mesh = RetargetedMeshBuilder.Build(
-				plan.Group, geometry!, retarget!, transformInfo!, variantByTriangle, defaultOffVariants, flipVForUnit);
+			meshes[planIndex] = RetargetedMeshBuilder.Build(
+				plan.Group, geometry!, retarget!, transformInfo!, variantByTriangle, defaultOffVariants, flipVForUnit, fitNativeBody: true);
+		});
+		var legFit = meshes.Length == 0 ? [] : NativeLegFit.Apply(meshes, transformInfo!, retarget!.SkinReviewPoses);
+		Parallel.For(0, effectivePlans.Count, VpkParallel.Options, planIndex =>
+		{
+			var plan = effectivePlans[planIndex];
+			var mesh = meshes[planIndex];
 			// 裙摆离体清空（默认关）。见 SkirtClearance：那片布 64% 刚性蒙在 hips 上，
 			// 运行时没有任何杠杆能推动它，只能在几何上把它偏出来。
 			if (skirtClearanceAmount > 0)
@@ -907,6 +914,7 @@ public sealed class VpkPatchAssembler
 			Materials = materialOutcomes,
 			Textures = textureOutcomes,
 			Warnings = warnings,
+			LegFit = legFit,
 			Skipped = skipped,
 			MaterialGap = materialGap,
 		};

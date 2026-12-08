@@ -129,6 +129,7 @@ public static class StaticHumanoidBinder
 		if (layered)
 			SurfaceSkinWeights.Apply(points, geometry.Triangles, skinned, bones.Select(b =>
 				new SurfaceSkinWeights.SurfaceBone(b.Name, b.Start, b.End)).ToArray());
+		LimitUpperLegCalfWeights(points, skinned, bones);
 		var diagnostics = new List<SourceModelDiagnostic>();
 		foreach (var (side, hand, arm) in hands)
 		{
@@ -187,6 +188,50 @@ public static class StaticHumanoidBinder
 
 	private static InvalidDataException Unsupported(string why) =>
 		new($"无骨 GLB 自动绑骨需要直立、双臂展开、双腿分开的单个人形：{why}。");
+
+	private static void LimitUpperLegCalfWeights(Vec3[] points, SourceVertex[] skin, List<Segment> bones)
+	{
+		foreach (var side in new[] { "L_", "R_" })
+		{
+			var thigh = bones.FindIndex(b => b.Name == side + "Thigh");
+			var calf = bones.FindIndex(b => b.Name == side + "Calf");
+			if (thigh < 0 || calf < 0) continue;
+			var axis = bones[thigh].End - bones[thigh].Start;
+			var lengthSquared = Vec3.Dot(axis, axis);
+			if (lengthSquared < 1e-12) continue;
+			for (var i = 0; i < skin.Length; i++)
+			{
+				var vertex = skin[i];
+				if (!vertex.Influences().Any(w => w.BoneIndex == calf && w.Weight > 0)) continue;
+				var t = Vec3.Dot(points[i] - bones[thigh].Start, axis) / lengthSquared;
+				skin[i] = LimitCalfWeight(vertex, t, thigh, calf);
+			}
+		}
+	}
+
+	private static SourceVertex LimitCalfWeight(SourceVertex vertex, double t, int thigh, int calf)
+	{
+		var blend = Math.Clamp((t - .45) / .4, 0, 1);
+		blend = blend * blend * (3 - 2 * blend);
+		if (blend >= 1) return vertex;
+		var weights = new[] { vertex.Weight0, vertex.Weight1, vertex.Weight2 };
+		var calfSlot = Array.FindIndex(weights, w => w.BoneIndex == calf && w.Weight > 0);
+		if (calfSlot < 0) return vertex;
+		var thighSlot = Array.FindIndex(weights, w => w.BoneIndex == thigh);
+		var moved = weights[calfSlot].Weight * (float)(1 - blend);
+		if (thighSlot < 0)
+		{
+			if (blend > 0) return vertex;
+			weights[calfSlot] = new(thigh, weights[calfSlot].Weight);
+		}
+		else
+		{
+			weights[calfSlot] = new(calf, weights[calfSlot].Weight - moved);
+			weights[thighSlot] = new(thigh, weights[thighSlot].Weight + moved);
+		}
+		Array.Sort(weights, (a, b) => b.Weight.CompareTo(a.Weight));
+		return vertex with { Weight0 = weights[0], Weight1 = weights[1], Weight2 = weights[2] };
+	}
 
 	private static HumanoidSections.Section Torso(HumanoidSections sections, double x, double z)
 	{

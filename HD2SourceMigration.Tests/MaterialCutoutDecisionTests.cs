@@ -30,6 +30,8 @@ public sealed class MaterialCutoutDecisionTests
 	[InlineData("$alphatest 1", MaterialAlphaMode.Cutout)]
 	[InlineData("$translucent 1", MaterialAlphaMode.Translucent)]
 	[InlineData("$alphatest 0", MaterialAlphaMode.Opaque)]
+	[InlineData("$translucent 0 $alphatest 0 $allowalphatocoverage 1 $selfillum 1", MaterialAlphaMode.Opaque)]
+	[InlineData("$alphatest 1 $allowalphatocoverage 1", MaterialAlphaMode.Translucent)]
 	[InlineData("", MaterialAlphaMode.Translucent)]
 	public void AuthorDeclarationsTakePrecedenceOverMeasuredAlpha(string declaration, MaterialAlphaMode expected)
 	{

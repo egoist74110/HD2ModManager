@@ -1346,6 +1346,12 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 	private void WriteGroup(SectionGroup group, bool enabled)
 	{
 		var state = _vpkFile.State;
+		if (group.Source == SectionGroupSource.MaterialMorph)
+		{
+			state = AuthoredVisibility.Set(_sectionGroups.Groups, group, state, enabled);
+			ApplyVpkGroupState(state);
+			return;
+		}
 
 		// 互斥组：同名互斥组内最多一个开启。**开启**时把同组里已经开着的那些关掉。
 		// 这条就是"变体替换"的全部实现——基础件与各个变体同属一个互斥组，
@@ -1363,6 +1369,11 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 
 		foreach (var target in group.Members)
 			state = state.SetSectionsEnabled(target.Unit, target.Sections, enabled);
+		ApplyVpkGroupState(state);
+	}
+
+	private void ApplyVpkGroupState(VpkWardrobeState state)
+	{
 		_vpkFile = _vpkFile with { State = state };
 		// 树上显示的是同一份状态：不刷新就会出现"组开了、树上还关着"。
 		VpkTree?.RefreshChecks();

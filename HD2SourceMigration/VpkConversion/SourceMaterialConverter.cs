@@ -717,14 +717,15 @@ public sealed class SourceMaterialConverter
 		{
 			if (!source.TryReadVmt(group.Key, out var bytes)) continue;
 			var vmt = VmtDocument.Parse(bytes, include);
-			if ((vmt.WantsAlphaTest || vmt.WantsTranslucency || vmt.WantsAlphaToCoverage) && vmt.BaseTexture is { } texture)
+			if ((vmt.WantsAlphaTest || vmt.WantsTranslucency) && vmt.BaseTexture is { } texture)
 				explicitlyMaskedAtlases.Add(VmtDocument.NormalizePath(texture));
 		}
 	}
 
 	internal static MaterialAlphaMode ResolveAlphaIntent(VmtDocument vmt, MaterialAlpha measured, bool atlasHasExplicitOpacity = false)
 	{
-		if (vmt.WantsAlphaToCoverage || vmt.WantsTranslucency) return MaterialAlphaMode.Translucent;
+		// Alpha-to-coverage modifies alpha testing; it does not enable transparency on its own.
+		if (vmt.WantsTranslucency || (vmt.WantsAlphaTest && vmt.WantsAlphaToCoverage)) return MaterialAlphaMode.Translucent;
 		if (vmt.WantsAlphaTest) return MaterialAlphaMode.Cutout;
 		// If the author explicitly enabled alpha on other uses of this atlas,
 		// an unmarked material sharing it uses Source's opaque default.

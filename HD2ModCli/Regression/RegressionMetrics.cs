@@ -5,7 +5,8 @@ namespace HD2ModCli.Regression;
 
 internal sealed record BoneMatch(string SourceName, string AdaptedName, int Vertices,
 	int? IncludingChildren = null, BoneMatch[]? WeightedChildren = null);
-internal sealed record SourceBoneResult(string Part, BoneMatch[] Bones);
+internal sealed record SourceBoneResult(string Part, BoneMatch[] Bones, IReadOnlyList<string>? Evidence = null,
+	IReadOnlyList<string>? Reasons = null);
 internal sealed record LegResult(string Side, int Vertices, int SameSide, int Pelvis, string? Reason = null,
 	int SourceVertices = 0, int MatchedSourceVertices = 0, IReadOnlyDictionary<string, int>? OtherBones = null)
 {
@@ -38,7 +39,7 @@ internal static class RegressionMetrics
 		return recognition.Parts.Select(part => new SourceBoneResult(part.Part, part.SelectedBone is { } bone
 			? [new(bone.SourceName, part.ValveName, bone.WeightedVertices, part.WeightedVertices,
 				part.WeightedChildren.Select(child => new BoneMatch(child.SourceName, child.AdaptedName, child.WeightedVertices)).ToArray())]
-			: [])).ToArray();
+			: [], part.Evidence, part.Reasons)).ToArray();
 	}
 
 	public static WeightResult Weights(IEnumerable<FinalVertex> vertices)

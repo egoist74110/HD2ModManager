@@ -63,6 +63,7 @@ public enum SectionGroupSource
 	/// </para>
 	/// </summary>
 	BodyGroup = 3,
+	MaterialMorph = 4,
 }
 
 /// <summary>

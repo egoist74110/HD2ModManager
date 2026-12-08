@@ -39,7 +39,8 @@ internal static class CliSectionGroupResolver
 		string Name,
 		string SourceLabel,
 		IReadOnlyList<string> MaterialStems,
-		SectionGroupSource Source);
+		SectionGroupSource Source,
+		string? ExclusiveGroup = null);
 
 	/// <summary>从 <c>$no_draw</c> 开关包翻译（老入口，保留给既有调用方与测试）。</summary>
 	public static SectionGroupDocument Resolve(
@@ -139,8 +140,10 @@ internal static class CliSectionGroupResolver
 				[.. disabled.OrderBy(target => target.Unit, StringComparer.Ordinal)])
 			{
 				Source = item.Source,
+				ExclusiveGroup = item.ExclusiveGroup,
 				// 稳定键：重建之后"还是这个部件"。用户的改名/互斥/删除都按它对齐。
-				Key = "component:" + item.Name,
+				Key = item.Source == SectionGroupSource.MaterialMorph
+					? "pmx:" + string.Join(",", stems) : "component:" + item.Name,
 			};
 			if (byMask.TryGetValue(mask, out var index))
 			{
@@ -169,7 +172,8 @@ internal static class CliSectionGroupResolver
 
 		return new SectionGroupDocument(
 			SectionGroupDocument.CurrentSchema,
-			[.. entries.OrderBy(entry => entry.Name, StringComparer.CurrentCulture)],
+			[.. entries.Where(entry => entry.Source == SectionGroupSource.MaterialMorph),
+			 .. entries.Where(entry => entry.Source != SectionGroupSource.MaterialMorph).OrderBy(entry => entry.Name, StringComparer.CurrentCulture)],
 			unmatched);
 	}
 

@@ -59,12 +59,17 @@ internal static class RegressionLegs
 		// The final Unit may have passed through a UV writer as well as the
 		// format adapter. Establish the orientation with matching material/UV
 		// triangles across the sample before using any vertex-level fallback.
+		// The reference is the source's default outfit. A second, deliberately disabled skin
+		// contributes no vertices to the default patch and must not double the denominator.
+		var hidden = character.Model.VisibilityOptions.Where(o => !o.DefaultEnabled)
+			.SelectMany(o => o.Materials).ToHashSet();
 		if (OrientationHits(opposite) > OrientationHits(sourceUvs)) sourceUvs = opposite;
 		var sourceFaces = new Dictionary<Face, List<SourceFace>>();
 		var sourcePoints = new Dictionary<(int Material, Texel Uv), HashSet<int>>();
 		var referenced = new HashSet<int>();
 		foreach (var triangle in geometry.Triangles)
 		{
+			if (hidden.Contains(triangle.MaterialIndex)) continue;
 			var corners = new[] { triangle.A, triangle.B, triangle.C };
 			var key = Order(sourceUvs, corners);
 			if (!sourceFaces.TryGetValue(key, out var faces)) sourceFaces.Add(key, faces = []);
@@ -184,7 +189,8 @@ internal static class RegressionLegs
 
 		int OrientationHits(RegressionUv[] uvs)
 		{
-			var keys = geometry.Triangles.Select(face => (face.MaterialIndex, Key: Order(uvs, [face.A, face.B, face.C])))
+			var keys = geometry.Triangles.Where(face => !hidden.Contains(face.MaterialIndex))
+				.Select(face => (face.MaterialIndex, Key: Order(uvs, [face.A, face.B, face.C])))
 				.Where(row => row.Key.A != row.Key.B && row.Key.B != row.Key.C).ToLookup(row => row.Key, row => row.MaterialIndex);
 			return surfaces.Zip(surfaceMaterials).Sum(row => row.First.Faces.Count(face =>
 			{

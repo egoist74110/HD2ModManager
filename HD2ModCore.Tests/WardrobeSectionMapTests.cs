@@ -52,6 +52,28 @@ public sealed class WardrobeSectionMapTests
 	}
 
 	[Fact]
+	public async Task RebuildDoesNotHideAnExplicitlyEnabledVariantAgain()
+	{
+		var folder = Directory.CreateTempSubdirectory();
+		try
+		{
+			var payload = Directory.CreateDirectory(Path.Combine(folder.FullName, ModNodePayloadLayout.VpkPatchDirectoryName));
+			var map = CreateMap();
+			var item = map.Units[0];
+			var first = item.Sections[0] with { DefaultDisabled = true };
+			map = map with { Units = [item with { Sections = [first, .. item.Sections.Skip(1)] }] };
+			await WardrobeSectionMapFile.WriteAsync(Path.Combine(payload.FullName, WardrobeSectionMapFile.FileName), map);
+			await VpkModWardrobeService.SeedDefaultDisabledAsync(folder.FullName);
+			var saved = await VpkModWardrobeService.ReadAsync(folder.FullName);
+			Assert.True(saved.State.IsDisabled(item.FileId, first.Index));
+			await VpkModWardrobeService.WriteAsync(folder.FullName, saved with { State = saved.State.SetSectionsEnabled(item.FileId, [first.Index], true) });
+			await VpkModWardrobeService.SeedDefaultDisabledAsync(folder.FullName);
+			Assert.False((await VpkModWardrobeService.ReadAsync(folder.FullName)).State.IsDisabled(item.FileId, first.Index));
+		}
+		finally { folder.Delete(recursive: true); }
+	}
+
+	[Fact]
 	public void Parse_KeepsEveryField()
 	{
 		var parsed = WardrobeSectionMapFile.Parse(WardrobeSectionMapFile.Serialize(CreateMap()));

@@ -48,6 +48,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Retarget\body_pose_profile.json" />
     <EmbeddedResource Include="Retarget\native_hand_surface.bin" LogicalName="HD2.NativeHandSurface" />
+    <EmbeddedResource Include="Retarget\native_leg_surface.bin" LogicalName="HD2.NativeLegSurface" />
+    <EmbeddedResource Include="Retarget\native_joint_skin.json" LogicalName="HD2.NativeJointSkin" />
   </ItemGroup>
 
   <ItemGroup>

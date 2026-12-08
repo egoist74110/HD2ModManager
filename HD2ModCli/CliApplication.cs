@@ -4411,6 +4411,9 @@ public static class CliApplication
 						StringComparer.OrdinalIgnoreCase);
 				// 逐节的源材质名：能分开"共用一张底色的几个部件"（猫耳 / 尾巴 / 白衣服都指 C_White_A）。
 				// 没有它，组件开关只能落到"按材质 id 反查到的第一个名字"上，关一个会连带关一片。
+				var hiddenMaterials = inputs.Model.VisibilityOptions.Where(option => !option.DefaultEnabled)
+					.SelectMany(option => option.Materials).Select(i => inputs.Model.MaterialPaths[i])
+					.ToHashSet(StringComparer.OrdinalIgnoreCase);
 				var sectionNames = package.Units
 					.Where(unit => unit.IsValid && unit.SectionSources.Count != 0)
 					.GroupBy(unit => unit.UnitId, StringComparer.OrdinalIgnoreCase)
@@ -4423,7 +4426,7 @@ public static class CliApplication
 									? string.Empty
 									: "0x" + source.MaterialId.ToString("x16", System.Globalization.CultureInfo.InvariantCulture))
 							{
-								DefaultDisabled = source.DefaultDisabled,
+								DefaultDisabled = source.DefaultDisabled || hiddenMaterials.Contains(source.MaterialName),
 							})
 							.ToArray(),
 						StringComparer.OrdinalIgnoreCase);
@@ -4561,6 +4564,10 @@ public static class CliApplication
 		IReadOnlyList<MeshGroup> groups)
 	{
 		var definitions = new List<CliSectionGroupResolver.ComponentSwitchDefinition>();
+		foreach (var option in model.VisibilityOptions.OrderBy(o => o.Materials.Min()))
+			definitions.Add(new(option.Name, "PMX 作者材质开关",
+				option.Materials.Select(index => model.MaterialPaths[index]).ToArray(),
+				SectionGroupSource.MaterialMorph, option.ExclusiveGroup));
 		foreach (var group in groups)
 		{
 			if (group.Kind != MeshGroupKind.Component) continue;
@@ -4800,6 +4807,7 @@ public static class CliApplication
 			// 降级问题：包写出来了，但这些没到位。**不能只放在 human 输出里**——
 			// 管理器要靠它决定"导入成功但需要提示用户"。
 			warnings = package.Warnings,
+			legFit = package.LegFit,
 			// 跳过：源侧自己写着"别画"（$no_draw）。不是问题，别和警告混在一起。
 			skipped = package.Skipped,
 			// **材质总账**：模型要多少、真实落地多少、差的是哪三类。
@@ -9262,7 +9270,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import validate --plan import-plan.json --manager-root <管理器目录> --json
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
-	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP/VRChat ZIP/FBX/VRM/Unity包> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
 	  hd2mod source regress --out <目录> [--manifest <samples.local.json>] [--baseline <json>] [--accept] [--only <id,...>] [--blender]
 	  hd2mod source retarget <VPK/GMA/GLB/PMX ZIP文件> [<模型名片段>] --avatar-toc <avatar Unit TocData> [--bone-hash <hash→名字表>] --output <输出目录> [--overwrite] --json
 	  hd2mod vpk presets <VPK/GMA/GLB/PMX ZIP文件> [<来源文件> ...] --json

@@ -29,7 +29,7 @@ public static class RetargetedMeshBuilder
 		UnitTransformInfo avatarTransformInfo,
 		IReadOnlyDictionary<int, int>? variantByTriangle = null,
 		IReadOnlySet<int>? defaultOffVariants = null,
-		bool flipVForUnit = false)
+		bool flipVForUnit = false, bool fitNativeBody = false)
 	{
 		ArgumentNullException.ThrowIfNull(group);
 		ArgumentNullException.ThrowIfNull(geometry);
@@ -117,6 +117,7 @@ public static class RetargetedMeshBuilder
 			.ToArray();
 
 		NativeHandFit.Apply(vertices, sections, i => result.Aligned[group.VertexIndices[i]], avatarTransformInfo, result.NativeFittedHands);
+		if (fitNativeBody) NativeJointSkin.Apply(vertices, sections, avatarTransformInfo, result.SkinReviewPoses);
 		return new RetargetedMesh(vertices, sections);
 	}
 
@@ -242,6 +243,13 @@ public static class RetargetedMeshBuilder
 			finalPositions[i] = output[sourceIndex];
 		}
 
+		return TransportNormals(sourcePositions, sourceNormals, finalPositions, buckets);
+	}
+
+	internal static Vec3[] TransportNormals(Vec3[] sourcePositions, Vec3[] sourceNormals, Vec3[] finalPositions,
+		IEnumerable<IReadOnlyList<(int A, int B, int C)>> buckets)
+	{
+		int count = sourcePositions.Length;
 		var accumulated = new Vec3[count];
 		var weights = new double[count];
 		foreach (var bucket in buckets)
