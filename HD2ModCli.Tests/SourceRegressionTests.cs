@@ -175,6 +175,22 @@ public sealed class SourceRegressionTests
 	}
 
 	[Fact]
+	public void UnsupportedSamplesAreKeptWithoutFormatValidation()
+	{
+		var file = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"u","format":"vrchat","files":["a/b.zip"],"unsupported":"VRChat 包"},{"id":"p","format":"pmx","files":["c.zip"]}]}""");
+			var samples = RegressionManifest.Read(file, null);
+			Assert.Equal("VRChat 包", Assert.Single(samples, sample => sample.Id == "u").Unsupported);
+			Assert.Null(Assert.Single(samples, sample => sample.Id == "p").Unsupported);
+			File.WriteAllText(file, """{"version":1,"root":".","samples":[{"id":"u","format":"vrchat","files":["a/b.zip"]}]}""");
+			Assert.Throws<InvalidDataException>(() => RegressionManifest.Read(file, null));
+		}
+		finally { File.Delete(file); }
+	}
+
+	[Fact]
 	public void BaselineUsesTheResultSchemaAndFlagsDowngradesInMarkdown()
 	{
 		var sample = new RegressionSampleResult("demo", "glb", RegressionStatus.Pass, null, null, 1,
@@ -231,7 +247,10 @@ public sealed class LocalSourceRegressionTests
 			Assert.True(File.Exists(Path.Combine(output, "regress-result.json")), run.Error);
 			var report = RegressionReport.Read(Path.Combine(output, "regress-result.json"));
 			Assert.Equal(RegressionManifest.Read(RegressionManifest.DefaultPath, null).Length, report.Samples.Count);
-			Assert.All(report.Samples, sample => Assert.True(sample.ReadbackUnits > 0 && sample.Error is null, $"{sample.Id}: {sample.Error}"));
+			var unsupported = RegressionManifest.Read(RegressionManifest.DefaultPath, null)
+				.Where(sample => !string.IsNullOrWhiteSpace(sample.Unsupported)).Select(sample => sample.Id).ToHashSet();
+			Assert.All(report.Samples.Where(sample => !unsupported.Contains(sample.Id)),
+				sample => Assert.True(sample.ReadbackUnits > 0 && sample.Error is null, $"{sample.Id}: {sample.Error}"));
 		}
 		finally
 		{

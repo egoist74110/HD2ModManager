@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace HD2ModCli.Regression;
 
-internal sealed record RegressionSample(string Id, string Format, string[] Files);
+/// <param name="Unsupported">非空时表示该样本的格式当前转换器还不支持：报告里显示原因并跳过，不读取文件。</param>
+internal sealed record RegressionSample(string Id, string Format, string[] Files, string? Unsupported = null);
 
 internal sealed record RegressionManifest(int Version, string Root, RegressionSample[] Samples)
 {
@@ -41,6 +42,12 @@ internal sealed record RegressionManifest(int Version, string Root, RegressionSa
 		var samples = new List<RegressionSample>();
 		foreach (var sample in manifest.Samples)
 		{
+			if (sample is not null && !string.IsNullOrWhiteSpace(sample.Unsupported) &&
+				!string.IsNullOrWhiteSpace(sample.Id) && ids.Add(sample.Id) && sample.Files is { Length: > 0 })
+			{
+				samples.Add(sample with { Files = sample.Files.Select(file => Path.GetFullPath(file, root)).ToArray() });
+				continue;
+			}
 			if (sample is null || string.IsNullOrWhiteSpace(sample.Id) || !ids.Add(sample.Id) ||
 				sample.Format is not ("pmx" or "glb" or "gma" or "vpk") || sample.Files is not { Length: > 0 } ||
 				(sample.Format != "vpk" && sample.Files.Length != 1))

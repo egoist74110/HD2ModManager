@@ -147,6 +147,8 @@ internal static class CliSourceRegress
 		PhysicsResult? physics = null;
 		IReadOnlyList<string>? blenderFiles = null;
 		var units = 0;
+		if (!string.IsNullOrWhiteSpace(sample.Unsupported))
+			return Result(RegressionStatus.Unavailable, stage, "暂不支持：" + sample.Unsupported);
 		var missing = sample.Files.Where(file => !File.Exists(file)).ToArray();
 		if (missing.Length > 0) return Result(RegressionStatus.Missing, stage, string.Join("，", missing));
 
