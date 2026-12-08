@@ -680,9 +680,15 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		string? fingerprint = null;
 		try
 		{
-			// 与 IAS 2.0 同样以源码资源发布 boot，由游戏 Lua 5.1 重放原版
-			// boot，再加载管理器自己的运行时。
+			// 只有一个文档：管理器自己的运行时。它由"重放游戏原始 boot 字节码 + 用
+			// loadstring 跑运行时源码"封装而成——这正是任何加载器用的同一个套路，
+			// 只是这里的派发者是我们自己。
 			var composition = _luaComposer.Wrap(bootDocument.Document);
+			// The game now only accepts a compiled chunk. Wrapping the source in one
+			// fixed prototype keeps the bytes on disk in the same shape as the game's
+			// own boot resource while the readable source stays available for
+			// diagnostics and validation.
+			composition = composition with { CompiledPayload = Lua51WrapperChunk.Build(composition.SourceText) };
 			// ⚠️ 指纹必须覆盖**将要写出去的字节**，而不只是"输入有哪些 Mod"。
 			// 2026-11-09 踩过：运行时从 2.0.1 改到 2.0.2，Mod 一个没动 ⇒ 指纹没变 ⇒
 			// `.runtime/lua/<指纹>` 里那份旧包被原样发到游戏里，版本还是 2.0.1，
@@ -1256,14 +1262,15 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 			throw new InvalidDataException("游戏原始 Lua 启动资源过短。");
 		// The game's own boot resource is the shape we have to reproduce: an
 		// eight-byte prefix and then the chunk. Version 1 means the chunk is Lua
-		// bytecode, and version 2 means source. Both can be embedded verbatim
-		// and replayed by the game VM's loadstring().
+		// bytecode, version 2 was the source-text format used before the
+		// 2026-10-20 update. Both are accepted here because the payload is embedded
+		// as opaque bytes and replayed with load(), which does not care.
 		var declaredBootLength = BinaryPrimitives.ReadUInt32LittleEndian(boot.AsSpan(0, 4));
 		var bootVersion = BinaryPrimitives.ReadUInt32LittleEndian(boot.AsSpan(4, 4));
 		if (declaredBootLength != boot.Length - 8)
 			throw new InvalidDataException("游戏原始 Lua 启动资源的封装长度与实际长度不一致。");
 		if (bootVersion is not (LuaResourceFormat.BytecodeVersion
-			or LuaResourceFormat.SourceVersion))
+			or LuaResourceFormat.LegacySourceVersion))
 			throw new InvalidDataException($"游戏原始 Lua 启动资源的封装版本 {bootVersion} 不受支持。");
 		boot = boot.AsSpan(8).ToArray();
 
@@ -1315,6 +1322,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(entryOffset + 8), LuaAssetKeys.LuaTypeId);
 		BinaryPrimitives.WriteUInt64LittleEndian(header.AsSpan(entryOffset + 16), 0xB8);
 		BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(entryOffset + 76), 1);
+		BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0xBC), LuaResourceFormat.BytecodeVersion);
 		return header;
 	}
 
@@ -1421,7 +1429,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 				.Append(':').Append(LuaHashFor(source.Document.BootBytecode))
 				// The emitted resource format is part of the identity: a format change
 				// must produce a new output directory instead of reusing old bytes.
-				.Append(":v").Append(LuaResourceFormat.SourceVersion);
+				.Append(":v").Append(LuaResourceFormat.BytecodeVersion);
 			foreach (var block in source.Document.Blocks) builder.Append(':').Append(LuaHashFor(Encoding.UTF8.GetBytes(block.Body)));
 			builder.AppendLine();
 		}

@@ -158,7 +158,7 @@ public sealed class LuaDeploymentLoaderPackageTests
 			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(row + 56), (uint)envelopeLength);
 			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(row + 76), (uint)(index + 1));
 			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(cursor), (uint)resources[index].Payload.Length);
-			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(cursor + 4), AdaptationLuaResourceFormat.SourceVersion);
+			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(cursor + 4), AdaptationLuaResourceFormat.LegacySourceVersion);
 			resources[index].Payload.CopyTo(bytes.AsSpan(cursor + 8));
 			cursor += envelopeLength;
 		}

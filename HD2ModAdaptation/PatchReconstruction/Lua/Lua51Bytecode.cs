@@ -3,9 +3,13 @@ using System.Text;
 
 namespace HD2ModAdaptation.PatchReconstruction.Lua;
 
-// The stock game boot resource contains PUC-Lua 5.1 bytecode after its
-// eight-byte resource prefix. The manager embeds that chunk verbatim in its
-// source boot so the game can run the original startup code first.
+// The game's Lua entry point is no longer a source chunk. Since the 2026-10-20
+// update the boot resource is an eight-byte prefix (payload length, format
+// version 1) followed by stock PUC-Lua 5.1 bytecode, and every source-text Lua
+// mod now crashes the game. The manager therefore has to emit the same shape it
+// receives: bytecode. Keeping a reader as well as a writer is what makes that
+// safe -- the reader round-trips the game's own resource byte for byte, so the
+// writer is checked against real data instead of against our assumptions.
 public sealed class Lua51Chunk
 {
 	public Lua51Chunk(byte[] header, Lua51Prototype main)
@@ -344,8 +348,8 @@ public static class Lua51Bytecode
 	}
 }
 
-// Builds a fixed Lua 5.1 prototype that compiles and invokes a source string.
-// The prototype is equivalent to
+// Builds the single chunk the manager now emits. Instead of a whole compiler this
+// is one fixed, provably correct prototype equivalent to
 //
 //     local f = rawget(_G, "loadstring") or rawget(_G, "load")
 //     if f then return f(<source>)() end

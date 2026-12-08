@@ -2,8 +2,8 @@ using System.Buffers.Binary;
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
-using AdaptationLua51WrapperChunk = HD2ModAdaptation.PatchReconstruction.Lua.Lua51WrapperChunk;
 using AdaptationLuaAssetKeys = HD2ModAdaptation.PatchReconstruction.Lua.LuaAssetKeys;
+using AdaptationLua51Bytecode = HD2ModAdaptation.PatchReconstruction.Lua.Lua51Bytecode;
 using AdaptationLuaResourceFormat = HD2ModAdaptation.PatchReconstruction.Lua.LuaResourceFormat;
 using AdaptationPatchEntryPayloadReader = HD2ModAdaptation.PatchReconstruction.PatchEntryPayloadReader;
 using AdaptationPatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
@@ -562,7 +562,7 @@ public sealed class RuntimeArmorRegistryServiceTests
 		await fixture.Service.ApplyAsync(initial.Fingerprint, true, [new RuntimeArmorRegistryMapping(10, 20)]);
 		var gameData = Path.Combine(fixture.Root, "game", "data");
 		Directory.CreateDirectory(gameData);
-		var bootBytecode = AdaptationLua51WrapperChunk.Build("return 1");
+		var bootBytecode = new byte[] { 0x1B, 0x4C, 0x4A, 0x02 };
 		await File.WriteAllBytesAsync(
 			Path.Combine(gameData, $"{AdaptationLuaAssetKeys.BootArchiveId:x16}"),
 			CreateGameBootArchive(bootBytecode));
@@ -604,16 +604,21 @@ public sealed class RuntimeArmorRegistryServiceTests
 		Assert.Equal(4240, hiddenPayload.TocData.Length);
 		Assert.Equal(418, hiddenPayload.GpuResourceData.Length);
 		var patch = Assert.Single(group.Files, file => file.SidecarKind == PatchSidecarKind.Base);
-		var bootEntry = Assert.Single(await new AdaptationPatchTocScanner().ScanEntriesAsync(patch.FilePath));
-		Assert.Equal(AdaptationLuaAssetKeys.BootAssetKey, bootEntry.AssetKey);
-		var bootResource = (await new AdaptationPatchEntryPayloadReader().ReadPayloadAsync(bootEntry)).TocData;
-		Assert.Equal((uint)(bootResource.Length - 8), BinaryPrimitives.ReadUInt32LittleEndian(bootResource));
-		Assert.Equal(AdaptationLuaResourceFormat.SourceVersion, BinaryPrimitives.ReadUInt32LittleEndian(bootResource.AsSpan(4)));
-		var source = System.Text.Encoding.UTF8.GetString(bootResource, 8, bootResource.Length - 8);
-		var escapedBoot = string.Concat(bootBytecode.Select(value => "\\" + value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-		Assert.Contains($"local BC = \"{escapedBoot}\"", source, StringComparison.Ordinal);
-		Assert.Contains("assert(loadstring(BC, \"@boot\"))()", source, StringComparison.Ordinal);
-		Assert.Contains("@mods/codex/runtime_armor_registry", source, StringComparison.Ordinal);
+		var bytes = await File.ReadAllBytesAsync(patch.FilePath);
+		// The deployed resource has to look like the game's own boot resource: the
+		// current format version and a compiled Lua 5.1 chunk, never source text.
+		Assert.Equal(AdaptationLuaResourceFormat.BytecodeVersion, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0xBC, 4)));
+		var payload = bytes.AsSpan(0xC0).ToArray();
+		var chunk = AdaptationLua51Bytecode.Read(payload);
+		// The merged source is the largest string constant; the others are the loader
+		// lookup names (rawget / _G / loadstring / load).
+		var embedded = System.Text.Encoding.UTF8.GetString(
+			chunk.Main.Constants
+				.Where(constant => constant.Text is not null)
+				.OrderByDescending(constant => constant.Text!.Length)
+				.First().Text!);
+		Assert.Contains("local BC = ", embedded, StringComparison.Ordinal);
+		Assert.Contains("@mods/codex/runtime_armor_registry", embedded, StringComparison.Ordinal);
 	}
 
 	// 独占模式下运行时必须独占 Lua 启动入口。第三方 mod 也提供 boot 时，管理器不再
@@ -763,7 +768,7 @@ public sealed class RuntimeArmorRegistryServiceTests
 		BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(entriesOffset + 16), (ulong)dataOffset);
 		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(entriesOffset + 56), (uint)(8 + payload.Length));
 		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset), (uint)payload.Length);
-		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset + 4), AdaptationLuaResourceFormat.SourceVersion);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(dataOffset + 4), AdaptationLuaResourceFormat.LegacySourceVersion);
 		payload.CopyTo(bytes.AsSpan(dataOffset + 8));
 		return bytes;
 	}
