@@ -22,6 +22,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Fetch the tag ref itself so an annotated tag keeps its message.
+          ref: ${{ github.ref }}
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
@@ -84,9 +87,9 @@ jobs:
             artifacts/publish/*.zip
             artifacts/publish/SHA256SUMS
 
-      # 建成草稿：更新器只认已发布的 Release，所以草稿等于"机器把包备好，你过一眼再放出去"。
-      # 想让它直接发，把 --draft 去掉即可。
-      - name: Create draft release
+      # 带 Publish directly: 标题的附注标签显式选择直接发布；其余标签继续生成草稿。
+      - name: Create GitHub release
+        id: publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,13 +97,30 @@ jobs:
           $files = @('artifacts\publish\SHA256SUMS') +
               @(Get-ChildItem -LiteralPath 'artifacts\publish' -Filter '*.zip' -File |
                   Sort-Object Name | ForEach-Object { $_.FullName })
-          gh release create $env:GITHUB_REF_NAME --draft --title $env:GITHUB_REF_NAME --generate-notes $files
+          $tagType = git cat-file -t $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read tag '$env:GITHUB_REF_NAME'." }
+          $subject = git for-each-ref '--format=%(contents:subject)' $env:GITHUB_REF
+          if ($LASTEXITCODE -ne 0) { throw "Cannot read the release tag subject." }
+          if ($tagType -eq 'tag' -and $subject -cmatch '^Publish directly: (?<title>.+)$') {
+              $title = $Matches['title']
+              $notes = git for-each-ref '--format=%(contents:body)' $env:GITHUB_REF
+              if ($LASTEXITCODE -ne 0) { throw "Cannot read the release notes from the tag." }
+              $notes = ($notes -join "`n").Trim()
+              if (-not $notes) { throw "Add release notes to the annotated tag body." }
+              $notes | gh release create $env:GITHUB_REF_NAME --verify-tag --title $title --notes-file - $files
+              if ($LASTEXITCODE -ne 0) { throw "Could not publish $env:GITHUB_REF_NAME." }
+              'direct=true' | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          } else {
+              gh release create $env:GITHUB_REF_NAME --draft --title $env:GITHUB_REF_NAME --generate-notes $files
+              if ($LASTEXITCODE -ne 0) { throw "Could not create a draft for $env:GITHUB_REF_NAME." }
+          }
 
       # 草稿有可能是带着**占位标签**（`untagged-…`）建出来的。那种草稿即使发布出去也绑不到
       # 真正的 v* 标签上，而更新器是按 tag 解析版本号的（`AppVersion.FromTag`）：解析不到
       # 就等于"发了新版本，但所有用户都收不到更新"——一个完全静默的故障。
       # 这里显式把它绑回真标签，并在绑不上时直接把这一次运行判红。
       - name: Bind draft release to the real tag
+        if: steps.publish.outputs.direct != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
