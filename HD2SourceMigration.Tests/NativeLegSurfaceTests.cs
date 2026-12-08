@@ -165,7 +165,7 @@ public sealed class NativeLegSurfaceTests
 		Assert.Equal(12, body.KneeLayers.Count);
 		var moved = body.Points.ToDictionary(p => p, p => p + new Vec3(0,.03,0));
 		var weights = body.Points.ToDictionary(p => p, _ => (IReadOnlyList<RetargetedInfluence>)[new(thigh,.6f),new(calf,.4f)]);
-		body.ConformKneeLayers(triangles,moved,weights,Vec3.Zero);
+		body.ConformKneeLayers(triangles,moved,weights);
 		foreach (var p in body.KneeLayers.Where(p => p.Z == .5))
 		{
 			Assert.Equal(p.Y+.03,moved[p].Y,8);

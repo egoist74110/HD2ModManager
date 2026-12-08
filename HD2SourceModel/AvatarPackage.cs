@@ -9,12 +9,14 @@ internal sealed class AvatarPackage
 {
 	private const int MaxAsset = 256 << 20;
 	private const long MaxPackage = 768L << 20;
-	private readonly Dictionary<string, Func<byte[]>> files = new(StringComparer.OrdinalIgnoreCase);
+	private const int MaxPathBytes = 4096;
+	private sealed record Asset(Func<byte[]> Read, Func<Stream>? OpenContainer);
+	private readonly Dictionary<string, Asset> files = new(StringComparer.OrdinalIgnoreCase);
 	internal static bool IsModel(string path) => Path.GetExtension(path).ToLowerInvariant() is ".fbx" or ".vrm";
 	internal static bool IsContainer(string path) => path.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase);
 	private static bool Candidate(string path) => IsModel(path) || IsContainer(path);
 	internal IEnumerable<string> Paths => files.Keys;
-	internal byte[] Read(string path) => files[path]();
+	internal byte[] Read(string path) => files[path].Read();
 
 	internal static bool Contains(string path)
 	{
@@ -42,32 +44,33 @@ internal sealed class AvatarPackage
 				{
 					using var stream = entry.Open();
 					return ReadBytes(stream, entry.Length);
-				});
+				}, IsContainer(entry.FullName) ? entry.Open : null);
 			}
 			return package.Import();
 		}
+		if (IsContainer(path)) return ReadUnity(() => File.OpenRead(path)).Import(unity: true);
 		using var input = File.OpenRead(path);
 		var bytes = ReadBytes(input, input.Length);
-		return IsContainer(path) ? ReadUnity(bytes).Import() :
-			AvatarAssetArchive.Import(Path.GetFileName(path), bytes, new AvatarPackage());
+		return AvatarAssetArchive.Import(Path.GetFileName(path), bytes, new AvatarPackage());
 	}
 
-	private AvatarAssetArchive Import()
+	private AvatarAssetArchive Import(bool unity = false)
 	{
-		var models = Paths.Where(IsModel).ToArray();
+		var models = Paths.Where(p => IsModel(p) || unity && SourceAssetArchive.IsGlbPath(p)).ToArray();
 		// Some avatar packages contain both the authoring project and a self-contained VRM export.
 		var vrms = models.Where(p => p.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase)).ToArray();
 		var candidates = vrms.Length > 0 ? vrms : models.Length > 0 ? models : Paths.Where(IsContainer).ToArray();
 		if (candidates.Length != 1)
 			throw new InvalidDataException($"VRChat 包需包含一个可选定的人形模型，找到 {candidates.Length} 个：{string.Join("、", candidates)}");
 		var model = candidates[0];
-		return IsContainer(model) ? ReadUnity(Read(model)).Import() : AvatarAssetArchive.Import(model, Read(model), this);
+		return files[model].OpenContainer is { } open ? ReadUnity(open).Import(unity: true)
+			: AvatarAssetArchive.Import(model, Read(model), this);
 	}
 
-	private void Add(string name, Func<byte[]> read)
+	private void Add(string name, Func<byte[]> read, Func<Stream>? openContainer = null)
 	{
 		name = name.Replace('\\', '/');
-		if (!files.TryAdd(name, read)) throw new InvalidDataException($"VRChat 包内路径重复：{name}");
+		if (!files.TryAdd(name, new(read, openContainer))) throw new InvalidDataException($"VRChat 包内路径重复：{name}");
 	}
 
 	private static byte[] ReadBytes(Stream input, long length)
@@ -78,33 +81,62 @@ internal sealed class AvatarPackage
 		return bytes;
 	}
 
-	private static AvatarPackage ReadUnity(byte[] bytes)
+	private static bool IsUnityResource(string path) => IsModel(path) || SourceAssetArchive.IsGlbPath(path) ||
+		Path.GetExtension(path).ToLowerInvariant() is
+			".meta" or ".png" or ".jpg" or ".jpeg" or ".jpe" or ".tga" or ".bmp" or ".gif" or ".tif" or ".tiff" or
+			".webp" or ".ico" or ".wbmp" or ".dds" or ".avif" or ".heic" or ".heif";
+
+	internal static AvatarPackage ReadUnity(Func<Stream> open)
 	{
-		using var memory = new MemoryStream(bytes, writable: false);
-		using var gzip = new GZipStream(memory, CompressionMode.Decompress);
-		using var tar = new TarReader(gzip);
-		var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-		long total = 0;
+		var paths = new Dictionary<string, string>(StringComparer.Ordinal);
 		int count = 0;
-		while (tar.GetNextEntry() is { } entry)
+		// Unity can put asset before pathname. The first pass indexes names without copying asset streams.
+		using (var gzip = new GZipStream(open(), CompressionMode.Decompress))
+		using (var tar = new TarReader(gzip))
 		{
-			if (++count > 65536 || entry.Length > MaxPackage - total)
+			while (tar.GetNextEntry() is { } entry)
+			{
+				if (++count > 65536) throw new InvalidDataException("Unity 包条目过多。");
+				if (entry.DataStream is not { } stream || UnityKey(entry.Name) is not { Kind: "pathname" } key) continue;
+				if (!paths.TryAdd(key.Guid, ReadUnityPath(stream)))
+					throw new InvalidDataException($"Unity 包 GUID 条目重复：{entry.Name}");
+			}
+		}
+
+		using var assets = new GZipStream(open(), CompressionMode.Decompress);
+		using var payloads = new TarReader(assets);
+		var package = new AvatarPackage();
+		long total = 0;
+		while (payloads.GetNextEntry() is { } entry)
+		{
+			if (entry.DataStream is not { } stream || UnityKey(entry.Name) is not { } key ||
+				key.Kind == "pathname" || !paths.TryGetValue(key.Guid, out var path) || !IsUnityResource(path)) continue;
+			if (entry.Length > MaxPackage - total)
 				throw new InvalidDataException("Unity 包超过解包预算。");
 			total += entry.Length;
-			var key = entry.Name.TrimStart('.', '/');
-			if (entry.DataStream is null || key.Split('/') is not [var guid, "pathname" or "asset" or "asset.meta"] ||
-				!Guid.TryParseExact(guid, "N", out _)) continue;
-			if (!entries.TryAdd(key, ReadBytes(entry.DataStream, entry.Length))) throw new InvalidDataException($"Unity 包 GUID 条目重复：{key}");
-		}
-		var package = new AvatarPackage();
-		foreach (var (key, value) in entries.Where(p => p.Key.EndsWith("/pathname", StringComparison.Ordinal)))
-		{
-			string path = Encoding.UTF8.GetString(value).TrimEnd('\0', '\r', '\n');
-			string prefix = key[..^"pathname".Length];
-			if (entries.TryGetValue(prefix + "asset", out var asset)) package.Add(path, () => asset);
-			if (entries.TryGetValue(prefix + "asset.meta", out var meta)) package.Add(path + ".meta", () => meta);
+			var bytesForEntry = ReadBytes(stream, entry.Length);
+			package.Add(key.Kind == "asset.meta" ? path + ".meta" : path, () => bytesForEntry);
 		}
 		return package;
+	}
+
+	private static (string Guid, string Kind)? UnityKey(string name) =>
+		name.TrimStart('.', '/').Split('/') is [var guid, var kind] &&
+		kind is "pathname" or "asset" or "asset.meta" && Guid.TryParseExact(guid, "N", out _) ? (guid, kind) : null;
+
+	private static string ReadUnityPath(Stream stream)
+	{
+		Span<byte> line = stackalloc byte[MaxPathBytes];
+		int length = 0;
+		int value;
+		while ((value = stream.ReadByte()) is not (-1 or '\r' or '\n' or '\0'))
+		{
+			if (length == line.Length) throw new InvalidDataException("Unity 包 pathname 首行过长。");
+			line[length++] = (byte)value;
+		}
+		var path = line[..length];
+		if (path.StartsWith(Encoding.UTF8.Preamble)) path = path[Encoding.UTF8.Preamble.Length..];
+		return Encoding.UTF8.GetString(path);
 	}
 
 	internal string? ResolveTexture(string reference, string model)

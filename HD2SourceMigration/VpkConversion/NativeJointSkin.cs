@@ -10,6 +10,7 @@ internal static class NativeJointSkin
 	private sealed record Profile(string Parent, string Child, string Anchor, string End, double[] Gradient,
 		double Offset, double[] Low, double[] High, double[]? Quadratic);
 	private sealed record Joint(Profile Rule, uint Parent, uint Child, Vec3 Origin, Vec3 Along, Vec3 Across, Vec3 Normal, double Length, ulong Excluded = 0);
+	private static readonly uint Hips = Hd2NameHash.Of("hips");
 
 	private static readonly Lazy<Profile[]> Profiles = new(() =>
 	{
@@ -117,10 +118,18 @@ internal static class NativeJointSkin
 			var weights = vertex.Influences.ToDictionary(w => w.BoneHash, w => (double)w.Weight);
 			weights[best.Parent] = weights.GetValueOrDefault(best.Parent) - transfer;
 			weights[best.Child] = weights.GetValueOrDefault(best.Child) + transfer;
-			proposed[i] = vertex with { Influences = RetargetedMeshBuilder.PackWeights(weights.Where(p => p.Value > 0)) };
+			var skin = RetargetedMeshBuilder.PackWeights(weights.Where(p => p.Value > 0));
+			if (best.Parent != Hips || !LosesThighDriver(vertex.Influences, skin, best.Child))
+				proposed[i] = vertex with { Influences = skin };
 		}
 		NativeSkinMotionCheck.Accept(vertices, proposed, sections, poses);
 	}
+
+	// A surface that follows the thigh can still blend at the hip. Keep its main driver
+	// when the donor transition would make it follow the pelvis instead.
+	internal static bool LosesThighDriver(IReadOnlyList<RetargetedInfluence> before,
+		IReadOnlyList<RetargetedInfluence> after, uint thigh) =>
+		before.MaxBy(w => w.Weight).BoneHash == thigh && after.MaxBy(w => w.Weight).BoneHash == Hips;
 
 	private static double Support(double coordinate, Profile rule, int axis)
 	{

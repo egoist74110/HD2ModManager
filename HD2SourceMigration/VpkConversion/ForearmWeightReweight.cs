@@ -160,13 +160,8 @@ public static class ForearmWeightReweight
 			var perpendicular = relative - (axis * t);
 			var radius = perpendicular.Length;
 
-			// ROI 越过手腕：交接斜坡横跨 t/L = 1，只到 L 会把它截断、在腕部留台阶。
-			var end = HandEnd * length;
-			// The fitted palm can leave the forearm cylinder sideways or past its end.
-			// Keep the same wrist ramp, then finish the handoff instead of restoring source elbow weights.
-			var fittedPalm = fittedHands?.Contains(side) == true && t >= HandStart * length &&
-				weights.ContainsKey(handHash);
-			if (!fittedPalm && (radius >= Radius || t <= 0 || t >= end))
+			bool fittedPalm = fittedHands?.Contains(side) == true && t > HandStart * length;
+			if (!fittedPalm && (radius >= Radius || t <= 0 || t >= HandEnd * length))
 				continue;
 
 			// 这三根骨的总权重；其余（含手指骨）原样保留。
@@ -187,12 +182,27 @@ public static class ForearmWeightReweight
 			var twistWeight = armTotal * s * TwistFraction * (1.0 - h);
 			var handWeight = armTotal * s * ((1.0 - TwistFraction) + (TwistFraction * h));
 
-			Set(weights, elbowHash, elbowWeight);
-			Set(weights, twistHash, twistWeight);
-			Set(weights, handHash, handWeight);
+			// Taper back to the authored weights at the cylinder boundary. A fitted palm
+			// can extend the handoff outside it, in proportion to its existing hand weight.
+			// A trace hand influence on a loose sleeve cannot move the entire elbow weight.
+			var radial = 1 - SmoothStep(Radius * .5, Radius, radius);
+			var cylinder = radial * SmoothStep(0, A * length, t) * (1 - h);
+			var palm = fittedPalm ? weights.GetValueOrDefault(handHash) / armTotal *
+				SmoothStep(HandStart * length, length, t) : 0;
+			var strength = cylinder + (1 - cylinder) * palm;
+			if (strength <= 0) continue;
+			Transfer(elbowHash, elbowWeight);
+			Transfer(twistHash, twistWeight);
+			Transfer(handHash, handWeight);
 
 			// 一次只处理一侧：两侧的 ROI 不会同时命中同一个顶点。
 			return;
+
+			void Transfer(uint hash, double target)
+			{
+				var original = weights.GetValueOrDefault(hash);
+				Set(weights, hash, original + (target - original) * strength);
+			}
 		}
 	}
 

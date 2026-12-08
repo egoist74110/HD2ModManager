@@ -234,6 +234,22 @@ public sealed class SourceRegressionTests
 		finally { File.Delete(file); }
 	}
 
+	[Theory]
+	[InlineData("avatar.zip")]
+	[InlineData("avatar.UNITYPACKAGE")]
+	[InlineData("avatar.fbx")]
+	[InlineData("avatar.vrm")]
+	public void VrchatManifestAcceptsPackagesAndStandaloneModels(string name)
+	{
+		var file = Path.GetTempFileName();
+		try
+		{
+			File.WriteAllText(file, $$"""{"version":1,"root":".","samples":[{"id":"avatar","format":"vrchat","files":["{{name}}"]}]}""");
+			Assert.Equal(name, Path.GetFileName(Assert.Single(Assert.Single(RegressionManifest.Read(file, null)).Files)));
+		}
+		finally { File.Delete(file); }
+	}
+
 	[Fact]
 	public void BaselineUsesTheResultSchemaAndFlagsDowngradesInMarkdown()
 	{

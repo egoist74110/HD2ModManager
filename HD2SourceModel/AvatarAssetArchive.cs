@@ -7,6 +7,10 @@ namespace HD2SourceModel;
 
 public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 {
+	// A few exporter omissions can follow the owning node. Above one vertex in twenty,
+	// rigid fallback would replace a substantial portion of a mesh's authored deformation.
+	private const double MaxUnweightedVertexFraction = .05;
+
 	private readonly SourceCharacter character;
 	private readonly Dictionary<string, SourceBaseImage> originals;
 	public string ModelPath { get; }
@@ -22,7 +26,7 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 	internal static AvatarAssetArchive Import(string path, byte[] bytes, AvatarPackage package)
 	{
 		var roles = AvatarHumanoid.ReadRoles(path, bytes, package, out var hasSprings);
-		bool vrm = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase);
+		bool gltf = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) || SourceAssetArchive.IsGlbPath(path);
 		using var context = new AssimpContext();
 		context.SetConfig(new FBXPreservePivotsConfig(false));
 		using var input = new MemoryStream(bytes, writable: false);
@@ -30,12 +34,12 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		try
 		{
 			scene = context.ImportFileFromStream(input, PostProcessSteps.Triangulate | PostProcessSteps.JoinIdenticalVertices |
-				PostProcessSteps.GenerateSmoothNormals, vrm ? "glb" : "fbx");
+				PostProcessSteps.GenerateSmoothNormals, gltf ? "glb" : "fbx");
 		}
 		catch (AssimpException ex) { throw new InvalidDataException($"无法读取 VRChat 模型 {path}：{ex.Message}", ex); }
 		if (scene.RootNode is null || !scene.Meshes.Any(m => m.HasBones)) throw new InvalidDataException("VRChat 模型缺少已蒙皮网格。");
 		var diagnostics = new List<SourceModelDiagnostic>();
-		var (bones, geometry) = ReadRig(scene, roles, vrm, diagnostics);
+		var (bones, geometry) = ReadRig(scene, roles, gltf, diagnostics);
 		string prefix = "avatar_" + Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0, 8)).ToLowerInvariant();
 		var entries = new Dictionary<string, MaterialEntry>(StringComparer.OrdinalIgnoreCase);
 		var images = new Dictionary<string, SourceBaseImage>(StringComparer.OrdinalIgnoreCase);
@@ -51,7 +55,7 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 
 	private sealed record Joint(Node Node, int Parent, Matrix4x4 World, string? Role);
 
-	private static (SourceBone[], SourceGeometry) ReadRig(Scene scene, Dictionary<string, string> roles, bool vrm,
+	private static (SourceBone[], SourceGeometry) ReadRig(Scene scene, Dictionary<string, string> roles, bool gltf,
 		List<SourceModelDiagnostic> diagnostics)
 	{
 		var nodes = new List<Joint>();
@@ -69,8 +73,8 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 			for (int i = n.ChildCount - 1; i >= 0; i--) queue.Push((n.Children[i], index));
 		}
 		var byName = nodes.Select((n, i) => (n.Node.Name, Index: i)).ToLookup(p => p.Name, p => p.Index, StringComparer.Ordinal);
-		bool rebound = !vrm && SelectWeightedAliases(scene, nodes);
-		var unit = !vrm && scene.Metadata.TryGetValue("UnitScaleFactor", out var u) ? Convert.ToSingle(u.Data) / 100f : 1f;
+		bool rebound = !gltf && SelectWeightedAliases(scene, nodes);
+		var unit = !gltf && scene.Metadata.TryGetValue("UnitScaleFactor", out var u) ? Convert.ToSingle(u.Data) / 100f : 1f;
 		if (!(unit > 0 && float.IsFinite(unit))) throw new InvalidDataException("VRChat 模型长度单位无效。");
 
 		// Assimp normalizes file up to +Y. Turn author left into Source +X for both +Z and -Z facing avatars.
@@ -106,7 +110,7 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		var triangles = new List<SourceTriangle>();
 		var parts = new List<SourceGeometryPart>();
 		int truncated = 0;
-		var footwear = vrm ? [] : FootwearBindPoses(scene, nodes, byName, drivers);
+		var footwear = gltf ? [] : FootwearBindPoses(scene, nodes, byName, drivers);
 		foreach (var (owner, ownerIndex) in nodes.Select((node, index) => (node, index)))
 		foreach (int mi in owner.Node.MeshIndices)
 		{
@@ -143,6 +147,15 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 					normals[v] += Vector3.TransformNormal(mesh.Normals[v], normalMatrix) * weight.Weight;
 				}
 			}
+			if (mesh.HasBones)
+			{
+				int unweighted = influences.Count(weights => weights is null);
+				if (unweighted > mesh.VertexCount * MaxUnweightedVertexFraction)
+					throw new InvalidDataException($"VRChat 网格 {owner.Node.Name}/{mi} 有 {unweighted}/{mesh.VertexCount} 个无权重顶点（上限 {MaxUnweightedVertexFraction:P0}）。");
+				if (unweighted > 0)
+					diagnostics.Add(new("AVATAR_UNWEIGHTED_VERTICES",
+						$"VRChat 网格 {owner.Node.Name}/{mi} 的 {unweighted}/{mesh.VertexCount} 个无权重顶点已绑定到所属节点 {owner.Node.Name}。"));
+			}
 			var skirtPanels = FindSkirtPanels(mesh, nodes, byName, drivers);
 
 			var ownerNormal = NormalMatrix(owner.World);
@@ -151,16 +164,17 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 				var weights = influences[v];
 				if (weights is null)
 				{
-					if (mesh.HasBones) throw new InvalidDataException($"{owner.Node.Name} 存在没有绑定权重的顶点 {v}。");
 					weights = [new(ownerIndex, 1)];
 					positions[v] = Vector3.Transform(mesh.Vertices[v], owner.World);
 					normals[v] = Vector3.TransformNormal(mesh.Normals[v], ownerNormal);
 				}
-				else positions[v] /= weights.Sum(w => w.Weight);
+				else
+				{
+					positions[v] /= weights.Sum(w => w.Weight);
+					if (skirtPanels.Count != 0) weights = ResolvePanelWeights(weights, positions[v], skirtPanels);
+				}
 				if (!float.IsFinite(positions[v].LengthSquared()) || !float.IsFinite(normals[v].LengthSquared()))
 					throw new InvalidDataException($"VRChat 网格 {owner.Node.Name} 含非有限坐标。");
-				if (skirtPanels.Count != 0)
-					weights = ResolvePanelWeights(weights, positions[v], skirtPanels);
 				weights.Sort((a,b) => b.Weight.CompareTo(a.Weight));
 				if (weights.Count > SourceVertex.MaxInfluences) truncated++;
 				var total = weights.Take(SourceVertex.MaxInfluences).Sum(w => w.Weight);

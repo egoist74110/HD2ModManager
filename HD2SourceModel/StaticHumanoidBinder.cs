@@ -217,20 +217,46 @@ public static class StaticHumanoidBinder
 		var weights = new[] { vertex.Weight0, vertex.Weight1, vertex.Weight2 };
 		var calfSlot = Array.FindIndex(weights, w => w.BoneIndex == calf && w.Weight > 0);
 		if (calfSlot < 0) return vertex;
-		var thighSlot = Array.FindIndex(weights, w => w.BoneIndex == thigh);
-		var moved = weights[calfSlot].Weight * (float)(1 - blend);
+		var thighSlot = Array.FindIndex(weights, w => w.BoneIndex == thigh && w.Weight > 0);
 		if (thighSlot < 0)
 		{
-			if (blend > 0) return vertex;
-			weights[calfSlot] = new(thigh, weights[calfSlot].Weight);
+			thighSlot = Array.FindIndex(weights, w => w.Weight == 0);
+			if (thighSlot < 0)
+			{
+				// Make room before adding the thigh, then restore the displaced influence
+				// once the calf reaches zero. Each slot changes identity at zero weight.
+				var others = Enumerable.Range(0, weights.Length).Where(i => i != calfSlot)
+					.OrderBy(i => weights[i].Weight).ToArray();
+				int weak = others[0], strong = others[1];
+				var displaced = weights[weak];
+				var calfWeight = weights[calfSlot].Weight;
+				var progress = (1 - blend) * (calfWeight + 2 * displaced.Weight);
+				if (progress < displaced.Weight)
+				{
+					weights[weak] = displaced with { Weight = displaced.Weight - (float)progress };
+					weights[strong] = weights[strong] with { Weight = weights[strong].Weight + (float)progress };
+				}
+				else
+				{
+					var movedCalf = (float)Math.Clamp(progress - displaced.Weight, 0, calfWeight);
+					var restored = (float)Math.Clamp(progress - displaced.Weight - calfWeight, 0, displaced.Weight);
+					weights[weak] = new(thigh, movedCalf);
+					weights[calfSlot] = restored > 0 ? displaced with { Weight = restored } : new(calf, calfWeight - movedCalf);
+					weights[strong] = weights[strong] with { Weight = weights[strong].Weight + displaced.Weight - restored };
+				}
+				return WithWeights(vertex, weights);
+			}
 		}
-		else
+		var moved = weights[calfSlot].Weight * (float)(1 - blend);
+		weights[calfSlot] = new(calf, weights[calfSlot].Weight - moved);
+		weights[thighSlot] = new(thigh, weights[thighSlot].Weight + moved);
+		return WithWeights(vertex, weights);
+
+		static SourceVertex WithWeights(SourceVertex vertex, SourceVertexWeight[] weights)
 		{
-			weights[calfSlot] = new(calf, weights[calfSlot].Weight - moved);
-			weights[thighSlot] = new(thigh, weights[thighSlot].Weight + moved);
+			Array.Sort(weights, (a, b) => b.Weight.CompareTo(a.Weight));
+			return vertex with { Weight0 = weights[0], Weight1 = weights[1], Weight2 = weights[2] };
 		}
-		Array.Sort(weights, (a, b) => b.Weight.CompareTo(a.Weight));
-		return vertex with { Weight0 = weights[0], Weight1 = weights[1], Weight2 = weights[2] };
 	}
 
 	private static HumanoidSections.Section Torso(HumanoidSections sections, double x, double z)

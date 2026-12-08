@@ -56,13 +56,18 @@ internal sealed record RegressionManifest(int Version, string Root, RegressionSa
 				Path.IsPathRooted(entry) || !entry.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase) ||
 				entry.Replace('\\', '/').Split('/').Contains("..")))
 				throw new InvalidDataException($"{sample.Id} 的 entry 必须是 ZIP 内的 PMX 相对路径：{entry}");
-			var extension = sample.Format is "pmx" or "vrchat" ? ".zip" : "." + sample.Format;
+			string[] extensions = sample.Format switch
+			{
+				"vrchat" => [".zip", ".unitypackage", ".fbx", ".vrm"],
+				"pmx" => [".zip"],
+				_ => ["." + sample.Format]
+			};
 			var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			foreach (var file in sample.Files)
 			{
 				if (string.IsNullOrWhiteSpace(file) || Path.IsPathRooted(file) ||
-					!string.Equals(Path.GetExtension(file), extension, StringComparison.OrdinalIgnoreCase))
-					throw new InvalidDataException($"{sample.Id} 的文件必须是相对路径、扩展名为 {extension}：{file}");
+					!extensions.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase))
+					throw new InvalidDataException($"{sample.Id} 的文件必须是相对路径、扩展名为 {string.Join("、", extensions)}：{file}");
 				var full = Path.GetFullPath(file, root);
 				if (Path.GetRelativePath(root, full).Split(Path.DirectorySeparatorChar)[0] == ".." || !files.Add(full))
 					throw new InvalidDataException($"{sample.Id} 的文件超出 root 或重复：{file}");

@@ -230,5 +230,14 @@ public sealed partial class Retargeter
 
 	/// <summary>源骨对齐后的关节位置（= <c>ajoint</c>）。</summary>
 	private Vec3 AlignedSourceJoint(int sourceBoneIndex) =>
-		_alignment.Transform(_sourceWorldMetres[sourceBoneIndex].Origin - _sole) * _scale + _translation;
+		AlignSourcePoint(_sourceWorldMetres[sourceBoneIndex].Origin) + _translation;
+
+	private Vec3 AlignSourcePoint(Vec3 point)
+	{
+		var aligned = _alignment.Transform((point - _sole) * _scale);
+		if (_upperScaleBlend is not { } blend) return aligned;
+		var height = _alignment.Transform(point).Z;
+		var t = Math.Clamp((height - blend.Knee) / (blend.Hip - blend.Knee), 0, 1);
+		return aligned + _alignment.Transform(point - _sourceHeadJoint) * (blend.Delta * t * t * (3 - 2 * t));
+	}
 }

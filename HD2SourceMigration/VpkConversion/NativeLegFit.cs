@@ -52,31 +52,19 @@ internal static class NativeLegFit
             double LegScale(bool upper) => upper ? (hip.Z-knee.Z)/(reference.Hip.Z-reference.Knee.Z)
                 : (knee.Z-ankle.Z)/(reference.Knee.Z-reference.Ankle.Z);
             double TargetZ(double z) => knee.Z + (z-reference.Knee.Z)*LegScale(z>=reference.Knee.Z);
-            double ReferenceZ(double z) => reference.Knee.Z + (z-knee.Z)/LegScale(z>=knee.Z);
             var lowJoint = TargetZ(reference.BlendLow);
             var highJoint = TargetZ(reference.BlendHigh);
             string? reason = null;
             var body = NativeLegBody.Find(triangles, lowJoint, highJoint, ankle.Z, hip.Z, source, knee.Z, message => reason = message);
             int kneeSurfacePoints = 0;
-            // Preserve the complete boot as a rigid shell at the join. Pinning the boot to its
-            // old position would force a second bend between the fitted calf and the cuff.
-            var bootOffset = Vec3.Zero;
-            // A recovered bare leg has no independent boot to align at the ankle.
-            if (body is not null && (body.LayeredRibbons.Count == 0 || body.Low > ankle.Z) &&
-                body.Sections.At(body.Low) is { } cuff &&
-                reference.Sections.At(ReferenceZ(body.Low)) is { } donorCuff)
-            {
-                var refCenter = new Vec3((donorCuff.Left+donorCuff.Right)*.5, (donorCuff.Front+donorCuff.Back)*.5, reference.Knee.Z);
-                var fittedCenter = knee + (refCenter-reference.Knee)*LegScale(false);
-                bootOffset = new(fittedCenter.X-(cuff.Left+cuff.Right)*.5, fittedCenter.Y-(cuff.Front+cuff.Back)*.5, 0);
-            }
+            // FitStrength tapers to zero at the cuff, preserving the boot's bind position
+            // relative to the ankle and ball pivots throughout the walk cycle.
             var moved = new Dictionary<Vec3, Vec3>();
             var mapped = new Dictionary<Vec3, IReadOnlyList<RetargetedInfluence>>();
             var ribbonPoints = body?.LayeredRibbons.SelectMany(strip => strip).ToHashSet();
             foreach (var p in candidates)
             {
                 if (body?.WaistAttachments.Contains(p) == true || body?.KneeLayers.Contains(p) == true || ribbonPoints?.Contains(p) == true) continue;
-                if (body is not null && p.Z <= body.Low && bootOffset != Vec3.Zero) moved[p] = p + bootOffset;
                 double z = p.Z >= knee.Z ? reference.Knee.Z + (p.Z - knee.Z) * (reference.Hip.Z - reference.Knee.Z) / (hip.Z - knee.Z)
                     : reference.Ankle.Z + (p.Z - ankle.Z) * (reference.Knee.Z - reference.Ankle.Z) / (knee.Z - ankle.Z);
                 if (p.Z < ankle.Z && ankle.Z > sole)
@@ -93,8 +81,7 @@ internal static class NativeLegFit
                     if (reference.SurfaceAt(center, direction.Normalized()) is { } hit)
                     {
                         var point = knee + (hit.Point-reference.Knee)*LegScale(z>=reference.Knee.Z);
-                        var attachment = p.Z < lowJoint ? p + bootOffset : p;
-                        moved[p] = attachment + (point-attachment)*strength;
+                        moved[p] = p + (point-p)*strength;
                         mapped[p] = hit.Skin;
                         if (p.Z >= lowJoint && p.Z <= highJoint) kneeSurfacePoints++;
                         continue;
@@ -106,7 +93,7 @@ internal static class NativeLegFit
             if (body is not null)
             {
                 if (body.KneeLayers.Count > 0)
-                    body.ConformKneeLayers(triangles, moved, mapped, bootOffset);
+                    body.ConformKneeLayers(triangles, moved, mapped);
                 foreach (var strip in body.LayeredRibbons)
                 {
                     var center = strip.Aggregate(Vec3.Zero, (sum, p) => sum + p) / strip.Count;
@@ -150,7 +137,8 @@ internal static class NativeLegFit
                             if (!ReferenceEquals(limited,fitted[m][i]))
                                 fallbacks[m][i] = new(side,slots[first],slots[first+1],surfacePoint.Z >= highJoint,limited);
                         }
-                        output[m][i] = fitted[m][i] with { Influences = skin };
+                        output[m][i] = NativeJointSkin.LosesThighDriver(v.Influences, skin, slots[first])
+                            ? fitted[m][i] : fitted[m][i] with { Influences = skin };
                     }
                     else if (moved.ContainsKey(v.Position)) output[m][i] = fitted[m][i];
                 }

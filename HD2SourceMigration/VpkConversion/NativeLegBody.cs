@@ -162,7 +162,7 @@ internal sealed record NativeLegBody(HashSet<Vec3> Points, LegSections Sections,
     }
 
     internal void ConformKneeLayers(IReadOnlyList<(Vec3 A, Vec3 B, Vec3 C)> triangles, Dictionary<Vec3, Vec3> moved,
-        Dictionary<Vec3, IReadOnlyList<RetargetedInfluence>> mapped, Vec3 bootOffset)
+        Dictionary<Vec3, IReadOnlyList<RetargetedInfluence>> mapped)
     {
         var bands = Enumerable.Range(0, LegSections.Count).Select(_ => new List<(Vec3 A, Vec3 B, Vec3 C)>()).ToArray();
         foreach (var face in triangles)
@@ -174,8 +174,7 @@ internal sealed record NativeLegBody(HashSet<Vec3> Points, LegSections Sections,
         }
         foreach (var p in KneeLayers)
         {
-            if (p.Z <= Low) { if (bootOffset != Vec3.Zero) moved[p] = p + bootOffset; continue; }
-            if (p.Z >= High || Sections.At(p.Z) is not { } ring) continue;
+            if (p.Z <= Low || p.Z >= High || Sections.At(p.Z) is not { } ring) continue;
             var center = new Vec3((ring.Left + ring.Right) / 2, (ring.Back + ring.Front) / 2, p.Z);
             var ray = (p - center).Normalized();
             double outer = 0;

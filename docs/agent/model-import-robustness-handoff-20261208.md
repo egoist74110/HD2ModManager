@@ -2,7 +2,7 @@
 
 ## 会话压缩前的接手摘要（2026-12-08）
 
-继续使用本机工作树 `C:\Users\q1243\.codex\worktrees\import-robustness\HD2ModManager`，分支为 `codex/import-robustness`。实现和回归资料有未提交改动，接手时保留当前工作树。主仓库 `master` 尚未合入这些改动。
+继续使用本机工作树 `C:\Users\q1243\.codex\worktrees\import-robustness\HD2ModManager`，分支为 `codex/import-robustness`。主仓库 `master` 尚未合入这些改动。文中 `tmp/` 路径是本机回归资料，不入库。
 
 - **公共方法已经有了。** 肩肘腕复用 `NativeArmFit`，掌指复用 `NativeHandFit` 和可露凯手部表面，双腿从髋到裸足前掌用可露凯双侧真实表面及权重，躯干已有六组关节的混权参考。用户决定维持手臂和躯干现状。[公共蒙皮提取记录](ar186220-shared-skin-20261208.md)
 - **暂缓动作中的局部问题。** 德克萨斯、Gemini 的修复与同帧对照已留档。Gemini 左膝 46 帧的平均侧面轮廓差由 24.83 mm 降至 0.85 mm，右腿 47,580 个受其骨链影响的顶点位置、权重逐项相同。艾尔妲右踝、未响酒意袜环、Claude 裙摆仍有动作问题，已经记录，当前按用户决定搁置。[逐模型记录](native-leg-contour-20261208.md)
@@ -41,7 +41,7 @@
 - 分支：`codex/import-robustness`，没有推送。
 - 主仓库 `D:\gitCode\HD2ModManager` 的 `master` 没有这些改动，还要合并。
 
-已完成的提交，从旧到新：
+提交和本次工作树记录，从旧到新：
 
 | 提交 | 内容 |
 | --- | --- |
@@ -53,14 +53,22 @@
 | 6ca2ed8 | P3：PMX 贴图路径回退（`PMX_TEXTURE_RELOCATED`）、ZIP 文件名编码判断、一包多 PMX 用 `entry` 选择、透明改为按 UV 覆盖区域的 alpha 统计判定（`HD2SourceModel/MaterialAlpha.cs`，PMX 与 Source 共用）、超大贴图改为缩图 |
 | 7d35885 | 合并 P1 分支 |
 | 2374eb5 | 规划文档记录合并后的回归结果 |
+| d4cff1a | 第三方共用可露凯关节和腿部拟合，接入 VRChat、足底定位和 PMX 部件回归 |
+| 本次审核修复（工作树） | 保留靴子的绑定位置，修复袖口权重跳变与髋部主驱动，补齐 VRChat 导入异常处理和合成测试。Git 索引位于工作树外，权限拒绝了暂存 |
 
-当前状态：`dotnet build -c Debug` 0 警告 0 错误，`dotnet test -c Debug` 3,341 项全部通过。还没进游戏实测。
+`d4cff1a` 的其他行为变化
+
+- `SourceMaterialConverter` 将单独的 `$alphatocoverage` 视作修饰项。显式半透明需要 `$translucent` 或 alpha test 与 alpha-to-coverage 同时启用，其他情况仍走像素判定。
+- `IasNativeMesh` 在 IAS 转普通潜兵时也使用 `NativeJointSkin` 和 `NativeLegFit`，逐 LOD 应用。
+- `VpkModWardrobeService` 将已初始化的 Unit 写入 `wardrobe.json` 的 `seededDefaultUnits`。用户打开全部部件导致禁用表清空后，重建也会保留其选择。
+
+最终 Debug 构建 0 警告、0 错误。全量测试用 `HD2_TEST_MANAGER_ROOT` 指向第 3 节的参考管理器，3,393 项通过、2 项跳过、0 项失败。工作树默认 Release 索引更新后，护甲目录数量测试实得 122 套，参考索引符合测试预期的 120 套。中途一轮有五个部署测试返回退出码 2，最终全量全部通过。游戏内实测待做。
 
 ## 3. 回归命令
 
 样本只放在本机，**不要提交**，部分作者禁止二次分发。
 - 样本目录：`D:\HD2Samples`
-- 清单：`D:\HD2Samples\samples.local.json`，共 20 条，其中 6 条标了 `unsupported`
+- 清单：`D:\HD2Samples\samples.local.json`，共 20 条，其中玉露 RAR 标了 `unsupported`
 - 加黑衣版之前的旧清单备份为 `samples.local.before-p3.json`
 
 先构建：
@@ -72,12 +80,12 @@ dotnet build -c Debug -nodeReuse:false -p:NuGetAudit=false
 再跑全量回归：
 
 ```
-HD2ModCli\bin\Debug\net10.0\hd2mod.exe source regress --manager-root "C:/Users/q1243/.codex/worktrees/aplaybox-pmx/HD2ModManager/HD2ModManager/bin/Release/net10.0-windows" --out tmp\regress\<名字> --baseline tmp\regress\merged\regress-baseline.json
+HD2ModCli\bin\Debug\net10.0\hd2mod.exe source regress --manager-root "C:/Users/q1243/.codex/worktrees/aplaybox-pmx/HD2ModManager/HD2ModManager/bin/Release/net10.0-windows" --out tmp\regress\<名字> --baseline tmp\regress\review-baseline.json
 ```
 
 参数说明：
 - `--manager-root`：只用来取游戏数据目录等设置，必填，不然读不到游戏数据。
-- `--only <样本id>`：只跑一个样本。
+- `--only <样本id>`：可用逗号分隔多个样本 ID。
 - `--accept`：把本次结果写成新基线。注意它会**覆盖 `--baseline` 指向的文件**；当前基线在 `tmp\regress\merged\regress-baseline.json`，`tmp\regress\batch3\regress-baseline.json` 是同一份。
 - `--blender`：对失败样本在 Blender 里渲染站立、持枪、手部截图。Blender 在 `D:\桌面备份\blender-4.3.2-windows-x64\blender.exe`，脚本是 `tools/regress/blender_pose_review.py`。
 
@@ -88,34 +96,61 @@ HD2ModCli\bin\Debug\net10.0\hd2mod.exe source regress --manager-root "C:/Users/q
 - **肩缝站姿 / 持枪手腕**只检查骨架，普通潜兵用原版骨架，基本恒为 0，不能用来判断网格问题。
 - 判断有没有退化：拿新旧两份报告的总表逐列对比。之前用的对比脚本见附录。
 
-## 4. 当前回归结果（`tmp\regress\merged\regress-report.md`）
+## 4. 审核修复的回归结果
 
-14 个能读入的样本：识别全部 17/17，把握为高，最终补丁都回读到 4 个 Unit。
+提交前后的对照分别为 `tmp/regress/merged/regress-report.md` 和 `tmp/regress/review/regress-report.md`。修复回归使用 `tmp/regress/review-baseline.json`，全量原始报告为 `tmp/regress/fix1/regress-report.md`。Zoey 在全量运行中遇到一次生效层临时目录访问拒绝，同一构建用 `--only vpk-urara-zoey` 单独复跑，回读 4 个 Unit。汇总报告 `tmp/regress/fix1/regress-report-with-retry.md` 仅用该复跑记录补齐 Zoey，原始报告保留。逐格对比分别为 `tmp/regress/fix1/changes-vs-merged.txt` 和 `tmp/regress/fix1/changes-vs-review.txt`。
 
-**仍失败、需要修的（都不是这次合并引入的）：**
+### 最终结果
 
-1. **德克萨斯（`pmx-texas-silent`）左腿步行**：左腿 P95 122.95 mm、最大 160.77 mm，标准 ≤ 30 mm；右腿只有 7.94 mm。
-   - “双腿独立”显示左腿源对应 3138/3224，右腿 7185/7209，左腿有 86 个顶点没对上。
-   - 先查左腿权重是否落到了别的骨，或骨链有没有认错。
-   - 建议作为下一步优先做。
-2. **面灵气白衣版（`pmx-kongxiang`）步行**：L P95 31.10 mm、R P95 36.56 mm，略超标准；黑衣版通过。
-   - 白衣版手臂拉伸也很极端（持枪最大 220×），可能是长发或长袖的权重混进了腿或手臂。
-3. **手部拉伸**：Zoey 持枪 8.44×，德克萨斯 4.61×，大潘 4.31×，荧 3.42×，卡提希娅 3.16×，洛天依站姿 3.90×。
-4. **透明无法计算**：Zoey 有 8 项生效贴图和源图对不上；面灵气、大潘、荧各有 1～2 项。
-5. **德克萨斯透明**：脸、裤子的镂空端点被实心模板盖住（镂空 0.00%）。
-6. **尚未目测核对的透明推断**：初音 `hair.vtf` 推断为半透明，Nanachi `Bakematerial` 推断为硬边镂空。要在 Blender 或游戏里核对。
-7. **荧**：文件名是“小修女荧荧”，页面标题是“净渊安涛·荧”，可能不是同一个模型，不影响回归。
+20 个清单样本中，19 个识别完整 17/17，各回读 4 个生效 Unit，玉露 RAR 跳过。19 个样本的双腿独立、权重合法和足底定位通过，14 个双侧膝面命中。步行通过 18 个，OneCoinRobot 保留原有 56.71／84.00 mm 的 P95 失败。按报告显示精度，接入前已有数据的 14 个样本的步行 P95 和最大值均维持或改善。Zoey 左侧最大值的原始浮点差约为 +0.00005 mm。
+
+| 样本 | 步行统计 | 接入前 | `d4cff1a` | 修复后 |
+| --- | --- | ---: | ---: | ---: |
+| 初音 | P95 | 2.96／3.93 | 7.39／11.62 | 1.83／2.37 |
+| 艾尔妲 | P95 | 2.39／3.24 | 5.67／8.24 | 2.23／3.00 |
+| 未响酒意 | P95 | 5.54／7.70 | 7.79／10.48 | 3.56／4.56 |
+| 吟霖 | P95 | 6.76／7.78 | 8.11／11.17 | 5.60／6.74 |
+| Zoey | 最大 | 18.61／21.76 | 23.91／31.38 | 18.61／21.76 |
+| 德克萨斯 | P95 | 122.95／7.94 | 8.35／11.33 | 5.06／6.54 |
+| 面灵气白衣 | P95 | 31.10／36.56 | 0.64／1.21 | 0.46／0.52 |
+
+步行表为左／右 mm。白衣面灵气左臂站姿拉长 251 → 430 → 26 条，持枪拉长 464 → 819 → 96 条。持枪左臂最大伸长 220.92 → 294.56 → 15.08 倍，站姿两侧最大伸长 43.01／54.45 → 57.29／72.66 → 10.71／9.48 倍。双腿骨盆主权重从两侧 0.48% 回到 0.00%。持枪手指的独立量测最大仍为 2.06958 倍，接入前为 2.06272 倍。
+
+原有的手臂绝对门限仍使 18 个样本失败。相对接入前基线，9 个样本有手臂细项增加，4 个有手部细项增加，2 个缺少原有的透明测量。前臂渐变减轻了多处极端伸长，但 Zoey 和大潘持枪时仍有更多压扁边。卡提希娅和吟霖缺少的透明测量来自默认关闭材质。德克萨斯仍有镂空为 0.00% 的失败项。各项变化见逐格对照。
+
+### 隔离实验
+
+每次只关闭一处并重新转换所选样本。步行仍按原有 46 帧和原有源足部对应规则计算。下表为左／右 P95，单位 mm，Zoey 一行用左／右最大值。
+
+| 样本 | `d4cff1a` | 关闭足底改选 | 关闭靴筒位移 | 关闭腿部模板权重 | 关闭关节模板 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 初音 | 7.39／11.62 | 7.39／11.62 | 1.83／2.37 | 9.24／13.15 | 7.65／11.85 |
+| 艾尔妲 | 5.67／8.24 | 5.67／8.24 | 2.23／3.00 | 5.88／8.53 | 5.67／8.23 |
+| 未响酒意 | 7.79／10.48 | 7.79／10.48 | 3.56／4.56 | 10.40／14.32 | 7.94／10.50 |
+| 吟霖 | 8.11／11.17 | 8.11／11.17 | 5.60／6.74 | 8.26／11.59 | 8.11／11.27 |
+| Zoey（最大） | 23.91／31.38 | 23.91／31.38 | 18.61／21.76 | 23.91／31.38 | 23.91／31.38 |
+| 德克萨斯 | 8.35／11.33 | 8.35／11.33 | 5.06／6.54 | 9.62／13.16 | 8.35／11.33 |
+| 面灵气白衣 | 0.64／1.21 | 31.10／36.56 | 0.41／0.46 | 4.66／5.30 | 0.64／1.30 |
+
+靴筒平移改变了最终补丁鞋面相对踝和前掌的绑定位置。同一回归程序只关闭该平移即可恢复大部分原值，包含 Zoey 两侧最大值。膝部形面拟合仍在靴口渐变到零，原有踝下位置得以保留。白衣面灵气关闭足底改选即恢复到旧步行误差，因此保留足底选择。
+
+白衣面灵气最差左袖边为 Unit `3e77bdffc56c0006`、材质 `ac493b73fa8a68de` 的顶点 1541／1537，对应源 PMX 顶点 29787／29784，作者左肘权重均约 99.97%。修前写出的一端有 96.19% `l_hand_twist`，另一端有 99.95% `l_elbow`。右袖对应源顶点 26589／26593，同样由肘骨权重分叉成扭转与肘。足底改选改变全身缩放，袖口顶点跨过前臂重分权边界。手掌例外原先只检查手骨权重是否存在，极小的袖口手骨权重也会触发完整转移。关闭 PMX 刚性附件改挂时，五个抽查 PMX 的动作值未变，白衣面灵气的源顶点权重追踪文件 SHA-256 完全相同。单关关节模板也无效于这些极端袖口边。详见 `tmp/regress/arm-trace-source-points.txt`。
+
+前臂改为在圆柱边缘平滑回到作者权重，已拟合手掌按原手骨权重参与延伸。只做此项时，白衣面灵气左臂站姿仍有 272 条边超过三倍。残余最差左肩边在材质 `ad861a46aa7cc085`，UV 为 `(0.05887, 0.59469)` 和 `(0.05918, 0.59022)`，绑定长度约 3.18 mm，主导的左肩与胸骨权重沿短边变化。局部肩权重平滑后仍有 262 条，最终未采用。隔离足底改选能恢复这一区域，但会破坏步行。最终在可靠足底高于全网格最低接触带时，将校正留在腿部，原有上身缩放在源髋和膝之间平滑接到新的下腿缩放。该变换同时用于顶点与关节。逐边追踪为 `tmp/regress/arm-edge-lap.log` 和 `tmp/regress/arm-edge-old-sole.log`。
+
+白衣面灵气的骨盆主权重来自上腿表面与髋关节的权重迁移。关闭关节模板时从两侧 0.48% 降至 0.36%，关闭腿部模板权重时为 0.00%／0.08%。两处均保留原本由大腿主导的点，避免模板使该点改为由骨盆主导。关节模板还会带来其他样本的小幅变化，例如初音右臂站姿最大值在有／无关节模板时为 1.41／1.53 倍。独立报告在 `tmp/regress/isolate-sole/`、`tmp/regress/isolate-boot/`、`tmp/regress/isolate-leg-skin/`、`tmp/regress/isolate-joint/` 和 `tmp/regress/isolate-pmx/`。
+
+视觉复核使用生效补丁。白衣面灵气检查站姿 F10 左肩胸交界和持枪 F20 双袖、双腕。德克萨斯和初音检查步行 F31–F76 双膝与靴口，艾尔妲重点看 F74 右踝。本轮量测来自最终补丁的求解器回放。
 
 ## 5. 还没做的阶段（细节见规划文档第 4 节）
 
 - **P2 物理统一读取**：定义公共“弹簧骨链”描述。PMX 刚体和关节扩大到裙子、尾巴、披帛；GMod jigglebone 接上；读不到作者物理时退回 `GeometryChainBuilder` 自动推测，并在列表里轻提示。
   - 验收：洛天依发辫、卡提希娅披帛的指标不变差，至少一个带裙子刚体的 PMX 转出裙子物理链并通过下垂检查。
-- **P4 扩大样本到 30 个**：现在只有 14 个能跑的样本。
+- **P4 扩大样本到 30 个**：当前清单有 19 个可转换样本。
   - 模之屋下载会碰到验证码和下载规则（作品数、用户等级要求），用户对下载量有顾虑，**再下载前先问用户**。
   - 模之屋的读取和下载都用 ego-lite 浏览器，点赞、收藏、关注可以做，投币、付费不做，验证码由用户自己过。
-- **P5 带骨架 GLB / VRM**：读 glTF skin。VRM 用自带的 humanoid 映射，其它走 P1 的候选骨名加验证。
-- **P6 VRChat**：Unity 包（`.unitypackage` 内含 FBX），要新写 FBX 读取。骨骼映射读 FBX 的 `.meta`，材质只取底色和透明模式。
-  - 清单里已有 5 个 VRChat 样本，都标了 `unsupported`。
+- **P5 带骨架 GLB / VRM**：VRM 和 Unity 包内的带骨架 GLB 可经 VRChat 入口读取。独立 `.glb` 仍使用静态 GLB 入口。
+- **P6 VRChat**：五个样本已走正式入口。Unity 预制体开关、专用着色器、表情和 PhysBone 仍待适配。
 
 ## 6. 规矩（违反过会出事）
 

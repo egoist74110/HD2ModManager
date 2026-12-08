@@ -71,6 +71,7 @@ public sealed partial class Retargeter
 	private Vec3 _sole;
 	private Vec3 _translation;
 	private Vec3 _sourceHeadJoint;
+	private (double Knee, double Hip, double Delta)? _upperScaleBlend;
 
 	public Retargeter(
 		SourceModelDocument model,
@@ -216,6 +217,8 @@ public sealed partial class Retargeter
 		}
 
 		_sole = soleCount > 0 ? soleSum / soleCount : Vec3.Zero;
+		var meshContact = _sole;
+		var legBounds = new List<(double Knee, double Hip)>(2);
 		if (_options.Skeleton == RetargetSkeleton.Native)
 		{
 			var contacts = new List<Vec3>(2);
@@ -227,6 +230,8 @@ public sealed partial class Retargeter
 				var support = SourceFootSupport.Measure(_model.Bones, _geometry, thigh, calf, foot)
 					?? throw new InvalidDataException($"{side}Foot 没有与髋、膝和踝位置相符的足部蒙皮。");
 				contacts.Add(support.Contact * RetargetConstants.InchesToMetres);
+				legBounds.Add((_alignment.Transform(_sourceWorldMetres[calf].Origin).Z,
+					_alignment.Transform(_sourceWorldMetres[thigh].Origin).Z));
 			}
 			if (contacts.Count == 2)
 			{
@@ -247,19 +252,32 @@ public sealed partial class Retargeter
 			? _options.Scale
 			: (headHd2.Z + _options.HeadOffset - referenceGroundZ) / Math.Max(sourceHeight, 1e-6);
 
-		Vec3 AlignPoint(Vec3 point) => _alignment.Transform((point - _sole) * _scale);
-		var headAligned = AlignPoint(_sourceHeadJoint);
+		_upperScaleBlend = null;
+		var contactDifference = _alignment.Transform(_sole - meshContact).Z;
+		if (_options.Scale <= 0 && contactDifference > 0 && sourceHeight > 0 && legBounds.Count == 2)
+		{
+			var knee = legBounds.Average(side => side.Knee);
+			var hip = legBounds.Average(side => side.Hip);
+			if (hip > knee)
+			{
+				// Correct a misleading low mesh contact on the legs. A dangling accessory
+				// below the feet should not change the fit of the torso, shoulders or hands.
+				var upperScale = (headHd2.Z + _options.HeadOffset - referenceGroundZ) / (sourceHeight + contactDifference);
+				_upperScaleBlend = (knee, hip, upperScale - _scale);
+			}
+		}
+		var headAligned = AlignSourcePoint(_sourceHeadJoint);
 		_translation = (headHd2 + new Vec3(0, 0, _options.HeadOffset)) - headAligned;
 		var aligned = new Vec3[_sourcePoints.Length];
 		for (var i = 0; i < aligned.Length; i++)
-			aligned[i] = AlignPoint(_sourcePoints[i]) + _translation;
+			aligned[i] = AlignSourcePoint(_sourcePoints[i]) + _translation;
 		_stageCallback?.Invoke("01_aligned", (Vec3[])aligned.Clone());
 
 		// ---- 2. snap：HD2 骨的头 := 对齐后的源关节 -------------------------
 		// 永远 snap。A-pose 是绕这些头旋转网格的，而只有源模型自己的关节才落在源网格内部。
 		// 发货哪一套骨架是另一个决定，见 4b。
 		Vec3 Joint(string sourceName) =>
-			AlignPoint(_sourceWorldMetres[_shortByName[sourceName]].Origin) + _translation;
+			AlignedSourceJoint(_shortByName[sourceName]);
 
 		var pairs = new List<(string Source, string Hd2)>(body);
 		// 源骨架的脊椎命名不统一：Valve 标准是 `Spine` / `Spine1` / `Spine2` / `Spine4`，

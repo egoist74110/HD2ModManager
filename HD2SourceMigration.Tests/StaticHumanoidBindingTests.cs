@@ -68,6 +68,28 @@ public sealed class StaticHumanoidBindingTests
 		Assert.Equal(vertex, At(1));
 	}
 
+	[Theory]
+	[InlineData(0f)]
+	[InlineData(.2f)]
+	public void CalfTransitionIsContinuousWithoutAnExistingThighInfluence(float thirdWeight)
+	{
+		var method = typeof(StaticHumanoidBinder).GetMethod("LimitCalfWeight",
+			System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+		var vertex = new SourceVertex(Vec3.Zero, new(0, 1, 0), 0, 0,
+			new(2, .5f), new(3, .5f - thirdWeight), new(4, thirdWeight));
+		SourceVertex At(double t) => (SourceVertex)method.Invoke(null, [vertex, t, 1, 2])!;
+		float Weight(SourceVertex v, int bone) => v.Influences().Where(w => w.BoneIndex == bone).Sum(w => w.Weight);
+		var upper = At(.45);
+		var next = At(.4501);
+		Assert.Equal(.5f, Weight(upper, 1), 5);
+		Assert.Equal(Weight(upper, 1), Weight(next, 1), 5);
+		Assert.Equal(0, Weight(next, 2), 5);
+		Assert.InRange(Weight(At(.65), 1), .24f, .26f);
+		Assert.InRange(Weight(At(.65), 2), .24f, .26f);
+		Assert.Equal(1, At(.65).Influences().Sum(w => w.Weight), 5);
+		Assert.Equal(Weight(vertex, 2), Weight(At(.8499), 2), 5);
+	}
+
 	[Fact]
 	public void StaticBindingDoesNotLetCalfPullTheUpperThigh()
 	{
