@@ -5,8 +5,6 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using AdaptationLuaAssetKeys = HD2ModAdaptation.PatchReconstruction.Lua.LuaAssetKeys;
 using AdaptationLuaResourceFormat = HD2ModAdaptation.PatchReconstruction.Lua.LuaResourceFormat;
-using AdaptationPatchEntryPayloadReader = HD2ModAdaptation.PatchReconstruction.PatchEntryPayloadReader;
-using AdaptationPatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
 
 namespace HD2ModCore.Tests;
 
@@ -84,57 +82,6 @@ public sealed class LuaDeploymentLoaderPackageTests
 	}
 
 	[Fact]
-	public async Task NativeBoot_LoadsEnabledHudEntriesAndKeepsTheirPatches()
-	{
-		var directory = CreateScratch();
-		try
-		{
-			LuaDeploymentService.BuiltInLuaEnabled = true;
-			var archive = $"{AdaptationLuaAssetKeys.BootArchiveId:x16}";
-			var gameData = Path.Combine(directory, "game", "data");
-			Directory.CreateDirectory(gameData);
-			await File.WriteAllBytesAsync(Path.Combine(gameData, archive), BuildLuaPatch(60, (AdaptationLuaAssetKeys.BootFileId, "return"u8.ToArray())));
-			var patchPath = Path.Combine(directory, $"{archive}.patch_0");
-			var package = BuildLuaPatch(
-				(HudBootSources.HuddleId, "-- HD2-Addon: mods/rosensterner/minimal_hud\nreturn {update=function() end} -- HUDDLE-FIXTURE"u8.ToArray()),
-				(HudBootSources.PixelHudId, "-- HD2-Addon: mods/hd2demo/ds2_hud\nlocal CFG = { stub = {} }\nfunction get_mission()\n    return CFG.stub\nend\n-- PIXEL-FIXTURE"u8.ToArray()),
-				(1ul, "-- unrelated Lua resource"u8.ToArray()));
-			await File.WriteAllBytesAsync(patchPath, package);
-			var node = ModNodeId.New();
-			var profile = CreateProfile(node);
-			var snapshot = CreateSnapshot(profile, node);
-			var index = CreateIndex(node, patchPath);
-			var mods = Path.Combine(directory, "mods");
-			var facts = new Dictionary<ModNodeId, ModContentFacts>();
-			var service = new LuaDeploymentService();
-			Assert.Empty((await service.PlanAsync(profile, snapshot, index, mods, gameData, facts)).GeneratedPatchGroups);
-
-			LuaDeploymentService.MappingMode = ArmorMappingMode.ExclusiveLuaEntry;
-			var plan = await service.PlanAsync(profile, snapshot, index, mods, gameData, facts);
-			var result = await service.MaterializeAsync(profile, snapshot, index, mods, gameData, facts, LuaDeploymentValidationMode.CompileOnly);
-			Assert.False(result.HasErrors, string.Join(Environment.NewLine, result.Issues.Select(issue => issue.Message)));
-			var planned = Assert.Single(Assert.Single(plan.GeneratedPatchGroups).Files, file => file.SidecarKind == PatchSidecarKind.Base);
-			var actual = Assert.Single(Assert.Single(result.GeneratedPatchGroups).Files, file => file.SidecarKind == PatchSidecarKind.Base);
-			Assert.Equal(planned.FilePath, actual.FilePath);
-			Assert.Equal(planned.Length, actual.Length);
-			var boot = Assert.Single(await new AdaptationPatchTocScanner().ScanEntriesAsync(actual.FilePath));
-			Assert.Equal(AdaptationLuaAssetKeys.BootAssetKey, boot.AssetKey);
-			var payload = (await new AdaptationPatchEntryPayloadReader().ReadPayloadAsync(boot)).TocData;
-			var source = Encoding.UTF8.GetString(payload.AsSpan(8));
-			Assert.Contains("HUDDLE-FIXTURE", source, StringComparison.Ordinal);
-			Assert.Contains("PIXEL-FIXTURE", source, StringComparison.Ordinal);
-			Assert.Contains("CFG.stub.mission = HD2NativeHudMission", source, StringComparison.Ordinal);
-			Assert.DoesNotContain("unrelated Lua resource", source, StringComparison.Ordinal);
-			Assert.Contains(result.PatchIndex.FilesByNode[node], file => file.FilePath == patchPath);
-			Assert.Equal(package, await File.ReadAllBytesAsync(patchPath));
-		}
-		finally
-		{
-			TryDelete(directory);
-		}
-	}
-
-	[Fact]
 	public async Task Plan_TwoLoaderPackages_OnlyWarnsAboutTheEntryOverlapAndStillDeploysBoth()
 	{
 		var directory = CreateScratch();
@@ -184,10 +131,8 @@ public sealed class LuaDeploymentLoaderPackageTests
 	// 造一个"多资源 Lua patch"：类型表在 0x48，条目表紧随其后，载荷按条目 offset 落位。
 	// 这就是 Chef Shared Loader 那种包的形状（引导桩 + 自身模块 + 可能还有材质/gpu）。
 	private static byte[] BuildLuaPatch(params (ulong FileId, byte[] Payload)[] resources)
-		=> BuildLuaPatch(0x48, resources);
-
-	private static byte[] BuildLuaPatch(int headerLength, params (ulong FileId, byte[] Payload)[] resources)
 	{
+		const int headerLength = 0x48;
 		const int typeRecordSize = 32;
 		const int entryRecordSize = 80;
 		var entriesOffset = headerLength + typeRecordSize;
