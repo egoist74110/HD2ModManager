@@ -38,17 +38,70 @@ public sealed partial class IasDeploymentService
 		return roles;
 	}
 
-	public Task SetOfficialBootstrapEnabledAsync(bool enabled, CancellationToken token) =>
-		ChangeAsync((_, snapshot) =>
+	private string SuspendedRolesPath => At("library/suspended-roles.json");
+
+	private Dictionary<string, Guid[]> ReadSuspendedRoles()
+	{
+		try
+		{
+			return File.Exists(SuspendedRolesPath)
+				? JsonSerializer.Deserialize<Dictionary<string, Guid[]>>(File.ReadAllText(SuspendedRolesPath)) ?? []
+				: [];
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
+	}
+
+	private void WriteSuspendedRoles(Dictionary<string, Guid[]> map)
+	{
+		try
+		{
+			if (map.Count == 0) { File.Delete(SuspendedRolesPath); return; }
+			Directory.CreateDirectory(Path.GetDirectoryName(SuspendedRolesPath)!);
+			var temporary = SuspendedRolesPath + ".tmp";
+			File.WriteAllText(temporary, JsonSerializer.Serialize(map));
+			File.Move(temporary, SuspendedRolesPath, overwrite: true);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+		{
+			IasTiming.Record($"记录 IAS 停用前的角色失败：{error.Message}", TimeSpan.Zero);
+		}
+	}
+
+	/// <summary>
+	/// 停用 IAS 会把引导包和角色一起撤下；这里记下撤下前启用的角色，重新启用时放回。
+	/// 记录按配置分开，只在事务成功后写入。
+	/// </summary>
+	public async Task SetOfficialBootstrapEnabledAsync(bool enabled, CancellationToken token)
+	{
+		string? key = null;
+		Guid[]? suspended = null;
+		await ChangeAsync((_, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
 			var profile = RequireActive(snapshot);
-			var entries = profile.Entries.Select(entry => entry.NodeId);
+			key = profile.Id.Value.ToString("N");
+			var entries = profile.Entries.Select(entry => entry.NodeId).ToList();
 			var roles = ConvertedRoles(snapshot).Select(item => item.Node.Id).ToHashSet();
-			var next = SetEntries(snapshot, profile, enabled ? entries.Append(bootstrap) :
-				entries.Where(id => id != bootstrap && !roles.Contains(id)));
-			return Task.FromResult((next, true));
-		}, token, captureRuntime: false);
+			IEnumerable<ModNodeId> result;
+			if (enabled)
+			{
+				var back = ReadSuspendedRoles().GetValueOrDefault(key) ?? [];
+				result = entries.Append(bootstrap).Concat(back.Select(id => new ModNodeId(id))
+					.Where(id => roles.Contains(id) && !entries.Contains(id)));
+			}
+			else
+			{
+				suspended = entries.Where(roles.Contains).Select(id => id.Value).ToArray();
+				result = entries.Where(id => id != bootstrap && !roles.Contains(id));
+			}
+			return Task.FromResult((SetEntries(snapshot, profile, result), true));
+		}, token, captureRuntime: false).ConfigureAwait(false);
+		if (key is null) return;
+		var map = ReadSuspendedRoles();
+		if (!enabled && suspended is { Length: > 0 }) map[key] = suspended;
+		else map.Remove(key);
+		WriteSuspendedRoles(map);
+	}
 
 	public Task RemoveOfficialBootstrapAsync(CancellationToken token) =>
 		ChangeAsync((tx, snapshot) =>

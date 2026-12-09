@@ -187,6 +187,36 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task ReenablingOfficialIasRestoresRolesThatWereEnabledBeforeDisabling()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.True(result.Success, result.Message);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(await fixture.Service.LoadModsAsync(default), default));
+		Assert.True(role.Enabled);
+
+		await fixture.Service.SetOfficialBootstrapEnabledAsync(false, default);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		Assert.False(Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default)).Enabled);
+
+		await fixture.Service.SetOfficialBootstrapEnabledAsync(true, default);
+		snapshot = await fixture.Service.LoadModsAsync(default);
+		var entries = IasDeploymentService.Active(snapshot)!.Entries.Select(entry => entry.NodeId).ToArray();
+		Assert.Contains(fixture.Service.FindOfficialBootstrap(snapshot)!.Value, entries);
+		Assert.True(Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default)).Enabled);
+		Assert.False(File.Exists(Path.Combine(fixture.Paths.IasDirectory, "library", "suspended-roles.json")));
+
+		// 停用前就是关着的角色，重新启用后仍然关着。
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, false, null, default);
+		await fixture.Service.SetOfficialBootstrapEnabledAsync(false, default);
+		await fixture.Service.SetOfficialBootstrapEnabledAsync(true, default);
+		snapshot = await fixture.Service.LoadModsAsync(default);
+		Assert.False(Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default)).Enabled);
+	}
+
+	[Fact]
 	public async Task OfficialRoleConvertedByAnOlderClientIsReconvertedWhenEnabledAgain()
 	{
 		using var fixture = await Fixture.CreateAsync();
@@ -2039,4 +2069,3 @@ public sealed class IasDeploymentTests
 		writer.Write(new byte[68]);
 	}
 }
-
