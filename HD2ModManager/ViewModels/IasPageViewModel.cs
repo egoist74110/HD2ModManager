@@ -1418,7 +1418,7 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         }
     }
     public bool IsArmorOpen => ArmorPanel is not null;
-    public bool CanRetarget => IsRegistered && character.Source == IasCharacterSource.IasPackage;
+    public bool CanRetarget => IsRegistered && character.Source == IasCharacterSource.IasPackage && character.CanRetarget;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public string Id => character.Id;

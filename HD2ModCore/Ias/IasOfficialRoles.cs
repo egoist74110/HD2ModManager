@@ -10,6 +10,9 @@ public sealed record IasOfficialRole(Guid SourceId, ModNode Mod, bool Converted,
 /// <summary>登记进库的 IAS 角色（主包 + 配套包）。<paramref name="Created"/> 为 false 表示覆盖了库里已有的同一个 Mod。</summary>
 public sealed record IasRegisteredRole(Guid ModId, bool Created);
 
+/// <summary>Generator 与 ArmorAssets 目录及其版本。<paramref name="Assets"/> 为 null 表示没取到材质资源。</summary>
+public sealed record IasPackagingTools(string Version, string Generator, string? Assets);
+
 public sealed partial class IasDeploymentService
 {
 	private const string OfficialRoleTag = "IAS 2.0 角色 ";
@@ -36,6 +39,86 @@ public sealed partial class IasDeploymentService
 			roles.Add(new(node.Id.Value, node, false, false));
 		}
 		return roles;
+	}
+
+	/// <summary>
+	/// 把 2.0 角色的源模型和配套包还原成 1.x 转换器认得的 <c>main/</c> + <c>companion/</c> 目录，供「转为普通 Mod」读取。
+	/// 源模型是库里的原包；直接导入的 2.0 成品没有原始模型，抛出说明。返回角色名。
+	/// </summary>
+	public async Task<string> StageOfficialSourceAsync(Guid source, string destination, CancellationToken token)
+	{
+		var snapshot = await LoadModsAsync(token).ConfigureAwait(false);
+		if (!snapshot.Nodes.TryGetValue(new(source), out var original))
+			throw new InvalidOperationException("找不到这个 IAS 角色的原始模型，角色可能已卸载。");
+		var companion = ReadLibraryRole(original, token)?.CompanionPath;
+		if (companion is null || (!Directory.Exists(companion) && !File.Exists(companion)))
+			throw new InvalidOperationException("这个 IAS 2.0 角色是直接导入的成品包，没有原始模型和配套包，无法转为普通 Mod。");
+		var work = At("temp/stage-" + Guid.NewGuid().ToString("N"));
+		try
+		{
+			var archive = await new ModExporter(_paths).ExportForIasAsync(original.Id, snapshot, work, token).ConfigureAwait(false);
+			ZipFile.ExtractToDirectory(archive, Path.Combine(destination, "main"));
+			var target = Path.Combine(destination, "companion");
+			if (Directory.Exists(companion)) IasFileTree.Copy(companion, target);
+			else ZipFile.ExtractToDirectory(companion, target);
+			return original.Metadata.Name;
+		}
+		finally { IasFileTree.Delete(work); }
+	}
+
+	/// <summary>2.0 角色的「转为普通 Mod」：还原源模型后交给 <paramref name="convert"/>，产物导入库。</summary>
+	public async Task<Guid> ToStandardOfficialAsync(Guid source, Func<string, string, CancellationToken, Task<string>> convert,
+		CancellationToken token)
+	{
+		EnsureGameStopped();
+		var stage = At("temp/prepare-" + Guid.NewGuid().ToString("N"));
+		try
+		{
+			await StageOfficialSourceAsync(source, Path.Combine(stage, "source"), token).ConfigureAwait(false);
+			var folder = await IasTiming.MeasureAsync("锁外转换普通 Mod",
+				() => convert(Path.Combine(stage, "source"), Path.Combine(stage, "standard"), token)).ConfigureAwait(false);
+			return await ChangeAsync<Guid>(async (tx, snapshot) =>
+			{
+				var imported = await IasTiming.MeasureAsync("导入模组库", () => tx.ImportAsync(snapshot, folder, null, null, null, token)).ConfigureAwait(false);
+				return (imported.Snapshot, false, imported.Roots.First().Value);
+			}, token, captureRuntime: false, validate: (current, _) =>
+				current.Nodes.ContainsKey(new(source)) ? Task.CompletedTask
+					: throw new InvalidOperationException("转换期间 IAS 角色已卸载，请重新转换。")).ConfigureAwait(false);
+		}
+		finally { IasFileTree.Delete(stage); }
+	}
+
+	private string OriginPath => At("library/role-origins.json");
+
+	/// <summary>角色是从什么来的（IAS 原包 / 求生 VPK / PMX / GMod…），导入时记下，列表里显示。没有记录时为 null。</summary>
+	public string? ReadRoleOrigin(Guid source)
+	{
+		try
+		{
+			if (!File.Exists(OriginPath)) return null;
+			var map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(OriginPath));
+			return map is not null && map.TryGetValue(source.ToString("N"), out var origin) ? origin : null;
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+	}
+
+	private void WriteRoleOrigin(Guid source, string origin)
+	{
+		try
+		{
+			Dictionary<string, string> map = [];
+			if (File.Exists(OriginPath))
+				map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(OriginPath)) ?? [];
+			map[source.ToString("N")] = origin;
+			Directory.CreateDirectory(Path.GetDirectoryName(OriginPath)!);
+			var temporary = OriginPath + ".tmp";
+			File.WriteAllText(temporary, JsonSerializer.Serialize(map));
+			File.Move(temporary, OriginPath, overwrite: true);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+		{
+			IasTiming.Record($"记录 IAS 角色来源失败：{error.Message}", TimeSpan.Zero);
+		}
 	}
 
 	private string SuspendedRolesPath => At("library/suspended-roles.json");
@@ -124,7 +207,15 @@ public sealed partial class IasDeploymentService
 	/// IAS 2.0 角色卸载：从库里删掉源模型和它的转换成品，并从所有配置撤下；成品在当前配置里启用过才重新部署。
 	/// 不碰 1.x 的 roles.json（2.0 角色 id 是 official:&lt;源模型&gt;，1.x 路径查不到）。
 	/// </summary>
-	public Task RemoveOfficialRoleAsync(Guid source, CancellationToken token) =>
+	public async Task RemoveOfficialRoleAsync(Guid source, CancellationToken token)
+	{
+		await RemoveOfficialRoleCoreAsync(source, token).ConfigureAwait(false);
+		// 换护甲留下的原两件套和护甲记录跟着角色走，否则同一个包重新导入会误用旧的原件。
+		IasFileTree.Delete(OriginalPackagePath(source));
+		WriteRoleArmor(source, null);
+	}
+
+	private Task RemoveOfficialRoleCoreAsync(Guid source, CancellationToken token) =>
 		ChangeAsync((tx, snapshot) =>
 		{
 			var converted = ConvertedRoles(snapshot).Where(item => item.Source == source).Select(item => item.Node.Id).ToList();
@@ -354,23 +445,23 @@ public sealed partial class IasDeploymentService
 	/// 1.x 包、普通护甲回退打包、各源格式打包产出共用这一步。
 	/// </summary>
 	public Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(IReadOnlyList<string> paths, string? name,
-		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
-		RegisterOfficialLibraryRoleAsync(work => IasCharacterPackage.Read(paths, work, token), name, token, verifyOrigin);
+		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null, string? origin = null) =>
+		RegisterOfficialLibraryRoleAsync(work => IasCharacterPackage.Read(paths, work, token), name, token, verifyOrigin, origin);
 
 	public Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(IReadOnlyList<IasInputContents> prepared, string? name,
-		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+		CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null, string? origin = null) =>
 		RegisterOfficialLibraryRoleAsync(work => Task.FromResult(IasCharacterPackage.ReadPrepared(prepared, work, token)),
-			name, token, verifyOrigin);
+			name, token, verifyOrigin, origin);
 
 	private async Task<IasRegisteredRole> RegisterOfficialLibraryRoleAsync(Func<string, Task<IasCharacterPackage>> read,
-		string? name, CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin)
+		string? name, CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin, string? origin)
 	{
 		EnsureGameStopped();
 		var work = At("temp/register-" + Guid.NewGuid().ToString("N"));
 		try
 		{
 			var package = await read(work).ConfigureAwait(false);
-			return await ChangeAsync<IasRegisteredRole>(async (tx, snapshot) =>
+			var registered = await ChangeAsync<IasRegisteredRole>(async (tx, snapshot) =>
 			{
 				var registeredIds = GetRoles().SelectMany(role => role.OwnedModIds ?? role.ModIds).ToHashSet();
 				var imported = await IasTiming.MeasureAsync("导入模组库", () => tx.ImportAsync(snapshot, package.Main,
@@ -379,6 +470,8 @@ public sealed partial class IasDeploymentService
 				var id = imported.Roots[0];
 				return (imported.Snapshot, false, new IasRegisteredRole(id.Value, !snapshot.Nodes.ContainsKey(id)));
 			}, token, captureRuntime: false, validate: verifyOrigin).ConfigureAwait(false);
+			if (origin is not null) WriteRoleOrigin(registered.ModId, origin);
+			return registered;
 		}
 		finally { IasFileTree.Delete(work); }
 	}
@@ -397,8 +490,16 @@ public sealed partial class IasDeploymentService
 	/// 导入已经是 IAS 2.0 的成品包并在当前配置启用。库里记 <c>[IAS 2.0 角色 &lt;自己的编号&gt;]</c>，
 	/// 这样它直接被当作已转换的角色，不会再被转换。库里已有同编号的 2.0 角色时只启用。
 	/// </summary>
-	public Task<(Guid Id, string Name)> ImportOfficialReadyAsync(string input, string? name, CancellationToken token,
-		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null) =>
+	public async Task<(Guid Id, string Name)> ImportOfficialReadyAsync(string input, string? name, CancellationToken token,
+		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null)
+	{
+		var ready = await ImportOfficialReadyCoreAsync(input, name, token, verifyOrigin).ConfigureAwait(false);
+		WriteRoleOrigin(ready.Id, "IAS 2.0 成品");
+		return ready;
+	}
+
+	private Task<(Guid Id, string Name)> ImportOfficialReadyCoreAsync(string input, string? name, CancellationToken token,
+		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin) =>
 		ChangeAsync<(Guid Id, string Name)>(async (tx, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
@@ -448,14 +549,34 @@ public sealed partial class IasDeploymentService
 	/// 打包源模型 / 普通护甲需要 1.x 的 Generator。已装 IAS 1.x 就用它；没有就把它单独下载到
 	/// <c>ias/packaging-tools</c>（官方整包里取 Generator，不激活、不部署、不碰任何配置）。
 	/// </summary>
-	public async Task<string> EnsurePackagingGeneratorAsync(IProgress<IasProgress>? progress, CancellationToken token)
+	public async Task<string> EnsurePackagingGeneratorAsync(IProgress<IasProgress>? progress, CancellationToken token) =>
+		(await EnsurePackagingToolsAsync(progress, token, false).ConfigureAwait(false)).Generator;
+
+	/// <summary>
+	/// 材质默认模板所在的 <c>ArmorAssets</c> 目录（含 <c>assets.json</c>）。已装 IAS 1.x 就用它的；没有就和 Generator 一起
+	/// 从官方整包取到 <c>ias/packaging-tools</c>，不激活、不部署、不碰任何配置。
+	/// </summary>
+	public async Task<string> EnsurePackagingAssetsAsync(IProgress<IasProgress>? progress, CancellationToken token) =>
+		(await EnsurePackagingToolsAsync(progress, token, true).ConfigureAwait(false)).Assets!;
+
+	/// <summary>打包与换绑用的 Generator / ArmorAssets 目录及其版本；已装 IAS 1.x 用已装的，否则用 packaging-tools 里的。</summary>
+	public async Task<IasPackagingTools> EnsurePackagingToolsAsync(IProgress<IasProgress>? progress, CancellationToken token,
+		bool needAssets = true)
 	{
-		if (GeneratorDirectory is { } installed && Directory.Exists(installed)) return installed;
+		var installed = _components.GetInstalled();
+		string? installedAssets = installed is null ? null : IasPaths.Expanded(installed, "ArmorAssets");
+		if (installedAssets is not null && !File.Exists(Path.Combine(installedAssets, "assets.json"))) installedAssets = null;
+		if (installed is not null && GeneratorDirectory is { } generatorDirectory && Directory.Exists(generatorDirectory) &&
+			(!needAssets || installedAssets is not null))
+			return new(installed.Version, generatorDirectory, installedAssets);
 		var root = At("packaging-tools");
 		Directory.CreateDirectory(root);
 		IasPaths.RejectLink(root);
-		if (Directory.EnumerateDirectories(root, "generator-*").Where(IsComplete).OrderDescending().FirstOrDefault() is { } cached)
-			return cached;
+		var cached = Directory.EnumerateDirectories(root, "generator-*").Where(IsComplete).OrderDescending()
+			.Select(directory => (Generator: directory, Assets: AssetsFor(directory)))
+			.FirstOrDefault(item => !needAssets || IsComplete(item.Assets));
+		if (cached.Generator is not null)
+			return new(VersionOf(cached.Generator), cached.Generator, IsComplete(cached.Assets) ? cached.Assets : null);
 
 		var feed = await _feed.GetLatestAsync(progress, token).ConfigureAwait(false);
 		var release = feed.Latest ?? throw new InvalidDataException(feed.Message);
@@ -463,25 +584,38 @@ public sealed partial class IasDeploymentService
 		var package = await store.DownloadAsync(release, progress, token).ConfigureAwait(false);
 		var export = Path.Combine(root, "core-" + Guid.NewGuid().ToString("N"));
 		var target = Path.Combine(root, "generator-" + release.Version);
+		var assets = AssetsFor(target);
 		var stage = target + ".staging";
+		var assetsStage = assets + ".staging";
 		try
 		{
 			await store.ExportCoreAsync(release, package, export, progress, token).ConfigureAwait(false);
 			IasFileTree.Delete(stage);
+			IasFileTree.Delete(assetsStage);
 			IasFileTree.Extract(IasFileTree.Under(export, IasPaths.RuntimeArchive("Generator")), stage, token);
+			IasFileTree.Extract(IasFileTree.Under(export, IasPaths.RuntimeArchive("ArmorAssets")), assetsStage, token);
+			if (!File.Exists(Path.Combine(assetsStage, "assets.json")))
+				throw new InvalidDataException("官方整包里的 ArmorAssets 缺少 assets.json，无法读取材质默认模板。");
 			IasFileTree.Delete(target);
+			IasFileTree.Delete(assets);
 			Directory.Move(stage, target);
+			Directory.Move(assetsStage, assets);
+			File.WriteAllText(Path.Combine(assets, ".complete"), release.Version);
 			File.WriteAllText(Path.Combine(target, ".complete"), release.Version);
-			return target;
+			return new(release.Version, target, assets);
 		}
 		finally
 		{
 			IasFileTree.Delete(export);
 			IasFileTree.Delete(stage);
+			IasFileTree.Delete(assetsStage);
 			try { File.Delete(package); } catch (IOException) { } catch (UnauthorizedAccessException) { }
 		}
 
 		static bool IsComplete(string directory) => File.Exists(Path.Combine(directory, ".complete"));
+		static string VersionOf(string generatorDirectory) => Path.GetFileName(generatorDirectory)["generator-".Length..];
+		static string AssetsFor(string generatorDirectory) =>
+			Path.Combine(Path.GetDirectoryName(generatorDirectory)!, "assets-" + Path.GetFileName(generatorDirectory)["generator-".Length..]);
 	}
 
 	private static Guid? ReadManifestId(string input)

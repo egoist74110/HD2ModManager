@@ -14,8 +14,8 @@ public sealed record IasRetargetPair(string MainZip, string CompanionZip, string
 
 public interface IIasBodyRetargeter
 {
-	Task<IasRetargetAnalysis> AnalyzeAsync(IasInstalled installed, string source, string work, CancellationToken ct);
-	Task<IasRetargetPair> RetargetAsync(IasInstalled installed, string source, string archive, string work, CancellationToken ct);
+	Task<IasRetargetAnalysis> AnalyzeAsync(IasPackagingTools tools, string source, string work, CancellationToken ct);
+	Task<IasRetargetPair> RetargetAsync(IasPackagingTools tools, string source, string archive, string work, CancellationToken ct);
 }
 
 public sealed record IasRoleArmor(string OriginalArchive, string CurrentArchive, string OriginalName, string CurrentName,

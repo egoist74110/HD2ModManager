@@ -103,6 +103,8 @@ public sealed record IasCharacterInfo(string Id, string Name, string? IconPath, 
     public string Revision { get; init; } = "";
     public string? RegisteredRevision { get; init; }
     public IasRoleArmor? Armor { get; init; }
+    /// <summary>能换护甲。2.0 角色没有原始主包和配套包（直接导入的成品）时为 false。</summary>
+    public bool CanRetarget { get; init; } = true;
 }
 
 /// <summary>库里 Mod 的来源：决定转换走哪条路。</summary>

@@ -23,7 +23,7 @@ public sealed partial class IasDeploymentService
 			var inspection = await AnalyzeRetargetAsync(installed, source, work, ct).ConfigureAwait(false);
 			var archives = IasLibraryScan.ReadCompanionDirectory(Path.Combine(source, "companion"))?.Archives ?? [];
 			var owners = await GetArchiveOccupancyAsync(ct).ConfigureAwait(false);
-			return DescribeChoices(inspection, role, archives, owners);
+			return DescribeChoices(inspection, role.Armor, role.Id, archives, owners);
 		}
 		finally { IasFileTree.Delete(work); }
 	}
@@ -49,7 +49,7 @@ public sealed partial class IasDeploymentService
 				.ConfigureAwait(false);
 			var owners = await GetArchiveOccupancyAsync(ct).ConfigureAwait(false);
 			var roleEnabled = owners.Any(owner => owner.Enabled && owner.Id == id);
-			var choices = DescribeChoices(inspection, role, originalArchives, owners);
+			var choices = DescribeChoices(inspection, role.Armor, role.Id, originalArchives, owners);
 			var choice = choices.Choices.SingleOrDefault(item => item.Archive == archive)
 				?? throw new InvalidDataException("目标护甲已失效或已是当前护甲。");
 			if (choice.Reason is not null) throw new InvalidDataException(choice.Reason);
@@ -124,27 +124,27 @@ public sealed partial class IasDeploymentService
 		return basePlan with { Hint = detail is null ? hint : $"{hint}（{detail}）" };
 	}
 
-	private IasRetargetAnalysis DescribeChoices(IasRetargetAnalysis analysis, IasRole role, string[] archives,
+	private IasRetargetAnalysis DescribeChoices(IasRetargetAnalysis analysis, IasRoleArmor? armor, string roleId, string[] archives,
 		IEnumerable<IasArchiveOwner> owners)
 	{
-		var original = role.Armor?.OriginalArchive ?? analysis.BodyArchive;
-		var current = role.Armor?.CurrentArchive ?? original;
+		var original = armor?.OriginalArchive ?? analysis.BodyArchive;
+		var current = armor?.CurrentArchive ?? original;
 		if (original is null) return analysis with { Choices = [] };
 		var choices = analysis.Choices.ToList();
 		if (choices.All(choice => !SameArchive(choice.Archive, original)))
 		{
-			var label = role.Armor?.OriginalName ?? original;
+			var label = armor?.OriginalName ?? original;
 			choices.Insert(0, new(original, label, label + " " + original));
 		}
-		var roleEnabled = owners.Any(owner => owner.Enabled && owner.Id == role.Id);
+		var roleEnabled = owners.Any(owner => owner.Enabled && owner.Id == roleId);
 		var helmets = archives.Where(archive => !SameArchive(archive, original)).ToArray();
-		var headOwners = roleEnabled ? ConflictsFor(role.Id, helmets, owners) : [];
+		var headOwners = roleEnabled ? ConflictsFor(roleId, helmets, owners) : [];
 		return analysis with
 		{
 			BodyArchive = original,
 			Choices = choices.Where(choice => !SameArchive(choice.Archive, current)).Select(choice =>
 			{
-				var occupied = ConflictsFor(role.Id, [choice.Archive], owners);
+				var occupied = ConflictsFor(roleId, [choice.Archive], owners);
 				var isOriginal = SameArchive(choice.Archive, original);
 				var reason = isOriginal ? null : choice.Reason ?? analysis.Reason;
 				if (reason is null && headOwners.Any(head => occupied.All(body => body.Id != head.Id)))
@@ -160,14 +160,14 @@ public sealed partial class IasDeploymentService
 
 	private async Task<IasRetargetAnalysis> AnalyzeRetargetAsync(IasInstalled installed, string source, string work, CancellationToken ct)
 	{
-		try { return await _retargeter!.AnalyzeAsync(installed, source, work, ct).ConfigureAwait(false); }
+		try { return await _retargeter!.AnalyzeAsync(ToolsOf(installed), source, work, ct).ConfigureAwait(false); }
 		catch (Exception error) when (RetargetUnavailable(error)) { return new(null, null, [], error.Message); }
 	}
 
 	private async Task<IasCharacterPackage> BuildVerifiedRetargetAsync(IasInstalled installed, IasCharacterPackage original,
 		string archive, string[] expectedArchives, string work, CancellationToken ct)
 	{
-		var result = await _retargeter!.RetargetAsync(installed, original.Source, archive, work, ct).ConfigureAwait(false);
+		var result = await _retargeter!.RetargetAsync(ToolsOf(installed), original.Source, archive, work, ct).ConfigureAwait(false);
 		var official = await ReadArchiveDataAsync<string[]>(installed, work, "companion-archives", result.CompanionZip, ct, isolatedRead: true)
 			.ConfigureAwait(false);
 		var keys = await ReadArchiveDataAsync<string[]>(installed, work, "retarget-patch-keys", result.BodyPatch, ct, isolatedRead: true)
@@ -218,6 +218,9 @@ public sealed partial class IasDeploymentService
 		using var doc = JsonDocument.Parse(File.ReadAllBytes(manifest));
 		return doc.RootElement.TryGetProperty("Name", out var name) && name.GetString() is { Length: > 0 } text ? text : package.Name;
 	}
+
+	private static IasPackagingTools ToolsOf(IasInstalled installed) =>
+		new(installed.Version, IasPaths.Expanded(installed, "Generator"), IasPaths.Expanded(installed, "ArmorAssets"));
 
 	private static bool SameArchive(string? one, string? two) => string.Equals(one, two, StringComparison.OrdinalIgnoreCase);
 	private static string NameOf(IasRetargetAnalysis analysis, string archive) =>

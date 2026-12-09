@@ -527,7 +527,8 @@
                                                     Visibility="{Binding CanRetarget, Converter={StaticResource BoolToVis}}"
                                                     Command="{Binding DataContext.RetargetCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                     CommandParameter="{Binding}"/>
-                                            <Button Content="转为普通 Mod ▾" Style="{StaticResource AppSecondaryButton}"
+                                            <!-- 已隐藏：IAS 角色转普通 Mod 暂不提供（2.0 成品没有可转换的原材料）。恢复时删掉 Visibility 即可。 -->
+                                            <Button Content="转为普通 Mod ▾" Style="{StaticResource AppSecondaryButton}" Visibility="Collapsed"
                                                     Command="{Binding DataContext.ConvertCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                     CommandParameter="{Binding}"/>
                                         </StackPanel>

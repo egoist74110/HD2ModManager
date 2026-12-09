@@ -18,7 +18,8 @@ public static class IasStandardDropImport
             ct.ThrowIfCancellationRequested();
             var (source, output) = package.Stage();
             var folder = await IasModuleService.ConvertStandardPackageAsync(source, gameData, output,
-                IasComponentStore.GetInstalled(paths), ct, storage: paths).ConfigureAwait(false);
+                IasComponentStore.GetInstalled(paths), ct, storage: paths,
+                assetsDirectory: IasMaterialTemplates.FindCached(paths)).ConfigureAwait(false);
             var manifestPath = Path.Combine(folder, "manifest.json");
             var manifest = JsonNode.Parse(await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false))!.AsObject();
             var name = manifest["name"]!.GetValue<string>();

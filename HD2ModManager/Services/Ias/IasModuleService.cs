@@ -34,13 +34,14 @@ public sealed class IasModuleService(
     {
         var paths = getPaths();
         var service = Open(paths);
-        var role = service.GetRoles().SingleOrDefault(item => item.Id == characterId)
-            ?? throw new InvalidOperationException("找不到要比较的 IAS 角色。");
-        var authority = await IasSlotAuthority.ReadAsync(service.GameData, ct).ConfigureAwait(false);
-        var targetSlots = new HashSet<ulong>();
-        var fit = await IasStandardConverter.ReadFitAsync(service.Sources(characterId), service.GameData,
-            (equipment, units) => SelectFit(authority, equipment, units, armor, helmet, targetSlots), ct).ConfigureAwait(false);
-        return new IasFitSettings(fit, role.ModelScaleOverride, role.StandardHeadScale, GlobalHeadScale, paths.ModsDirectory, targetSlots);
+        return await WithConversionSourceAsync(service, paths, characterId, "找不到要比较的 IAS 角色。", async role =>
+        {
+            var authority = await IasSlotAuthority.ReadAsync(service.GameData, ct).ConfigureAwait(false);
+            var targetSlots = new HashSet<ulong>();
+            var fit = await IasStandardConverter.ReadFitAsync(role.Directory, service.GameData,
+                (equipment, units) => SelectFit(authority, equipment, units, armor, helmet, targetSlots), ct).ConfigureAwait(false);
+            return new IasFitSettings(fit, role.Scale, role.HeadScale, GlobalHeadScale, paths.ModsDirectory, targetSlots);
+        }, ct).ConfigureAwait(false);
     }, ct);
 
     public Task<IasFitModel> ReadFitReferenceAsync(string patch, CancellationToken ct) => Task.Run(async () =>
@@ -80,6 +81,8 @@ public sealed class IasModuleService(
     public Task SaveFitScaleAsync(string characterId, double? scale, double? headScale, CancellationToken ct)
     {
         if (scale is { } value) IasModelFit.ValidateScale(value);
+        // 2.0 角色没有 1.x 登记，倍率不落盘，每次转换按推荐值测量。
+        if (TryOfficialId(characterId, out _)) return Task.CompletedTask;
         return Task.Run(() => Open(getPaths()).SaveStandardModelScaleAsync(characterId, scale, headScale, ct), ct);
     }
 
@@ -91,10 +94,14 @@ public sealed class IasModuleService(
         var stage = ConversionStage(paths);
         try
         {
-            var folder = await ConvertStandardPackageAsync(service.Sources(characterId), service.GameData, stage, service.GetInstalled(), ct,
-                armor, helmet, mergeHelmet, storage: paths, modelScale: scale, headScale: headScale,
-                fullBodyOnHelmet: fullBodyOnHelmet).ConfigureAwait(false);
-            return await IasStandardConverter.ReadGeneratedFitAsync(folder, slots, ct).ConfigureAwait(false);
+            return await WithConversionSourceAsync(service, paths, characterId, "找不到要转换的 IAS 角色。", async role =>
+            {
+                var folder = await ConvertStandardPackageAsync(role.Directory, service.GameData, stage, service.GetInstalled(), ct,
+                    armor, helmet, mergeHelmet, storage: paths, modelScale: scale, headScale: headScale,
+                    fullBodyOnHelmet: fullBodyOnHelmet,
+                    assetsDirectory: await ConversionAssetsAsync(service, null, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                return await IasStandardConverter.ReadGeneratedFitAsync(folder, slots, ct).ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
         }
         finally { IasFileTree.Delete(stage); }
     }, ct);
@@ -326,9 +333,16 @@ public sealed class IasModuleService(
                     role.Mod.Metadata.CreatedUtc, role.Enabled)
                 {
                     RegisteredModId = role.Mod.Id.Value.ToString("N"),
-                    LibraryOrigin = !role.Converted ? "首次启用时转换为 IAS 2.0"
-                        : service.ReadConvertedVersion(role.Mod.Id.Value) is { } version ? $"IAS {version} 模型"
-                        : role.SourceId != role.Mod.Id.Value ? "IAS 2.0 模型 · 旧版转换（重新启用时更新）" : "IAS 2.0 模型"
+                    Armor = service.ReadRoleArmor(role.SourceId),
+                    CanRetarget = service.CanRetargetOfficial(snapshot, role.SourceId, ct),
+                    LibraryOrigin = string.Join(" · ", new[]
+                    {
+                        service.ReadRoleOrigin(role.SourceId) is { } origin
+                            ? origin.StartsWith("IAS", StringComparison.Ordinal) ? origin : $"由 {origin} 转入" : "来源未记录",
+                        !role.Converted ? "首次启用时转换为 IAS 2.0"
+                            : service.ReadConvertedVersion(role.Mod.Id.Value) is { } version ? $"IAS {version} 模型"
+                            : role.SourceId != role.Mod.Id.Value ? "IAS 2.0 模型 · 旧版转换（重新启用时更新）" : "IAS 2.0 模型"
+                    })
                 }).ToArray();
             var scan = await service.ScanRolesAsync(ct).ConfigureAwait(false);
             var equipment = scan.Registered.Count + scan.Library.Count == 0
@@ -463,39 +477,40 @@ public sealed class IasModuleService(
     {
         var storage = getPaths();
         var service = Open(storage);
-        if (!service.GetRoles().Any(role => role.Id == characterId))
-            throw new InvalidOperationException("找不到要转换的 IAS 角色。");
-        var equipment = await IasStandardConverter.ReadOriginalEquipmentAsync(service.Sources(characterId), ct).ConfigureAwait(false);
-        var authority = await IasSlotAuthority.ReadAsync(service.GameData, ct).ConfigureAwait(false);
-        var catalog = await IasEquipmentCatalog.ReadAsync(storage, ct).ConfigureAwait(false);
-        IasStandardTargetDomain? armor = null;
-        IasStandardTargetDomain? helmet = null;
-        foreach (var item in equipment)
+        return await WithConversionSourceAsync(service, storage, characterId, "找不到要转换的 IAS 角色。", async role =>
         {
-            var (isHelmet, archive, id) = item.Equipment;
-            var units = item.HiddenByUnit.Keys.ToArray();
-            var source = authority.FindOriginal(isHelmet, archive, id, units);
-            var allowed = authority.GetCompatibleTargets(isHelmet, archive, id, item.HiddenByUnit, out var wholeBodyTargets);
-            string? originalConflict = null;
-            if (wholeBodyTargets.Count > 0)
+            var equipment = await IasStandardConverter.ReadOriginalEquipmentAsync(role.Directory, ct).ConfigureAwait(false);
+            var authority = await IasSlotAuthority.ReadAsync(service.GameData, ct).ConfigureAwait(false);
+            var catalog = await IasEquipmentCatalog.ReadAsync(storage, ct).ConfigureAwait(false);
+            IasStandardTargetDomain? armor = null;
+            IasStandardTargetDomain? helmet = null;
+            foreach (var item in equipment)
             {
-                var archives = await authority.ReadBodyUnitArchivesAsync(service.GameData, storage, wholeBodyTargets, ct).ConfigureAwait(false);
-                var conflicts = authority.GetBodyIsolationConflicts(archives, wholeBodyTargets);
-                originalConflict = source is null ? null : conflicts.GetValueOrDefault(source.Id);
-                allowed = allowed.Where(candidate => !conflicts.ContainsKey(candidate)).ToArray();
+                var (isHelmet, archive, id) = item.Equipment;
+                var units = item.HiddenByUnit.Keys.ToArray();
+                var source = authority.FindOriginal(isHelmet, archive, id, units);
+                var allowed = authority.GetCompatibleTargets(isHelmet, archive, id, item.HiddenByUnit, out var wholeBodyTargets);
+                string? originalConflict = null;
+                if (wholeBodyTargets.Count > 0)
+                {
+                    var archives = await authority.ReadBodyUnitArchivesAsync(service.GameData, storage, wholeBodyTargets, ct).ConfigureAwait(false);
+                    var conflicts = authority.GetBodyIsolationConflicts(archives, wholeBodyTargets);
+                    originalConflict = source is null ? null : conflicts.GetValueOrDefault(source.Id);
+                    allowed = allowed.Where(candidate => !conflicts.ContainsKey(candidate)).ToArray();
+                }
+                var domain = new IasStandardTargetDomain(source is null ? null : catalog.NameOf(source.Id) ?? source.Name,
+                    originalConflict is null ? source?.Id : null, catalog.ByItemId(isHelmet, allowed))
+                {
+                    OriginalConflict = originalConflict,
+                };
+                if (isHelmet) helmet = domain;
+                else armor = domain;
             }
-            var domain = new IasStandardTargetDomain(source is null ? null : catalog.NameOf(source.Id) ?? source.Name,
-                originalConflict is null ? source?.Id : null, catalog.ByItemId(isHelmet, allowed))
-            {
-                OriginalConflict = originalConflict,
-            };
-            if (isHelmet) helmet = domain;
-            else armor = domain;
-        }
-        var icons = await ReadIconsAsync((armor?.Choices ?? []).Concat(helmet?.Choices ?? []), ct).ConfigureAwait(false);
-        return new IasStandardTargetCatalog(
-            armor is null ? null : armor with { Choices = WithIcons(armor.Choices, icons) },
-            helmet is null ? null : helmet with { Choices = WithIcons(helmet.Choices, icons) });
+            var icons = await ReadIconsAsync((armor?.Choices ?? []).Concat(helmet?.Choices ?? []), ct).ConfigureAwait(false);
+            return new IasStandardTargetCatalog(
+                armor is null ? null : armor with { Choices = WithIcons(armor.Choices, icons) },
+                helmet is null ? null : helmet with { Choices = WithIcons(helmet.Choices, icons) });
+        }, ct).ConfigureAwait(false);
     }, ct);
 
     private async Task<IReadOnlyDictionary<string, string?>> ReadIconsAsync(IEnumerable<IasTargetChoice> choices, CancellationToken ct) =>
@@ -720,7 +735,7 @@ public sealed class IasModuleService(
                     {
                         foreach (var item in direct)
                             await origins[item.OriginalPath].VerifyAsync(token).ConfigureAwait(false);
-                    }), ct).ConfigureAwait(false);
+                    }, "IAS 原包"), ct).ConfigureAwait(false);
                 if (warning is not null) warnings.Add(warning);
                 count++;
             }
@@ -935,7 +950,7 @@ public sealed class IasModuleService(
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
             var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
-                [converted.MainModZip!, converted.CompanionZip!], name, ct, verify), ct).ConfigureAwait(false);
+                [converted.MainModZip!, converted.CompanionZip!], name, ct, verify, DescribeOrigin(input, kind)), ct).ConfigureAwait(false);
             return warning is null ? converted.Warnings : [.. converted.Warnings, warning];
         }
         finally { IasFileTree.Delete(stage); }
@@ -1200,12 +1215,25 @@ public sealed class IasModuleService(
     }
 
     public Task<IasRetargetAnalysis> GetRetargetChoicesAsync(string characterId, CancellationToken ct) =>
-        Task.Run(() => Open(getPaths()).GetRetargetChoicesAsync(characterId, ct), ct);
+        Task.Run(async () =>
+        {
+            var service = Open(getPaths());
+            if (!TryOfficialId(characterId, out var source)) return await service.GetRetargetChoicesAsync(characterId, ct).ConfigureAwait(false);
+            var tools = await service.EnsurePackagingToolsAsync(null, ct).ConfigureAwait(false);
+            return await service.GetOfficialRetargetChoicesAsync(source, tools, ct).ConfigureAwait(false);
+        }, ct);
 
     public Task<IasOperationResult> RetargetAsync(string characterId, IasRetargetChoice choice, IProgress<IasPageProgress> progress,
         CancellationToken ct) =>
         ExecuteAsync("正在换护甲…", progress, ct, async (service, _) =>
-            FormatDirectAdd(await service.RetargetAsync(characterId, choice.Archive, ct, choice.OccupantIds).ConfigureAwait(false)), keepErrorMessage: true);
+        {
+            if (!TryOfficialId(characterId, out var source))
+                return FormatDirectAdd(await service.RetargetAsync(characterId, choice.Archive, ct, choice.OccupantIds).ConfigureAwait(false));
+            var tools = await service.EnsurePackagingToolsAsync(new ProgressAdapter(progress), ct).ConfigureAwait(false);
+            var message = await service.RetargetOfficialRoleAsync(source, choice.Archive, getOfficialDirectory?.Invoke(), tools,
+                choice.OccupantIds, ct).ConfigureAwait(false);
+            return new IasOperationResult(true, message, []) { FlashRoleId = characterId };
+        }, keepErrorMessage: true);
 
     /// <summary>求生 VPK 与其它源模型共用同一套底子（身体 / 头盔归档）分配。</summary>
     internal static bool UsesVpkTargets(IasDropItemKind kind) => kind is IasDropItemKind.L4d2Vpk or IasDropItemKind.SourceModel;
@@ -1378,6 +1406,45 @@ public sealed class IasModuleService(
             throw new InvalidOperationException("请先在当前配置打开 IAS。");
     }
 
+    /// <summary>拖入的非 IAS 输入的来源名：求生 VPK / GMod / GMod 散装 / PMX / VRChat / 普通 Mod 补丁…</summary>
+    private static string DescribeOrigin(string input, IasDropItemKind kind) => kind switch
+    {
+        IasDropItemKind.L4d2Vpk => "求生 VPK",
+        IasDropItemKind.PatchMod => "普通 Mod 补丁",
+        _ when Directory.Exists(input) => SourceAssetArchive.GetGmodPlayerModels(input).Count != 0 ? "GMod 散装" : "源模型目录",
+        _ => IasPackageDetector.DescribeSourceFormat(input)
+    };
+
+    /// <summary>没装 IAS 1.x 时，材质默认模板从 packaging-tools 里单独取到的 ArmorAssets 读；已装则返回 null，沿用已装组件。</summary>
+    private static async Task<string?> ConversionAssetsAsync(IasDeploymentService service, IProgress<IasProgress>? progress,
+        CancellationToken ct) =>
+        service.GetInstalled() is null ? await service.EnsurePackagingAssetsAsync(progress, ct).ConfigureAwait(false) : null;
+
+    private static bool TryOfficialId(string characterId, out Guid source) =>
+        Guid.TryParseExact(characterId.StartsWith("official:", StringComparison.Ordinal) ? characterId.AsSpan("official:".Length) : default,
+            "N", out source);
+
+    private readonly record struct ConversionSource(string Directory, string Name, double? Scale, double? HeadScale);
+
+    /// <summary>1.x 角色读登记的源目录；2.0 角色把库里的源模型临时还原成同样的目录，用完删除。</summary>
+    private static async Task<T> WithConversionSourceAsync<T>(IasDeploymentService service, StoragePaths storage, string characterId,
+        string missing, Func<ConversionSource, Task<T>> use, CancellationToken ct)
+    {
+        if (!TryOfficialId(characterId, out var source))
+        {
+            var role = service.GetRoles().SingleOrDefault(item => item.Id == characterId)
+                ?? throw new InvalidOperationException(missing);
+            return await use(new(service.Sources(characterId), role.Name, role.ModelScaleOverride, role.StandardHeadScale)).ConfigureAwait(false);
+        }
+        var stage = ConversionStage(storage);
+        try
+        {
+            var name = await service.StageOfficialSourceAsync(source, stage, ct).ConfigureAwait(false);
+            return await use(new(stage, name, null, null)).ConfigureAwait(false);
+        }
+        finally { IasFileTree.Delete(stage); }
+    }
+
     private static string ConversionStage(StoragePaths paths) =>
         IasFileTree.Under(paths.IasDirectory, "temp/convert-" + Guid.NewGuid().ToString("N"));
 
@@ -1501,13 +1568,28 @@ public sealed class IasModuleService(
         string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, bool fullBodyOnHelmet = false) =>
         ExecuteAsync("转为普通 Mod", progress, ct, async (service, storage) =>
         {
-            var role = service.GetRoles().SingleOrDefault(item => item.Id == characterId)
-                ?? throw new InvalidOperationException("找不到要转换的 IAS 角色。");
-            var id = await service.ToStandardAsync(characterId,
-                (source, output, token) => ConvertStandardPackageAsync(source, service.GameData, output,
-                    service.GetInstalled(), token, targetArmor, targetHelmet, mergeHelmet, role.Name, storage, role.ModelScaleOverride,
-                    role.StandardHeadScale ?? GlobalHeadScale, fullBodyOnHelmet),
-                ct).ConfigureAwait(false);
+            Guid id;
+            var assets = await ConversionAssetsAsync(service, new ProgressAdapter(progress), ct).ConfigureAwait(false);
+            if (TryOfficialId(characterId, out var official))
+            {
+                var name = (await service.LoadModsAsync(ct).ConfigureAwait(false)).Nodes.TryGetValue(new(official), out var sourceNode)
+                    ? sourceNode.Metadata.Name : throw new InvalidOperationException("找不到要转换的 IAS 角色，角色可能已卸载。");
+                id = await service.ToStandardOfficialAsync(official,
+                    (source, output, token) => ConvertStandardPackageAsync(source, service.GameData, output,
+                        service.GetInstalled(), token, targetArmor, targetHelmet, mergeHelmet, name, storage, null,
+                        GlobalHeadScale, fullBodyOnHelmet, assets),
+                    ct).ConfigureAwait(false);
+            }
+            else
+            {
+                var role = service.GetRoles().SingleOrDefault(item => item.Id == characterId)
+                    ?? throw new InvalidOperationException("找不到要转换的 IAS 角色。");
+                id = await service.ToStandardAsync(characterId,
+                    (source, output, token) => ConvertStandardPackageAsync(source, service.GameData, output,
+                        service.GetInstalled(), token, targetArmor, targetHelmet, mergeHelmet, role.Name, storage, role.ModelScaleOverride,
+                        role.StandardHeadScale ?? GlobalHeadScale, fullBodyOnHelmet, assets),
+                    ct).ConfigureAwait(false);
+            }
             var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
             var createdName = snapshot.Nodes.TryGetValue(new(id), out var node) ? node.Metadata.Name : null;
             var message = string.IsNullOrWhiteSpace(createdName)
@@ -1519,18 +1601,21 @@ public sealed class IasModuleService(
     internal static async Task<string> ConvertStandardPackageAsync(string source, string gameData, string output,
         IasInstalled? installed, CancellationToken ct,
         string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, string? displayName = null,
-        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false) =>
+        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false,
+        string? assetsDirectory = null) =>
         (await ConvertStandardAsync(source, gameData, output, installed, ct, targetArmor, targetHelmet, mergeHelmet, displayName,
-            storage, modelScale, headScale, fullBodyOnHelmet).ConfigureAwait(false)).ModDirectory;
+            storage, modelScale, headScale, fullBodyOnHelmet, assetsDirectory).ConfigureAwait(false)).ModDirectory;
 
     public static async Task<IasStandardResult> ConvertStandardAsync(string source, string gameData, string output,
         IasInstalled? installed, CancellationToken ct,
         string? targetArmor = null, string? targetHelmet = null, bool mergeHelmet = false, string? displayName = null,
-        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false)
+        StoragePaths? storage = null, double? modelScale = 1, double headScale = 1, bool fullBodyOnHelmet = false,
+        string? assetsDirectory = null)
     {
-        if (installed is null)
-            throw new InvalidOperationException("找不到已安装的官方 IAS 组件，无法读取材质默认模板。请先在管理器安装 IAS。");
-        var templates = await IasMaterialTemplates.ReadAsync(installed, ct).ConfigureAwait(false);
+        var templates = installed is not null
+            ? await IasMaterialTemplates.ReadAsync(installed, ct).ConfigureAwait(false)
+            : await IasMaterialTemplates.ReadAsync(
+                assetsDirectory ?? throw new InvalidOperationException("找不到 IAS 的材质默认模板，请先在管理器安装 IAS。"), ct).ConfigureAwait(false);
         var authority = await IasSlotAuthority.ReadAsync(gameData, ct).ConfigureAwait(false);
         var converter = new IasStandardConverter(HashBone, async (equipment, units, token) =>
         {

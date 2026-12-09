@@ -2115,7 +2115,7 @@ public sealed class IasDeploymentTests
 	{
 		internal int Builds { get; private set; }
 		internal bool BlockAll { get; set; }
-		public Task<IasRetargetAnalysis> AnalyzeAsync(IasInstalled installed, string source, string work, CancellationToken ct) =>
+		public Task<IasRetargetAnalysis> AnalyzeAsync(IasPackagingTools tools, string source, string work, CancellationToken ct) =>
 			Task.FromResult(new IasRetargetAnalysis(RetargetOriginal, "原作者",
 			[
 				new(RetargetOriginal, "SR-64 煤渣砖", "SR-64"),
@@ -2124,7 +2124,7 @@ public sealed class IasDeploymentTests
 				new(RetargetRejected, "RS-40 掠食凶兽", "RS-40", "缺可见槽")
 			]));
 
-		public Task<IasRetargetPair> RetargetAsync(IasInstalled installed, string source, string archive, string work, CancellationToken ct)
+		public Task<IasRetargetPair> RetargetAsync(IasPackagingTools tools, string source, string archive, string work, CancellationToken ct)
 		{
 			Builds++;
 			Directory.CreateDirectory(work);

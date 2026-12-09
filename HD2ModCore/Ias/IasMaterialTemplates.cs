@@ -8,10 +8,23 @@ public static class IasMaterialTemplates
 {
 	private const int MaximumTemplateBytes = 1024 * 1024; // Generator/runtime/companion/runtime_generation.py
 
-	public static async Task<IReadOnlyDictionary<ulong, byte[]>> ReadAsync(IasInstalled installed,
+	public static Task<IReadOnlyDictionary<ulong, byte[]>> ReadAsync(IasInstalled installed,
+		CancellationToken cancellationToken = default) =>
+		ReadAsync(IasPaths.Expanded(installed, "ArmorAssets"), cancellationToken);
+
+	/// <summary>packaging-tools 里已取到的 ArmorAssets（最新的一份）；还没取过时为 null，不触发下载。</summary>
+	public static string? FindCached(Infrastructure.StoragePaths paths)
+	{
+		var root = Path.Combine(paths.IasDirectory, "packaging-tools");
+		return !Directory.Exists(root) ? null : Directory.EnumerateDirectories(root, "assets-*")
+			.Where(directory => File.Exists(Path.Combine(directory, ".complete")) && File.Exists(Path.Combine(directory, "assets.json")))
+			.OrderDescending().FirstOrDefault();
+	}
+
+	/// <summary>从 <c>ArmorAssets</c> 目录读取（已装 IAS 的展开目录，或 packaging-tools 里单独取到的那份）。</summary>
+	public static async Task<IReadOnlyDictionary<ulong, byte[]>> ReadAsync(string assets,
 		CancellationToken cancellationToken = default)
 	{
-		var assets = IasPaths.Expanded(installed, "ArmorAssets");
 		var manifest = IasFileTree.Under(assets, "assets.json");
 		if (!File.Exists(manifest))
 			throw new InvalidDataException($"IAS 组件缺少 ArmorAssets/assets.json，请重新安装 IAS 组件：{manifest}。");

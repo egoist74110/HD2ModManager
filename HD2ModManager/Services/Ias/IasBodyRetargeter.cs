@@ -10,9 +10,9 @@ namespace HD2ModManager.Services.Ias;
 
 internal sealed class IasBodyRetargeter(StoragePaths storage, string game, HttpClient? http = null) : IIasBodyRetargeter
 {
-    public async Task<IasRetargetAnalysis> AnalyzeAsync(IasInstalled installed, string source, string work, CancellationToken ct)
+    public async Task<IasRetargetAnalysis> AnalyzeAsync(IasPackagingTools tools, string source, string work, CancellationToken ct)
     {
-        var metadata = Metadata(installed);
+        var metadata = Metadata(tools);
         var stock = await ReadStockAsync(metadata, ct).ConfigureAwait(false);
         string? body = null;
         string? author = null;
@@ -55,7 +55,7 @@ internal sealed class IasBodyRetargeter(StoragePaths storage, string game, HttpC
             choices = [.. choices, new(body, stock[body], $"{stock[body]} {body}")];
         try
         {
-            var engine = await OpenAsync(installed, work, ct).ConfigureAwait(false);
+            var engine = await OpenAsync(tools, work, ct).ConfigureAwait(false);
             var fit = await engine.AnalyzeAsync(source, choices.Select(choice => choice.Archive).ToArray(),
                 Path.Combine(work, "plan"), ct).ConfigureAwait(false);
             return new(fit.OriginalArchive ?? body, fit.Author ?? author, choices.Select(choice =>
@@ -69,26 +69,25 @@ internal sealed class IasBodyRetargeter(StoragePaths storage, string game, HttpC
         }
     }
 
-    public async Task<IasRetargetPair> RetargetAsync(IasInstalled installed, string source, string archive, string work,
+    public async Task<IasRetargetPair> RetargetAsync(IasPackagingTools tools, string source, string archive, string work,
         CancellationToken ct)
     {
-        var engine = await OpenAsync(installed, work, ct).ConfigureAwait(false);
+        var engine = await OpenAsync(tools, work, ct).ConfigureAwait(false);
         var result = await engine.RetargetAsync(source, archive, Path.Combine(work, "plan"), ct).ConfigureAwait(false);
         return new(result.MainZip, result.CompanionZip, result.Archives, result.Author, result.BodyPatch, result.BodyKeys);
     }
 
-    private async Task<IasBodyRetargetService> OpenAsync(IasInstalled installed, string work, CancellationToken ct)
+    private async Task<IasBodyRetargetService> OpenAsync(IasPackagingTools tools, string work, CancellationToken ct)
     {
-        var sdk = IasBodyRetargetService.IsSupportedVersion(installed.Version)
-            ? await IasAqSdk.GetAsync(storage, Path.Combine(work, "sdk"), ct, http).ConfigureAwait(false) : "";
-        var templates = IasBodyRetargetService.IsSupportedVersion(installed.Version)
-            ? await IasMaterialTemplates.ReadAsync(installed, ct).ConfigureAwait(false) : null;
-        return new(installed.Version, Path.Combine(installed.ComponentsDirectory, "expanded", "Generator"),
-            sdk, Metadata(installed), Path.Combine(game, "data"), templates);
+        var supported = IasBodyRetargetService.IsSupportedVersion(tools.Version);
+        var sdk = supported ? await IasAqSdk.GetAsync(storage, Path.Combine(work, "sdk"), ct, http).ConfigureAwait(false) : "";
+        var templates = supported && tools.Assets is not null
+            ? await IasMaterialTemplates.ReadAsync(tools.Assets, ct).ConfigureAwait(false) : null;
+        return new(tools.Version, tools.Generator, sdk, Metadata(tools), Path.Combine(game, "data"), templates);
     }
 
-    private static string Metadata(IasInstalled installed) =>
-        Path.Combine(installed.ComponentsDirectory, "expanded", "ArmorAssets", "metadata");
+    private static string Metadata(IasPackagingTools tools) =>
+        Path.Combine(tools.Assets ?? throw new InvalidDataException("缺少 IAS 的 ArmorAssets，无法读取护甲目录。"), "metadata");
 
     private static async Task<Dictionary<string, string>> ReadStockAsync(string path, CancellationToken ct)
     {
