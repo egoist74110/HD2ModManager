@@ -312,7 +312,8 @@ public static class MaterialAppearance
 	/// 分量不足 3 个时返回 false —— 单个数不是颜色，猜它只会造出没有依据的色相。
 	/// </para>
 	/// </summary>
-	public static bool TryParseFlatColor(string? raw, out byte red, out byte green, out byte blue)
+	public static bool TryParseFlatColor(string? raw, out byte red, out byte green, out byte blue,
+		bool bracketedLinear = false)
 	{
 		red = green = blue = 0;
 		if (string.IsNullOrWhiteSpace(raw))
@@ -334,9 +335,10 @@ public static class MaterialAppearance
 		if (components.Length < 3)
 			return false;
 
-		// 255 制与 0..1 制都要认。判据取三通道最大值（与 ParseTint 同一条口径），
-		// 逐通道判断会把 `[1 .5 .5]` 这种"红到顶 + 半强度绿蓝"拆成两种量纲。
-		var divisor = components.Max() > 1.0 ? 255.0 : 1.0;
+		// $color2 的方括号是线性倍率，超过 1 仍是提亮。输出到 sRGB 字节时在通道上限截断。
+		// 其它写法保留旧的 255 制兼容规则，三个通道使用同一量纲。
+		var explicitLinear = bracketedLinear && raw.TrimStart().StartsWith('[');
+		var divisor = !explicitLinear && components.Max() > 1.0 ? 255.0 : 1.0;
 		red = LinearToSrgbByte(components[0] / divisor);
 		green = LinearToSrgbByte(components[1] / divisor);
 		blue = LinearToSrgbByte(components[2] / divisor);

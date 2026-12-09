@@ -12,6 +12,7 @@ using HD2ModCore.Infrastructure.KitInstance;
 using HD2SourceMigration.IasConversion;
 using HD2SourceMigration.IasPackaging;
 using HD2SourceMigration.VpkConversion;
+using HD2SourceModel;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -675,7 +676,10 @@ public sealed class IasModuleService(
     internal Func<OfficialPackagingRequest, CancellationToken, Task<IasPackagingResult>>? OfficialPackaging { get; set; }
 
     internal sealed record OfficialPackagingRequest(string Input, IasDropItemKind Kind, string Name, IasVpkTargets? Targets,
-        IReadOnlyList<string> MaterialVpks, bool RootPatchesOnly);
+        IReadOnlyList<string> MaterialVpks, bool RootPatchesOnly)
+    {
+        public string? ModelStem { get; init; }
+    }
 
     /// <summary>
     /// IAS 2.0 模式下拖入的唯一入口（2.0 的托管 Mod 是官方引导包，所以这里绝不能落到 1.x 的
@@ -701,11 +705,8 @@ public sealed class IasModuleService(
 
         var warnings = new List<string>();
         var (conversions, noModels) = PlanDropConversions(inputs.Except(direct), origins, libraryName, warnings, progress, ct);
-        var (sdk, vpkSetupError, vpkCatalog, resolvedTargets) = OfficialPackaging is null &&
-            conversions.Any(item => UsesVpkTargets(item.Kind))
-            ? await PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct).ConfigureAwait(false)
-            : default;
-        vpkTargets = resolvedTargets ?? vpkTargets;
+        var prepareTargets = new Lazy<Task<(string? Sdk, Exception? Error, IasVpkTargetCatalog? Catalog, IasVpkTargets? Targets)>>(
+            () => PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct));
 
         ct.ThrowIfCancellationRequested();
         var count = 0;
@@ -743,18 +744,21 @@ public sealed class IasModuleService(
             if (conversion.Kind == IasDropItemKind.PatchMod)
                 return await ConvertOfficialPatchAsync(service, storage, officialDirectory, conversion.Path, name,
                     inspected.GetValueOrDefault(conversion.Path), false, progress, Verify, token).ConfigureAwait(false);
+            string? sdk = null;
             if (OfficialPackaging is not null)
                 return await Convert(null).ConfigureAwait(false);
+            var (resolvedSdk, vpkSetupError, vpkCatalog, resolvedTargets) = await prepareTargets.Value.ConfigureAwait(false);
+            sdk = resolvedSdk;
             if (vpkSetupError is not null) throw new InvalidDataException(vpkSetupError.Message, vpkSetupError);
             // 已启用的 2.0 角色占着的底子也要避让；同一批里已分出去的底子由 reserved 记着。
             var occupancy = service.ReadOfficialArchiveOwners(await service.LoadModsAsync(token).ConfigureAwait(false), token);
-            return await IasVpkAllocation.ConvertAsync(vpkTargets!, vpkCatalog!, occupancy, reserved, name, Convert)
+            return await IasVpkAllocation.ConvertAsync((resolvedTargets ?? vpkTargets)!, vpkCatalog!, occupancy, reserved, name, Convert)
                 .ConfigureAwait(false);
 
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
                 PackageRegisterAndEnableAsync(service, storage, officialDirectory, conversion.Path, conversion.Kind, name, targets,
-                    sdk, conversion.MaterialVpks, false, progress, Verify, token);
-        }, ct).ConfigureAwait(false);
+                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem);
+        }, ct, OptionChooser).ConfigureAwait(false);
         return ApplyHalfDropHint(result, halfDropHint);
     }
 
@@ -911,19 +915,20 @@ public sealed class IasModuleService(
     private async Task<IReadOnlyList<string>> PackageRegisterAndEnableAsync(IasDeploymentService service, StoragePaths storage,
         string officialDirectory, string input, IasDropItemKind kind, string name, IasVpkTargets? targets, string? sdk,
         IReadOnlyList<string> materialVpks, bool rootPatchesOnly, IProgress<IasPageProgress> progress,
-        Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct)
+        Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct, string? modelStem = null)
     {
         var stage = ConversionStage(storage);
         try
         {
             IasPackagingResult converted;
             if (OfficialPackaging is { } package)
-                converted = await package(new(input, kind, name, targets, materialVpks, rootPatchesOnly), ct).ConfigureAwait(false);
+                converted = await package(new(input, kind, name, targets, materialVpks, rootPatchesOnly) { ModelStem = modelStem }, ct)
+                    .ConfigureAwait(false);
             else
             {
                 var generator = await service.EnsurePackagingGeneratorAsync(new ProgressAdapter(progress), ct).ConfigureAwait(false);
                 converted = await PackageAsync(service, storage, stage, generator, input, kind, progress, ct, name, sdk, targets,
-                    materialVpks, rootPatchesOnly, preflight: false).ConfigureAwait(false);
+                    materialVpks, rootPatchesOnly, preflight: false, modelStem).ConfigureAwait(false);
             }
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
@@ -969,10 +974,8 @@ public sealed class IasModuleService(
 
         var warnings = new List<string>();
         var (conversions, noModels) = PlanDropConversions(inputs.Except(direct), origins, libraryName, warnings, progress, ct);
-        var (sdk, vpkSetupError, vpkCatalog, resolvedTargets) = conversions.Any(item => UsesVpkTargets(item.Kind))
-            ? await PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct).ConfigureAwait(false)
-            : default;
-        vpkTargets = resolvedTargets ?? vpkTargets;
+        var prepareTargets = new Lazy<Task<(string? Sdk, Exception? Error, IasVpkTargetCatalog? Catalog, IasVpkTargets? Targets)>>(
+            () => PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct));
 
         ct.ThrowIfCancellationRequested();
         var count = 0;
@@ -999,10 +1002,13 @@ public sealed class IasModuleService(
         var result = await AddDropConversionsAsync(conversions, count, warnings, noModels, async (conversion, token) =>
         {
             var name = conversion.Name ?? DropName(conversion.Path);
+            string? sdk = null;
             if (!UsesVpkTargets(conversion.Kind)) return await Convert(null).ConfigureAwait(false);
+            var (resolvedSdk, vpkSetupError, vpkCatalog, resolvedTargets) = await prepareTargets.Value.ConfigureAwait(false);
+            sdk = resolvedSdk;
             if (vpkSetupError is not null) throw new InvalidDataException(vpkSetupError.Message, vpkSetupError);
             var occupancy = await service.GetArchiveOccupancyAsync(token).ConfigureAwait(false);
-            return await IasVpkAllocation.ConvertAsync(vpkTargets!, vpkCatalog!, occupancy, reserved, name, Convert)
+            return await IasVpkAllocation.ConvertAsync((resolvedTargets ?? vpkTargets)!, vpkCatalog!, occupancy, reserved, name, Convert)
                 .ConfigureAwait(false);
 
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
@@ -1012,8 +1018,8 @@ public sealed class IasModuleService(
                     if (verifyLibrary is not null) await verifyLibrary(current, commitToken).ConfigureAwait(false);
                     foreach (var origin in conversion.Origins)
                         await origin.VerifyAsync(commitToken).ConfigureAwait(false);
-                }, conversion.MaterialVpks);
-        }, ct).ConfigureAwait(false);
+                }, conversion.MaterialVpks, modelStem: conversion.ModelStem);
+        }, ct, OptionChooser).ConfigureAwait(false);
         if (directResult is not null)
             result = directResult with
             {
@@ -1085,10 +1091,12 @@ public sealed class IasModuleService(
             }
             else if (item.Sources.Count == 0)
                 warnings.Add($"已跳过不支持的文件：{Path.GetFileName(item.OriginalPath)}");
-            // 源模型（GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat）：一个文件一次转换，不做 VPK 分组，没有材质 VPK。
+            // 源模型由源文件或 GMod 插件根目录提供，不做 VPK 分组。
             foreach (var path in item.Sources)
             {
-                var sourceName = IasPackageDetector.SourceDisplayName(path);
+                var sourceName = Directory.Exists(path)
+                    ? item.Sources.Count == 1 ? DropName(item.OriginalPath) : Path.GetFileName(path)
+                    : IasPackageDetector.SourceDisplayName(path);
                 var name = libraryName is null ? sourceName
                     : item.Sources.Count == 1 && item.Vpks.Count == 0 ? libraryName : $"{libraryName}（{sourceName}）";
                 conversions.Add(new(path, IasDropItemKind.SourceModel, name, [origins[item.OriginalPath]], []));
@@ -1201,7 +1209,10 @@ public sealed class IasModuleService(
     internal static bool UsesVpkTargets(IasDropItemKind kind) => kind is IasDropItemKind.L4d2Vpk or IasDropItemKind.SourceModel;
 
     internal sealed record DropConversion(string Path, IasDropItemKind Kind, string? Name,
-        IReadOnlyList<IasSourceStamp> Origins, IReadOnlyList<string> MaterialVpks);
+        IReadOnlyList<IasSourceStamp> Origins, IReadOnlyList<string> MaterialVpks)
+    {
+        public string? ModelStem { get; init; }
+    }
 
     internal static (IReadOnlyList<VpkModelGroup> Groups, string? NoModelsMessage) PlanDroppedVpks(
         IReadOnlyList<string> paths, List<string> warnings)
@@ -1238,30 +1249,69 @@ public sealed class IasModuleService(
 
     internal static async Task<IasOperationResult> AddDropConversionsAsync(IReadOnlyList<DropConversion> conversions,
         int count, List<string> warnings, string? noModels,
-        Func<DropConversion, CancellationToken, Task<IReadOnlyList<string>>> convert, CancellationToken ct)
+        Func<DropConversion, CancellationToken, Task<IReadOnlyList<string>>> convert, CancellationToken ct,
+        IasOptionChooser? optionChooser = null)
     {
         string? firstFailure = null;
         var downloadFailed = false;
+        var skipped = 0;
         foreach (var conversion in conversions)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                warnings.AddRange(await convert(conversion, ct).ConfigureAwait(false));
+                var selected = await SelectGmodModelAsync(conversion, optionChooser, ct).ConfigureAwait(false);
+                if (selected is null)
+                {
+                    warnings.Add($"已跳过「{conversion.Name ?? DropName(conversion.Path)}」。");
+                    skipped++;
+                    continue;
+                }
+                warnings.AddRange(await convert(selected, ct).ConfigureAwait(false));
                 count++;
             }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 if (IasDownloadFailure.Is(error)) downloadFailed = true;
-                var source = conversion.Kind == IasDropItemKind.L4d2Vpk ? DescribeDropVpk(conversion.Path) : Path.GetFileName(conversion.Path);
+                var source = conversion.Kind == IasDropItemKind.L4d2Vpk ? DescribeDropVpk(conversion.Path)
+                    : Directory.Exists(conversion.Path) ? conversion.Name ?? DropName(conversion.Path) : Path.GetFileName(conversion.Path);
                 var failure = $"添加「{source}」失败：{error.Message}";
                 firstFailure ??= failure;
                 warnings.Add(failure);
             }
         }
+        if (count == 0 && skipped != 0 && firstFailure is null && noModels is null)
+            throw new OperationCanceledException("已跳过 GMod 模型转换。", ct);
         return count == 0
             ? new(false, firstFailure ?? noModels ?? "没有可安装的 IAS 角色。", warnings) { DownloadFailed = downloadFailed }
             : new(true, $"已添加 {count} 个 IAS 角色。", warnings);
+    }
+
+    private static async Task<DropConversion?> SelectGmodModelAsync(DropConversion conversion, IasOptionChooser? choose,
+        CancellationToken ct)
+    {
+        var path = conversion.Path;
+        if (conversion.Kind != IasDropItemKind.SourceModel ||
+            (!path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path))) return conversion;
+        var models = SourceAssetArchive.GetGmodPlayerModels(path);
+        if (models.Count == 0) return conversion;
+        if (models.Count == 1) return conversion with { ModelStem = models[0].Path };
+        if (choose is null) throw new InvalidDataException("此 GMod 包包含多个玩家模型，请在 IAS 页选择一个模型后转换。");
+
+        var duplicateNames = models.GroupBy(model => model.Name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var options = models.Select(model => new IasConversionOption(model.Path,
+            duplicateNames.Contains(model.Name) ? $"{model.Name}（{model.Path}）" : model.Name)).ToArray();
+        var prompt = new IasOptionPrompt(conversion.Name ?? DropName(path), "选择要转换的 GMod 玩家模型。", options, false, [])
+        {
+            SingleChoice = true
+        };
+        var selected = await choose(prompt, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (selected is null) return null;
+        if (selected.Length != 1 || !models.Any(model => model.Path == selected[0]))
+            throw new InvalidDataException("请选择一个有效的 GMod 玩家模型。");
+        return conversion with { ModelStem = selected[0] };
     }
 
     public Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,
@@ -1333,7 +1383,7 @@ public sealed class IasModuleService(
         string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct, string? name = null,
         string? sdk = null, IasVpkTargets? vpkTargets = null,
         Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null, IReadOnlyList<string>? materialVpks = null,
-        bool rootPatchesOnly = false)
+        bool rootPatchesOnly = false, string? modelStem = null)
     {
         var stage = ConversionStage(paths);
         try
@@ -1342,7 +1392,7 @@ public sealed class IasModuleService(
             var installed = service.GetInstalled();
             var generator = service.GeneratorDirectory ?? throw new InvalidOperationException("请先安装 IAS。");
             var converted = await PackageAsync(service, paths, stage, generator, input, kind, progress, ct, name, sdk, vpkTargets,
-                materialVpks, rootPatchesOnly, preflight: true).ConfigureAwait(false);
+                materialVpks, rootPatchesOnly, preflight: true, modelStem).ConfigureAwait(false);
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
             await service.AddAsync([converted.MainModZip!, converted.CompanionZip!],
                 vpk ? IasRoleSource.L4d2Vpk : IasRoleSource.PatchMod, ct, async (snapshot, token) =>
@@ -1364,7 +1414,7 @@ public sealed class IasModuleService(
     private async Task<IasPackagingResult> PackageAsync(IasDeploymentService service, StoragePaths paths, string stage,
         string generator, string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct,
         string? name, string? sdk, IasVpkTargets? vpkTargets, IReadOnlyList<string>? materialVpks, bool rootPatchesOnly,
-        bool preflight)
+        bool preflight, string? modelStem)
     {
         var packaging = new IasPackagingService();
         var vpk = UsesVpkTargets(kind);
@@ -1380,6 +1430,7 @@ public sealed class IasModuleService(
             BoneHashPath = File.Exists(paths.BoneHashesPath) ? paths.BoneHashesPath : null,
             L4d2Directory = Environment.GetEnvironmentVariable("HD2_L4D2_DIR"),
             MaterialVpkPaths = materialVpks ?? [],
+            ModelStem = modelStem,
             Name = name ?? (Directory.Exists(input)
                 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(input)) : Path.GetFileNameWithoutExtension(input))
         };

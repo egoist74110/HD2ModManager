@@ -2356,9 +2356,10 @@ public sealed class SourceMaterialConverter
 
 		// 源侧写在 VMT 里的平涂底色（`$color`）。见 MaterialAppearance.TryParseFlatColor：
 		// 这一键是"没有底色图"那类材质**唯一**的颜色线索，也是下面合成底色的首选颜色。
+		var color = vmt.Value("$color");
 		var declaredFlatRgb = MaterialAppearance.TryParseFlatColor(
-			vmt.Value("$color") ?? vmt.Value("$color2"),
-			out var flatRed, out var flatGreen, out var flatBlue)
+			color ?? vmt.Value("$color2"),
+			out var flatRed, out var flatGreen, out var flatBlue, bracketedLinear: color is null)
 			? new[] { flatRed, flatGreen, flatBlue }
 			: null;
 

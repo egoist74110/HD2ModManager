@@ -137,6 +137,20 @@ public sealed class IasSourceModelDropTests : IDisposable
     }
 
     [Fact]
+    public async Task LooseGmodDoesNotResolveARegistrationUsingAssetsFromAnotherAddon()
+    {
+        WriteFile("add-ons/one/lua/autorun/player.lua", "player_manager.AddValidModel('Player', 'models/player.mdl')");
+        WriteFile("add-ons/one/models/player.mdl");
+        WriteFile("add-ons/two/models/player.vvd");
+        WriteFile("add-ons/two/models/player.dx90.vtx");
+        using var workspace = new IasDropWorkspace();
+
+        var input = await workspace.InspectAsync(Path.Combine(_root, "add-ons"), default);
+
+        Assert.Empty(input.Sources);
+    }
+
+    [Fact]
     public async Task LibraryModWithGModOrPmxSourcesIsASourceCandidateWithItsFormatLabel()
     {
         var gmod = Path.GetDirectoryName(WriteFile("lib/gmod-mod/miku.gma"))!;

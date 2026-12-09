@@ -108,7 +108,7 @@ public sealed class SourceMaterialSource
 			if (string.IsNullOrWhiteSpace(path))
 				continue;
 			var full = Path.GetFullPath(path);
-			if (!File.Exists(full) || !seen.Add(full))
+			if (!Path.Exists(full) || !seen.Add(full))
 				continue;
 			ordered.Add(full);
 		}

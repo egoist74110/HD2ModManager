@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using HD2ModCore.Infrastructure;
+using HD2SourceModel;
 
 namespace HD2ModCore.Ias;
 
@@ -153,6 +154,8 @@ public static class IasPackageDetector
 	private static IasInputKind ClassifyNames(IEnumerable<string> entries)
 	{
 		var kind = IasInputKind.Unsupported;
+		var hasGmodScript = false;
+		var hasSourceMdl = false;
 		foreach (var entry in entries)
 		{
 			if (IsMarker(entry) || entry.EndsWith(".hd2irpack.zip", StringComparison.OrdinalIgnoreCase) ||
@@ -163,7 +166,10 @@ public static class IasPackageDetector
 			else if (kind is IasInputKind.Unsupported or IasInputKind.Archive && HasSourceModelExtension(entry)) kind = IasInputKind.SourceModel;
 			else if (kind == IasInputKind.Unsupported &&
 				Path.GetExtension(entry).ToLowerInvariant() is ".zip" or ".rar" or ".7z") kind = IasInputKind.Archive;
+			hasGmodScript |= SourceAssetArchive.GetLooseGmodRoot(entry) is not null;
+			hasSourceMdl |= entry.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase);
 		}
-		return kind;
+		// 文件清单只能标记待检查的包，真正认定要读 Lua 注册并检查同路径配套文件。
+		return kind == IasInputKind.Unsupported && hasGmodScript && hasSourceMdl ? IasInputKind.Archive : kind;
 	}
 }

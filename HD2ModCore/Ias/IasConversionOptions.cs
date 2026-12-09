@@ -4,7 +4,10 @@ namespace HD2ModCore.Ias;
 
 /// <summary>要让用户选一选的转换前提示。<paramref name="Retry"/> 为 true 表示上一次的选择官方不接受。</summary>
 public sealed record IasOptionPrompt(string RoleName, string Reason, IReadOnlyList<IasConversionOption> Options, bool Retry,
-	IReadOnlyList<string> Preselected);
+	IReadOnlyList<string> Preselected)
+{
+	public bool SingleChoice { get; init; }
+}
 
 /// <summary>返回选中的分支键；null 表示用户跳过这个 Mod。</summary>
 public delegate Task<string[]?> IasOptionChooser(IasOptionPrompt prompt, CancellationToken token);

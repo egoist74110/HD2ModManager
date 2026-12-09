@@ -21,6 +21,16 @@ public interface ISourceAssetArchive : IDisposable
 
 public static class SourceAssetArchive
 {
+	/// <summary>Find the add-on root indicated by a relative autorun script path.</summary>
+	public static string? GetLooseGmodRoot(string relativePath) => GmodAddonArchive.GetRoot(relativePath);
+
+	/// <summary>List registered player models with all three model files present.</summary>
+	public static IReadOnlyList<GmodModelChoice> GetGmodPlayerModels(string path)
+	{
+		using ISourceAssetArchive archive = Directory.Exists(path) ? new GmodAddonArchive(path) : GmaArchive.Open(path);
+		return GmodPlayerModel.Available(archive);
+	}
+
 	public static bool IsSupportedPath(string path) =>
 		HasSourceExtension(path) || PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
@@ -41,6 +51,7 @@ public static class SourceAssetArchive
 
 	public static ISourceAssetArchive Open(string path)
 	{
+		if (Directory.Exists(path)) return new GmodAddonArchive(path);
 		if (IsEmbeddedCharacterPath(path)) return OpenEmbeddedCharacter(path);
 		return path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ? GmaArchive.Open(path) : VpkArchive.Open(path);
 	}

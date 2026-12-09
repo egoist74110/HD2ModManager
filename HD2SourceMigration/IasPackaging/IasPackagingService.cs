@@ -44,15 +44,14 @@ public sealed class IasPackagingService
 		ConvertSourceAsync(vpkPath, options, progress, ct);
 
 	/// <summary>
-	/// 源角色文件入口：接受 <see cref="SourceAssetArchive.IsSupportedPath"/> 认可的全部格式
-	/// （.vpk、.gma、.glb、.fbx、.vrm、.unitypackage、PMX zip、VRChat zip），共用同一条 VPK→IAS 转换链。
+	/// 源角色入口：支持散装 GMod 插件目录及 <see cref="SourceAssetArchive.IsSupportedPath"/> 认可的文件格式。
 	/// </summary>
 	public Task<IasPackagingResult> ConvertSourceAsync(string sourcePath, IasPackagingOptions options,
 		IProgress<string>? progress = null, CancellationToken ct = default) =>
 		ConvertAsync(sourcePath, options, isVpk: true, progress, ct);
 
 	internal const string SourceInputRequirement =
-		"输入必须是存在的受支持角色源文件（.vpk、.gma、.glb、.fbx、.vrm、.unitypackage，或含 PMX / VRChat 模型的 .zip）。";
+		"输入必须是散装 GMod 插件目录或受支持角色源文件（.vpk、.gma、.glb、.fbx、.vrm、.unitypackage、PMX / VRChat .zip）。";
 
 	private async Task<IasPackagingResult> ConvertAsync(string input, IasPackagingOptions options, bool isVpk,
 		IProgress<string>? progress, CancellationToken ct)
@@ -71,8 +70,9 @@ public sealed class IasPackagingService
 			ct.ThrowIfCancellationRequested();
 			ArgumentNullException.ThrowIfNull(options);
 			input = NormalizePath(input, "输入路径");
-			if (isVpk ? !File.Exists(input) || !SourceAssetArchive.IsSupportedPath(input)
-				: !Directory.Exists(input))
+			var isDirectory = Directory.Exists(input);
+			if (isVpk ? !(isDirectory ? SourceAssetArchive.GetGmodPlayerModels(input).Count != 0
+				: File.Exists(input) && SourceAssetArchive.IsSupportedPath(input)) : !isDirectory)
 				throw new ArgumentException(isVpk ? SourceInputRequirement : "输入必须是存在的 patch 目录。");
 			// 自包含来源（GLB / FBX / VRM / Unity 包 / PMX zip / VRChat zip）自带材质；求生 VPK 与 GMod 才需要材质 VPK / L4D2 目录。
 			var embedded = isVpk && SourceAssetArchive.IsEmbeddedCharacterPath(input);
@@ -111,7 +111,7 @@ public sealed class IasPackagingService
 				return new(null, null, null, name, warnings.ToArray(), resolution.Errors);
 
 			foreach (var directory in new[] { gameData, tools.GeneratorDirectory, tools.AqSdkDirectory,
-				isVpk ? null : input, l4d2Directory, options.GeneratorDirectory })
+				isDirectory ? input : null, l4d2Directory, options.GeneratorDirectory })
 			{
 				if (!string.IsNullOrWhiteSpace(directory) && IsWithin(directory, destination))
 					throw new ArgumentException($"输出目录必须位于输入或依赖目录之外：{directory}");

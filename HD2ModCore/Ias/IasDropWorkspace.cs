@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using HD2ModCore.Infrastructure;
+using HD2SourceModel;
 
 namespace HD2ModCore.Ias;
 
@@ -9,7 +10,7 @@ public sealed record IasInputContents(
 {
 	public bool HasExplicitMain { get; init; }
 
-	/// <summary>角色源模型（GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat zip），每个文件一次转换；不含 .vpk。</summary>
+	/// <summary>角色源文件或已解包的 GMod 插件根目录；不含 .vpk。</summary>
 	public IReadOnlyList<string> Sources { get; init; } = [];
 }
 
@@ -104,6 +105,14 @@ public sealed class IasDropWorkspace : IDisposable
 				}
 				foreach (var file in files.Where(file => !IasPackageDetector.IsPatch(file)))
 					await ScanAsync(file, depth).ConfigureAwait(false);
+				var addonRoots = files.Select(file => SourceAssetArchive.GetLooseGmodRoot(Path.GetRelativePath(directory, file)))
+					.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
+				foreach (var relative in addonRoots)
+				{
+					token.ThrowIfCancellationRequested();
+					var addon = relative.Length == 0 ? directory : Path.Combine(directory, relative);
+					if (SourceAssetArchive.GetGmodPlayerModels(addon).Count != 0) sources.Add(addon);
+				}
 				return;
 			}
 

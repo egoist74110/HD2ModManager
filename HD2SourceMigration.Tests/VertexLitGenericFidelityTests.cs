@@ -94,6 +94,35 @@ public sealed class VertexLitGenericFidelityTests : IDisposable
 	}
 
 	[Fact]
+	public void Color2AboveUnitRangeDoesNotDarkenTheTexturedSurface()
+	{
+		var encoderPath = Bc7Encoder.Locate(Environment.GetEnvironmentVariable("HD2_TEXCONV"));
+		Assert.NotNull(encoderPath);
+		var vmt = Encoding.UTF8.GetBytes("""
+			"VertexLitGeneric"
+			{
+				"$basetexture" "models/test/face_color"
+				"$color2" "[1.15 1.15 1.15]"
+				"$translucent" "1"
+				"$alphatest" "1"
+			}
+			""");
+		var vpk = WriteVpk("overbright-color2",
+			("face_color.vmt", "materials/models/test", vmt),
+			("face_color.vtf", "materials/models/test", BuildRgbaVtf(4, 4, (_, _) => (200, 160, 120, 255))));
+		var encoder = new Bc7Encoder(encoderPath);
+		var converter = new SourceMaterialConverter(SourceMaterialSource.Open([vpk]), encoder, Hd2MaterialTemplateLibrary.Locate());
+		var result = converter.Convert("face_color");
+		Assert.True(result.IsValid, string.Join(" / ", result.Diagnostics));
+
+		var texture = result.Textures[0];
+		var rgba = encoder.DecodeToRgba(Hd2TextureAsset.BuildDds(texture.Width, texture.Height, Hd2TextureAsset.Bc7UnormSrgb, [texture.GpuData]));
+		Assert.InRange(rgba[0], 196, 204);
+		Assert.InRange(rgba[1], 156, 164);
+		Assert.InRange(rgba[2], 116, 124);
+	}
+
+	[Fact]
 	public void Color2AndLightwarpSeparateSharedBaseTextureAndPreservePureTexturePackSwapping()
 	{
 		var encoderPath = Bc7Encoder.Locate(Environment.GetEnvironmentVariable("HD2_TEXCONV"));

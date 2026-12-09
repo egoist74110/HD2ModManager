@@ -11,21 +11,27 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     {
         RoleName = prompt.RoleName;
         Title = prompt.Reason;
+        Description = prompt.SingleChoice ? "这次只转换选中的玩家模型。" : "转换前请选一下要转换的外观，选的内容会记在这个角色上。";
         Retry = prompt.Retry;
         PositionText = total > 1 ? $"第 {position} / {total} 个" : "";
-        var groups = IasOptionGroups.Split(prompt.Options);
-        var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
-        var list = groups.Where(IasOptionGroups.IsExclusive)
-            .Select(group => new IasOptionGroupViewModel("选一个", true, group, this)).ToList();
-        if (singles.Length > 0) list.Add(new(list.Count == 0 ? "选择要转换的外观（可多选）" : "可叠加（可多选）", false, singles, this));
-        Groups = list;
+        Groups = prompt.SingleChoice ? [new("选一个", true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);
         // 上次的选择优先；没有时，作者在选项名里标了「必选」的默认勾上（如 Airi 的 RS89 模型和默认配色）。
         foreach (var option in Groups.SelectMany(group => group.Options).Where(option => prompt.Preselected.Count > 0
-            ? prompt.Preselected.Contains(option.Key) : IsMarkedRequired(option.Name)))
+            ? prompt.Preselected.Contains(option.Key) : !prompt.SingleChoice && IsMarkedRequired(option.Name)))
             option.SetSelected(true);
         ConfirmCommand = new(_ => _result.TrySetResult([.. SelectedKeys]), _ => CanConfirm);
         SkipCommand = new(_ => _result.TrySetResult(null));
         Refresh();
+    }
+
+    private IReadOnlyList<IasOptionGroupViewModel> BuildAppearanceGroups(IReadOnlyList<IasConversionOption> options)
+    {
+        var groups = IasOptionGroups.Split(options);
+        var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
+        var list = groups.Where(IasOptionGroups.IsExclusive)
+            .Select(group => new IasOptionGroupViewModel("选一个", true, group, this)).ToList();
+        if (singles.Length > 0) list.Add(new(list.Count == 0 ? "选择要转换的外观（可多选）" : "可叠加（可多选）", false, singles, this));
+        return list;
     }
 
     private static bool IsMarkedRequired(string name) =>
@@ -33,6 +39,7 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
 
     public string RoleName { get; }
     public string Title { get; }
+    public string Description { get; }
     public bool Retry { get; }
     public string PositionText { get; }
     public bool HasPosition => PositionText.Length > 0;

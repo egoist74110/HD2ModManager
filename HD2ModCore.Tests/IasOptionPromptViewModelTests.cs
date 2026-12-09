@@ -27,6 +27,22 @@ public sealed class IasOptionPromptViewModelTests
     }
 
     [Fact]
+    public async Task GmodModelPromptRequiresAnExplicitSingleChoice()
+    {
+        var prompt = new IasOptionPrompt("GMod", "选择玩家模型",
+            [new("a", "A（必选）"), new("b", "B")], false, []) { SingleChoice = true };
+        var card = new IasOptionPromptViewModel(prompt, 1, 1);
+        var group = Assert.Single(card.Groups);
+        Assert.True(group.IsExclusive);
+        Assert.False(card.ConfirmCommand.CanExecute(null));
+
+        group.Options[0].ToggleCommand.Execute(null);
+        group.Options[1].ToggleCommand.Execute(null);
+        card.ConfirmCommand.Execute(null);
+        Assert.Equal(["b"], Assert.IsType<string[]>(await card.Result));
+    }
+
+    [Fact]
     public void CheckOptionsBlockTheirConflictsButStayIndependentOtherwise()
     {
         var card = Create([new("0", "黑", ["1"]), new("1", "白", ["0"]), new("2", "边框")], "0");

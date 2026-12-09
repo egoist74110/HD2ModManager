@@ -116,7 +116,7 @@
                     BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SurfaceCard}">
                 <StackPanel Margin="14,12,14,0" DataContext="{Binding OptionPrompt}">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
-                    <TextBlock Text="转换前请选一下要转换的外观，选的内容会记在这个角色上。" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
+                    <TextBlock Text="{Binding Description}" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
                     <TextBlock Text="{Binding RoleName}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0"/>
                     <ItemsControl ItemsSource="{Binding Groups}">
                         <ItemsControl.ItemTemplate>

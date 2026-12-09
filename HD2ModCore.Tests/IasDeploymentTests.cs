@@ -65,7 +65,7 @@ public sealed class IasDeploymentTests
 			using var stream = zip.CreateEntry("luo/model.pmx").Open();
 			stream.WriteByte(1);
 		}
-		else File.WriteAllText(path, "gma");
+		else WriteEmptyGma(path);
 		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http);
 		var result = await module.AddDroppedAsync(fixture.Service, fixture.Paths, [path],
 			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
@@ -424,7 +424,7 @@ public sealed class IasDeploymentTests
 			using var stream = zip.CreateEntry("luo/model.pmx").Open();
 			stream.WriteByte(1);
 		}
-		else File.WriteAllText(path, "gma");
+		else WriteEmptyGma(path);
 
 		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [path],
 			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
@@ -441,6 +441,74 @@ public sealed class IasDeploymentTests
 		Assert.Equal(Path.GetFileNameWithoutExtension(name.Replace(".pmx.zip", "")), snapshot.Nodes[new(role.SourceId)].Metadata.Name);
 	}
 
+	[Theory]
+	[InlineData(1, false)]
+	[InlineData(2, false)]
+	[InlineData(2, true)]
+	public async Task OfficialLooseGmodDropConvertsOnlyTheSelectedPlayerModel(int players, bool skip)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		var path = Path.Combine(fixture.Root, "loose-gmod.zip");
+		const string root = "外层/addon/";
+		const string first = "models/player/default";
+		const string second = "models/player/alternate";
+		using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+		{
+			var lua = $"player_manager.AddValidModel('Default', '{first}.mdl')\n" +
+				"player_manager.AddValidHands('Default', 'models/hands.mdl', 0, '00000000')\n" +
+				"-- player_manager.AddValidModel('Ignored', 'models/hands.mdl')\n";
+			if (players == 2) lua += $"player_manager.AddValidModel('Alternate', '{second}.mdl')\n";
+			Write(zip, root + "lua/autorun/register.lua", lua);
+			foreach (var stem in new[] { first, second, "models/hands" })
+				foreach (var ext in new[] { ".mdl", ".vvd", ".dx90.vtx" })
+					Write(zip, root + stem + ext, "fixture");
+		}
+		IasOptionPrompt? shown = null;
+		module.OptionChooser = (prompt, _) =>
+		{
+			shown = prompt;
+			return Task.FromResult<string[]?>(skip ? null : [second + ".mdl"]);
+		};
+		Task<HD2ModManager.Services.Ias.IasOperationResult> AddAsync() => module.AddInOfficialModeAsync(fixture.Service,
+			fixture.Paths, [path], new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		if (skip)
+		{
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(AddAsync);
+			Assert.Empty(fixture.Packaged);
+			Assert.Empty(fixture.Worker.Conversions);
+		}
+		else
+		{
+			var result = await AddAsync();
+			Assert.True(result.Success, result.Message);
+			var request = Assert.Single(fixture.Packaged);
+			Assert.Equal((players == 1 ? first : second) + ".mdl", request.ModelStem);
+			Assert.Equal("loose-gmod", request.Name);
+			Assert.False(Directory.Exists(request.Input));
+		}
+		if (players == 1) Assert.Null(shown);
+		else
+		{
+			Assert.NotNull(shown);
+			Assert.True(shown.SingleChoice);
+			Assert.Equal([second + ".mdl", first + ".mdl"], shown.Options.Select(option => option.Key).ToArray());
+		}
+	}
+
+	private static void WriteEmptyGma(string path)
+	{
+		using var writer = new BinaryWriter(File.Create(path));
+		writer.Write("GMAD"u8);
+		writer.Write((byte)3);
+		writer.Write(0UL);
+		writer.Write(0UL);
+		writer.Write(0U); // Four empty null-terminated header fields.
+		writer.Write(1U);
+		writer.Write(0U);
+		writer.Write(0U);
+	}
+
 	[Fact]
 	public async Task OfficialConversionFailureKeepsTheConverterTextAndRemovesTheRegisteredEntry()
 	{
@@ -448,7 +516,7 @@ public sealed class IasDeploymentTests
 		var (module, _) = await OfficialAsync(fixture);
 		fixture.Worker.ConvertFailure = _ => "转换失败：（model_profile.py 第 166 行）";
 		var path = Path.Combine(fixture.Root, "miku.gma");
-		File.WriteAllText(path, "gma");
+		WriteEmptyGma(path);
 
 		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [path],
 			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);

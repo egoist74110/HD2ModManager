@@ -33,7 +33,7 @@ public static class SourceModelLocator
 			throw new InvalidDataException("资源包里没有任何 .mdl 文件。");
 
 		if (string.IsNullOrWhiteSpace(modelStem))
-			return archive is GmaArchive ? GmodPlayerModel.Select(archive) : Largest(models, archive);
+			return archive is GmaArchive or GmodAddonArchive ? GmodPlayerModel.Select(archive) : Largest(models, archive);
 
 		var needle = modelStem.Trim().Replace('\\', '/');
 		var exact = archive.Find(needle.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) ? needle : needle + ".mdl");
@@ -85,7 +85,7 @@ public static class SourceModelLocator
 		ArgumentNullException.ThrowIfNull(archive);
 		var mdl = FindModel(archive, modelStem);
 		var stem = mdl.Path[..^4];
-		if (archive is GmaArchive)
+		if (archive is GmaArchive or GmodAddonArchive)
 		{
 			var vertices = archive.Find(stem + ".vvd");
 			var indices = archive.Find(stem + ".dx90.vtx");
