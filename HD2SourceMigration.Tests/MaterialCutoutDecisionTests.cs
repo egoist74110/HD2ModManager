@@ -40,6 +40,23 @@ public sealed class MaterialCutoutDecisionTests
 		Assert.Equal(expected, SourceMaterialConverter.ResolveAlphaIntent(vmt, alpha));
 	}
 
+	[Theory]
+	[InlineData("NekoToon", "", 100, 0, MaterialAlphaMode.Opaque)]
+	[InlineData("nekotoon", "", 79, 21, MaterialAlphaMode.Opaque)]
+	[InlineData("NekoToon", "$allowalphatocoverage 1", 79, 21, MaterialAlphaMode.Opaque)]
+	[InlineData("NekoToon", "$alphatest 1", 79, 21, MaterialAlphaMode.Cutout)]
+	[InlineData("NekoToon", "$alphatest 1 $allowalphatocoverage 1", 79, 21, MaterialAlphaMode.Translucent)]
+	[InlineData("NekoToon", "$translucent 1", 79, 21, MaterialAlphaMode.Translucent)]
+	[InlineData("NekoToon", "$alpha 0.5", 0, 0, MaterialAlphaMode.Translucent)]
+	[InlineData("NekoToon", "$alpha2 0.5", 0, 0, MaterialAlphaMode.Translucent)]
+	public void NekoToonUsesShaderOpacityMode(string shader, string declaration, int transparent, int intermediate,
+		MaterialAlphaMode expected)
+	{
+		var vmt = VmtDocument.Parse(System.Text.Encoding.UTF8.GetBytes($"\"{shader}\" {{ {declaration} }}"));
+		var alpha = new MaterialAlpha(100 - transparent - intermediate, transparent, intermediate);
+		Assert.Equal(expected, SourceMaterialConverter.ResolveAlphaIntent(vmt, alpha));
+	}
+
 	[Fact]
 	public void KeepsOpaqueMaterialOnAnAtlasUsedByAnExplicitlyTransparentMaterial()
 	{

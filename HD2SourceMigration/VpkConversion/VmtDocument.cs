@@ -50,6 +50,8 @@ public sealed class VmtDocument
 	/// <summary>着色器名（第一个 token），例如 <c>VertexLitGeneric</c>。patch 材质是展开后继承到的那个。</summary>
 	public string Shader { get; }
 
+	internal bool IsNekoToon => Shader.Equals("NekoToon", StringComparison.OrdinalIgnoreCase);
+
 	/// <summary>这份 VMT 是不是 <c>patch</c> 型（include + insert/replace）。</summary>
 	public bool IsPatch { get; }
 
@@ -155,7 +157,7 @@ public sealed class VmtDocument
 	/// 蕾丝件（<c>lace_white_*</c>，18 个）全是这种，它们的 alpha 就是"蕾丝眼"的形状。
 	/// </para>
 	/// </summary>
-	public bool WantsAlphaTest => IsEnabled("$alphatest");
+	public bool WantsAlphaTest => IsEnabled("$alphatest") || NekoToonAlphaToCoverage;
 
 	/// <summary>
 	/// <c>$translucent 1</c>：<b>混合</b>（按 alpha 与背景做 alpha blending，半透明）。
@@ -174,7 +176,7 @@ public sealed class VmtDocument
 	/// 那至少是"看得见、颜色对"，比整片消失好。转换器会把这件事写进报告的提示里。
 	/// </para>
 	/// </summary>
-	public bool WantsTranslucency => IsEnabled("$translucent");
+	public bool WantsTranslucency => IsEnabled("$translucent") || (IsNekoToon && Value("$alpha") is not null);
 
 	/// <summary>
 	/// <c>$allowalphatocoverage 1</c>：<b>抖动透明</b>——用 MSAA 的覆盖位把渐变 alpha 变成
@@ -190,7 +192,10 @@ public sealed class VmtDocument
 	/// 远处被 TAA 累积平均成透明度。实机 A/B 已确认观感与源侧薄纱一致。
 	/// </para>
 	/// </summary>
-	public bool WantsAlphaToCoverage => IsEnabled("$allowalphatocoverage");
+	public bool WantsAlphaToCoverage => IsEnabled("$allowalphatocoverage") || NekoToonAlphaToCoverage;
+
+	// NekoToon promotes $alpha2 to alpha testing with coverage when blending is off.
+	private bool NekoToonAlphaToCoverage => IsNekoToon && Value("$alpha2") is not null && !WantsTranslucency;
 
 	/// <summary>
 	/// 这个材质该走<b>抖动</b>而不是硬裁：源侧要么要混合（<c>$translucent</c>），

@@ -727,6 +727,8 @@ public sealed class SourceMaterialConverter
 		// Alpha-to-coverage modifies alpha testing; it does not enable transparency on its own.
 		if (vmt.WantsTranslucency || (vmt.WantsAlphaTest && vmt.WantsAlphaToCoverage)) return MaterialAlphaMode.Translucent;
 		if (vmt.WantsAlphaTest) return MaterialAlphaMode.Cutout;
+		// NekoToon defaults to opaque even when the base texture carries alpha.
+		if (vmt.IsNekoToon) return MaterialAlphaMode.Opaque;
 		// If the author explicitly enabled alpha on other uses of this atlas,
 		// an unmarked material sharing it uses Source's opaque default.
 		if (atlasHasExplicitOpacity || vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null ||
@@ -2771,10 +2773,10 @@ public sealed class SourceMaterialConverter
 		// translucency fallback. Model conversions keep the source color texture.
 		fullyTransparent = alphaVertices is null && !source.HasEmbeddedPrimary && !IsGeometryCut(stem)
 			&& vmt.WantsTranslucency && !vmt.WantsAlphaTest && !vmt.WantsAdditive && baseAlpha.IsEffectivelyTransparent;
-		var declaredAlpha = vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null;
+		var declaredAlpha = vmt.IsNekoToon || vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null;
 		if (alpha.Total > 0 && (declaredAlpha ? alphaIntent != alpha.Mode : alphaIntent != MaterialAlphaMode.Opaque))
 			notices.Add(declaredAlpha
-				? $"SOURCE_ALPHA_DECLARATION · {stem} / {baseTexture}：VMT={alphaIntent}，UV alpha={alpha}；保留 VMT 声明。"
+				? $"SOURCE_ALPHA_DECLARATION · {stem} / {baseTexture}：VMT={alphaIntent}，UV alpha={alpha}；按材质规则导出。"
 				: $"SOURCE_ALPHA_MODE · {stem} / {baseTexture}：{alpha}");
 
 		var wantsAlphaClip = !fullyTransparent && !IsGeometryCut(stem) && hasSourceOpacity &&
