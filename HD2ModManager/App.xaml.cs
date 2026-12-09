@@ -2,8 +2,11 @@ using System;
 using System.Globalization;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
 using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModManager.Services;
+using HD2ModManager.ViewModels;
 
 namespace HD2ModManager
 {
@@ -12,10 +15,18 @@ namespace HD2ModManager
     /// </summary>
     public partial class App : Application
     {
+        private const int RenderThreadFailureHResult = unchecked((int)0x88980406);
+        private const string SoftwareRenderingArgument = "--software-rendering";
+        private readonly UiExceptionNotice _uiExceptionNotice = new();
         private Guid _diagnosticSessionOperation;
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            if (Array.Exists(e.Args, argument => string.Equals(argument, SoftwareRenderingArgument, StringComparison.OrdinalIgnoreCase)))
+            {
+                RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+                LogService.Info("管理器已按启动参数启用 WPF 软件渲染。");
+            }
             _diagnosticSessionOperation = DiagnosticOperations.Journal.Record(DiagnosticAction.ManagerSession, DiagnosticResult.Started, DiagnosticTrigger.Automatic);
             AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             // 启动时把设置里的三项 lua 相关项同步到静态字段：部署阶段读静态字段，不读磁盘。
@@ -29,10 +40,15 @@ namespace HD2ModManager
             ApplyLocalization();
             DispatcherUnhandledException += (_, args) =>
             {
+                args.Handled = true;
+                if (_uiExceptionNotice.GetMessage(args.Exception) is not { } message)
+                    return;
+
                 RecordUnhandledException(args.Exception);
                 LogService.Error($"Unhandled UI exception: {args.Exception}");
-                MessageBox.Show($"管理器遇到未处理错误，详情已写入 logs：{args.Exception.Message}", "HD2 Mod Manager", MessageBoxButton.OK, MessageBoxImage.Error);
-                args.Handled = true;
+                if (args.Exception.HResult == RenderThreadFailureHResult)
+                    LogRenderFailureContext();
+                MessageBox.Show(message, "HD2 Mod Manager", MessageBoxButton.OK, MessageBoxImage.Error);
             };
             // 命令行程序的位置随布局而变（开发构建在管理器旁边、发布包在 bin\ 下）。
             // 启动时记一条：VPK 导入或换甲失败时，日志里能直接看出当时找的是哪个位置。
@@ -78,6 +94,25 @@ namespace HD2ModManager
             base.OnExit(e);
         }
 
+        private void LogRenderFailureContext()
+        {
+            var shell = MainWindow?.DataContext as ShellViewModel;
+            Window? activeWindow = null;
+            foreach (Window window in Windows)
+            {
+                if (!window.IsActive)
+                    continue;
+
+                activeWindow = window;
+                break;
+            }
+
+            var leftPage = shell?.LeftPage?.GetType().Name ?? "none";
+            var rightPage = shell is { IsSplitView: true } ? shell.RightPage?.GetType().Name : null;
+            var windowType = activeWindow?.GetType().Name ?? "none";
+            LogService.Info($"WPF render failure context: mode={RenderOptions.ProcessRenderMode}, window={windowType}, leftPage={leftPage}, rightPage={rightPage ?? "none"}");
+        }
+
         private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
             if (e.ExceptionObject is Exception exception)
@@ -108,6 +143,24 @@ namespace HD2ModManager
                 typeof(FrameworkElement),
                 new FrameworkPropertyMetadata(
                     System.Windows.Markup.XmlLanguage.GetLanguage(culture.IetfLanguageTag)));
+        }
+
+        internal sealed class UiExceptionNotice
+        {
+            private bool _renderThreadFailureReported;
+
+            internal string? GetMessage(Exception exception)
+            {
+                if (exception.HResult != RenderThreadFailureHResult)
+                    return $"管理器遇到未处理错误，详情已写入 logs：{exception.Message}";
+
+                // The native dialog pumps window messages and WPF can report the failed renderer again.
+                if (_renderThreadFailureReported)
+                    return null;
+
+                _renderThreadFailureReported = true;
+                return "管理器的界面渲染失败，请关闭并重新打开管理器。错误代码 0x88980406，详情已写入日志。";
+            }
         }
     }
 }
