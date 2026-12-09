@@ -307,7 +307,7 @@ public sealed class ArmorMappingPickerPlannerTests
 	}
 
 	[Fact]
-	public async Task BuildBaseCatalog_RealAssetIndex_MatchesExpectedThreeTabCounts()
+	public async Task BuildBaseCatalog_RealAssetIndex_PreservesEligibleEquipmentAndIsolatesNpcs()
 	{
 		var managerRoot = TryFindManagerRootWithAssetIndex();
 		if (managerRoot is null) return;
@@ -328,21 +328,42 @@ public sealed class ArmorMappingPickerPlannerTests
 
 		var baseCatalog = ArmorMappingPickerPlanner.BuildBaseCatalog(catalog);
 
-		Assert.Equal(120, baseCatalog.Sets.Count);   // 116 个玩家套装 + 4 个 NPC
-		Assert.Equal(116, baseCatalog.Armors.Count);   // NPC 不在「护甲」里
-		Assert.Equal(118, baseCatalog.Helmets.Count);
+		// 本机索引随游戏更新变化。用这份索引里的装备验证分组和覆盖范围。
+		foreach (var (kind, rows) in new[]
+		{
+			(GameDataEquipmentKitKind.Armor, baseCatalog.Armors),
+			(GameDataEquipmentKitKind.Helmet, baseCatalog.Helmets),
+		})
+		{
+			var expectedGroups = catalog
+				.Where(entry => entry.KitKind == kind && SectionalExclusivePlanner.IsNamed(entry.DisplayName)
+					&& !KitNonPlayerArmors.IsNonPlayerKit(entry.ItemId, kind))
+				.ToLookup(entry => entry.DisplayName.Trim(), StringComparer.OrdinalIgnoreCase);
+			Assert.NotEmpty(expectedGroups);
+			Assert.Equal(expectedGroups.Count, rows.Count);
+			foreach (var group in expectedGroups)
+			{
+				var row = Assert.Single(rows, candidate => StringComparer.OrdinalIgnoreCase.Equals(candidate.Name, group.Key));
+				Assert.False(row.IsNpc);
+				Assert.Equal(group.Select(entry => entry.ItemId).Order(), row.MemberItemIds.Order());
+			}
+		}
 
-		Assert.DoesNotContain(baseCatalog.Armors, row => row.IsNpc);
-		var npcSet = Assert.Single(baseCatalog.Sets, row => row.MemberItemIds.Contains(KitNonPlayerArmors.DemocracyOfficerArmorId));
-		Assert.True(npcSet.IsNpc);
-		Assert.Equal([KitNonPlayerArmors.DemocracyOfficerArmorId], npcSet.MemberItemIds);   // 不并进任何玩家套装
+		var playerSets = baseCatalog.Sets.Where(row => !row.IsNpc).ToArray();
+		Assert.NotEmpty(playerSets);
+		Assert.All(playerSets, row =>
+		{
+			Assert.Contains(baseCatalog.Armors, armor => armor.MemberItemIds.SequenceEqual(row.ArmorMemberIds));
+			Assert.Contains(baseCatalog.Helmets, helmet => helmet.MemberItemIds.SequenceEqual(row.HelmetMemberIds));
+			Assert.Equal(row.ArmorMemberIds.Concat(row.HelmetMemberIds), row.MemberItemIds);
+		});
+		var setMemberIds = baseCatalog.Sets.SelectMany(row => row.MemberItemIds).ToArray();
+		Assert.Equal(setMemberIds.Length, setMemberIds.Distinct().Count());
 
-		var allMembers = baseCatalog.Sets.SelectMany(r => r.MemberItemIds)
-			.Concat(baseCatalog.Armors.SelectMany(r => r.MemberItemIds))
-			.Concat(baseCatalog.Helmets.SelectMany(r => r.MemberItemIds))
-			.ToHashSet();
-		foreach (var nonPlayerHelmetId in KitNonPlayerArmors.AllHelmetIds)
-			Assert.DoesNotContain(nonPlayerHelmetId, allMembers);
+		var expectedNpcIds = KitNpcRecords.All.Select(record => record.ItemId).Append(KitNonPlayerArmors.DemocracyOfficerArmorId);
+		var npcSets = baseCatalog.Sets.Where(row => row.IsNpc).ToArray();
+		Assert.Equal(expectedNpcIds.Order(), npcSets.Select(row => row.PrimaryItemId).Order());
+		Assert.All(npcSets, row => Assert.Equal([row.PrimaryItemId], row.MemberItemIds));
 	}
 
 	private static string? TryFindManagerRootWithAssetIndex()
