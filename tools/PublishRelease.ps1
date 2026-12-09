@@ -452,6 +452,10 @@ function Publish-ReleaseVariant {
     }
     Invoke-DotNet $cliArguments
 
+    # DebugType=None only covers our own projects; NuGet packages (SkiaSharp ships a 96 MB libSkiaSharp.pdb)
+    # still copy their symbol files. Nothing at runtime reads them, so keep them out of the package.
+    Get-ChildItem -LiteralPath $stageDirectory -Recurse -File -Filter '*.pdb' | Remove-Item -Force
+
     if ($IncludesPrivateRuntime) {
         Copy-PrivateRuntime -Layout $RuntimeLayout -Destination $privateRuntimeDirectory
     }
