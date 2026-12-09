@@ -273,15 +273,20 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public string GfxLoaderText => OfficialGraphics?.Components.Loader switch
     {
         "Mdl" => "当前生效：MDL3 前置",
+        "IasGraphics" => "当前生效：支持 DLSS5 的 IAS 自带前置",
         "Ias" => "当前生效：IAS 自带前置",
         null => "—",
         _ => "当前生效：未识别的前置"
     };
-    // 装了画面组件却不是 MDL3 加载：启动包不会被执行，ReShade 和 DLSS 在游戏里不会出现。
-    public bool ShowGfxLoaderWarning => GfxInstalled && !GfxLoaderIsMdl;
-    public string GfxLoaderWarningText => Mdl3Enabled
-        ? "ReShade 和 DLSS 的启动包只有 MDL3 前置会加载，当前不会生效。点「重新部署 IAS」，选 MDL3 前置。"
-        : "ReShade 和 DLSS 的启动包只有 MDL3 前置会加载，当前不会生效。当前配置里没有检测到 MDL3：请先在模组库里启用它，再点「重新部署 IAS」选 MDL3 前置。";
+    public bool ShowGfxLoaderWarning => GfxInstalled && !GfxLoaderIsMdl &&
+        (OfficialGraphics?.Components.Loader != "IasGraphics" || GfxPackNeedsUpdate);
+    private bool GfxPackNeedsUpdate => OfficialGraphics?.Components.Package is "Different" or "SettingsOnly";
+    public string GfxLoaderWarningText => OfficialGraphics?.Components.Loader switch
+    {
+        "IasGraphics" => "请用本机 IAS 重新生成并部署 DLSS5 启动包。",
+        "Ias" => "检测到旧版 IAS 前置。请重新部署新版「不用 MDL」引导包，并用本机 IAS 重新生成 DLSS5 启动包。",
+        _ => "未检测到支持画面增强的前置。请部署新版 IAS 自带前置或 MDL3 前置。"
+    };
     private bool Mdl3Enabled => _status.Mdl3Enabled;
 
     public Task RedeployLoaderAsync()

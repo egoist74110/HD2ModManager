@@ -280,7 +280,7 @@ public sealed class IasModuleService(
         };
     }
 
-    private static async Task<bool> HasMdl3Async(StoragePaths paths, LibrarySnapshot snapshot, Profile? profile, CancellationToken ct)
+    internal static async Task<bool> HasMdl3Async(StoragePaths paths, LibrarySnapshot snapshot, Profile? profile, CancellationToken ct)
     {
         if (profile is null) return false;
         var scanner = new HD2ModAdaptation.PatchReconstruction.PatchTocScanner();
@@ -715,12 +715,13 @@ public sealed class IasModuleService(
             progress.Report(new("正在登记 IAS 主包与配套包…", null, null, true));
             try
             {
-                await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
+                var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
                     direct, null, ct, async (_, token) =>
                     {
                         foreach (var item in direct)
                             await origins[item.OriginalPath].VerifyAsync(token).ConfigureAwait(false);
                     }), ct).ConfigureAwait(false);
+                if (warning is not null) warnings.Add(warning);
                 count++;
             }
             catch (Exception error) when (conversions.Count != 0 && error is not OperationCanceledException)
@@ -790,13 +791,14 @@ public sealed class IasModuleService(
     /// 2.0 各分支共用的最后一步：把角色登记成库里的 IAS 角色（主包 + 配套包），交官方转换器转成 2.0 包并启用。
     /// 转换或启用失败时，把这次新登记的库条目清掉，不留半成品。
     /// </summary>
-    internal static async Task RegisterAndEnableOfficialAsync(IasDeploymentService service, string officialDirectory,
+    internal static async Task<string?> RegisterAndEnableOfficialAsync(IasDeploymentService service, string officialDirectory,
         Func<Task<IasRegisteredRole>> register, CancellationToken ct)
     {
         var registered = await register().ConfigureAwait(false);
         try
         {
-            await service.SetOfficialRoleEnabledAsync(registered.ModId, true, officialDirectory, ct).ConfigureAwait(false);
+            var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(registered.ModId, true, officialDirectory, ct).ConfigureAwait(false);
+            return warning;
         }
         catch
         {
@@ -874,8 +876,8 @@ public sealed class IasModuleService(
         try
         {
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
-            await service.SetOfficialRoleEnabledAsync(sourceId, true, officialDirectory, ct).ConfigureAwait(false);
-            return [];
+            var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(sourceId, true, officialDirectory, ct).ConfigureAwait(false);
+            return warning is null ? [] : [warning];
         }
         catch (Exception error) when (error is not OperationCanceledException && NeedsCompanion(error.Message))
         {
@@ -932,9 +934,9 @@ public sealed class IasModuleService(
             }
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
-            await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
+            var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
                 [converted.MainModZip!, converted.CompanionZip!], name, ct, verify), ct).ConfigureAwait(false);
-            return converted.Warnings;
+            return warning is null ? converted.Warnings : [.. converted.Warnings, warning];
         }
         finally { IasFileTree.Delete(stage); }
     }

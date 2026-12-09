@@ -1832,24 +1832,25 @@ public sealed class IasPageViewModelTests
     }
 
     [Theory]
-    [InlineData("Ias", true, false)]
-    [InlineData("Ias", false, false)]
-    [InlineData("Mdl", true, true)]
-    public async Task OfficialGraphicsShowsWhichLoaderIsActiveAndWarnsWhenItIsNotMdl3(string loader, bool mdl3Enabled, bool isMdl)
+    [InlineData("Ias", "Current", "当前生效：IAS 自带前置", true)]
+    [InlineData("Mdl", "Current", "当前生效：MDL3 前置", false)]
+    [InlineData("IasGraphics", "Current", "当前生效：支持 DLSS5 的 IAS 自带前置", false)]
+    [InlineData("IasGraphics", "Different", "当前生效：支持 DLSS5 的 IAS 自带前置", true)]
+    [InlineData("IasGraphics", "SettingsOnly", "当前生效：支持 DLSS5 的 IAS 自带前置", true)]
+    [InlineData("IasGraphics", "Missing", "当前生效：支持 DLSS5 的 IAS 自带前置", false)]
+    public async Task OfficialGraphicsUsesClientLoaderAndPackStatus(string loader, string packStatus, string text, bool warns)
     {
         using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
         var service = new ServiceStub(IasStatusKind.Installed)
         {
             UsesOfficialBootstrap = true,
-            Mdl3Enabled = mdl3Enabled,
-            OfficialGraphics = new(new("NeuralRendering", true, true, false, "Current", loader), true, true)
+            OfficialGraphics = new(new("NeuralRendering", true, true, false, packStatus, loader), true, true)
         };
         using var page = CreatePage(service, installerUpdates: fixture.Updates);
         await page.EnterAsync();
 
-        Assert.Equal(isMdl ? "当前生效：MDL3 前置" : "当前生效：IAS 自带前置", page.GfxLoaderText);
-        Assert.Equal(!isMdl, page.ShowGfxLoaderWarning);
-        if (!isMdl) Assert.Equal(mdl3Enabled, !page.GfxLoaderWarningText.Contains("没有检测到 MDL3"));
+        Assert.Equal(text, page.GfxLoaderText);
+        Assert.Equal(warns, page.ShowGfxLoaderWarning);
     }
 
     [Theory]

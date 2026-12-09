@@ -29,6 +29,8 @@ public sealed record IasWorkerRequest(
 {
 	public bool IsolatedRead { get; init; }
 	public IasNativeRoleInputs? NativeRole { get; init; }
+	/// <summary>用于回归对照，保持安装包内的官方模型转换器原样运行。</summary>
+	public bool DisableLegacyRoleAdaptation { get; init; }
 	/// <summary><c>inspect-official-inputs</c> 要检查的路径。</summary>
 	public string[]? InspectPaths { get; init; }
 }

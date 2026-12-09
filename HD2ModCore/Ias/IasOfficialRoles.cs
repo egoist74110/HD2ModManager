@@ -145,9 +145,18 @@ public sealed partial class IasDeploymentService
 
 	public async Task<string> SetOfficialRoleEnabledAsync(Guid source, bool enabled, string? officialDirectory, CancellationToken token)
 	{
+		var (message, warning) = await SetOfficialRoleEnabledWithDiagnosticAsync(source, enabled, officialDirectory, token).ConfigureAwait(false);
+		return warning is null ? message : $"{message}\n{warning}";
+	}
+
+	/// <summary>启停角色，并回传成功转换时的适配诊断供批量导入界面显示。</summary>
+	public async Task<(string Message, string? Warning)> SetOfficialRoleEnabledWithDiagnosticAsync(Guid source, bool enabled,
+		string? officialDirectory, CancellationToken token)
+	{
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
 		Guid? stamped = null;
 		string[]? chosen = null;
+		string? conversionWarning = null;
 		var message = await ChangeAsync(async (tx, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
@@ -188,7 +197,7 @@ public sealed partial class IasDeploymentService
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
 				var model = await new ModExporter(_paths).ExportForIasAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
-				chosen = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
+				(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
 					companion, token).ConfigureAwait(false);
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,
 					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
@@ -204,14 +213,14 @@ public sealed partial class IasDeploymentService
 		// 转换器版本只在事务成功后记录，回滚时旧成品仍按旧版本处理。
 		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
 		if (chosen is not null) WriteSelection(source, chosen);
-		return message;
+		return (message, conversionWarning);
 	}
 
 	/// <summary>
 	/// 调官方转换器。官方说这个 Mod 要先选外观时，用库里记着的上次选择（还有效就直接用），
 	/// 否则请用户选；用户选择后重试，跳过则按取消处理。返回实际用于转换的选择，没有选择时为 null。
 	/// </summary>
-	private async Task<string[]?> ConvertWithChoiceAsync(Guid source, string name, string officialDirectory, string backup,
+	private async Task<(string[]? Branches, string? Warning)> ConvertWithChoiceAsync(Guid source, string name, string officialDirectory, string backup,
 		string output, string model, string? companion, CancellationToken token)
 	{
 		var branches = ReadSelection(source);
@@ -220,12 +229,12 @@ public sealed partial class IasDeploymentService
 		{
 			try
 			{
-				await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
+				var warning = await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
 					string.Empty, backup, output, string.Empty, "2.0")
 				{
 					NativeRole = new(model, companion) { Branches = branches }
 				}, token).ConfigureAwait(false);
-				return branches;
+				return (branches, warning);
 			}
 			catch (IasOptionsRequiredException need)
 			{

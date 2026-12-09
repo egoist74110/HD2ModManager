@@ -143,11 +143,14 @@ public sealed class IasDeploymentTests
 	{
 		using var fixture = await Fixture.CreateAsync();
 		var (module, client) = await OfficialAsync(fixture);
+		const string warning = "IAS 旧角色适配已跳过：convert.py 的入口锚点缺失。";
+		fixture.Worker.ConvertWarning = warning;
 
 		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
 			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
 
 		Assert.True(result.Success, result.Message);
+		Assert.Contains(warning, result.Warnings);
 		var conversion = Assert.Single(fixture.Worker.Conversions);
 		Assert.NotNull(conversion.Companion);
 		Assert.Equal(client, Assert.Single(fixture.Worker.Requests, request => request.Command == "convert-official-role").Components);
@@ -2154,6 +2157,7 @@ public sealed class IasDeploymentTests
 		internal Func<string, IasOfficialInput>? Inspect { get; set; }
 		internal Func<IasNativeRoleInputs, string?>? ConvertFailure { get; set; }
 		internal Func<IasNativeRoleInputs, IasWorkerResponse?>? ConvertResponse { get; set; }
+		internal string? ConvertWarning { get; set; }
 		private string GraphicsPath => Path.Combine(runtime, "graphics.json");
 		private IasGraphicsState ReadGraphics() => File.Exists(GraphicsPath)
 			? JsonSerializer.Deserialize<IasGraphicsState>(File.ReadAllText(GraphicsPath))! : new(false, IasDlssMode.Off);
@@ -2187,12 +2191,12 @@ public sealed class IasDeploymentTests
 								Options = new[] { new { Name = "启用", Include = new[] { "Addon" } } }
 							}));
 							Write(zip, "Addon/a7c4c9d700000000.patch_0", "converted-" + Conversions.Count);
-							return Task.FromResult(new IasWorkerResponse(true));
+							return Task.FromResult(new IasWorkerResponse(true, ConvertWarning));
 						}
 						Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Converted" }));
 						Write(zip, "a7c4c9d700000000.patch_0", "converted-" + Conversions.Count);
 					}
-					return Task.FromResult(new IasWorkerResponse(true));
+					return Task.FromResult(new IasWorkerResponse(true, ConvertWarning));
 				case "official-graphics-install":
 				case "official-graphics-uninstall":
 					return Task.FromResult(new IasWorkerResponse(true));

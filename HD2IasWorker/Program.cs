@@ -13,14 +13,19 @@ Console.OutputEncoding = Encoding.UTF8;
 var output = Console.Out;
 Console.SetOut(Console.Error);
 IasWorkerResponse response;
+string? adaptationWarning = null;
 try
 {
 	var request = JsonSerializer.Deserialize<IasWorkerRequest>(Console.In.ReadToEnd())
 		?? throw new InvalidDataException("缺少 IAS worker 请求。");
 	if (request.Command == "convert-official-role")
 	{
-		await OfficialRoleConverter.RunAsync(request);
-		response = new(true);
+		await OfficialRoleConverter.RunAsync(request, warning =>
+		{
+			adaptationWarning = warning;
+			Console.Error.WriteLine(warning);
+		});
+		response = new(true, adaptationWarning);
 	}
 	else if (request.Command == "inspect-official-inputs")
 		response = new(true, JsonSerializer.Serialize(await OfficialRoleConverter.InspectAsync(request)));
@@ -39,10 +44,12 @@ catch (Exception exception)
 	var cause = exception;
 	while (cause is TargetInvocationException { InnerException: { } inner }) cause = inner;
 	Console.Error.WriteLine(cause);
-	response = new(false, Error: cause is UnauthorizedAccessException ? "访问 IAS 文件被拒绝。" : cause.Message,
+	var error = cause is UnauthorizedAccessException ? "访问 IAS 文件被拒绝。" : cause.Message;
+	if (adaptationWarning is not null) error += "\n" + adaptationWarning;
+	response = new(false, Error: error,
 		ErrorKind: cause is ReShadeConflictException ? IasWorkerErrorKind.ReShadeConflict :
 			cause is OptionsRequiredException ? IasWorkerErrorKind.OptionsRequired : null,
-		Value: (cause as OptionsRequiredException)?.Payload);
+		Value: cause is OptionsRequiredException options ? options.Payload(error) : null);
 }
 output.WriteLine(JsonSerializer.Serialize(response));
 return response.Success ? 0 : 1;
@@ -51,12 +58,12 @@ sealed class ReShadeConflictException(string message) : InvalidOperationExceptio
 
 sealed class OptionsRequiredException(string message, IasConversionOption[] options) : InvalidOperationException(message)
 {
-	internal string Payload { get; } = JsonSerializer.Serialize(new IasOptionsRequest(message, options));
+	internal string Payload(string reason) => JsonSerializer.Serialize(new IasOptionsRequest(reason, options));
 }
 
 static class OfficialRoleConverter
 {
-	internal static async Task RunAsync(IasWorkerRequest request)
+	internal static async Task RunAsync(IasWorkerRequest request, Action<string> warn)
 	{
 		var inputs = request.NativeRole ?? throw new InvalidDataException("缺少 IAS 2.0 模型转换源。");
 		await WithClientAsync(request, async client =>
@@ -64,15 +71,19 @@ static class OfficialRoleConverter
 			var method = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetMethod("Run",
 				[typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(Action<string>), typeof(CancellationToken)]);
 			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
-			var adaptation = IasLegacyRoleCompatibility.FindAdaptation(AppContext.BaseDirectory, inputs.Companion);
-			// Ask before staging, so a cancelled prompt or a retry has no staged converter to clean up.
-			var chosen = adaptation == IasLegacyRoleCompatibility.Adaptation.AiriColorChoice
-				? await ReadSelectionAsync(client, inputs, airiColors: true) : null;
-			var staged = IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, adaptation, request.Backup);
+			var staged = request.DisableLegacyRoleAdaptation ? null
+				: IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup, warn);
+			var chosen = staged?.Role switch
+			{
+				null => await ReadSelectionAsync(client, inputs),
+				IasLegacyRoleCompatibility.Adaptation.AiriColorChoice => await ReadSelectionAsync(client, inputs, airiColors: true),
+				_ => null,
+			};
 			if (staged is not null)
-				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged + Path.DirectorySeparatorChar);
-			else
-				chosen = await ReadSelectionAsync(client, inputs);
+			{
+				Console.Error.WriteLine($"IAS 旧角色适配：{staged.Role}");
+				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged.Directory + Path.DirectorySeparatorChar);
+			}
 			var conversion = chosen is null
 				? method.Invoke(null, [
 					request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
@@ -195,7 +206,6 @@ static class OfficialRoleConverter
 					if (input.Kind == "options" && arguments.Length == 4 &&
 						IasLegacyRoleCompatibility.ReadManifestValue(input.Path, "manifest.json", IasLegacyRoleCompatibility.ManifestKey)
 							== IasLegacyRoleCompatibility.AiriGroup &&
-						IasLegacyRoleCompatibility.IsVerifiedAiriWorker(AppContext.BaseDirectory) &&
 						itemType.GetProperty("Manifest")?.GetValue(item) is string fingerprint)
 					{
 						var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, new[] { "0" });

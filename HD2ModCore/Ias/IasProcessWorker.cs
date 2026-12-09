@@ -55,15 +55,15 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		var sourceExe = Path.Combine(sourceDirectory, "HD2IasWorker.exe");
 		if (!File.Exists(sourceExe)) throw new FileNotFoundException("未找到 IAS 部署 worker。", sourceExe);
 		var copy = Stopwatch.StartNew();
-		var nativeRole = request.Command is "convert-official-role" or "inspect-official-inputs";
-		var readOnly = nativeRole || request.Command == "archive-occupancy" && request.Argument == "*" ||
+		var usesOfficialClient = request.Command is "convert-official-role" or "inspect-official-inputs" or "official-graphics-pack";
+		var readOnly = usesOfficialClient || request.Command == "archive-occupancy" && request.Argument == "*" ||
 			request.IsolatedRead && request.Command is "companion-archives" or "retarget-patch-keys";
 		var destination = readOnly ? start.Environment["TEMP"]! : workerDirectory;
 		Directory.CreateDirectory(destination);
 		if (readOnly)
 		{
 			// 扫描沿用已安装的运行依赖，worker 本身和日志只写一次性目录。
-			if (!nativeRole && Directory.Exists(workerDirectory))
+			if (!usesOfficialClient && Directory.Exists(workerDirectory))
 				foreach (var file in Directory.EnumerateFiles(workerDirectory))
 					IasFileTree.Copy(file, IasFileTree.Under(destination, Path.GetFileName(file)));
 			start.FileName = Path.Combine(destination, "HD2IasWorker.exe");
