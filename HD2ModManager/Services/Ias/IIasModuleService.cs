@@ -17,6 +17,8 @@ public interface IIasModelFitService
 
 public interface IIasModuleService
 {
+    /// <summary>转换前官方要求用户选外观时的回调（页面设置）；默认实现忽略。</summary>
+    IasOptionChooser? OptionChooser { get => null; set { } }
     bool IsGameRunning();
     Task<bool> RecoverPendingAsync(CancellationToken ct);
     Task<IasPageStatus> GetStatusAsync(CancellationToken ct);
@@ -37,6 +39,20 @@ public interface IIasModuleService
     Task<IasOperationResult> AdoptLibraryRoleAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct);
     Task<IasOperationResult> SetReShadeAsync(bool enabled, bool acknowledgeRisk, IProgress<IasPageProgress> progress, CancellationToken ct);
     Task<IasOperationResult> SetDlssAsync(IasDlssMode mode, IProgress<IasPageProgress> progress, CancellationToken ct);
+    /// <summary>IAS 2.0 的画面增强（官方客户端的画面组件 + DLSS 启动包）。1.x 与测试替身不支持。</summary>
+    Task<IasOperationResult> InstallOfficialGraphicsAsync(bool shader, bool fog, bool cape, IProgress<IasPageProgress> progress,
+        CancellationToken ct) => Task.FromResult(new IasOperationResult(false, "当前不支持安装画面组件。", []));
+    /// <summary>只开关画面增强（撤下或加回 DLSS 启动包），不动已装的组件。</summary>
+    Task<IasOperationResult> SetOfficialGraphicsEnabledAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        Task.FromResult(new IasOperationResult(false, "当前不支持开关画面增强。", []));
+    Task<IasOperationResult> UninstallOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        Task.FromResult(new IasOperationResult(false, "当前不支持卸载画面组件。", []));
+    /// <summary>用选定的前置（MDL3 或 IAS 自带）重新部署 IAS 官方引导包。</summary>
+    Task<IasOperationResult> RedeployBootstrapAsync(bool useMdl, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        Task.FromResult(new IasOperationResult(false, "当前不支持重新部署 IAS。", []));
+    /// <summary>成功时 Message 是官方逐项检查的结果（多行）。</summary>
+    Task<IasOperationResult> CheckOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        Task.FromResult(new IasOperationResult(false, "当前不支持检查画面组件。", []));
     Task<IasOperationResult> TurnOffManagerFeaturesAsync(bool physics, bool builtInLua, CancellationToken ct);
     Task<IasOperationResult> AddAsync(IReadOnlyList<string> paths, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null);
@@ -68,6 +84,10 @@ public sealed record IasPageStatus(
     public bool HasGraphicsPackages { get; init; }
     public bool GraphicsRiskAcknowledged { get; init; }
     public string? GraphicsError { get; init; }
+    /// <summary>IAS 2.0（官方引导）模式下官方客户端读出的画面组件状态；读不到为 null。</summary>
+    public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
+    /// <summary>当前配置里是否启用了 MDL3 前置（官方引导模式下判断）。</summary>
+    public bool Mdl3Enabled { get; init; }
 }
 
 public enum IasCharacterSource { IasPackage, PatchMod, L4d2Vpk }

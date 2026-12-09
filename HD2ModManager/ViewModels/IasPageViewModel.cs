@@ -47,6 +47,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         IasModuleService.OfficialReleaseUrl, null, null);
     private bool _active;
     private bool _disposed;
+    private IasOptionPromptViewModel? _optionPrompt;
+    private readonly SemaphoreSlim _optionGate = new(1, 1);
+    private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private bool _refreshPending;
     private bool _recoveryPending;
     private DispatcherTimer? _gameProcessTimer;
@@ -93,6 +96,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         VpkArmor = new("护甲", choice => SaveVpkTarget(false, choice));
         VpkHelmet = new("头盔", choice => SaveVpkTarget(true, choice));
         Title = "IAS 综合护甲系统";
+        _service.OptionChooser = ChooseOptionsAsync;
 
         PrimaryCommand = new(_ => ExecutePrimaryAsync(), _ => CanWrite && PrimaryActionText is not null);
         UninstallCommand = new(_ => UninstallAsync(), _ => CanWrite && ShowUninstallIas);
@@ -143,6 +147,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SelectDlssCommand = new(value => SetDlssAsync((IasDlssMode)value!),
             value => value is IasDlssMode mode && CanSelectDlss(mode));
         RepairGraphicsCommand = new(_ => RunOperationAsync(_service.InstallOrUpdateAsync), _ => CanWrite && IsReady && ShowGraphicsRepair);
+        RedeployLoaderCommand = new(_ => RedeployLoaderAsync(), _ => CanWrite && UsesOfficialBootstrap && HasOfficialClient);
+        InstallGraphicsCommand = new(_ => InstallGraphicsAsync(), _ => CanEditGraphics && (!GfxInstalled || GfxDirty));
+        ToggleGfxEnabledCommand = new(_ => SetGraphicsEnabledAsync(!GfxEnabled), _ => CanEditGraphics && GfxInstalled);
+        UninstallGraphicsCommand = new(_ => UninstallGraphicsAsync(), _ => CanEditGraphics && (GfxInstalled || OfficialGraphics?.PackInLibrary == true));
+        CheckGraphicsCommand = new(_ => CheckGraphicsAsync(), _ => CanEditGraphics && GfxInstalled);
+        ToggleGfxShaderCommand = new(_ => { _gfxShader = !GfxShader; NotifyState(); }, _ => CanEditGraphics);
+        ToggleGfxFogCommand = new(_ => { _gfxFog = !GfxFog; NotifyState(); }, _ => CanEditGraphics && GfxShader);
+        ToggleGfxCapeCommand = new(_ => { _gfxCape = !GfxCape; NotifyState(); }, _ => CanEditGraphics && GfxShader);
     }
 
     public AsyncRelayCommand PrimaryCommand { get; }
@@ -173,6 +185,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ToggleReShadeCommand { get; }
     public AsyncRelayCommand SelectDlssCommand { get; }
     public AsyncRelayCommand RepairGraphicsCommand { get; }
+    public AsyncRelayCommand RedeployLoaderCommand { get; }
+    public AsyncRelayCommand InstallGraphicsCommand { get; }
+    public AsyncRelayCommand ToggleGfxEnabledCommand { get; }
+    public AsyncRelayCommand UninstallGraphicsCommand { get; }
+    public AsyncRelayCommand CheckGraphicsCommand { get; }
+    public RelayCommand ToggleGfxShaderCommand { get; }
+    public RelayCommand ToggleGfxFogCommand { get; }
+    public RelayCommand ToggleGfxCapeCommand { get; }
     public AsyncRelayCommand RefreshRolesCommand { get; }
     public AsyncRelayCommand SwapCharacterCommand { get; }
     public RelayCommand OpenLibraryCharacterCommand { get; }
@@ -211,7 +231,105 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool DlssNeuralRendering => DlssMode == IasDlssMode.NeuralRendering;
     public bool CanToggleReShade => CanWrite && IsReady && _status.Graphics is not null && (_status.HasGraphicsPackages || ReShadeEnabled);
     public bool CanToggleDlss => CanWrite && IsReady && ReShadeEnabled;
-    public bool ShowGraphicsRepair => HasInstalledVersion && !_status.HasGraphicsPackages && _status.Graphics is not null;
+    // ---- IAS 2.0 画面增强：官方客户端的画面组件 + DLSS 启动包 ----
+    private static readonly IasConfirmation OfficialGraphicsRiskConfirmation = new("安装画面组件？",
+        "ReShade 和 DLSS 会注入游戏画面；联网游戏存在被反作弊误判的可能，出问题请卸载。确认后才会写入文件。", "我了解，继续");
+    private bool? _gfxShader, _gfxFog, _gfxCape;   // 还没应用的开关改动；null 表示跟随官方状态
+    private string? _gfxCheckText;
+
+    public IasOfficialGraphicsStatus? OfficialGraphics => _status.OfficialGraphics;
+    public bool ShowOfficialGraphics => UsesOfficialBootstrap;
+    public bool ShowLegacyGraphics => !UsesOfficialBootstrap;
+    private bool CanEditGraphics => CanWrite && OfficialGraphics is not null;
+    public bool GfxEditable => CanEditGraphics;
+    public bool GfxInstalled => OfficialGraphics?.Installed == true;
+    public bool GfxShader => _gfxShader ?? OfficialGraphics?.Components.Shader ?? true;
+    public bool GfxFog => GfxShader && (_gfxFog ?? OfficialGraphics?.Components.Fog ?? true);
+    public bool GfxCape => GfxShader && (_gfxCape ?? OfficialGraphics?.Components.Cape ?? false);
+    public bool GfxFogEditable => CanEditGraphics && GfxShader;
+    public bool GfxDirty => OfficialGraphics is { Installed: true } graphics && (GfxShader != graphics.Components.Shader ||
+        GfxFog != graphics.Components.Fog || GfxCape != graphics.Components.Cape);
+    public bool GfxPackDeployed => OfficialGraphics?.PackDeployed == true;
+    /// <summary>画面增强是否开着：组件已装且启动包在当前配置里。</summary>
+    public bool GfxEnabled => GfxInstalled && GfxPackDeployed;
+
+    public Task SetGraphicsEnabledAsync(bool enabled) => !CanEditGraphics || !GfxInstalled || enabled == GfxEnabled
+        ? Task.CompletedTask
+        : RunOperationAsync((progress, ct) => _service.SetOfficialGraphicsEnabledAsync(enabled, progress, ct));
+    public bool ShowGfxError => OfficialGraphics is null && GraphicsError is not null;
+    public string? GfxCheckText => _gfxCheckText;
+    public bool HasGfxCheckText => _gfxCheckText is not null;
+    public string GfxInstallLabel => GfxInstalled ? "应用更改" : "安装组件";
+    public string GfxComponentText => OfficialGraphics is not { } graphics ? "正在读取…" : graphics.Components.Variant switch
+    {
+        null => "未安装",
+        "NeuralRendering" => "已安装 · DLSS5 神经渲染",
+        "EffectsOnly" => "已安装 · 仅 ReShade 效果",
+        _ => "已安装 · 旧版帧生成组件（点「应用更改」换成 DLSS5）"
+    };
+    public string GfxPackText => OfficialGraphics is null ? "—" : GfxPackDeployed ? "已部署（画面增强已打开）" :
+        GfxInstalled ? "已关闭（组件仍保留）" : "等待组件";
+    public bool GfxLoaderIsMdl => OfficialGraphics?.Components.Loader == "Mdl";
+    public string GfxLoaderText => OfficialGraphics?.Components.Loader switch
+    {
+        "Mdl" => "当前生效：MDL3 前置",
+        "Ias" => "当前生效：IAS 自带前置",
+        null => "—",
+        _ => "当前生效：未识别的前置"
+    };
+    // 装了画面组件却不是 MDL3 加载：启动包不会被执行，ReShade 和 DLSS 在游戏里不会出现。
+    public bool ShowGfxLoaderWarning => GfxInstalled && !GfxLoaderIsMdl;
+    public string GfxLoaderWarningText => Mdl3Enabled
+        ? "ReShade 和 DLSS 的启动包只有 MDL3 前置会加载，当前不会生效。点「重新部署 IAS」，选 MDL3 前置。"
+        : "ReShade 和 DLSS 的启动包只有 MDL3 前置会加载，当前不会生效。当前配置里没有检测到 MDL3：请先在模组库里启用它，再点「重新部署 IAS」选 MDL3 前置。";
+    private bool Mdl3Enabled => _status.Mdl3Enabled;
+
+    public Task RedeployLoaderAsync()
+    {
+        if (!CanWrite || !UsesOfficialBootstrap) return Task.CompletedTask;
+        return RunExclusiveAsync(async () =>
+        {
+            if (_dialogs.ChooseBootstrapLoader(Mdl3Enabled) is not bool useMdl || !_active) return;
+            await ExecuteOperationAsync((progress, ct) => _service.RedeployBootstrapAsync(useMdl, progress, ct));
+        });
+    }
+
+    private async Task InstallGraphicsAsync()
+    {
+        if (!CanEditGraphics) return;
+        var firstInstall = !GfxInstalled;
+        await RunExclusiveAsync(async () =>
+        {
+            if (firstInstall && !_dialogs.Confirm(OfficialGraphicsRiskConfirmation).HasValue) return;
+            var (shader, fog, cape) = (GfxShader, GfxFog, GfxCape);
+            if (!_active) return;
+            if (await ExecuteOperationAsync((progress, ct) => _service.InstallOfficialGraphicsAsync(shader, fog, cape, progress, ct)))
+                (_gfxShader, _gfxFog, _gfxCape, _gfxCheckText) = (null, null, null, null);
+        });
+    }
+
+    private Task UninstallGraphicsAsync() => !CanEditGraphics ? Task.CompletedTask : ConfirmAndRunAsync(
+        new("卸载画面组件", "将卸载 ReShade、DLSS 组件，并把 DLSS 启动包从模组库和配置里移除。", "卸载"),
+        async (_, progress, ct) =>
+        {
+            var result = await _service.UninstallOfficialGraphicsAsync(progress, ct);
+            if (result.Success) (_gfxShader, _gfxFog, _gfxCape, _gfxCheckText) = (null, null, null, null);
+            return result;
+        });
+
+    private Task CheckGraphicsAsync() => !CanEditGraphics ? Task.CompletedTask : RunExclusiveAsync(async () =>
+    {
+        if (!_active) return;
+        await ExecuteOperationAsync(async (progress, ct) =>
+        {
+            var result = await _service.CheckOfficialGraphicsAsync(progress, ct);
+            if (!result.Success) return result;
+            _gfxCheckText = result.Message;
+            return new(true, "检查完成。", []);
+        });
+    });
+
+    public bool ShowGraphicsRepair =>HasInstalledVersion && !_status.HasGraphicsPackages && _status.Graphics is not null;
     public string? GraphicsError => _status.GraphicsError;
     public bool HasGraphicsError => GraphicsError is not null;
     private bool CanSelectDlss(IasDlssMode mode) => CanToggleDlss &&
@@ -401,9 +519,44 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
     }
 
+    /// <summary>转换前需要用户选外观时显示的卡片；没有要选的时候为 null。</summary>
+    public IasOptionPromptViewModel? OptionPrompt
+    {
+        get => _optionPrompt;
+        private set { if (SetField(ref _optionPrompt, value)) OnPropertyChanged(nameof(HasOptionPrompt)); }
+    }
+
+    public bool HasOptionPrompt => _optionPrompt is not null;
+
+    private async Task<string[]?> ChooseOptionsAsync(IasOptionPrompt prompt, CancellationToken token)
+    {
+        await _optionGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var card = new IasOptionPromptViewModel(prompt, 1, 1);
+            PostToUi(() => OptionPrompt = card);
+            using var cancel = token.Register(card.Cancel);
+            var picked = await card.Result.ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return picked;
+        }
+        finally
+        {
+            PostToUi(() => OptionPrompt = null);
+            _optionGate.Release();
+        }
+    }
+
+    private void PostToUi(Action action)
+    {
+        if (_ui is null) action();
+        else _ui.Post(_ => action(), null);
+    }
+
     public override void Dispose()
     {
         _disposed = true;
+        _optionPrompt?.Cancel();
         Leave();
         _operation?.Cancel();
         ClearResult();
@@ -1157,6 +1310,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         ToggleReShadeCommand.RaiseCanExecuteChanged();
         SelectDlssCommand.RaiseCanExecuteChanged();
         RepairGraphicsCommand.RaiseCanExecuteChanged();
+        RedeployLoaderCommand.RaiseCanExecuteChanged();
+        InstallGraphicsCommand.RaiseCanExecuteChanged();
+        ToggleGfxEnabledCommand.RaiseCanExecuteChanged();
+        UninstallGraphicsCommand.RaiseCanExecuteChanged();
+        CheckGraphicsCommand.RaiseCanExecuteChanged();
+        ToggleGfxShaderCommand.RaiseCanExecuteChanged();
+        ToggleGfxFogCommand.RaiseCanExecuteChanged();
+        ToggleGfxCapeCommand.RaiseCanExecuteChanged();
         RefreshRolesCommand.RaiseCanExecuteChanged();
         SwapCharacterCommand.RaiseCanExecuteChanged();
     }

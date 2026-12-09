@@ -42,6 +42,7 @@ public sealed record CliManagerSettings(
 	public int? PhysicsMode { get; init; }
 	public double? HeadScale { get; init; }
 	public bool? LegRefit { get; init; }
+	public string? TextureEncodingDevice { get; init; }
 }
 
 public sealed record CliLibraryState(

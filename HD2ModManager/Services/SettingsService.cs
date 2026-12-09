@@ -52,6 +52,7 @@ namespace HD2ModManager.Services
         public int? PhysicsMode { get; set; }
             public Ias.IasVpkTargets? IasVpkTargets { get; set; }
             public string? DefaultExportPath { get; set; }
+            public string? TextureEncodingDevice { get; set; }
             // VPK 构建时的角色头部缩放比例。null = 从没设过 ⇒ 用 DefaultHeadScale。
             //
             // 为什么可空而不是给个默认值：默认值 8/7 是个无限小数，
@@ -71,6 +72,11 @@ namespace HD2ModManager.Services
 
         internal static void SetIasVpkTargets(Ias.IasVpkTargets targets) =>
             Update(model => model.IasVpkTargets = targets);
+
+        internal static string? GetTextureEncodingDevice() => LoadAll()?.TextureEncodingDevice;
+
+        internal static void SetTextureEncodingDevice(string device) =>
+            Update(model => model.TextureEncodingDevice = device);
 
         /// <summary>
         /// 头部缩放比例的默认值 = <b>现行比例</b> <c>8/7 ≈ 1.142857</c>。

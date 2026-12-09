@@ -12,10 +12,11 @@ namespace HD2ModManager.Views
             Loaded += SettingsPageView_Loaded;
         }
 
-        private void SettingsPageView_Loaded(object sender, System.Windows.RoutedEventArgs e)
+        private async void SettingsPageView_Loaded(object sender, System.Windows.RoutedEventArgs e)
         {
             if (DataContext is not SettingsPageViewModel vm) return;
             vm.Refresh();
+            await vm.LoadTextureEncodingDevicesAsync();
         }
 
         private void BrowseModFolder_Click(object sender, System.Windows.RoutedEventArgs e)

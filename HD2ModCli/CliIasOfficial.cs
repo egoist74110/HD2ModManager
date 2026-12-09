@@ -14,7 +14,7 @@ internal static class CliIasOfficial
 	{
 		var options = invocation.Options;
 		var args = invocation.Command.Skip(2).ToArray();
-		const string usage = "hd2mod ias convert2 <模型> [--rig <配套包.zip>] --output <输出.zip> --manager-root <目录> [--client <IAS 2.0 客户端目录>]\n" +
+		const string usage = "hd2mod ias convert2 <模型> [--rig <配套包.zip>] [--branch <键,键>] --output <输出.zip> --manager-root <目录> [--client <IAS 2.0 客户端目录>]\n" +
 			"hd2mod ias inspect2 <路径...> --manager-root <目录> [--client <IAS 2.0 客户端目录>] [--json]";
 		if (args is ["help"])
 		{
@@ -76,7 +76,7 @@ internal static class CliIasOfficial
 		}
 		Directory.CreateDirectory(Path.GetDirectoryName(output)!);
 		var request = new IasWorkerRequest("convert-official-role", game, client, string.Empty, Path.GetDirectoryName(output)!,
-			output, string.Empty, "2.0") { NativeRole = new(model, rig) };
+			output, string.Empty, "2.0") { NativeRole = new(model, rig) { Branches = options.IasBranches } };
 		var watch = System.Diagnostics.Stopwatch.StartNew();
 		var response = await worker.RunAsync(request, token).ConfigureAwait(false);
 		watch.Stop();
@@ -86,6 +86,12 @@ internal static class CliIasOfficial
 			CliOutput.WriteJson(new { success, output, bytes = size, seconds = Math.Round(watch.Elapsed.TotalSeconds, 1), error = response.Error });
 		else if (success)
 			Console.WriteLine($"{output}\n{size} 字节，用时 {watch.Elapsed.TotalSeconds:F1} 秒");
+		else if (IasOptionsRequiredException.From(response) is { } need)
+		{
+			Console.Error.WriteLine($"{need.Message}\n用 --branch <键,键> 指定要转换的选项：");
+			foreach (var option in need.Request.Options)
+				Console.Error.WriteLine($"  {option.Key}	{option.Name}{(option.Conflicts is { Length: > 0 } ? "	与 " + string.Join(",", option.Conflicts) + " 互斥" : "")}");
+		}
 		else
 			Console.Error.WriteLine(response.Error ?? "转换器没有生成输出。");
 		return success ? 0 : 2;

@@ -120,10 +120,34 @@ public sealed partial class IasDeploymentService
 			return Task.FromResult((next, deploy));
 		}, token, captureRuntime: false);
 
+	/// <summary>
+	/// IAS 2.0 角色卸载：从库里删掉源模型和它的转换成品，并从所有配置撤下；成品在当前配置里启用过才重新部署。
+	/// 不碰 1.x 的 roles.json（2.0 角色 id 是 official:&lt;源模型&gt;，1.x 路径查不到）。
+	/// </summary>
+	public Task RemoveOfficialRoleAsync(Guid source, CancellationToken token) =>
+		ChangeAsync((tx, snapshot) =>
+		{
+			var converted = ConvertedRoles(snapshot).Where(item => item.Source == source).Select(item => item.Node.Id).ToList();
+			var sourceId = new ModNodeId(source);
+			var exists = snapshot.Nodes.ContainsKey(sourceId);
+			if (!exists && converted.Count == 0) throw new InvalidOperationException("找不到要卸载的 IAS 角色，角色可能已卸载。");
+			var removed = converted.Concat(exists ? [sourceId] : []).ToHashSet();
+			var deploy = Active(snapshot)?.Entries.Any(entry => removed.Contains(entry.NodeId)) == true;
+			var next = tx.RemoveMods(snapshot, removed.Select(id => id.Value));
+			foreach (var profile in next.Profiles.ToArray())
+			{
+				var current = next.Profiles.Single(p => p.Id == profile.Id);
+				if (current.Entries.Any(entry => removed.Contains(entry.NodeId)))
+					next = SetEntries(next, current, current.Entries.Select(entry => entry.NodeId).Where(id => !removed.Contains(id)));
+			}
+			return Task.FromResult((next, deploy));
+		}, token, captureRuntime: false);
+
 	public async Task<string> SetOfficialRoleEnabledAsync(Guid source, bool enabled, string? officialDirectory, CancellationToken token)
 	{
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
 		Guid? stamped = null;
+		string[]? chosen = null;
 		var message = await ChangeAsync(async (tx, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
@@ -138,7 +162,9 @@ public sealed partial class IasDeploymentService
 				snapshot.Nodes.ContainsKey(new(source)) && !string.IsNullOrEmpty(officialDirectory) &&
 				ReadConverterStamp(existing.Id.Value) != clientVersion)
 			{
-				snapshot = tx.RemoveMods(snapshot, [existing.Id.Value]);
+				// 成品的「启用」等选项节点和主体同一编号体系，必须一起清掉，否则重新导入会撞编号。
+				snapshot = tx.RemoveMods(snapshot, IasLibraryScan.PackagedOptions(snapshot, existing)
+					.Select(option => option.Value).Append(existing.Id.Value));
 				profile = RequireActive(snapshot);
 				existing = null;
 				reconverted = true;
@@ -162,11 +188,8 @@ public sealed partial class IasDeploymentService
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
 				var model = await new ModExporter(_paths).ExportToZipAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
-				await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
-					string.Empty, tx.Backup, output, string.Empty, "2.0")
-				{
-					NativeRole = new(model, companion)
-				}, token).ConfigureAwait(false);
+				chosen = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
+					companion, token).ConfigureAwait(false);
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,
 					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
 				next = imported.Snapshot;
@@ -180,8 +203,78 @@ public sealed partial class IasDeploymentService
 		}, token, captureRuntime: false).ConfigureAwait(false);
 		// 转换器版本只在事务成功后记录，回滚时旧成品仍按旧版本处理。
 		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
+		if (chosen is not null) WriteSelection(source, chosen);
 		return message;
 	}
+
+	/// <summary>
+	/// 调官方转换器。官方说这个 Mod 要先选外观时，用库里记着的上次选择（还有效就直接用），
+	/// 否则请用户选；用户选择后重试，跳过则按取消处理。返回实际用于转换的选择，没有选择时为 null。
+	/// </summary>
+	private async Task<string[]?> ConvertWithChoiceAsync(Guid source, string name, string officialDirectory, string backup,
+		string output, string model, string? companion, CancellationToken token)
+	{
+		var branches = ReadSelection(source);
+		var retry = false;
+		for (; ; )
+		{
+			try
+			{
+				await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
+					string.Empty, backup, output, string.Empty, "2.0")
+				{
+					NativeRole = new(model, companion) { Branches = branches }
+				}, token).ConfigureAwait(false);
+				return branches;
+			}
+			catch (IasOptionsRequiredException need)
+			{
+				if (OptionChooser is not { } choose)
+					throw new InvalidOperationException($"{need.Message}\n这个 Mod 需要先选择要转换的外观，当前入口没有选择界面。", need);
+				branches = await choose(new(name, need.Request.Reason, need.Request.Options, retry, branches ?? []), token)
+					.ConfigureAwait(false) ?? throw new OperationCanceledException("已跳过这个 Mod。");
+				retry = true;
+			}
+		}
+	}
+
+	/// <summary>转换前需要用户选择外观时的回调；没有设置就把「需要选择」当作转换失败。</summary>
+	public IasOptionChooser? OptionChooser { get; set; }
+
+	private string SelectionPath => At("library/role-selection.json");
+
+	private string[]? ReadSelection(Guid source)
+	{
+		try
+		{
+			if (!File.Exists(SelectionPath)) return null;
+			var map = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(SelectionPath));
+			return map is not null && map.TryGetValue(source.ToString("N"), out var keys) && keys.Length > 0 ? keys : null;
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }
+	}
+
+	private void WriteSelection(Guid source, string[] keys)
+	{
+		try
+		{
+			Dictionary<string, string[]> map = [];
+			if (File.Exists(SelectionPath))
+				map = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(SelectionPath)) ?? [];
+			map[source.ToString("N")] = keys;
+			Directory.CreateDirectory(Path.GetDirectoryName(SelectionPath)!);
+			var temporary = SelectionPath + ".tmp";
+			File.WriteAllText(temporary, JsonSerializer.Serialize(map));
+			File.Move(temporary, SelectionPath, overwrite: true);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+		{
+			IasTiming.Record($"记录 IAS 转换选择失败：{error.Message}", TimeSpan.Zero);
+		}
+	}
+
+	/// <summary>成品是用哪一版官方转换器生成的；没有记录（旧版生成或直接导入的成品）时为 null。</summary>
+	public string? ReadConvertedVersion(Guid convertedNodeId) => ReadConverterStamp(convertedNodeId);
 
 	private string StampPath => At("library/role-converter.json");
 

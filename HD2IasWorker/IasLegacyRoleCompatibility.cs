@@ -5,8 +5,9 @@ using System.Text.Json;
 
 internal static class IasLegacyRoleCompatibility
 {
-	// The hooks below target the worker shipped by the public 2.0.0 installer.
-	// Later workers run unmodified until their conversion behavior is verified.
+	// Airi and Milfy hooks reach into the internals of the public 2.0.0 worker; later official workers fix those
+	// two packs themselves (2.0.1 release notes), so they run unmodified. The Wendy hook only relaxes one error
+	// check for the author's own ordered patch layers, so it follows every worker version that still has that check.
 	private const string VerifiedWorkerHash = "09FAC486139D24B81B2916EBD3A33A073F4A4785EDD4D0D68B8654B3EF2C5752";
 	private const string Module = "hd2mm_legacy_roles";
 	internal const string ManifestKey = "Hd2mmIasLegacyRole";
@@ -22,32 +23,51 @@ internal static class IasLegacyRoleCompatibility
 			_ => null
 		};
 		if (role is null) return null;
+		if (role != "wendy" && !IsVerifiedWorker(appDirectory)) return null;
 
 		var assets = Path.Combine("Assets", "Patch");
-		using var original = File.OpenRead(Path.Combine(appDirectory, assets, "Worker.zip"));
-		if (!Convert.ToHexString(SHA256.HashData(original)).Equals(VerifiedWorkerHash, StringComparison.Ordinal)) return null;
-		original.Position = 0;
 		var root = Path.Combine(workspace, "legacy-role");
-		Directory.CreateDirectory(Path.Combine(root, assets));
-		using var source = new ZipArchive(original, ZipArchiveMode.Read);
-		using var adapted = ZipFile.Open(Path.Combine(root, assets, "Worker.zip"), ZipArchiveMode.Create);
-		foreach (var entry in source.Entries)
+		try
 		{
-			using var input = entry.Open();
-			using var output = adapted.CreateEntry(entry.FullName, CompressionLevel.Fastest).Open();
-			if (entry.FullName is "convert.py" or "converter/native_menu_host.py" or "converter/material_layers.py")
+			Directory.CreateDirectory(Path.Combine(root, assets));
+			using var original = File.OpenRead(Path.Combine(appDirectory, assets, "Worker.zip"));
+			using var source = new ZipArchive(original, ZipArchiveMode.Read);
+			using (var adapted = ZipFile.Open(Path.Combine(root, assets, "Worker.zip"), ZipArchiveMode.Create))
 			{
-				using var reader = new StreamReader(input);
-				using var writer = new StreamWriter(output);
-				writer.Write(Adapt(entry.FullName, reader.ReadToEnd().ReplaceLineEndings("\n"), role));
+				foreach (var entry in source.Entries)
+				{
+					using var input = entry.Open();
+					using var output = adapted.CreateEntry(entry.FullName, CompressionLevel.Fastest).Open();
+					if (entry.FullName is "convert.py" or "converter/native_menu_host.py" or "converter/material_layers.py")
+					{
+						using var reader = new StreamReader(input);
+						using var writer = new StreamWriter(output);
+						writer.Write(Adapt(entry.FullName, reader.ReadToEnd().ReplaceLineEndings("\n"), role));
+					}
+					else input.CopyTo(output);
+				}
+				using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream(Module + ".py")
+					?? throw new InvalidOperationException("IAS 旧角色适配脚本缺失。");
+				using var module = adapted.CreateEntry(Module + ".py").Open();
+				code.CopyTo(module);
 			}
-			else input.CopyTo(output);
+			return root;
 		}
-		using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream(Module + ".py")
-			?? throw new InvalidOperationException("IAS 旧角色适配脚本缺失。");
-		using var module = adapted.CreateEntry(Module + ".py").Open();
-		code.CopyTo(module);
-		return root;
+		catch (InvalidDataException) when (role == "wendy")
+		{
+			// 官方转换器里要放宽的那处检查已经改了：不适配，按官方原样转换，由官方给出结果或原因。
+			Directory.Delete(root, recursive: true);
+			return null;
+		}
+	}
+
+	/// <summary>官方 Worker.zip 就是 2.0.0 公版那份（Airi、Milfy 的适配只对它有效）。</summary>
+	internal static bool IsVerifiedWorker(string appDirectory)
+	{
+		var path = Path.Combine(appDirectory, "Assets", "Patch", "Worker.zip");
+		if (!File.Exists(path)) return false;
+		using var stream = File.OpenRead(path);
+		return Convert.ToHexString(SHA256.HashData(stream)).Equals(VerifiedWorkerHash, StringComparison.Ordinal);
 	}
 
 	internal static string? ReadManifestValue(string? path, string member, string property)

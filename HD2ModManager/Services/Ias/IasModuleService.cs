@@ -22,7 +22,8 @@ public sealed class IasModuleService(
     Func<bool, bool, Task>? turnOffManagerFeatures = null,
     OptionActivationStore? optionActivations = null,
     Func<IReadOnlyList<RuntimeArmorCatalogEntry>, CancellationToken, Task<IReadOnlyDictionary<string, string?>>>? readArmorIcons = null,
-    Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null) : IIasModuleService, IIasModelFitService
+    Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null,
+    Func<string?>? getTextureEncodingDevice = null) : IIasModuleService, IIasModelFitService
 {
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
 
@@ -115,7 +116,16 @@ public sealed class IasModuleService(
         if (IsGameRunning()) throw new IasGameRunningException();
     }
 
+    public IasOptionChooser? OptionChooser { get; set; }
+
     private IasDeploymentService Open(StoragePaths paths, bool requireGame = true)
+    {
+        var service = OpenCore(paths, requireGame);
+        service.OptionChooser = OptionChooser;
+        return service;
+    }
+
+    private IasDeploymentService OpenCore(StoragePaths paths, bool requireGame)
     {
         var game = getGameRoot();
         if (string.IsNullOrWhiteSpace(game))
@@ -151,8 +161,19 @@ public sealed class IasModuleService(
             if (service.FindOfficialBootstrap(snapshot) is { } bootstrap)
             {
                 var deployed = IasDeploymentService.Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap) == true;
-                return new(deployed ? IasStatusKind.Installed : IasStatusKind.NotInProfile, null, null, null, null,
-                    OfficialReleaseUrl, null, null) { UsesOfficialBootstrap = true, EnabledInActiveProfile = deployed };
+                var official = new IasPageStatus(deployed ? IasStatusKind.Installed : IasStatusKind.NotInProfile, null, null, null, null,
+                    OfficialReleaseUrl, null, null)
+                {
+                    UsesOfficialBootstrap = true,
+                    EnabledInActiveProfile = deployed,
+                    Mdl3Enabled = await HasMdl3Async(paths, snapshot, IasDeploymentService.Active(snapshot), ct).ConfigureAwait(false)
+                };
+                if (getOfficialDirectory?.Invoke() is not { Length: > 0 } client || !Directory.Exists(client)) return official;
+                try { return official with { OfficialGraphics = await service.ReadOfficialGraphicsAsync(client, ct).ConfigureAwait(false) }; }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    return official with { GraphicsError = $"无法读取画面增强状态：{error.Message}" };
+                }
             }
             version = service.GetInstalled()?.Version;
             var (state, feed) = await IasTiming.MeasureAsync("检查本机 IAS 组件",
@@ -304,7 +325,9 @@ public sealed class IasModuleService(
                     role.Mod.Metadata.CreatedUtc, role.Enabled)
                 {
                     RegisteredModId = role.Mod.Id.Value.ToString("N"),
-                    LibraryOrigin = role.Converted ? "IAS 2.0 模型" : "首次启用时转换为 IAS 2.0"
+                    LibraryOrigin = !role.Converted ? "首次启用时转换为 IAS 2.0"
+                        : service.ReadConvertedVersion(role.Mod.Id.Value) is { } version ? $"IAS {version} 模型"
+                        : role.SourceId != role.Mod.Id.Value ? "IAS 2.0 模型 · 旧版转换（重新启用时更新）" : "IAS 2.0 模型"
                 }).ToArray();
             var scan = await service.ScanRolesAsync(ct).ConfigureAwait(false);
             var equipment = scan.Registered.Count + scan.Library.Count == 0
@@ -576,6 +599,50 @@ public sealed class IasModuleService(
                 _ => "已关闭 DLSS。"
             }, []);
         }, keepErrorMessage: true);
+
+    private string RequireOfficialDirectory()
+    {
+        var directory = getOfficialDirectory?.Invoke();
+        return string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)
+            ? throw new InvalidOperationException("找不到 IAS 2.0 客户端，请先在 IAS 页安装或更新官方客户端。") : directory;
+    }
+
+    public Task<IasOperationResult> RedeployBootstrapAsync(bool useMdl, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("重新部署 IAS", progress, ct, async (service, _) =>
+        {
+            var directory = RequireOfficialDirectory();
+            var package = new[] { Path.Combine(directory, "app", "Assets", "Patch", "Game.zip"), Path.Combine(directory, "Assets", "Patch", "Game.zip") }
+                .FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("IAS 客户端目录里没有官方引导包 Assets/Patch/Game.zip。");
+            await service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(useMdl), ct).ConfigureAwait(false);
+            return new(true, useMdl ? "已用 MDL3 前置重新部署 IAS。" : "已用 IAS 自带前置重新部署 IAS。", []);
+        }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> InstallOfficialGraphicsAsync(bool shader, bool fog, bool cape, IProgress<IasPageProgress> progress,
+        CancellationToken ct) =>
+        ExecuteAsync("安装画面组件", progress, ct, async (service, _) =>
+        {
+            await service.InstallOfficialGraphicsAsync(RequireOfficialDirectory(), shader, fog, cape, ct).ConfigureAwait(false);
+            return new(true, "已安装画面组件并部署 DLSS 启动包，进游戏后按 Home 打开 ReShade 面板。", []);
+        }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> SetOfficialGraphicsEnabledAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync(enabled ? "打开画面增强" : "关闭画面增强", progress, ct, async (service, _) =>
+        {
+            await service.SetOfficialGraphicsEnabledAsync(RequireOfficialDirectory(), enabled, ct).ConfigureAwait(false);
+            return new(true, enabled ? "已打开画面增强，进游戏后按 Home 打开 ReShade 面板。" : "已关闭画面增强（组件仍保留，随时可再打开）。", []);
+        }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> UninstallOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("卸载画面组件", progress, ct, async (service, _) =>
+        {
+            await service.UninstallOfficialGraphicsAsync(RequireOfficialDirectory(), ct).ConfigureAwait(false);
+            return new(true, "已卸载画面组件和 DLSS 启动包。", []);
+        }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> CheckOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("检查画面组件", progress, ct, async (service, _) =>
+            new(true, string.Join('\n', await service.CheckOfficialGraphicsAsync(RequireOfficialDirectory(), ct).ConfigureAwait(false)), []),
+            keepErrorMessage: true);
 
     public async Task<IasOperationResult> TurnOffManagerFeaturesAsync(bool physics, bool builtInLua, CancellationToken ct)
     {
@@ -1309,6 +1376,7 @@ public sealed class IasModuleService(
             BodyArchive = vpk ? vpkTargets?.Body : null,
             HelmetArchive = vpk ? vpkTargets?.Helmet : null,
             RecordTiming = IasTiming.Record,
+            TextureEncodingDevice = getTextureEncodingDevice?.Invoke(),
             BoneHashPath = File.Exists(paths.BoneHashesPath) ? paths.BoneHashesPath : null,
             L4d2Directory = Environment.GetEnvironmentVariable("HD2_L4D2_DIR"),
             MaterialVpkPaths = materialVpks ?? [],
@@ -1368,7 +1436,11 @@ public sealed class IasModuleService(
     public Task<IasOperationResult> RemoveCharacterAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         ExecuteAsync("卸载 IAS 角色", progress, ct, async (service, _) =>
         {
-            await service.RemoveAsync(characterId, ct).ConfigureAwait(false);
+            if (characterId.StartsWith("official:", StringComparison.Ordinal) &&
+                Guid.TryParseExact(characterId.AsSpan("official:".Length), "N", out var official))
+                await service.RemoveOfficialRoleAsync(official, ct).ConfigureAwait(false);
+            else
+                await service.RemoveAsync(characterId, ct).ConfigureAwait(false);
             return new(true, "IAS 角色已卸载。", []);
         });
 

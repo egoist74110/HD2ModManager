@@ -1831,6 +1831,78 @@ public sealed class IasPageViewModelTests
         Assert.Equal(("character", true), Assert.Single(service.ToggleCalls));
     }
 
+    [Theory]
+    [InlineData("Ias", true, false)]
+    [InlineData("Ias", false, false)]
+    [InlineData("Mdl", true, true)]
+    public async Task OfficialGraphicsShowsWhichLoaderIsActiveAndWarnsWhenItIsNotMdl3(string loader, bool mdl3Enabled, bool isMdl)
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed)
+        {
+            UsesOfficialBootstrap = true,
+            Mdl3Enabled = mdl3Enabled,
+            OfficialGraphics = new(new("NeuralRendering", true, true, false, "Current", loader), true, true)
+        };
+        using var page = CreatePage(service, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        Assert.Equal(isMdl ? "当前生效：MDL3 前置" : "当前生效：IAS 自带前置", page.GfxLoaderText);
+        Assert.Equal(!isMdl, page.ShowGfxLoaderWarning);
+        if (!isMdl) Assert.Equal(mdl3Enabled, !page.GfxLoaderWarningText.Contains("没有检测到 MDL3"));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task RedeployingIasAsksWhichLoaderToUseAndPassesTheChoice(bool chooseMdl, bool mdl3Enabled)
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true, Mdl3Enabled = mdl3Enabled };
+        var dialogs = new DialogStub(null) { LoaderAnswer = chooseMdl };
+        using var page = CreatePage(service, dialogs, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        await page.RedeployLoaderAsync();
+
+        Assert.Equal(mdl3Enabled, dialogs.LoaderOfferedMdl3);
+        Assert.Equal(chooseMdl, Assert.Single(service.RedeployCalls));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OfficialGraphicsSwitchFollowsTheLaunchPackAndOnlyWorksOnceComponentsAreInstalled(bool installed, bool deployed)
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed)
+        {
+            UsesOfficialBootstrap = true,
+            OfficialGraphics = new(new(installed ? "NeuralRendering" : null, true, true, false, "Current", "Mdl"), deployed, deployed)
+        };
+        using var page = CreatePage(service, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        Assert.Equal(installed && deployed, page.GfxEnabled);
+        Assert.Equal(installed, page.ToggleGfxEnabledCommand.CanExecute(null));
+        await page.SetGraphicsEnabledAsync(!page.GfxEnabled);
+        Assert.Equal(installed ? [!(installed && deployed)] : [], service.GraphicsSwitchCalls);
+    }
+
+    [Fact]
+    public async Task CancellingTheLoaderChoiceDoesNotRedeploy()
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true };
+        using var page = CreatePage(service, new DialogStub(null) { LoaderAnswer = null }, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+
+        await page.RedeployLoaderAsync();
+
+        Assert.Empty(service.RedeployCalls);
+    }
+
     [Fact]
     public async Task OfficialModeAcceptsDropsAndShowsTheNormalPromptAndVpkTargets()
     {
@@ -1995,6 +2067,13 @@ public sealed class IasPageViewModelTests
         public int LibraryDialogs { get; private set; }
         public bool? Answer { get; set; } = answer;
         public int Confirmations { get; private set; }
+        public bool? LoaderAnswer { get; set; }
+        public bool? LoaderOfferedMdl3 { get; private set; }
+        public bool? ChooseBootstrapLoader(bool mdl3Detected)
+        {
+            LoaderOfferedMdl3 = mdl3Detected;
+            return LoaderAnswer;
+        }
         public IasConfirmation? LastConfirmation { get; private set; }
         public bool? Confirm(IasConfirmation confirmation)
         {
@@ -2042,6 +2121,20 @@ public sealed class IasPageViewModelTests
             kind == IasStatusKind.FeedUnavailable && version is not null;
         public bool PhysicsOn { get; set; }
         public bool UsesOfficialBootstrap { get; init; }
+        public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
+        public bool Mdl3Enabled { get; init; }
+        public List<bool> RedeployCalls { get; } = [];
+        public List<bool> GraphicsSwitchCalls { get; } = [];
+        public Task<IasOperationResult> SetOfficialGraphicsEnabledAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
+        {
+            GraphicsSwitchCalls.Add(enabled);
+            return Task.FromResult(new IasOperationResult(true, "完成。", []));
+        }
+        public Task<IasOperationResult> RedeployBootstrapAsync(bool useMdl, IProgress<IasPageProgress> progress, CancellationToken ct)
+        {
+            RedeployCalls.Add(useMdl);
+            return Task.FromResult(new IasOperationResult(true, "已重新部署。", []));
+        }
         public bool BuiltInLuaOn { get; set; }
         public bool CharacterEnabled { get; set; } = true;
         public IasCharacterInfo? AdditionalCharacter { get; init; }
@@ -2079,6 +2172,8 @@ public sealed class IasPageViewModelTests
             {
                 EnabledInActiveProfile = EnabledInActiveProfile,
                 UsesOfficialBootstrap = UsesOfficialBootstrap,
+                OfficialGraphics = OfficialGraphics,
+                Mdl3Enabled = Mdl3Enabled,
                 PhysicsOn = PhysicsOn,
                 BuiltInLuaOn = BuiltInLuaOn,
                 MappingInUse = MappingInUse,

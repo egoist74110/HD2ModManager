@@ -10,6 +10,22 @@
             <CheckBox x:Name="ConfirmationOption" IsChecked="False" Style="{StaticResource AppToggleSwitch}" Margin="0,12,0,0"/>
         </StackPanel>
 
+        <StackPanel x:Name="LoaderPanel" Visibility="Collapsed">
+            <TextBlock x:Name="LoaderText" TextWrapping="Wrap" FontSize="14" LineHeight="21" Foreground="{StaticResource TextPrimary}"/>
+            <RadioButton x:Name="LoaderMdl" GroupName="Loader" Margin="0,12,0,0">
+                <StackPanel>
+                    <TextBlock Text="MDL3 前置" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="LoaderMdlHint" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="LoaderIas" GroupName="Loader" Margin="0,10,0,0">
+                <StackPanel>
+                    <TextBlock Text="IAS 自带前置" FontWeight="SemiBold"/>
+                    <TextBlock Text="不依赖 MDL3；DLSS 和 ReShade 的启动包不会被加载。" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </RadioButton>
+        </StackPanel>
+
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
             <Button x:Name="ConfirmButton" Style="{StaticResource AppPrimaryButton}" MinWidth="84" IsDefault="True" Click="OnConfirm"/>
             <Button x:Name="DismissButton" Content="取消" Style="{StaticResource AppSecondaryButton}" MinWidth="84" Margin="8,0,0,0" IsCancel="True"/>

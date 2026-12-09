@@ -31,7 +31,7 @@ internal static class VpkExtractor
 	];
 
 	public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyDictionary<string, string> opts,
-		IReadOnlyList<string> materialVpks, bool withIasPhysics,
+		IReadOnlyList<string> materialVpks, bool withIasPhysics, string? textureEncodingDevice,
 		PackagingTiming timing, CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
@@ -161,11 +161,12 @@ internal static class VpkExtractor
 		warnings.AddRange(matSource.Failures.Select(failure => $"无法索引材质来源：{failure}"));
 		long bc7Ticks = 0;
 		int bc7Count = 0;
-		var encoder = new Bc7Encoder(texconvPath, outDir, elapsed =>
+		var encoder = await Bc7Encoder.CreateAsync(texconvPath, textureEncodingDevice, cancellationToken,
+			onWarning: warnings.Add, temporaryRoot: outDir, recordBc7: elapsed =>
 		{
 			Interlocked.Add(ref bc7Ticks, elapsed.Ticks);
 			Interlocked.Increment(ref bc7Count);
-		});
+		}).ConfigureAwait(false);
 		// 与普通 Mod 路径一致：PMX 的抖动透明默认点阵密度为 1.0；自包含来源没有 VMT，不设模型 alpha 几何。
 		var matConverter = new SourceMaterialConverter(matSource, encoder, templates,
 			ditherDensity: embedded is PmxAssetArchive ? 1.0 : 0.75);

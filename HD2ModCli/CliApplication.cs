@@ -2607,6 +2607,7 @@ public static class CliApplication
 
 			// 所有 patch 共用同一个头部模板：类型顺序一致，包之间不会因为顺序不同而难以比对。
 			var headerTemplate = await LoadPatchHeaderTemplateAsync(invocation.Options).ConfigureAwait(false);
+			var textureEncodingDevice = CliWorkspace.Open(invocation.Options).Settings?.TextureEncodingDevice;
 
 			var results = new List<VpkConversionOutcome>();
 			var failures = new List<object>();
@@ -2631,6 +2632,7 @@ public static class CliApplication
 					var outcome = await ConvertVpkAsync(
 						invocation, path, directory, batch,
 						scopedMaterials: true, matcapModel, headerTemplate,
+						textureEncodingDevice,
 						treatAs: forcedTypes.TryGetValue(Path.GetFullPath(path), out var declaredType) ? declaredType : null,
 						cancellationToken: default).ConfigureAwait(false);
 					results.Add(outcome);
@@ -3147,7 +3149,8 @@ public static class CliApplication
 						"缺少材质工具链："
 						+ $"texconv 未找到（找过 {Bc7Encoder.DescribeSearchLocations()}）。"
 						+ "这是发布包缺文件，不是这个包本身的问题。");
-				var encoder = new Bc7Encoder(encoderPath);
+				var encoder = await Bc7Encoder.CreateAsync(encoderPath, workspace.Settings?.TextureEncodingDevice,
+					onWarning: Console.Error.WriteLine).ConfigureAwait(false);
 				// matcap 平均色要按**三角形面积加权**算，所以需要几何——在这里一次算好，
 				// 而不是让转换器按材质名去猜（它看不到整个模型的三角形）。
 				// 只有真的命中 matcap 规则（tint ≥ 0.9）的材质才会被解码。
@@ -3987,6 +3990,7 @@ public static class CliApplication
 		bool scopedMaterials,
 		RetargetInputs? matcapModel,
 		byte[]? headerTemplate,
+		string? textureEncodingDevice,
 		string? modelStem = null,
 		string? treatAs = null,
 		CancellationToken cancellationToken = default)
@@ -4045,7 +4049,8 @@ public static class CliApplication
 				throw new CliUserException("MaterialToolchainMissing",
 					$"缺少材质工具链：texconv 未找到（找过 {Bc7Encoder.DescribeSearchLocations()}）。"
 					+ "这是发布包缺文件，不是这个包本身的问题。");
-			var encoder = new Bc7Encoder(encoderPath);
+			var encoder = await Bc7Encoder.CreateAsync(encoderPath, textureEncodingDevice, cancellationToken,
+				onWarning: Console.Error.WriteLine).ConfigureAwait(false);
 
 			// matcap 平均色要按**三角形面积加权**算，所以需要几何——用队列里那个模型的。
 			// 只有真的命中 matcap 规则（tint ≥ 0.9）的材质才会被解码。

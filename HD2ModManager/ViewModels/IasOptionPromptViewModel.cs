@@ -1,0 +1,131 @@
+using HD2ModCore.Ias;
+
+namespace HD2ModManager.ViewModels;
+
+/// <summary>转换前请用户选外观（官方 options）的提示卡片：互斥项单选，可叠加项多选。</summary>
+public sealed class IasOptionPromptViewModel : BaseViewModel
+{
+    private readonly TaskCompletionSource<string[]?> _result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public IasOptionPromptViewModel(IasOptionPrompt prompt, int position, int total)
+    {
+        RoleName = prompt.RoleName;
+        Title = prompt.Reason;
+        Retry = prompt.Retry;
+        PositionText = total > 1 ? $"第 {position} / {total} 个" : "";
+        var groups = IasOptionGroups.Split(prompt.Options);
+        var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
+        var list = groups.Where(IasOptionGroups.IsExclusive)
+            .Select(group => new IasOptionGroupViewModel("选一个", true, group, this)).ToList();
+        if (singles.Length > 0) list.Add(new(list.Count == 0 ? "选择要转换的外观（可多选）" : "可叠加（可多选）", false, singles, this));
+        Groups = list;
+        // 上次的选择优先；没有时，作者在选项名里标了「必选」的默认勾上（如 Airi 的 RS89 模型和默认配色）。
+        foreach (var option in Groups.SelectMany(group => group.Options).Where(option => prompt.Preselected.Count > 0
+            ? prompt.Preselected.Contains(option.Key) : IsMarkedRequired(option.Name)))
+            option.SetSelected(true);
+        ConfirmCommand = new(_ => _result.TrySetResult([.. SelectedKeys]), _ => CanConfirm);
+        SkipCommand = new(_ => _result.TrySetResult(null));
+        Refresh();
+    }
+
+    private static bool IsMarkedRequired(string name) =>
+        name.Contains("必选", StringComparison.Ordinal) || name.Contains("required", StringComparison.OrdinalIgnoreCase);
+
+    public string RoleName { get; }
+    public string Title { get; }
+    public bool Retry { get; }
+    public string PositionText { get; }
+    public bool HasPosition => PositionText.Length > 0;
+    public IReadOnlyList<IasOptionGroupViewModel> Groups { get; }
+    public RelayCommand ConfirmCommand { get; }
+    public RelayCommand SkipCommand { get; }
+    public Task<string[]?> Result => _result.Task;
+
+    public IEnumerable<string> SelectedKeys => Groups.SelectMany(group => group.Options).Where(option => option.IsSelected)
+        .Select(option => option.Key);
+
+    public bool CanConfirm => SelectedKeys.Any();
+
+    public string HintText => Retry ? "上次的选择官方不接受，请调整后再试。" :
+        CanConfirm ? "选好了，点「开始转换」。" : "请先选一项。";
+
+    internal void Refresh()
+    {
+        OnPropertyChanged(nameof(CanConfirm));
+        OnPropertyChanged(nameof(HintText));
+        ConfirmCommand.RaiseCanExecuteChanged();
+    }
+
+    internal void Cancel() => _result.TrySetResult(null);
+}
+
+public sealed class IasOptionGroupViewModel
+{
+    internal IasOptionGroupViewModel(string title, bool exclusive, IReadOnlyList<IasConversionOption> options,
+        IasOptionPromptViewModel owner)
+    {
+        Title = title;
+        IsExclusive = exclusive;
+        Options = [.. options.Select(option => new IasOptionItemViewModel(option, exclusive, owner) { Group = this })];
+    }
+
+    public string Title { get; }
+    public bool IsExclusive { get; }
+    public IReadOnlyList<IasOptionItemViewModel> Options { get; }
+}
+
+public sealed class IasOptionItemViewModel : BaseViewModel
+{
+    private readonly IasConversionOption _option;
+    private readonly IasOptionPromptViewModel _owner;
+    private bool _selected;
+
+    internal IasOptionItemViewModel(IasConversionOption option, bool exclusive, IasOptionPromptViewModel owner)
+    {
+        _option = option;
+        _owner = owner;
+        IsExclusive = exclusive;
+        ToggleCommand = new(_ => Toggle());
+    }
+
+    internal IasOptionGroupViewModel? Group { get; init; }
+    public string Key => _option.Key;
+    public string Name => _option.Name;
+    public bool IsExclusive { get; }
+    public RelayCommand ToggleCommand { get; }
+
+    public bool IsSelected
+    {
+        get => _selected;
+        private set { SetField(ref _selected, value); }
+    }
+
+    /// <summary>已选的项与它互斥（可叠加项的情形）。互斥组内用单选切换，不会置灰。</summary>
+    public bool IsBlocked => !IsExclusive && !_selected && OwnerSelectedConflicts();
+
+    public string? BlockedText => IsBlocked ? "与已选的项互斥" : null;
+
+    internal void SetSelected(bool value) => IsSelected = value;
+
+    private void RefreshBlocked()
+    {
+        OnPropertyChanged(nameof(IsBlocked));
+        OnPropertyChanged(nameof(BlockedText));
+    }
+
+    private bool OwnerSelectedConflicts() =>
+        _owner.Groups.SelectMany(group => group.Options).Any(other => other._selected && (
+            (other._option.Conflicts?.Contains(Key) ?? false) || (_option.Conflicts?.Contains(other.Key) ?? false)));
+
+    private void Toggle()
+    {
+        if (IsBlocked) return;
+        if (IsExclusive)
+        {
+            foreach (var other in Group!.Options) other.IsSelected = other == this;
+        }
+        else IsSelected = !IsSelected;
+        foreach (var option in _owner.Groups.SelectMany(group => group.Options)) option.RefreshBlocked();
+        _owner.Refresh();
+    }
+}

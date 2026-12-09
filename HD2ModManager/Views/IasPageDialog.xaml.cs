@@ -17,6 +17,20 @@ public partial class IasPageDialog : Window
         DismissButton.Content = confirmation.CancelLabel;
     }
 
+    internal IasPageDialog(bool mdl3Detected) : this()
+    {
+        Title = "重新部署 IAS";
+        LoaderPanel.Visibility = Visibility.Visible;
+        LoaderText.Text = "选择 IAS 引导包使用的前置。游戏里只会有一个前置生效，编号大的会盖掉编号小的。";
+        LoaderMdlHint.Text = mdl3Detected ? "用 MDL3 加载。DLSS 和 ReShade 需要选这个。"
+            : "没有在当前配置里检测到 MDL3。选它之前请先在模组库里启用 MDL3，否则游戏里没有前置。";
+        LoaderMdl.IsChecked = mdl3Detected;
+        LoaderIas.IsChecked = !LoaderMdl.IsChecked;
+        ConfirmButton.Content = "重新部署";
+    }
+
+    internal bool UseMdl => LoaderMdl.IsChecked == true;
+
     private IasPageDialog()
     {
         InitializeComponent();
@@ -37,6 +51,12 @@ internal sealed class IasPageDialogs : IIasPageDialogs
     {
         var dialog = new IasPageDialog(confirmation);
         return dialog.ShowDialog() == true ? dialog.IsOptionChecked : null;
+    }
+
+    public bool? ChooseBootstrapLoader(bool mdl3Detected)
+    {
+        var dialog = new IasPageDialog(mdl3Detected);
+        return dialog.ShowDialog() == true ? dialog.UseMdl : null;
     }
 
     public IReadOnlyList<IasLibraryCandidate>? ChooseLibraryMods(

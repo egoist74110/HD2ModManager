@@ -41,7 +41,8 @@ internal static class CliIasModuleCommands
 			? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(data))) : null;
 		using var http = IasUpdateHttp.Create(() => IasUpdateHttp.ReadSettings(manager));
 		var service = new IasModuleService(() => paths, () => game, http, getHeadScale:
-			workspace.Settings?.HeadScale is { } head && double.IsFinite(head) ? () => Math.Clamp(head, 0.5, 2) : null);
+			workspace.Settings?.HeadScale is { } head && double.IsFinite(head) ? () => Math.Clamp(head, 0.5, 2) : null,
+			getTextureEncodingDevice: () => workspace.Settings?.TextureEncodingDevice);
 		using var cancellation = new CancellationTokenSource();
 		ConsoleCancelEventHandler cancel = (_, args) => { args.Cancel = true; cancellation.Cancel(); };
 		Console.CancelKeyPress += cancel;

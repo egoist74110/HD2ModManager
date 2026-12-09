@@ -2176,6 +2176,7 @@ namespace HD2ModManager.ViewModels
 
         public SettingsPageViewModel(ProfileService profiles, ModLibraryService library, BottomBarCoordinator bottomBar, BackgroundTaskService? backgroundTasks = null)
         {
+            InitializeTextureEncodingOptions();
             AppUpdate = new AppUpdateSectionViewModel(AppUpdateService.Instance ?? throw new InvalidOperationException("应用更新服务尚未初始化。"));
             Title = "设置";
 			_profiles = profiles;

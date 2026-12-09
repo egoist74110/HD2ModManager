@@ -24,6 +24,8 @@ try
 	}
 	else if (request.Command == "inspect-official-inputs")
 		response = new(true, JsonSerializer.Serialize(await OfficialRoleConverter.InspectAsync(request)));
+	else if (request.Command.StartsWith("official-graphics-", StringComparison.Ordinal))
+		response = new(true, await OfficialGraphicsRunner.RunAsync(request));
 	else
 	{
 		var load = System.Diagnostics.Stopwatch.StartNew();
@@ -38,12 +40,19 @@ catch (Exception exception)
 	while (cause is TargetInvocationException { InnerException: { } inner }) cause = inner;
 	Console.Error.WriteLine(cause);
 	response = new(false, Error: cause is UnauthorizedAccessException ? "访问 IAS 文件被拒绝。" : cause.Message,
-		ErrorKind: cause is ReShadeConflictException ? IasWorkerErrorKind.ReShadeConflict : null);
+		ErrorKind: cause is ReShadeConflictException ? IasWorkerErrorKind.ReShadeConflict :
+			cause is OptionsRequiredException ? IasWorkerErrorKind.OptionsRequired : null,
+		Value: (cause as OptionsRequiredException)?.Payload);
 }
 output.WriteLine(JsonSerializer.Serialize(response));
 return response.Success ? 0 : 1;
 
 sealed class ReShadeConflictException(string message) : InvalidOperationException(message);
+
+sealed class OptionsRequiredException(string message, IasConversionOption[] options) : InvalidOperationException(message)
+{
+	internal string Payload { get; } = JsonSerializer.Serialize(new IasOptionsRequest(message, options));
+}
 
 static class OfficialRoleConverter
 {
@@ -58,13 +67,96 @@ static class OfficialRoleConverter
 			var staged = IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup);
 			if (staged is not null)
 				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged + Path.DirectorySeparatorChar);
-			var conversion = method.Invoke(null, [
-				request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
-				(Action<string>)Console.Error.WriteLine, CancellationToken.None
-			]) as Task ?? throw new InvalidOperationException("IAS 2.0 转换器未返回任务。");
+			// 适配过的旧角色由适配脚本自己处理选项；其余模型先问官方检查器，需要选择就带着选择转换。
+			var chosen = staged is null ? await ReadSelectionAsync(client, inputs) : null;
+			var conversion = chosen is null
+				? method.Invoke(null, [
+					request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
+					(Action<string>)Console.Error.WriteLine, CancellationToken.None
+				]) as Task ?? throw new InvalidOperationException("IAS 2.0 转换器未返回任务。")
+				: ConvertSelectedAsync(client, request, inputs, chosen);
 			await conversion;
 			return 0;
 		}).ConfigureAwait(false);
+	}
+
+	private const BindingFlags AnyVisibility = BindingFlags.NonPublic | BindingFlags.Public;
+
+	private static (Type Type, MethodInfo Read)? FindInspector(Assembly client)
+	{
+		var type = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetNestedType("InputInspector", AnyVisibility);
+		var read = type?.GetMethods().FirstOrDefault(method => method.Name == "Read" &&
+			method.GetParameters() is [var input, var log, var cancellation, .. var optional] &&
+			input.ParameterType == typeof(string[]) && log.ParameterType == typeof(Action<string>) &&
+			cancellation.ParameterType == typeof(CancellationToken) &&
+			(optional.Length == 0 || optional is [{ IsOptional: true, DefaultValue: null }]));
+		return type is null || read is null ? null : (type, read);
+	}
+
+	private sealed record ChosenOptions(string Manifest, string[] Branches);
+
+	/// <summary>
+	/// 官方检查器认为这个模型包要选外观（4K/8K、Patch 版本、配色等）时：没有选择就回传选项请用户选；
+	/// 有选择就核对后返回给转换用。不需要选择或检查器不可用时返回 null，仍走原来的直接转换。
+	/// </summary>
+	private static async Task<ChosenOptions?> ReadSelectionAsync(Assembly client, IasNativeRoleInputs inputs)
+	{
+		if (FindInspector(client) is not var (type, read) || read.GetParameters().Length != 4) return null;
+		var inspector = Activator.CreateInstance(type, nonPublic: true)!;
+		try
+		{
+			var task = read.Invoke(inspector, [new[] { inputs.Model }, (Action<string>)Console.Error.WriteLine, CancellationToken.None, null])
+				as Task ?? throw new InvalidOperationException("IAS 2.0 输入检查器未返回任务。");
+			await task.ConfigureAwait(false);
+			var item = ((IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!).Cast<object>().FirstOrDefault();
+			if (item is null || item.GetType().GetProperty("Kind")!.GetValue(item) as string != "options") return null;
+			var manifest = item.GetType().GetProperty("Manifest")!.GetValue(item) as string
+				?? throw new InvalidDataException("IAS 官方检查器没有返回选项清单指纹。");
+			var options = ReadOptions(item);
+			var reason = item.GetType().GetProperty("Detail")!.GetValue(item) as string ?? "这个 Mod 有多种外观，请选择要转换的。";
+			if (inputs.Branches is not { Length: > 0 } branches) throw new OptionsRequiredException(reason, options);
+			if (branches.Any(branch => options.All(option => option.Key != branch)))
+				throw new OptionsRequiredException("所选选项已不在这个 Mod 里，请重新选择。", options);
+			return new(manifest, branches);
+		}
+		finally { (inspector as IDisposable)?.Dispose(); }
+	}
+
+	private static IasConversionOption[] ReadOptions(object input) =>
+		input.GetType().GetProperty("Options")!.GetValue(input) is IEnumerable options
+			? [.. options.Cast<object>().Select(option => new IasConversionOption(
+				(string)option.GetType().GetProperty("Key")!.GetValue(option)!,
+				(string)option.GetType().GetProperty("Name")!.GetValue(option)!,
+				option.GetType().GetProperty("Conflicts")!.GetValue(option) as string[]))]
+			: [];
+
+	private static Task ConvertSelectedAsync(Assembly client, IasWorkerRequest request, IasNativeRoleInputs inputs, ChosenOptions chosen)
+	{
+		var conversion = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")!;
+		var itemType = client.GetType("HD2RuntimeManager.WinUI.ConversionItem")
+			?? throw new InvalidOperationException("已安装的 IAS 客户端不支持带选择的转换。");
+		var selectionType = client.GetType("HD2RuntimeManager.WinUI.ConversionSelection")!;
+		var batch = conversion.GetMethod("RunBatch", AnyVisibility | BindingFlags.Static)
+			?? throw new InvalidOperationException("已安装的 IAS 客户端不支持带选择的转换。");
+		var item = Activator.CreateInstance(itemType, inputs.Model, inputs.Companion ?? string.Empty, request.Export)!;
+		itemType.GetProperty("Selection")!.SetValue(item, Activator.CreateInstance(selectionType, chosen.Manifest, chosen.Branches));
+		var items = Array.CreateInstance(itemType, 1);
+		items.SetValue(item, 0);
+		var log = new List<string>();
+		var task = batch.Invoke(null, [request.GameRoot, items, string.Empty,
+			(Action<string>)(line => { Console.Error.WriteLine(line); lock (log) log.Add(line); }), CancellationToken.None])
+			as Task<int> ?? throw new InvalidOperationException("IAS 2.0 转换器未返回任务。");
+		return Check(task, log);
+
+		// RunBatch 把单个 Mod 的失败原因只写进日志、返回成功数；这里把原因带出来，别只说「没完成」。
+		static async Task Check(Task<int> task, List<string> log)
+		{
+			if (await task.ConfigureAwait(false) == 1) return;
+			string reason;
+			lock (log) reason = log.FindLast(line => line.StartsWith("转换失败", StringComparison.Ordinal)) is { } failure
+				? failure.ReplaceLineEndings("|").Split('|', StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? failure : "";
+			throw new InvalidOperationException(reason.Length > 0 ? reason : "IAS 2.0 转换器没有完成这个 Mod 的转换。");
+		}
 	}
 
 	// 调用官方客户端自己的输入检查器（internal 嵌套类 PatchConversion.InputInspector），
@@ -74,14 +166,7 @@ static class OfficialRoleConverter
 		var paths = request.InspectPaths ?? throw new InvalidDataException("缺少要检查的 IAS 2.0 输入。");
 		return WithClientAsync(request, async client =>
 		{
-			var type = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetNestedType("InputInspector",
-				BindingFlags.NonPublic | BindingFlags.Public);
-			var read = type?.GetMethods().FirstOrDefault(method => method.Name == "Read" &&
-				method.GetParameters() is [var input, var log, var cancellation, .. var optional] &&
-				input.ParameterType == typeof(string[]) && log.ParameterType == typeof(Action<string>) &&
-				cancellation.ParameterType == typeof(CancellationToken) &&
-				(optional.Length == 0 || optional is [{ IsOptional: true, DefaultValue: null }]));
-			if (type is null || read is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供输入检查入口。");
+			if (FindInspector(client) is not var (type, read)) throw new InvalidOperationException("已安装的 IAS 客户端未提供输入检查入口。");
 			object?[] arguments = [paths, (Action<string>)Console.Error.WriteLine, CancellationToken.None];
 			if (read.GetParameters().Length == 4) arguments = [.. arguments, null];
 			var inspector = Activator.CreateInstance(type, nonPublic: true)!;
@@ -93,7 +178,9 @@ static class OfficialRoleConverter
 					var itemType = item.GetType();
 					var input = new IasOfficialInput((string)itemType.GetProperty("Path")!.GetValue(item)!,
 						(string)itemType.GetProperty("Kind")!.GetValue(item)!, itemType.GetProperty("Detail")!.GetValue(item) as string);
-					if (input.Kind == "options" && arguments.Length == 4 &&
+					if (input.Kind == "options")
+						input = input with { Manifest = itemType.GetProperty("Manifest")!.GetValue(item) as string, Options = ReadOptions(item) };
+					if (input.Kind == "options" && arguments.Length == 4 && IasLegacyRoleCompatibility.IsVerifiedWorker(AppContext.BaseDirectory) &&
 						IasLegacyRoleCompatibility.ReadManifestValue(input.Path, "manifest.json", IasLegacyRoleCompatibility.ManifestKey)
 							== IasLegacyRoleCompatibility.AiriGroup &&
 						itemType.GetProperty("Manifest")?.GetValue(item) is string fingerprint)
@@ -118,7 +205,7 @@ static class OfficialRoleConverter
 		});
 	}
 
-	private static async Task<T> WithClientAsync<T>(IasWorkerRequest request, Func<Assembly, Task<T>> action)
+	internal static async Task<T> WithClientAsync<T>(IasWorkerRequest request, Func<Assembly, Task<T>> action)
 	{
 		var app = Path.GetFullPath(Path.Combine(request.Components, "app"));
 		var dll = Path.Combine(app, "HD2综合护甲系统.dll");
@@ -148,6 +235,67 @@ static class OfficialRoleConverter
 			return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
 		}
 	}
+}
+
+/// <summary>
+/// IAS 2.0 的画面组件（ReShade 效果、DLSS5）：直接调官方客户端 IAS.PatchClient 里公开的
+/// GraphicsComponents（读取/安装/卸载/检查）和 GraphicsProfileData（DLSS 启动包），不自己复刻部署逻辑。
+/// </summary>
+static class OfficialGraphicsRunner
+{
+	private const string Namespace = "IAS.PatchClient.";
+
+	internal static Task<string?> RunAsync(IasWorkerRequest request) =>
+		OfficialRoleConverter.WithClientAsync<string?>(request, client =>
+		{
+			var components = client.GetType(Namespace + "GraphicsComponents")
+				?? throw new InvalidOperationException("已安装的 IAS 客户端没有画面组件入口，请先更新 IAS 客户端。");
+			var profile = client.GetType(Namespace + "GraphicsProfileData")
+				?? throw new InvalidOperationException("已安装的 IAS 客户端没有 DLSS 启动包入口，请先更新 IAS 客户端。");
+			MethodInfo Method(Type owner, string name, params Type[] parameters) => owner.GetMethod(name, BindingFlags.Public | BindingFlags.Static, parameters)
+				?? throw new InvalidOperationException($"已安装的 IAS 客户端的画面组件接口已变化（{name}），请更新管理器。");
+			var game = request.GameRoot;
+			string? value;
+			switch (request.Command)
+			{
+				case "official-graphics-read":
+				{
+					var status = Method(components, "Read", typeof(string)).Invoke(null, [game])!;
+					string Text(string property) => status.GetType().GetProperty(property)!.GetValue(status)?.ToString() ?? "";
+					var inspected = (System.Runtime.CompilerServices.ITuple)Method(profile, "Inspect", typeof(string), typeof(CancellationToken))
+						.Invoke(null, [game, CancellationToken.None])!;
+					value = JsonSerializer.Serialize(new IasOfficialGraphics(Text("Variant") is { Length: > 0 } variant ? variant : null,
+						Text("Shader") == "True", Text("Fog") == "True", Text("Cape") == "True",
+						inspected[0]?.ToString() ?? "Missing", inspected[1]?.ToString() ?? "Missing"));
+					break;
+				}
+				case "official-graphics-install":
+				{
+					var flags = (request.Argument ?? "").Split(',');
+					if (flags.Length != 3) throw new InvalidDataException("画面组件安装参数无效。");
+					Method(components, "Install", typeof(string), typeof(bool), typeof(bool), typeof(bool), typeof(CancellationToken))
+						.Invoke(null, [game, flags[0] == "1", flags[1] == "1", flags[2] == "1", CancellationToken.None]);
+					value = null;
+					break;
+				}
+				case "official-graphics-uninstall":
+					Method(components, "Uninstall", typeof(string)).Invoke(null, [game]);
+					value = null;
+					break;
+				case "official-graphics-check":
+					value = JsonSerializer.Serialize((string[])Method(components, "Check", typeof(string), typeof(CancellationToken))
+						.Invoke(null, [game, CancellationToken.None])!);
+					break;
+				case "official-graphics-pack":
+					Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(request.Export))!);
+					Method(profile, "Export", typeof(string), typeof(string)).Invoke(null, [request.Export, game]);
+					value = null;
+					break;
+				default:
+					throw new InvalidDataException("未知的画面组件命令：" + request.Command);
+			}
+			return Task.FromResult(value);
+		});
 }
 
 sealed class OfficialIas

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 
 namespace HD2SourceMigration.VpkConversion;
 
@@ -39,6 +40,7 @@ public sealed class Bc7Encoder
 
 	private readonly string? temporaryRoot;
 	private readonly Action<TimeSpan>? recordBc7;
+	private IReadOnlyList<string> deviceArguments = [];
 
 	public Bc7Encoder(string texConvPath) : this(texConvPath, null)
 	{
@@ -55,6 +57,28 @@ public sealed class Bc7Encoder
 	}
 
 	public string TexConvPath { get; }
+
+	public static async Task<Bc7Encoder> CreateAsync(string texconvPath, string? preferredDevice,
+		CancellationToken cancellationToken = default, Action<string>? onWarning = null,
+		string? temporaryRoot = null, Action<TimeSpan>? recordBc7 = null)
+	{
+		var encoder = new Bc7Encoder(texconvPath, temporaryRoot, recordBc7);
+		if (string.IsNullOrWhiteSpace(preferredDevice) || preferredDevice == TexconvAdapters.Automatic)
+			return encoder;
+		if (preferredDevice == TexconvAdapters.Cpu)
+		{
+			encoder.deviceArguments = ["-nogpu"];
+			return encoder;
+		}
+
+		var adapters = await TexconvAdapters.ReadAsync(texconvPath, cancellationToken).ConfigureAwait(false);
+		var adapter = adapters.FirstOrDefault(item => item.Id.Equals(preferredDevice, StringComparison.OrdinalIgnoreCase));
+		if (adapter is null)
+			onWarning?.Invoke("未检测到设置中选择的贴图编码显卡，本次使用自动选择。");
+		else
+			encoder.deviceArguments = ["-gpu", adapter.Index.ToString(CultureInfo.InvariantCulture)];
+		return encoder;
+	}
 
 	/// <summary>
 	/// 从 <paramref name="startDirectory"/> 逐级向上找 <c>texconv.exe</c>；
@@ -134,6 +158,8 @@ public sealed class Bc7Encoder
 			};
 			foreach (var argument in new[] { "-nologo", "-y", "-f", formatName, "-m", mipCount.ToString(), "-o", workDirectory, inputPath })
 				startInfo.ArgumentList.Add(argument);
+			if (formatName.StartsWith("BC7", StringComparison.OrdinalIgnoreCase))
+				foreach (var argument in deviceArguments) startInfo.ArgumentList.Add(argument);
 
 			using (var process = Process.Start(startInfo)
 				?? throw new InvalidOperationException($"启动 texconv 失败：{TexConvPath}"))

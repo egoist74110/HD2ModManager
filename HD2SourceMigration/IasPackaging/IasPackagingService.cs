@@ -157,7 +157,8 @@ public sealed class IasPackagingService
 					extraction.Add("--l4d2-root", l4d2Directory);
 				if (options.ModelStem is not null)
 					extraction.Add("--model-stem", options.ModelStem);
-				warnings.AddRange(await VpkExtractor.RunAsync(extraction, materialVpks, options.WithIasPhys, timing, ct).ConfigureAwait(false));
+				warnings.AddRange(await VpkExtractor.RunAsync(extraction, materialVpks, options.WithIasPhys,
+					options.TextureEncodingDevice, timing, ct).ConfigureAwait(false));
 			}
 			else
 			{

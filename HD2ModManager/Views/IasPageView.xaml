@@ -11,6 +11,52 @@
             <local:IasTargetPicker/>
         </DataTemplate>
         <SolidColorBrush x:Key="IasStatusGray" Color="#8B949E"/>
+        <Style x:Key="IasOptionCard" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Card" CornerRadius="8" BorderThickness="1" Padding="12,9" MinWidth="200" MaxWidth="320"
+                                BorderBrush="{StaticResource StrokeSubtle}" Background="{StaticResource SurfaceCard}">
+                            <StackPanel Orientation="Horizontal">
+                                <Grid Width="16" Height="16" Margin="0,2,10,0" VerticalAlignment="Top">
+                                    <Border x:Name="Mark" BorderThickness="1.5" BorderBrush="{StaticResource AppControlBorderBrush}"
+                                            Background="{StaticResource SurfaceCard}" CornerRadius="4"/>
+                                    <Border x:Name="Dot" Margin="4" Background="{StaticResource Accent}" Visibility="Collapsed" CornerRadius="2"/>
+                                </Grid>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding BlockedText}" Style="{StaticResource AppSupportingText}"
+                                               Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}}"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource StrokeFocus}"/>
+                                <Setter TargetName="Card" Property="Background" Value="{StaticResource SurfaceInteractiveHover}"/>
+                            </Trigger>
+                            <DataTrigger Binding="{Binding IsExclusive}" Value="True">
+                                <Setter TargetName="Mark" Property="CornerRadius" Value="8"/>
+                                <Setter TargetName="Dot" Property="CornerRadius" Value="4"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Card" Property="Background" Value="{StaticResource SurfaceSelected}"/>
+                                <Setter TargetName="Mark" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsBlocked}" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{StaticResource SurfaceMuted}"/>
+                                <Setter TargetName="Card" Property="Opacity" Value="0.75"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </DataTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="IasStatusDot" TargetType="Ellipse">
             <Setter Property="Fill" Value="{StaticResource IasStatusGray}"/>
             <Setter Property="Visibility" Value="Visible"/>
@@ -66,6 +112,40 @@
             <TextBlock Text="IAS 综合护甲系统" Style="{StaticResource AppPageTitle}"/>
             <TextBlock Text="下载后会自动安装 IAS 并部署到当前配置。进游戏按 F4 选外观。"
                        Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,12"/>
+            <Border Visibility="{Binding HasOptionPrompt, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12"
+                    BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SurfaceCard}">
+                <StackPanel Margin="14,12,14,0" DataContext="{Binding OptionPrompt}">
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                    <TextBlock Text="转换前请选一下要转换的外观，选的内容会记在这个角色上。" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
+                    <TextBlock Text="{Binding RoleName}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0"/>
+                    <ItemsControl ItemsSource="{Binding Groups}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,8,0,0">
+                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <ItemsControl ItemsSource="{Binding Options}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource IasOptionCard}" Command="{Binding ToggleCommand}"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Border BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,12" Margin="0,4,0,0">
+                        <DockPanel LastChildFill="False">
+                            <Button Content="开始转换" DockPanel.Dock="Right" Style="{StaticResource AppPrimaryButton}" Command="{Binding ConfirmCommand}"/>
+                            <Button Content="跳过这个" DockPanel.Dock="Right" Style="{StaticResource AppSecondaryButton}" Command="{Binding SkipCommand}" Margin="0,0,8,0"/>
+                            <TextBlock Text="{Binding HintText}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
             <TextBlock Text="{Binding GameRunningNotice}" Style="{StaticResource AppSupportingText}"
                        Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" Margin="0,0,0,12"
                        Visibility="{Binding GameRunning, Converter={StaticResource BoolToVis}}"/>
@@ -709,7 +789,81 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
+            <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}"
+                    Visibility="{Binding ShowOfficialGraphics, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="画面增强（可选）" Style="{StaticResource AppCardTitle}"/>
+                    <TextBlock Text="DLSS5 神经渲染 + 专用 ReShade 效果。进游戏后按 Home 打开 ReShade 面板。"
+                               Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock Text="{Binding GraphicsError}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"
+                               Margin="0,8,0,0" Visibility="{Binding ShowGfxError, Converter={StaticResource BoolToVis}}"/>
+
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="① 画面组件" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding GfxComponentText}" Style="{StaticResource AppSupportingText}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="检查" Style="{StaticResource AppSecondaryButton}" Command="{Binding CheckGraphicsCommand}" Margin="0,0,8,0"/>
+                            <Button Content="卸载" Style="{StaticResource AppSecondaryButton}" Command="{Binding UninstallGraphicsCommand}" Margin="0,0,8,0"/>
+                            <Button Content="{Binding GfxInstallLabel}" Style="{StaticResource AppPrimaryButton}" Command="{Binding InstallGraphicsCommand}"/>
+                        </StackPanel>
+                    </Grid>
+                    <TextBlock Text="ReShade 和 DLSS 文件装到官方客户端的运行目录，不改游戏文件本身。" Style="{StaticResource AppSupportingText}"
+                               TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <CheckBox Content="着色器效果" Style="{StaticResource AppToggleSwitch}" Margin="0,10,0,0"
+                              IsChecked="{Binding GfxShader, Mode=OneWay}" Command="{Binding ToggleGfxShaderCommand}"/>
+                    <CheckBox Content="去雾" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
+                              IsChecked="{Binding GfxFog, Mode=OneWay}" Command="{Binding ToggleGfxFogCommand}"/>
+                    <CheckBox Content="隐藏披风" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
+                              IsChecked="{Binding GfxCape, Mode=OneWay}" Command="{Binding ToggleGfxCapeCommand}"/>
+                    <Border Background="{StaticResource SurfaceMuted}" CornerRadius="8" Padding="10,8" Margin="0,10,0,0"
+                            Visibility="{Binding HasGfxCheckText, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding GfxCheckText}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="② DLSS 启动包" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding GfxPackText}" Style="{StaticResource AppSupportingText}"/>
+                        </StackPanel>
+                        <CheckBox Grid.Column="1" Content="启用画面增强" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                  IsChecked="{Binding GfxEnabled, Mode=OneWay}" Command="{Binding ToggleGfxEnabledCommand}"/>
+                    </Grid>
+                    <TextBlock Text="让游戏启动时加载专用 ReShade 和 DLSS。装完组件后由管理器自动导入并加入当前配置；关掉开关只是把它从配置里撤下，组件不卸载。"
+                               Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="③ 前置（加载方式）" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding GfxLoaderText}" Style="{StaticResource AppSupportingText}"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="重新部署 IAS…" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center"
+                                Command="{Binding RedeployLoaderCommand}"/>
+                    </Grid>
+                    <TextBlock Text="DLSS 启动包由前置执行。重新部署时可选用 MDL3 前置或 IAS 自带前置。"
+                               Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    <Border Background="{StaticResource SurfaceMuted}" CornerRadius="8" Padding="10,8" Margin="0,8,0,0"
+                            Visibility="{Binding ShowGfxLoaderWarning, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding GfxLoaderWarningText}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}"
+                    Visibility="{Binding ShowLegacyGraphics, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
                     <TextBlock Text="画面增强（可选）" Style="{StaticResource AppCardTitle}"/>
                     <TextBlock Text="{Binding GraphicsError}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"

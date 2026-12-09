@@ -128,6 +128,9 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		if (request.Command == "reshade-install" && process.ExitCode == 1 &&
 			result is { Success: false, ErrorKind: IasWorkerErrorKind.ReShadeConflict, Error.Length: > 0 })
 			return result;
+		if (request.Command == "convert-official-role" && process.ExitCode == 1 &&
+			result is { Success: false, ErrorKind: IasWorkerErrorKind.OptionsRequired, Value.Length: > 0 })
+			return result;
 		var detail = readOnly ? "" : $"\n诊断日志：{request.Backup}";
 		return new(false, Error: $"IAS worker {request.Command} 失败（退出码 {process.ExitCode}）：{result?.Error ?? output}{detail}");
 	}

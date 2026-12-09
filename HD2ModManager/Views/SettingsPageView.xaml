@@ -17,7 +17,9 @@
                 <StackPanel>
                     <TextBlock Text="通用" Style="{StaticResource AppCardTitle}"/>
                     <CheckBox Style="{StaticResource AppToggleSwitch}" Content="导入 Mod 后自动加入活动配置并部署" IsChecked="{Binding AutoImportToActiveProfile, Mode=TwoWay}" Margin="0,12,0,0"/>
-                    <Grid Margin="0,14,0,0">
+                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="腿部重拟合（修正转换模型脚陷地）" IsChecked="{Binding LegRefit, Mode=TwoWay}" Margin="0,12,0,0"/>
+                    <TextBlock Text="只压缩腿（主要是小腿）让脚回到地面，髋以上、手、头一个顶点都不动。默认关。改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                    <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="150"/>
                             <ColumnDefinition Width="*"/>
@@ -48,8 +50,19 @@
                     </Grid>
                     <TextBlock Text="{Binding HeadScaleHint}" Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
                     <TextBlock Text="改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="150,3,0,0" TextWrapping="Wrap"/>
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="腿部重拟合（修正转换模型脚陷地）" IsChecked="{Binding LegRefit, Mode=TwoWay}" Margin="0,14,0,0"/>
-                    <TextBlock Text="只压缩腿（主要是小腿）让脚回到地面，髋以上、手、头一个顶点都不动。默认关。改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                    <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TextureEncodingLabel" Text="贴图编码设备" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}"
+                                  AutomationProperties.LabeledBy="{Binding ElementName=TextureEncodingLabel}"
+                                  ItemsSource="{Binding TextureEncodingOptions}" DisplayMemberPath="DisplayName"
+                                  IsSynchronizedWithCurrentItem="False" SelectedItem="{Binding SelectedTextureEncodingOption, Mode=TwoWay}"/>
+                    </Grid>
+                    <TextBlock Text="用于普通 Mod 和 IAS 的下一次贴图转换或重构建。解包、骨架重定向和打包由 CPU 处理。"
+                               Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
                     <Grid Margin="0,16,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>

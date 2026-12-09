@@ -80,6 +80,7 @@ internal static class CliIasPackaging
 			GeneratorDirectory = pack.Generator,
 			AqSdkDirectory = pack.AqSdk,
 			TexconvPath = pack.Texconv,
+			TextureEncodingDevice = command[2] != "hd2" ? CliWorkspace.Open(global).Settings?.TextureEncodingDevice : null,
 			Name = global.Name,
 			RigGender = gender,
 			WithIasPhys = pack.WithPhysics,

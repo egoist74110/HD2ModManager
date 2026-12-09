@@ -907,6 +907,7 @@ public sealed partial class IasDeploymentService
 		var result = measure
 			? await IasTiming.MeasureAsync("官方 IAS：" + request.Command, () => _worker.RunAsync(request, token)).ConfigureAwait(false)
 			: await _worker.RunAsync(request, token).ConfigureAwait(false);
+		if (IasOptionsRequiredException.From(result) is { } options) throw options;
 		if (!result.Success) throw new InvalidOperationException(result.Error ?? $"IAS worker {request.Command} 失败。");
 		return result.Value;
 	}

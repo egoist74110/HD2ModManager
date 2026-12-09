@@ -170,8 +170,9 @@ internal sealed class IasModTransaction : IDisposable
 		{
 			if (Guid.TryParse(key, out var guid) && mapping.TryGetValue(new(guid), out var target) && nodes.ContainsKey(target) &&
 				!snapshot.Nodes.ContainsKey(target))
-				_optionChanges.Add(target.Value.ToString("N"), value.ToDictionary(pair => MapId(pair.Key), pair => pair.Value,
-					StringComparer.OrdinalIgnoreCase));
+				// 同一事务里先卸载再导入同编号选项（重新转换）时，新导入的选项状态覆盖卸载留下的空记录。
+				_optionChanges[target.Value.ToString("N")] = value.ToDictionary(pair => MapId(pair.Key), pair => pair.Value,
+					StringComparer.OrdinalIgnoreCase);
 		}
 		var nextSnapshot = RemoveMods(snapshot with { Nodes = nodes },
 			owned.Except(mapping.Values).Select(id => id.Value));
@@ -185,6 +186,16 @@ internal sealed class IasModTransaction : IDisposable
 	{
 		var removed = ids.Select(id => new ModNodeId(id)).ToHashSet();
 		if (removed.Count == 0) return snapshot;
+		// IAS 转换出的 Mod 带着自己的「启用」选项（只挂在它名下）。删主 Mod 时这些选项一并删，
+		// 否则会被当成"其他 Mod 引用了要卸载的内容"而卸载 / 重新转换失败。
+		var removedHosts = removed.Select(id => id.Value.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		foreach (var node in snapshot.Nodes.Values)
+		{
+			var hosts = node.Metadata.HostModGuids;
+			if (node.Metadata.Kind == ModNodeKind.Option && hosts is { Count: > 0 } &&
+				hosts.All(host => removedHosts.Contains(host.Replace("-", string.Empty))))
+				removed.Add(node.Id);
+		}
 		var nodes = snapshot.Nodes.Where(pair => !removed.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
 		var options = OptionRelationshipGraph.Create(snapshot);
 		foreach (var reference in nodes.Values)

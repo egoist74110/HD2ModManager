@@ -7,6 +7,7 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public string? GeneratorDirectory { get; init; }
 	public string? AqSdkDirectory { get; init; }
 	public string? TexconvPath { get; init; }
+	public string? TextureEncodingDevice { get; init; }
 	public string? Name { get; init; }
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;

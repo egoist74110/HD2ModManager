@@ -186,6 +186,37 @@ public sealed class IasDeploymentTests
 		Assert.Equal("armor", snapshot.Nodes[new(role.SourceId)].Metadata.Name);
 	}
 
+	private static IasWorkerResponse NeedsChoice() => new(false, Error: "IAS worker 失败", ErrorKind: IasWorkerErrorKind.OptionsRequired,
+		Value: JsonSerializer.Serialize(new IasOptionsRequest("包内有多个贴图分辨率，请选择一个进行转换。",
+			[new("0", "4K", ["1"]), new("1", "8K", ["0"])])));
+
+	[Fact]
+	public async Task OfficialRoleConversionAsksForOptionsAndRetriesWithTheChoice()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, client) = await OfficialAsync(fixture);
+		fixture.Worker.ConvertResponse = inputs => inputs.Branches is null ? NeedsChoice() : null;
+		IasOptionPrompt? shown = null;
+		fixture.Service.OptionChooser = (prompt, _) => { shown = prompt; return Task.FromResult<string[]?>(["1"]); };
+
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		Assert.Equal(["8K", "4K"], shown!.Options.Select(option => option.Name).Reverse());
+		Assert.False(shown.Retry);
+		Assert.Equal([null, "1"], fixture.Worker.Conversions.Select(item => item.Branches?.SingleOrDefault()));
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.Contains(role.SourceId.ToString("N"), File.ReadAllText(Path.Combine(fixture.Paths.IasDirectory, "library", "role-selection.json")));
+
+		// 再次启用沿用记下的选择，不再询问。
+		shown = null;
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, false, client, default);
+		await fixture.Service.SetOfficialRoleEnabledAsync(role.SourceId, true, client, default);
+		Assert.Null(shown);
+	}
+
 	[Fact]
 	public async Task ReenablingOfficialIasRestoresRolesThatWereEnabledBeforeDisabling()
 	{
@@ -217,10 +248,50 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task OfficialRoleConversionSkippedByTheUserLeavesNoRole()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.ConvertResponse = inputs => inputs.Branches is null ? NeedsChoice() : null;
+		fixture.Service.OptionChooser = (_, _) => Task.FromResult<string[]?>(null);
+
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() => module.AddInOfficialModeAsync(fixture.Service, fixture.Paths,
+			fixture.Pair, new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null));
+
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		Assert.DoesNotContain(fixture.Service.ReadOfficialRoles(snapshot, default), role => role.Converted);
+	}
+
+	[Fact]
+	public async Task OfficialRoleConversionNeedingOptionsWithoutAPromptFailsWithTheReason()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.ConvertResponse = inputs => inputs.Branches is null ? NeedsChoice() : null;
+
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => module.AddInOfficialModeAsync(fixture.Service,
+			fixture.Paths, fixture.Pair, new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null));
+
+		Assert.Contains("贴图分辨率", error.Message);
+	}
+
+	[Fact]
+	public void OptionGroupsPutMutuallyExclusiveOptionsTogetherAndLeaveTheRestAsChecks()
+	{
+		var groups = IasOptionGroups.Split([new("0", "4K", ["1"]), new("1", "8K", ["0"]), new("2", "金属边框")]);
+
+		Assert.Equal(2, groups.Count);
+		Assert.True(IasOptionGroups.IsExclusive(groups[0]));
+		Assert.Equal(["4K", "8K"], groups[0].Select(option => option.Name));
+		Assert.False(IasOptionGroups.IsExclusive(groups[1]));
+	}
+
+	[Fact]
 	public async Task OfficialRoleConvertedByAnOlderClientIsReconvertedWhenEnabledAgain()
 	{
 		using var fixture = await Fixture.CreateAsync();
 		var (module, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
 		// 版本只读 exe 的产品版本；测试用两个版本不同的程序集顶替客户端 exe。
 		var exe = Path.Combine(client, "HD2综合护甲系统.exe");
 		File.Copy(typeof(HD2ModCore.Ias.IasDeploymentService).Assembly.Location, exe, overwrite: true);
@@ -528,6 +599,77 @@ public sealed class IasDeploymentTests
 		var actual = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath, "9ba626afa44a3aa3.patch_0");
 		Assert.Equal("original", File.ReadAllText(actual));
 		Assert.False(Directory.Exists(fixture.Snapshot));
+	}
+
+	[Fact]
+	public async Task OfficialGraphicsInstallImportsTheLaunchPackAndUninstallRemovesIt()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		await fixture.Service.DeployOfficialBootstrapAsync(WriteBootstrap(fixture.Root), (_, _, _) => Task.FromResult(false), default);
+		var client = Directory.CreateDirectory(Path.Combine(fixture.Root, "client")).FullName;
+
+		async Task<LibrarySnapshot> Snapshot() => await fixture.Service.LoadModsAsync(default);
+		static IEnumerable<ModNode> Packs(LibrarySnapshot snapshot) => snapshot.Nodes.Values.Where(node =>
+			node.Metadata.SourcePackageGuid == "9be7ef8e-e166-46de-94ef-b1b54c4c53cb");
+
+		await fixture.Service.InstallOfficialGraphicsAsync(client, true, true, false, default);
+		Assert.Contains(fixture.Worker.Requests, request => request.Command == "official-graphics-install" && request.Argument == "1,1,0");
+		var snapshot = await Snapshot();
+		var pack = Assert.Single(Packs(snapshot));
+		Assert.Contains(IasDeploymentService.Active(snapshot)!.Entries, entry => entry.NodeId == pack.Id);
+
+		// 改开关重装：旧启动包被换掉，库里始终只有一份；关掉着色器时去雾和披风一起关。
+		await fixture.Service.InstallOfficialGraphicsAsync(client, false, true, true, default);
+		Assert.Contains(fixture.Worker.Requests, request => request.Command == "official-graphics-install" && request.Argument == "0,0,0");
+		snapshot = await Snapshot();
+		pack = Assert.Single(Packs(snapshot));
+		Assert.Single(IasDeploymentService.Active(snapshot)!.Entries, entry => entry.NodeId == pack.Id);
+
+		await fixture.Service.UninstallOfficialGraphicsAsync(client, default);
+		Assert.Contains(fixture.Worker.Requests, request => request.Command == "official-graphics-uninstall");
+		snapshot = await Snapshot();
+		Assert.Empty(Packs(snapshot));
+		Assert.DoesNotContain(IasDeploymentService.Active(snapshot)!.Entries, entry => entry.NodeId == pack.Id);
+		Assert.NotNull(fixture.Service.FindOfficialBootstrap(snapshot));
+	}
+
+	[Fact]
+	public async Task OfficialGraphicsCanBeTurnedOffAndOnWithoutReinstallingComponents()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		await fixture.Service.DeployOfficialBootstrapAsync(WriteBootstrap(fixture.Root), (_, _, _) => Task.FromResult(false), default);
+		var client = Directory.CreateDirectory(Path.Combine(fixture.Root, "client")).FullName;
+		const string guid = "9be7ef8e-e166-46de-94ef-b1b54c4c53cb";
+
+		async Task<(ModNode? Pack, bool InProfile)> State()
+		{
+			var snapshot = await fixture.Service.LoadModsAsync(default);
+			var pack = snapshot.Nodes.Values.SingleOrDefault(node => node.Metadata.SourcePackageGuid == guid);
+			return (pack, pack is not null && IasDeploymentService.Active(snapshot)!.Entries.Any(entry => entry.NodeId == pack.Id));
+		}
+
+		// 还没装组件时开启：官方生成启动包并导入。
+		await fixture.Service.SetOfficialGraphicsEnabledAsync(client, true, default);
+		var (pack, inProfile) = await State();
+		Assert.NotNull(pack);
+		Assert.True(inProfile);
+
+		fixture.Worker.Requests.Clear();
+		await fixture.Service.SetOfficialGraphicsEnabledAsync(client, false, default);
+		var (closed, closedInProfile) = await State();
+		Assert.Equal(pack!.Id, closed!.Id);   // 启动包留在库里
+		Assert.False(closedInProfile);          // 但已从当前配置撤下
+		Assert.Empty(fixture.Worker.Requests);  // 关闭不碰官方组件
+
+		await fixture.Service.SetOfficialGraphicsEnabledAsync(client, true, default);
+		var (reopened, reopenedInProfile) = await State();
+		Assert.Equal(pack.Id, reopened!.Id);    // 复用同一份，不重新生成
+		Assert.True(reopenedInProfile);
+		Assert.DoesNotContain(fixture.Worker.Requests, request => request.Command is "official-graphics-pack" or "official-graphics-install");
+
+		// 重复同一状态不动配置。
+		await fixture.Service.SetOfficialGraphicsEnabledAsync(client, true, default);
+		Assert.True((await State()).InProfile);
 	}
 
 	private static string WriteBootstrap(string directory)
@@ -1935,6 +2077,7 @@ public sealed class IasDeploymentTests
 		internal bool UseEmptyDataPatch { get; set; }
 		internal string? GraphicsError { get; set; }
 		internal string[] CandidateArchives { get; set; } = [];
+		internal bool OfficialLayout { get; set; }
 		internal bool ReadRetargetArchives { get; set; }
 		internal Dictionary<string, string[]> RoleArchives { get; } = new(StringComparer.Ordinal);
 		internal string? RegenerateError { get; set; }
@@ -1942,6 +2085,7 @@ public sealed class IasDeploymentTests
 		internal List<string[]> Inspected { get; } = [];
 		internal Func<string, IasOfficialInput>? Inspect { get; set; }
 		internal Func<IasNativeRoleInputs, string?>? ConvertFailure { get; set; }
+		internal Func<IasNativeRoleInputs, IasWorkerResponse?>? ConvertResponse { get; set; }
 		private string GraphicsPath => Path.Combine(runtime, "graphics.json");
 		private IasGraphicsState ReadGraphics() => File.Exists(GraphicsPath)
 			? JsonSerializer.Deserialize<IasGraphicsState>(File.ReadAllText(GraphicsPath))! : new(false, IasDlssMode.Off);
@@ -1961,10 +2105,39 @@ public sealed class IasDeploymentTests
 					Conversions.Add(request.NativeRole!);
 					if (ConvertFailure?.Invoke(request.NativeRole!) is { } failure)
 						return Task.FromResult(new IasWorkerResponse(false, Error: failure));
+					if (ConvertResponse?.Invoke(request.NativeRole!) is { } custom) return Task.FromResult(custom);
 					using (var zip = ZipFile.Open(request.Export, ZipArchiveMode.Create))
 					{
+						if (OfficialLayout)
+						{
+							// 官方 2.0 成品的真实形状：固定编号、「启用」选项指向 Addon 目录。
+							Write(zip, "manifest.json", JsonSerializer.Serialize(new
+							{
+								Version = 1,
+								Guid = Guid.Parse("27ee2b8e-b0b2-5dbe-b49a-24d71551c476"),
+								Name = "Converted",
+								Options = new[] { new { Name = "启用", Include = new[] { "Addon" } } }
+							}));
+							Write(zip, "Addon/a7c4c9d700000000.patch_0", "converted-" + Conversions.Count);
+							return Task.FromResult(new IasWorkerResponse(true));
+						}
 						Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Converted" }));
 						Write(zip, "a7c4c9d700000000.patch_0", "converted-" + Conversions.Count);
+					}
+					return Task.FromResult(new IasWorkerResponse(true));
+				case "official-graphics-install":
+				case "official-graphics-uninstall":
+					return Task.FromResult(new IasWorkerResponse(true));
+				case "official-graphics-pack":
+					using (var zip = ZipFile.Open(request.Export, ZipArchiveMode.Create))
+					{
+						Write(zip, "manifest.json", JsonSerializer.Serialize(new
+						{
+							Version = 1,
+							Guid = "9be7ef8e-e166-46de-94ef-b1b54c4c53cb",
+							Name = "IAS DLSS 启动包"
+						}));
+						Write(zip, "9ba626afa44a3aa3.patch_0", "dlss-pack");
 					}
 					return Task.FromResult(new IasWorkerResponse(true));
 				case "companion-archives":
