@@ -25,6 +25,34 @@ public sealed class SourceRigRecognitionTests
 	}
 
 	[Fact]
+	public void RecognizesWeightedFootAliasesParallelToUnweightedValveFeet()
+	{
+		var (model, geometry) = ValveRig();
+		int[] valveFeet = [9, 16];
+		var deformFeet = valveFeet.Select((index, i) => model.Bones[index] with
+		{
+			Index = model.Bones.Count + i,
+			Name = Parts[index]
+		}).ToArray();
+		var vertices = geometry.Vertices.ToArray();
+		foreach (var (index, i) in valveFeet.Select((index, i) => (index, i)))
+			vertices[index] = vertices[index] with { Weight0 = new(deformFeet[i].Index, 1) };
+		model = model with { Bones = [.. model.Bones, .. deformFeet] };
+
+		var report = SourceRigRecognition.Analyze(model, geometry with { Vertices = vertices });
+
+		AssertHigh(report);
+		var mapped = SourceRigRecognition.ApplySelection(model, report);
+		foreach (var foot in deformFeet)
+		{
+			var part = report.Parts.Single(p => p.Part == foot.Name);
+			Assert.Equal(foot.Index, part.SelectedBone!.Index);
+			Assert.Equal(foot.Name, part.SelectedBone.SourceName);
+			Assert.Equal(foot.Index, Assert.Single(mapped.Bones, b => b.Name == Prefix + foot.Name).Index);
+		}
+	}
+
+	[Fact]
 	public void FootSupportUsesTheSelectedSkinAndIgnoresALowHeadAttachment()
 	{
 		var (model, geometry) = ValveRig();

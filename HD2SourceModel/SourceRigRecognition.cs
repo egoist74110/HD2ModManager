@@ -46,7 +46,11 @@ public static class SourceRigRecognition
 	public static SourceRigReport Analyze(SourceModelDocument model, SourceGeometry geometry)
 	{
 		var report = Analyze(model.Bones, geometry.Vertices.SelectMany((vertex, index) =>
-			vertex.Influences().Select(weight => (Vertex: index, weight))), bone => bone.Name);
+			vertex.Influences().Select(weight => (Vertex: index, weight))), bone =>
+			// Some Source rigs keep unweighted Valve feet alongside separately weighted feet.
+			string.Equals(bone.Name, "L_Foot", StringComparison.OrdinalIgnoreCase) ||
+			string.Equals(bone.Name, "R_Foot", StringComparison.OrdinalIgnoreCase)
+				? Prefix + bone.Name : bone.Name);
 		var parts = report.Parts.ToArray();
 		foreach (var side in Sides)
 		{

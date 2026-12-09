@@ -220,7 +220,9 @@ internal static class CliSourceRegress
 			var readback = await RegressionPatch.ReadAsync(overwrite,
 				SourceRetargetPipeline.ReadBoneHash(paths.BoneHashesPath), token).ConfigureAwait(false);
 			units = readback.Units;
-			var legMeasurement = RegressionLegs.Measure(character, readback.Surfaces, mod, archive is EmbeddedCharacterArchive);
+			var mappedModel = SourceRigRecognition.ApplySelection(character.Model, recognition);
+			var legMeasurement = RegressionLegs.Measure(character with { Model = mappedModel }, readback.Surfaces, mod,
+				archive is EmbeddedCharacterArchive);
 			legs = legMeasurement.Legs;
 			metrics.Add(ReadKneeSurfaceCoverage(mod, sourceFiles[0]));
 			weights = RegressionMetrics.Weights(readback.Vertices);
