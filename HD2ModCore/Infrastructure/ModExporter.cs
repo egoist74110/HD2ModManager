@@ -22,6 +22,11 @@ public sealed class ModExporter : IModExporter
 			new JsonStringEnumConverter(JsonNamingPolicy.CamelCase),
 		},
 	};
+	// IAS reads the manifest and all nested option fields by their PascalCase names.
+	private static readonly JsonSerializerOptions IasManifestSerializerOptions = new(ManifestSerializerOptions)
+	{
+		PropertyNamingPolicy = null,
+	};
 
 	private readonly StoragePaths _paths;
 
@@ -30,11 +35,19 @@ public sealed class ModExporter : IModExporter
 		_paths = paths ?? throw new ArgumentNullException(nameof(paths));
 	}
 
-	public async ValueTask<string> ExportToZipAsync(
+	public ValueTask<string> ExportToZipAsync(
 		ModNodeId rootNodeId,
 		LibrarySnapshot snapshot,
 		string destinationDirectory,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default) =>
+		ExportAsync(rootNodeId, snapshot, destinationDirectory, ManifestSerializerOptions, cancellationToken);
+
+	internal ValueTask<string> ExportForIasAsync(ModNodeId rootNodeId, LibrarySnapshot snapshot, string destinationDirectory,
+		CancellationToken cancellationToken) =>
+		ExportAsync(rootNodeId, snapshot, destinationDirectory, IasManifestSerializerOptions, cancellationToken);
+
+	private async ValueTask<string> ExportAsync(ModNodeId rootNodeId, LibrarySnapshot snapshot, string destinationDirectory,
+		JsonSerializerOptions serializerOptions, CancellationToken cancellationToken)
 	{
 		ArgumentNullException.ThrowIfNull(snapshot);
 		if (string.IsNullOrWhiteSpace(destinationDirectory))
@@ -48,7 +61,7 @@ public sealed class ModExporter : IModExporter
 			node => node.Id,
 			node => GetPackagePath(rootNodeId, node.Id));
 		var manifest = CreateManifest(root, exportTree, packagePaths);
-		var manifestJson = JsonSerializer.Serialize(manifest, ManifestSerializerOptions);
+		var manifestJson = JsonSerializer.Serialize(manifest, serializerOptions);
 
 		Directory.CreateDirectory(destinationDirectory);
 		var zipName = SanitizeFileName(root.Metadata.Name);

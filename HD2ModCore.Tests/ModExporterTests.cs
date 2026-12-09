@@ -9,8 +9,10 @@ namespace HD2ModCore.Tests;
 // Purpose: Verifies export produces a zip containing manifest.json and zip name equals the root node name.
 public sealed class ModExporterTests
 {
-	[Fact]
-	public async Task ExportToZipAsync_WritesZip_WithManifest()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Export_WritesManifestWithTheExpectedFieldNames(bool forIas)
 	{
 		var root = Path.Combine(Path.GetTempPath(), "hd2coretests", Guid.NewGuid().ToString("N"));
 		var appRoot = Path.Combine(root, "app");
@@ -36,10 +38,14 @@ public sealed class ModExporterTests
 				PatchGroups: Array.Empty<PatchGroupKey>(),
 				Children: Array.Empty<ModNodeId>());
 
-			var snapshot = new LibrarySnapshot(1, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode> { [rootId] = node }, Array.Empty<Profile>());
+			var colorGroup = AddOption("Colors", rootId);
+			var blue = AddOption("Blue", colorGroup.Id);
+			var snapshot = new LibrarySnapshot(1, DateTimeOffset.UtcNow,
+				new Dictionary<ModNodeId, ModNode> { [rootId] = node, [colorGroup.Id] = colorGroup, [blue.Id] = blue }, []);
 			var exporter = new ModExporter(paths);
 
-			var zipPath = await exporter.ExportToZipAsync(rootId, snapshot, dest);
+			var zipPath = forIas ? await exporter.ExportForIasAsync(rootId, snapshot, dest, default)
+				: await exporter.ExportToZipAsync(rootId, snapshot, dest);
 			Assert.True(File.Exists(zipPath));
 			Assert.EndsWith("MyRoot.zip", zipPath, StringComparison.OrdinalIgnoreCase);
 
@@ -52,13 +58,24 @@ public sealed class ModExporterTests
 			var json = await sr.ReadToEndAsync();
 
 			using var doc = JsonDocument.Parse(json);
-			Assert.True(doc.RootElement.TryGetProperty("nodes", out _));
-			var exportedNode = doc.RootElement.GetProperty("nodes")[0];
-			Assert.Equal(rootId.Value.ToString("D"), exportedNode.GetProperty("guid").GetString());
-			Assert.True(doc.RootElement.TryGetProperty("rootName", out var rn));
+			var exportedNode = doc.RootElement.GetProperty(forIas ? "Nodes" : "nodes")[0];
+			var guid = forIas ? "Guid" : "guid";
+			Assert.Equal(rootId.Value.ToString("D"), exportedNode.GetProperty(guid).GetString());
+			Assert.True(doc.RootElement.TryGetProperty(forIas ? "RootName" : "rootName", out var rn));
 			Assert.Equal("MyRoot", rn.GetString());
-			Assert.Equal(rootId.Value.ToString("D"), doc.RootElement.GetProperty("guid").GetString());
+			Assert.Equal(rootId.Value.ToString("D"), doc.RootElement.GetProperty(guid).GetString());
+			var exportedColor = doc.RootElement.GetProperty(forIas ? "Options" : "options")[0]
+				.GetProperty(forIas ? "SubOptions" : "subOptions")[0];
+			Assert.Equal("Blue", exportedColor.GetProperty(forIas ? "Name" : "name").GetString());
+			Assert.Equal($"options/{blue.Id.Value:N}", exportedColor.GetProperty(forIas ? "Include" : "include")[0].GetString());
 			Assert.DoesNotContain("tags", json, StringComparison.OrdinalIgnoreCase);
+
+			ModNode AddOption(string name, ModNodeId parent)
+			{
+				Directory.CreateDirectory(Path.Combine(paths.ModsDirectory, name));
+				return new(ModNodeId.New(), name,
+					new(name, null, DateTimeOffset.UtcNow, null, ModNodeKind.Option, [parent.Value.ToString("N")]), [], []);
+			}
 		}
 		finally
 		{

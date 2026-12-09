@@ -77,6 +77,7 @@ def configure_airi(converter):
     original_metadata = converter['write_paired_metadata']
     original_manifest = export_appearance.update_manifest
     colors = []
+    selected_branch = None
     texture_type = hash64(b'texture')
     material_type = hash64(b'material')
     material_archive = '9ba626afa44a3aa3'
@@ -92,8 +93,9 @@ def configure_airi(converter):
         return normalized
 
     def select(model):
+        nonlocal selected_branch
         manifest = model._manager()
-        if manifest is None or model.selection is not None:
+        if manifest is None:
             return original_select(model)
         # The manager's own exporter uses camelCase. The official worker's
         # archive reader only recognizes PascalCase selection fields.
@@ -117,17 +119,26 @@ def configure_airi(converter):
                 if any(row[1] == material_type for row in rows):
                     base_branches.append((branch, {row[0] for row in rows if row[1] == texture_type}))
                 else:
-                    overlays.append((title, stem, rows))
+                    overlays.append((branch, title, stem, rows))
             else:
                 raise ValueError('Airi 的作者选项结构已改变，无法安全迁移。')
         if len(model_branches) != 1 or len(base_branches) != 1:
             raise ValueError('Airi 必须包含一组 RS-89 模型和一组基础材质。')
         model_branch, = model_branches
         (base_branch, base_textures), = base_branches
-        for title, stem, rows in overlays:
+        for branch, title, stem, rows in overlays:
             if not rows or any(row[1] != texture_type or row[0] not in base_textures for row in rows):
                 raise ValueError('Airi 配色包含基础材质之外的部件，无法安全迁移。')
-            colors.append((title, stem))
+            colors.append((branch, title, stem))
+        selected_branch = base_branch
+        if model.selection is not None:
+            available_colors = [base_branch, *(branch for branch, _, _ in colors)]
+            requested = model.selection['branches']
+            if model.selection['manifest'] != manifest.fingerprint or len(requested) != 1:
+                raise ValueError('Airi 的配色选项已改变，请重新选择。')
+            selected_branch = tuple(map(int, requested[0].split('.')))
+            if selected_branch not in available_colors:
+                raise ValueError('所选配色已不在 Airi 的模型包内。')
         model.selection = {'manifest': manifest.fingerprint,
                            'branches': ['.'.join(map(str, branch)) for branch in (model_branch, base_branch)]}
         return original_select(model)
@@ -138,7 +149,7 @@ def configure_airi(converter):
         slots = [int(match[2]) for member in occupied
                  if (match := GROUP.fullmatch(PurePosixPath(member).name)) and match[1] == material_archive]
         overlay_slot = max(slots) + 1
-        for index, (_, stem) in enumerate(colors, 1):
+        for index, (_, _, stem) in enumerate(colors, 1):
             target = f'Colors/{index:02d}/{material_archive}.patch_{overlay_slot}'
             for suffix in ('', '.stream', '.gpu_resources'):
                 if stem + suffix in model.names:
@@ -149,11 +160,16 @@ def configure_airi(converter):
         original_manifest(manifest, job)
         if colors:
             manifest['Hd2mmIasLegacyRole'] = 'e15613694193441e88898aba85ec4bef'
-            manifest['Options'][0]['SubOptions'] = [
+            options = [
                 {'Name': '默认巫女红', 'Include': []},
                 *[{'Name': title, 'Include': [f'Colors/{index:02d}']}
-                  for index, (title, _) in enumerate(colors, 1)],
+                  for index, (_, title, _) in enumerate(colors, 1)],
             ]
+            # The manager activates the first sub-option on import.
+            selected_index = next((index for index, (branch, _, _) in enumerate(colors, 1)
+                                   if branch == selected_branch), 0)
+            options.insert(0, options.pop(selected_index))
+            manifest['Options'][0]['SubOptions'] = options
 
     converter['select_manifest_stems'] = select
     converter['write_paired_metadata'] = write_metadata

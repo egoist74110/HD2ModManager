@@ -187,7 +187,7 @@ public sealed partial class IasDeploymentService
 					companion = archive;
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
-				var model = await new ModExporter(_paths).ExportToZipAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
+				var model = await new ModExporter(_paths).ExportForIasAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
 				chosen = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
 					companion, token).ConfigureAwait(false);
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,

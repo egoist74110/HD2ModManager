@@ -107,12 +107,13 @@
             </Path>
         </DataTemplate>
     </UserControl.Resources>
-    <ScrollViewer Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True" HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer x:Name="PageScroll" Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
             <TextBlock Text="IAS 综合护甲系统" Style="{StaticResource AppPageTitle}"/>
             <TextBlock Text="下载后会自动安装 IAS 并部署到当前配置。进游戏按 F4 选外观。"
                        Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,12"/>
             <Border Visibility="{Binding HasOptionPrompt, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12"
+                    IsVisibleChanged="OptionPromptVisibilityChanged"
                     BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SurfaceCard}">
                 <StackPanel Margin="14,12,14,0" DataContext="{Binding OptionPrompt}">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>

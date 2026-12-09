@@ -5,25 +5,33 @@ using System.Text.Json;
 
 internal static class IasLegacyRoleCompatibility
 {
-	// Airi and Milfy hooks reach into the internals of the public 2.0.0 worker; later official workers fix those
-	// two packs themselves (2.0.1 release notes), so they run unmodified. The Wendy hook only relaxes one error
-	// check for the author's own ordered patch layers, so it follows every worker version that still has that check.
-	private const string VerifiedWorkerHash = "09FAC486139D24B81B2916EBD3A33A073F4A4785EDD4D0D68B8654B3EF2C5752";
+	// The 2.0.2 worker can build Airi's previews itself. Its material selector still needs to
+	// distinguish the required base material from the optional texture overlays.
+	private const string Worker200Hash = "09FAC486139D24B81B2916EBD3A33A073F4A4785EDD4D0D68B8654B3EF2C5752";
+	private const string Worker202Hash = "77181BC27AEEEF05B301ADB85FA8ECE3D8FAFF36DDEE32ED96F0D534B1BFF126";
 	private const string Module = "hd2mm_legacy_roles";
 	internal const string ManifestKey = "Hd2mmIasLegacyRole";
 	internal const string AiriGroup = "e15613694193441e88898aba85ec4bef";
 
-	internal static string? Stage(string appDirectory, string? companion, string workspace)
-	{
-		var role = ReadManifestValue(companion, "mod_group.json", "id") switch
+	internal enum Adaptation { None, Wendy, Milfy, AiriLegacy, AiriColorChoice }
+
+	internal static Adaptation FindAdaptation(string appDirectory, string? companion) =>
+		ReadManifestValue(companion, "mod_group.json", "id") switch
 		{
-			"f24765287b544ae3bac28f3c302251f1" => "wendy",
-			AiriGroup => "airi",
-			"deca3070d87752dc9f291677f680b2c7" => "milfy",
-			_ => null
+			"f24765287b544ae3bac28f3c302251f1" => Adaptation.Wendy,
+			AiriGroup => ReadWorkerHash(appDirectory) switch
+			{
+				Worker200Hash => Adaptation.AiriLegacy,
+				Worker202Hash => Adaptation.AiriColorChoice,
+				_ => Adaptation.None,
+			},
+			"deca3070d87752dc9f291677f680b2c7" when ReadWorkerHash(appDirectory) == Worker200Hash => Adaptation.Milfy,
+			_ => Adaptation.None,
 		};
-		if (role is null) return null;
-		if (role != "wendy" && !IsVerifiedWorker(appDirectory)) return null;
+
+	internal static string? Stage(string appDirectory, Adaptation role, string workspace)
+	{
+		if (role == Adaptation.None) return null;
 
 		var assets = Path.Combine("Assets", "Patch");
 		var root = Path.Combine(workspace, "legacy-role");
@@ -53,7 +61,7 @@ internal static class IasLegacyRoleCompatibility
 			}
 			return root;
 		}
-		catch (InvalidDataException) when (role == "wendy")
+		catch (InvalidDataException) when (role == Adaptation.Wendy)
 		{
 			// 官方转换器里要放宽的那处检查已经改了：不适配，按官方原样转换，由官方给出结果或原因。
 			Directory.Delete(root, recursive: true);
@@ -61,13 +69,14 @@ internal static class IasLegacyRoleCompatibility
 		}
 	}
 
-	/// <summary>官方 Worker.zip 就是 2.0.0 公版那份（Airi、Milfy 的适配只对它有效）。</summary>
-	internal static bool IsVerifiedWorker(string appDirectory)
+	internal static bool IsVerifiedAiriWorker(string appDirectory) => ReadWorkerHash(appDirectory) is Worker200Hash or Worker202Hash;
+
+	private static string? ReadWorkerHash(string appDirectory)
 	{
 		var path = Path.Combine(appDirectory, "Assets", "Patch", "Worker.zip");
-		if (!File.Exists(path)) return false;
+		if (!File.Exists(path)) return null;
 		using var stream = File.OpenRead(path);
-		return Convert.ToHexString(SHA256.HashData(stream)).Equals(VerifiedWorkerHash, StringComparison.Ordinal);
+		return Convert.ToHexString(SHA256.HashData(stream));
 	}
 
 	internal static string? ReadManifestValue(string? path, string member, string property)
@@ -90,23 +99,23 @@ internal static class IasLegacyRoleCompatibility
 		}
 	}
 
-	private static string Adapt(string path, string source, string role)
+	private static string Adapt(string path, string source, Adaptation role)
 	{
-		if (path == "convert.py" && role == "airi")
+		if (path == "convert.py" && role is Adaptation.AiriLegacy or Adaptation.AiriColorChoice)
 			return ReplaceOnce(source, "if __name__=='__main__':\n", """
 				if __name__=='__main__':
 				    from hd2mm_legacy_roles import configure_airi
 				    configure_airi(globals())
 
 				""");
-		if (path == "converter/material_layers.py" && role == "wendy")
+		if (path == "converter/material_layers.py" && role == Adaptation.Wendy)
 			return ReplaceOnce(source, "if slot(previous) >= slot(stem) or not is_material_overlay(units[key], data, materials):", """
 				from hd2mm_legacy_roles import is_wendy_patch_override
 				                if slot(previous) >= slot(stem) or not (is_material_overlay(units[key], data, materials) or is_wendy_patch_override(previous, stem)):
 				""");
-		if (path != "converter/native_menu_host.py" || role == "wendy") return source;
+		if (path != "converter/native_menu_host.py" || role is Adaptation.Wendy or Adaptation.AiriColorChoice) return source;
 
-		if (role == "milfy")
+		if (role == Adaptation.Milfy)
 			return ReplaceOnce(source, "        donor_count=u(d,u(d,52))", """
 				        from hd2mm_legacy_roles import milfy_preview_nodes
 				        nodes=milfy_preview_nodes(self,target,d,m,palette,pal,nodes)

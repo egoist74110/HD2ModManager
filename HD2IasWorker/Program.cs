@@ -64,11 +64,15 @@ static class OfficialRoleConverter
 			var method = client.GetType("HD2RuntimeManager.WinUI.PatchConversion")?.GetMethod("Run",
 				[typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(Action<string>), typeof(CancellationToken)]);
 			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
-			var staged = IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup);
+			var adaptation = IasLegacyRoleCompatibility.FindAdaptation(AppContext.BaseDirectory, inputs.Companion);
+			// Ask before staging, so a cancelled prompt or a retry has no staged converter to clean up.
+			var chosen = adaptation == IasLegacyRoleCompatibility.Adaptation.AiriColorChoice
+				? await ReadSelectionAsync(client, inputs, airiColors: true) : null;
+			var staged = IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, adaptation, request.Backup);
 			if (staged is not null)
 				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged + Path.DirectorySeparatorChar);
-			// 适配过的旧角色由适配脚本自己处理选项；其余模型先问官方检查器，需要选择就带着选择转换。
-			var chosen = staged is null ? await ReadSelectionAsync(client, inputs) : null;
+			else
+				chosen = await ReadSelectionAsync(client, inputs);
 			var conversion = chosen is null
 				? method.Invoke(null, [
 					request.GameRoot, inputs.Model, inputs.Companion ?? string.Empty, request.Export, string.Empty,
@@ -99,7 +103,7 @@ static class OfficialRoleConverter
 	/// 官方检查器认为这个模型包要选外观（4K/8K、Patch 版本、配色等）时：没有选择就回传选项请用户选；
 	/// 有选择就核对后返回给转换用。不需要选择或检查器不可用时返回 null，仍走原来的直接转换。
 	/// </summary>
-	private static async Task<ChosenOptions?> ReadSelectionAsync(Assembly client, IasNativeRoleInputs inputs)
+	private static async Task<ChosenOptions?> ReadSelectionAsync(Assembly client, IasNativeRoleInputs inputs, bool airiColors = false)
 	{
 		if (FindInspector(client) is not var (type, read) || read.GetParameters().Length != 4) return null;
 		var inspector = Activator.CreateInstance(type, nonPublic: true)!;
@@ -114,8 +118,16 @@ static class OfficialRoleConverter
 				?? throw new InvalidDataException("IAS 官方检查器没有返回选项清单指纹。");
 			var options = ReadOptions(item);
 			var reason = item.GetType().GetProperty("Detail")!.GetValue(item) as string ?? "这个 Mod 有多种外观，请选择要转换的。";
+			if (airiColors)
+			{
+				// The compatible converter always includes the model and the required material. The
+				// official inspector puts the default material and the seven overlays in one conflict group.
+				options = [.. options.Where(option => option.Conflicts is { Length: > 0 })
+					.Select(option => option with { Name = option.Name.Replace("（必选）", "", StringComparison.Ordinal) })];
+				reason = "请选择 Airi 的配色。模型和基础材质会一并转换。";
+			}
 			if (inputs.Branches is not { Length: > 0 } branches) throw new OptionsRequiredException(reason, options);
-			if (branches.Any(branch => options.All(option => option.Key != branch)))
+			if ((airiColors && branches.Length != 1) || branches.Any(branch => options.All(option => option.Key != branch)))
 				throw new OptionsRequiredException("所选选项已不在这个 Mod 里，请重新选择。", options);
 			return new(manifest, branches);
 		}
@@ -180,9 +192,10 @@ static class OfficialRoleConverter
 						(string)itemType.GetProperty("Kind")!.GetValue(item)!, itemType.GetProperty("Detail")!.GetValue(item) as string);
 					if (input.Kind == "options")
 						input = input with { Manifest = itemType.GetProperty("Manifest")!.GetValue(item) as string, Options = ReadOptions(item) };
-					if (input.Kind == "options" && arguments.Length == 4 && IasLegacyRoleCompatibility.IsVerifiedWorker(AppContext.BaseDirectory) &&
+					if (input.Kind == "options" && arguments.Length == 4 &&
 						IasLegacyRoleCompatibility.ReadManifestValue(input.Path, "manifest.json", IasLegacyRoleCompatibility.ManifestKey)
 							== IasLegacyRoleCompatibility.AiriGroup &&
+						IasLegacyRoleCompatibility.IsVerifiedAiriWorker(AppContext.BaseDirectory) &&
 						itemType.GetProperty("Manifest")?.GetValue(item) is string fingerprint)
 					{
 						var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, new[] { "0" });
