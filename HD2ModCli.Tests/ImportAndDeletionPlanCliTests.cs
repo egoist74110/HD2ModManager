@@ -10,6 +10,34 @@ namespace HD2ModCli.Tests;
 public sealed class ImportAndDeletionPlanCliTests
 {
 	[Fact]
+	public async Task ImportInspect_VpkUsesOnlyTheRequestedFile()
+	{
+		await using var fixture = await CliManagementFixture.CreateAsync();
+		var directory = Directory.CreateDirectory(Path.Combine(fixture.RootDirectory, "incoming-vpk")).FullName;
+		var source = Path.Combine(directory, "model.VPK");
+		byte[] emptyVpk = [0x34, 0x12, 0xAA, 0x55, 1, 0, 0, 0, 1, 0, 0, 0, 0];
+		await File.WriteAllBytesAsync(source, emptyVpk);
+		await using var unrelatedPatch = File.Open(Path.Combine(directory, "0123456789abcdef.patch_0"),
+			FileMode.CreateNew, FileAccess.Write, FileShare.None);
+		unrelatedPatch.WriteByte(0x4D);
+
+		var result = await CliTestConsole.RunCapturedAsync("import", "inspect", source, "--json");
+		Assert.Equal(0, result.ExitCode);
+		using var json = result.ParseJson();
+		var inspection = json.RootElement;
+		Assert.Equal(source, inspection.GetProperty("source").GetProperty("effectivePath").GetString());
+		var fingerprint = inspection.GetProperty("sourceFingerprint");
+		Assert.Equal("sha256-file-v1", fingerprint.GetProperty("algorithm").GetString());
+		Assert.Equal(1, fingerprint.GetProperty("fileCount").GetInt32());
+		Assert.Equal(emptyVpk.Length, fingerprint.GetProperty("totalBytes").GetInt64());
+		var import = inspection.GetProperty("import");
+		Assert.Equal(0, import.GetProperty("items").GetArrayLength());
+		var diagnostic = Assert.Single(import.GetProperty("diagnostics").EnumerateArray());
+		Assert.True(diagnostic.GetProperty("isBlocking").GetBoolean());
+		Assert.Contains("没有可转换的内容", diagnostic.GetProperty("message").GetString());
+	}
+
+	[Fact]
 	public async Task ImportPlan_AddToActiveProfile_RequiresStableProfileAndAddsOnlyDeployableNodes()
 	{
 		await using var fixture = await CliManagementFixture.CreateAsync();

@@ -24,15 +24,19 @@ public sealed class SourceRigRecognitionTests
 		AssertHigh(SourceRigRecognition.Analyze(model, geometry));
 	}
 
-	[Fact]
-	public void RecognizesWeightedFootAliasesParallelToUnweightedValveFeet()
+	[Theory]
+	[InlineData("L_Foot", "R_Foot")]
+	[InlineData("FootL", "FootR")]
+	[InlineData("footl", "FOOTR")]
+	public void RecognizesWeightedFootAliasesParallelToUnweightedValveFeet(string leftName, string rightName)
 	{
 		var (model, geometry) = ValveRig();
 		int[] valveFeet = [9, 16];
+		string[] aliases = [leftName, rightName];
 		var deformFeet = valveFeet.Select((index, i) => model.Bones[index] with
 		{
 			Index = model.Bones.Count + i,
-			Name = Parts[index]
+			Name = aliases[i]
 		}).ToArray();
 		var vertices = geometry.Vertices.ToArray();
 		foreach (var (index, i) in valveFeet.Select((index, i) => (index, i)))
@@ -43,12 +47,12 @@ public sealed class SourceRigRecognitionTests
 
 		AssertHigh(report);
 		var mapped = SourceRigRecognition.ApplySelection(model, report);
-		foreach (var foot in deformFeet)
+		foreach (var (foot, i) in deformFeet.Select((foot, i) => (foot, i)))
 		{
-			var part = report.Parts.Single(p => p.Part == foot.Name);
+			var part = report.Parts.Single(p => p.Part == Parts[valveFeet[i]]);
 			Assert.Equal(foot.Index, part.SelectedBone!.Index);
 			Assert.Equal(foot.Name, part.SelectedBone.SourceName);
-			Assert.Equal(foot.Index, Assert.Single(mapped.Bones, b => b.Name == Prefix + foot.Name).Index);
+			Assert.Equal(foot.Index, Assert.Single(mapped.Bones, b => b.Name == part.ValveName).Index);
 		}
 	}
 

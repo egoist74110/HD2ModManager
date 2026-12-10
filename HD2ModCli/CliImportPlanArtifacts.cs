@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2SourceMigration.VpkConversion;
+using HD2SourceModel;
 
 namespace HD2ModCli;
 
@@ -59,6 +61,7 @@ public static class CliImportPlanArtifacts
 	private const string DirectoryKind = "directory";
 	private const string ArchiveKind = "archive";
 	private const string ModelFileKind = "model-source";
+	private const string VpkSourceKind = "vpk-source";
 	private const string FileParentDirectoryKind = "file-parent-directory";
 
 	public static async ValueTask<CliImportInspection> InspectAsync(string sourcePath, CancellationToken cancellationToken = default)
@@ -79,6 +82,10 @@ public static class CliImportPlanArtifacts
 		else if (File.Exists(requestedPath) && PmxSourcePackage.IsLooseModel(requestedPath))
 		{
 			source = new CliImportSource(requestedPath, requestedPath, ModelFileKind);
+		}
+		else if (File.Exists(requestedPath) && string.Equals(Path.GetExtension(requestedPath), ".vpk", StringComparison.OrdinalIgnoreCase))
+		{
+			source = new CliImportSource(requestedPath, requestedPath, VpkSourceKind);
 		}
 		else if (File.Exists(requestedPath))
 		{
@@ -101,6 +108,7 @@ public static class CliImportPlanArtifacts
 				ArchiveKind => await planner.PlanArchiveAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false),
 				ModelFileKind => ModImportPlanner.DescribePmxSource(source.EffectivePath,
 					Path.GetFileNameWithoutExtension(source.EffectivePath), [Path.GetFileName(source.EffectivePath)]),
+				VpkSourceKind => InspectVpkSource(source.EffectivePath, cancellationToken),
 				_ => await planner.PlanFolderAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false),
 			};
 			var after = await ComputeSourceFingerprintAsync(source, cancellationToken).ConfigureAwait(false);
@@ -113,6 +121,26 @@ public static class CliImportPlanArtifacts
 		{
 			throw new CliUserException("ImportInspectionFailed", $"无法完成导入前扫描：{exception.Message}");
 		}
+	}
+
+	private static ImportPlan InspectVpkSource(string path, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		using var archive = VpkArchive.Open(path);
+		ImportPlanDiagnostic diagnostic;
+		if (archive.Entries.Any(entry => !entry.IsInline && entry.Length != 0))
+		{
+			diagnostic = new("VpkExternalVolumesRequired", "此 VPK 目录引用外部分卷，单文件检查无法验证分卷中的内容。", path, IsBlocking: true);
+		}
+		else
+		{
+			var candidate = VpkImportPlanner.Plan([path]).Candidates.Single();
+			diagnostic = candidate.IsConvertible && candidate.Signature is { } signature
+				? new("VpkConversionRequired", $"识别到 VPK 角色模型（{signature}）。请拖入管理器转换，或使用 hd2mod vpk2patch。", path, IsBlocking: true)
+				: new("VpkSourceNotConvertible", candidate.SkipReason ?? "此 VPK 无法单独转换。", path, IsBlocking: true);
+		}
+		return new(path, Path.GetFileNameWithoutExtension(path), ImportPlanMode.HeuristicFolder, [],
+			[diagnostic], RequiresDerivedInformation: false);
 	}
 
 	public static CliImportPlanDocument CreateDocument(
@@ -191,7 +219,7 @@ public static class CliImportPlanArtifacts
 
 	private static async ValueTask<CliImportFingerprint> ComputeSourceFingerprintAsync(CliImportSource source, CancellationToken cancellationToken)
 	{
-		if (source.Kind is ArchiveKind or ModelFileKind)
+		if (source.Kind is ArchiveKind or ModelFileKind or VpkSourceKind)
 		{
 			await using var stream = new FileStream(source.EffectivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 128, FileOptions.SequentialScan);
 			var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);

@@ -42,15 +42,20 @@ public static class SourceRigRecognition
 	];
 	private static readonly Dictionary<string, int> PartIndices = Parts.Select((part, i) => (Name: Prefix + part.Name, Index: i))
 		.ToDictionary(x => x.Name, x => x.Index, StringComparer.OrdinalIgnoreCase);
+	// Some Source rigs keep unweighted Valve feet alongside separately weighted feet.
+	private static readonly Dictionary<string, string> FootAliases = new(StringComparer.OrdinalIgnoreCase)
+	{
+		["L_Foot"] = Prefix + "L_Foot",
+		["R_Foot"] = Prefix + "R_Foot",
+		["FootL"] = Prefix + "L_Foot",
+		["FootR"] = Prefix + "R_Foot",
+	};
 
 	public static SourceRigReport Analyze(SourceModelDocument model, SourceGeometry geometry)
 	{
 		var report = Analyze(model.Bones, geometry.Vertices.SelectMany((vertex, index) =>
 			vertex.Influences().Select(weight => (Vertex: index, weight))), bone =>
-			// Some Source rigs keep unweighted Valve feet alongside separately weighted feet.
-			string.Equals(bone.Name, "L_Foot", StringComparison.OrdinalIgnoreCase) ||
-			string.Equals(bone.Name, "R_Foot", StringComparison.OrdinalIgnoreCase)
-				? Prefix + bone.Name : bone.Name);
+			bone.Name is { } name ? FootAliases.GetValueOrDefault(name, name) : null);
 		var parts = report.Parts.ToArray();
 		foreach (var side in Sides)
 		{
