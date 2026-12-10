@@ -158,8 +158,53 @@ public sealed class VpkImportService
 	public async Task<VpkImportSource?> TryPrepareAsync(
 		string path,
 		CancellationToken cancellationToken,
-		Action<string>? onStage = null)
+		Action<string>? onStage = null,
+		Func<string, IReadOnlyList<string>, CancellationToken, Task<string?>>? choosePmxModel = null)
 	{
+		// Reimported conversion output can still contain its original source model.
+		if (Directory.Exists(path) && IsConvertedPackage(path)) return null;
+		using var pmx = await PmxSourcePackage.TryOpenAsync(path, cancellationToken).ConfigureAwait(false);
+		if (pmx is not null)
+		{
+			string? model = null;
+			if (pmx.Models.Count > 1)
+			{
+				if (choosePmxModel is null) throw PmxAssetArchive.ModelSelectionRequired(pmx.Models);
+				model = await choosePmxModel(path, pmx.Models, cancellationToken).ConfigureAwait(false);
+				cancellationToken.ThrowIfCancellationRequested();
+				if (model is null) throw new OperationCanceledException("已取消选择 PMX 模型。", cancellationToken);
+				if (!pmx.Models.Contains(model, StringComparer.Ordinal))
+					throw new InvalidDataException("请选择包内的一个 PMX 模型。");
+			}
+			var pmxStage = CreateStaging();
+			try
+			{
+				var source = pmx.ZipPath;
+				if (model is not null || !string.Equals(Path.GetFullPath(path), source, StringComparison.OrdinalIgnoreCase))
+				{
+					var copy = Path.Combine(pmxStage, Path.GetFileName(source));
+					if (model is not null)
+					{
+						using var selected = PmxAssetArchive.Open(source, model);
+						selected.CopySelectedModel(copy);
+					}
+					else
+					{
+						using var input = File.OpenRead(source);
+						using var output = File.Create(copy);
+						await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+					}
+					source = copy;
+				}
+				return new VpkImportSource(path, pmxStage, [source], ownsStaging: true);
+			}
+			catch
+			{
+				DeleteQuietly(pmxStage);
+				throw;
+			}
+		}
+
 		if (File.Exists(path) && SourceAssetArchive.IsSupportedPath(path))
 		{
 			return new VpkImportSource(path, CreateStaging(), [Path.GetFullPath(path)], ownsStaging: true);
@@ -167,11 +212,6 @@ public sealed class VpkImportService
 
 		if (Directory.Exists(path))
 		{
-			// 转换产出的 Mod 文件夹根上留着来源 VPK 原件（为了能重转），所以它**看起来**像 VPK 来源。
-			// 但它已经是产物：再按来源处理就是"转换 → 产出 → 再按来源转换 → 又产出"的无限递归，
-			// 结果是转换报告一路显示成功、一个 Mod 都建不出来。这里直接交回普通导入。
-			if (IsConvertedPackage(path)) return null;
-
 			onStage?.Invoke($"正在查找文件夹里的来源包：{Path.GetFileName(path)}");
 			var vpks = EnumerateSourcePackages(path);
 			return vpks.Count == 0 ? null : new VpkImportSource(path, CreateStaging(), vpks, ownsStaging: true);

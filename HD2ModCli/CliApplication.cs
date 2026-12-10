@@ -9099,7 +9099,7 @@ HD2 Mod Manager 命令行
 	  hd2mod doctor --manager-root <管理器目录> --library <Mod库目录> --json
 	  hd2mod status --manager-root <管理器目录> --json
 	  hd2mod game locate [--manager-root <管理器目录>] --json
-	  hd2mod ias pack hd2|l4d2|source <patch目录或源角色文件（VPK/GMA/GLB/FBX/VRM/Unity 包/PMX zip/VRChat zip）> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--material-vpk <文件>（l4d2，可重复）]
+	  hd2mod ias pack hd2|l4d2|source <patch 目录或角色来源（VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z）> --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--model-stem <包内模型路径>] [--material-vpk <文件>（l4d2，可重复）]
 	  hd2mod ias convert2 <模型> [--rig <配套包.zip>] --output <输出.zip> --manager-root <目录> [--client <IAS 2.0 客户端目录>]
 	  hd2mod ias inspect2 <路径...> --manager-root <目录> [--client <IAS 2.0 客户端目录>] [--json]
 	  hd2mod ias install|uninstall|add <路径...>|remove <id>|list --manager-root <目录> --game-root <目录>

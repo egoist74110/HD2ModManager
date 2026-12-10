@@ -17,7 +17,7 @@ public static class IasPackageDetector
 	// 拖动期间只检查入口，目录和压缩包留到放下后识别。
 	public static bool MayAccept(string path)
 	{
-		try { return Directory.Exists(path) || File.Exists(path) && (IsVpk(path) || IsSourceModel(path) || IsArchive(path, out _)); }
+		try { return Directory.Exists(path) || File.Exists(path) && (IsVpk(path) || PmxSourcePackage.IsLooseModel(path) || IsSourceModel(path) || IsArchive(path, out _)); }
 		catch (IOException) { return false; }
 		catch (UnauthorizedAccessException) { return false; }
 	}
@@ -30,7 +30,7 @@ public static class IasPackageDetector
 			if (Directory.Exists(path)) return ClassifyNames(Directory.EnumerateFiles(path, "*", SafeEnumeration));
 			if (!File.Exists(path)) return IasInputKind.Unsupported;
 			// PMX / VRChat 源模型本身就是 zip，必须先于“压缩包”判断。
-			if (IsSourceModel(path)) return IasInputKind.SourceModel;
+			if (PmxSourcePackage.IsLooseModel(path) || IsSourceModel(path)) return IasInputKind.SourceModel;
 			if (IsArchive(path, out _))
 				return ClassifyNames(Extractor.ListAsync(path).GetAwaiter().GetResult());
 			if (IsVpk(path)) return IasInputKind.L4d2Vpk;
@@ -148,7 +148,7 @@ public static class IasPackageDetector
 
 	// 只看文件名：目录或压缩包里的 .gma / .glb / .fbx / .vrm / .unitypackage / .pmx.zip。
 	private static bool HasSourceModelExtension(string entry) =>
-		entry.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
+		PmxSourcePackage.IsLooseModel(entry) || entry.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		Path.GetExtension(entry).ToLowerInvariant() is ".gma" or ".glb" or ".fbx" or ".vrm" or ".unitypackage";
 
 	private static IasInputKind ClassifyNames(IEnumerable<string> entries)

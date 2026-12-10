@@ -60,7 +60,7 @@ public sealed class SevenZipArchiveExtractor
 		var archive = Path.GetFullPath(archiveFilePath);
 		if (!File.Exists(archive)) throw new FileNotFoundException("Archive file not found.", archive);
 
-		var (exitCode, output, error) = await RunAsync(["l", "-slt", "-ba", archive], cancellationToken).ConfigureAwait(false);
+		var (exitCode, output, error) = await RunAsync(["l", "-slt", "-ba", "-sccUTF-8", archive], cancellationToken).ConfigureAwait(false);
 		if (exitCode != 0)
 		{
 			throw new InvalidDataException($"7-Zip listing failed with exit code {exitCode}.{Environment.NewLine}{error}".Trim());
@@ -133,6 +133,7 @@ public sealed class SevenZipArchiveExtractor
 				FileName = executable,
 				UseShellExecute = false,
 				CreateNoWindow = true,
+				RedirectStandardInput = true,
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
 				// 条目名里常有中文。控制台默认代码页会让它变成乱码，这里统一按 UTF-8 读。
@@ -144,6 +145,7 @@ public sealed class SevenZipArchiveExtractor
 		foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
 
 		if (!process.Start()) throw new InvalidOperationException("Unable to start bundled 7-Zip.");
+		process.StandardInput.Close();
 		var outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
 		var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
 		using var registration = cancellationToken.Register(() =>

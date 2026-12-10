@@ -1290,7 +1290,7 @@ public sealed class IasModuleService(
             ct.ThrowIfCancellationRequested();
             try
             {
-                var selected = await SelectGmodModelAsync(conversion, optionChooser, ct).ConfigureAwait(false);
+                var selected = await SelectSourceModelAsync(conversion, optionChooser, ct).ConfigureAwait(false);
                 if (selected is null)
                 {
                     warnings.Add($"已跳过「{conversion.Name ?? DropName(conversion.Path)}」。");
@@ -1311,18 +1311,27 @@ public sealed class IasModuleService(
             }
         }
         if (count == 0 && skipped != 0 && firstFailure is null && noModels is null)
-            throw new OperationCanceledException("已跳过 GMod 模型转换。", ct);
+            throw new OperationCanceledException("已跳过来源模型转换。", ct);
         return count == 0
             ? new(false, firstFailure ?? noModels ?? "没有可安装的 IAS 角色。", warnings) { DownloadFailed = downloadFailed }
             : new(true, $"已添加 {count} 个 IAS 角色。", warnings);
     }
 
-    private static async Task<DropConversion?> SelectGmodModelAsync(DropConversion conversion, IasOptionChooser? choose,
+    private static async Task<DropConversion?> SelectSourceModelAsync(DropConversion conversion, IasOptionChooser? choose,
         CancellationToken ct)
     {
+        if (conversion.Kind != IasDropItemKind.SourceModel) return conversion;
         var path = conversion.Path;
-        if (conversion.Kind != IasDropItemKind.SourceModel ||
-            (!path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path))) return conversion;
+        var pmx = SourceAssetArchive.ListPmxModels(path);
+        if (pmx.Count == 1) return conversion;
+        if (pmx.Count > 1)
+        {
+            if (choose is null) throw PmxAssetArchive.ModelSelectionRequired(pmx);
+            var picked = await PickAsync("选择要转换的 PMX 角色模型。",
+                pmx.Select(model => new IasConversionOption(model, model)).ToArray()).ConfigureAwait(false);
+            return picked is null ? null : conversion with { ModelStem = picked };
+        }
+        if (!path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path)) return conversion;
         var models = SourceAssetArchive.GetGmodPlayerModels(path);
         if (models.Count == 0) return conversion;
         if (models.Count == 1) return conversion with { ModelStem = models[0].Path };
@@ -1332,16 +1341,22 @@ public sealed class IasModuleService(
             .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var options = models.Select(model => new IasConversionOption(model.Path,
             duplicateNames.Contains(model.Name) ? $"{model.Name}（{model.Path}）" : model.Name)).ToArray();
-        var prompt = new IasOptionPrompt(conversion.Name ?? DropName(path), "选择要转换的 GMod 玩家模型。", options, false, [])
+        var selected = await PickAsync("选择要转换的 GMod 玩家模型。", options).ConfigureAwait(false);
+        return selected is null ? null : conversion with { ModelStem = selected };
+
+        async Task<string?> PickAsync(string reason, IReadOnlyList<IasConversionOption> candidates)
         {
-            SingleChoice = true
-        };
-        var selected = await choose(prompt, ct).ConfigureAwait(false);
-        ct.ThrowIfCancellationRequested();
-        if (selected is null) return null;
-        if (selected.Length != 1 || !models.Any(model => model.Path == selected[0]))
-            throw new InvalidDataException("请选择一个有效的 GMod 玩家模型。");
-        return conversion with { ModelStem = selected[0] };
+            var prompt = new IasOptionPrompt(conversion.Name ?? DropName(path), reason, candidates, false, [])
+            {
+                SingleChoice = true
+            };
+            var selection = await choose!(prompt, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (selection is null) return null;
+            if (selection.Length != 1 || !candidates.Any(candidate => candidate.Key == selection[0]))
+                throw new InvalidDataException("请选择一个有效的来源模型。");
+            return selection[0];
+        }
     }
 
     public Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,

@@ -68,7 +68,7 @@ internal static class VpkExtractor
 		// 自包含来源（GLB / PMX / FBX / VRM / Unity 包 / VRChat zip）：只开一次档案，模型和材质都从这一份读，
 		// 与普通 Mod 路径（CliApplication.ConvertVpkAsync）同一规则；.vpk / .gma 仍走原来的按路径打开。
 		using var embedded = SourceAssetArchive.IsEmbeddedCharacterPath(vpkPath)
-			? timing.Measure("打开来源包", () => SourceAssetArchive.OpenEmbeddedCharacter(vpkPath)) : null;
+			? timing.Measure("打开来源包", () => SourceAssetArchive.OpenEmbeddedCharacter(vpkPath, opts.GetValueOrDefault("--model-stem"))) : null;
 		var inputs = embedded is null
 			? SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record)
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
@@ -133,6 +133,8 @@ internal static class VpkExtractor
 			?? throw new InvalidOperationException("Could not locate Hd2MaterialTemplateLibrary.");
 		var pak01 = l4d2Root is null ? null : Path.Combine(l4d2Root, "pak01_dir.vpk");
 		var warnings = new List<string>();
+		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code == "PMX_TEXTURE_MISSING")
+			.Select(diagnostic => diagnostic.Message));
 		var switchPaths = VpkImportPlanner.FindComponentSwitches(materialVpks)
 			.Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		foreach (var path in materialVpks.Where(switchPaths.Contains))

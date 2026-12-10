@@ -190,7 +190,8 @@ namespace HD2ModManager.Services
             try
             {
                 var service = new VpkImportService(_paths, SettingsService.GetGameDataFolder());
-                return await service.TryPrepareAsync(path, ct, stage => _onProgress?.Invoke(stage, null)).ConfigureAwait(false);
+                return await service.TryPrepareAsync(path, ct, stage => _onProgress?.Invoke(stage, null),
+                    Views.AppDialog.ChoosePmxModelAsync).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

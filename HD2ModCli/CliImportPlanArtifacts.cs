@@ -58,6 +58,7 @@ public static class CliImportPlanArtifacts
 	private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".zip", ".rar", ".7z" };
 	private const string DirectoryKind = "directory";
 	private const string ArchiveKind = "archive";
+	private const string ModelFileKind = "model-source";
 	private const string FileParentDirectoryKind = "file-parent-directory";
 
 	public static async ValueTask<CliImportInspection> InspectAsync(string sourcePath, CancellationToken cancellationToken = default)
@@ -75,6 +76,10 @@ public static class CliImportPlanArtifacts
 		{
 			source = new CliImportSource(requestedPath, requestedPath, ArchiveKind);
 		}
+		else if (File.Exists(requestedPath) && PmxSourcePackage.IsLooseModel(requestedPath))
+		{
+			source = new CliImportSource(requestedPath, requestedPath, ModelFileKind);
+		}
 		else if (File.Exists(requestedPath))
 		{
 			var parent = Path.GetDirectoryName(requestedPath);
@@ -91,9 +96,13 @@ public static class CliImportPlanArtifacts
 		{
 			var before = await ComputeSourceFingerprintAsync(source, cancellationToken).ConfigureAwait(false);
 			var planner = CoreServices.CreateModImportPlanner();
-			var plan = string.Equals(source.Kind, ArchiveKind, StringComparison.Ordinal)
-				? await planner.PlanArchiveAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false)
-				: await planner.PlanFolderAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false);
+			var plan = source.Kind switch
+			{
+				ArchiveKind => await planner.PlanArchiveAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false),
+				ModelFileKind => ModImportPlanner.DescribePmxSource(source.EffectivePath,
+					Path.GetFileNameWithoutExtension(source.EffectivePath), [Path.GetFileName(source.EffectivePath)]),
+				_ => await planner.PlanFolderAsync(source.EffectivePath, cancellationToken).ConfigureAwait(false),
+			};
 			var after = await ComputeSourceFingerprintAsync(source, cancellationToken).ConfigureAwait(false);
 			if (!FingerprintsEqual(before, after))
 				throw new CliUserException("ImportSourceChangedDuringInspection", "来源在扫描过程中发生变化；请等待下载或解压完成后重新生成计划。");
@@ -182,7 +191,7 @@ public static class CliImportPlanArtifacts
 
 	private static async ValueTask<CliImportFingerprint> ComputeSourceFingerprintAsync(CliImportSource source, CancellationToken cancellationToken)
 	{
-		if (string.Equals(source.Kind, ArchiveKind, StringComparison.Ordinal))
+		if (source.Kind is ArchiveKind or ModelFileKind)
 		{
 			await using var stream = new FileStream(source.EffectivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 1024 * 128, FileOptions.SequentialScan);
 			var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);

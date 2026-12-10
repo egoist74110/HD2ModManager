@@ -36,21 +36,34 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		return new(source.Path, image.Width, image.Height, image.Pixels) { AlphaFactor = source.AlphaFactor };
 	}
 
-	internal static bool ContainsModel(string path)
+	internal static bool ContainsModel(string path) => ListModels(path).Count != 0;
+
+	public static IReadOnlyList<string> ListModels(string path)
 	{
-		if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return false;
+		if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return [];
 		try
 		{
 			using var archive = ZipFile.OpenRead(path);
 			var (gbk, shiftJis) = ReadZipItems(path, archive);
-			return gbk.Concat(shiftJis).Any(e => IsModel(e.Path)) && !gbk.Concat(shiftJis).Any(e =>
-				e.Path.Contains(".patch_", StringComparison.OrdinalIgnoreCase) || e.Path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase));
+			if (gbk.Concat(shiftJis).Any(e => e.Path.Contains(".patch_", StringComparison.OrdinalIgnoreCase) ||
+				e.Path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))) return [];
+			return gbk.Concat(shiftJis).Where(e => IsModel(e.Path)).DistinctBy(e => e.Index)
+				.Select(e => NormalizePath(e.Path)).ToArray();
 		}
-		catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { return false; }
+		catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { return []; }
 	}
 
-	private static bool IsModel(string path) => path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
+	public static bool IsModel(string path) => path.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)
 		&& !path.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase);
+
+	public static IReadOnlyList<string> ReadTextureReferences(string modelPath, CancellationToken token)
+	{
+		using var reader = new BinaryReader(File.OpenRead(modelPath));
+		return new PmxReader(reader).ReadTextureReferences(token);
+	}
+
+	public static InvalidDataException ModelSelectionRequired(IReadOnlyList<string> models) =>
+		new($"PMX 包含多个角色模型。请在管理器中选择一个，或使用 --model-stem 指定完整包内路径。候选：{string.Join("、", models)}");
 
 	public static PmxAssetArchive Open(string path, string? entryPath = null)
 	{
@@ -69,9 +82,13 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			? selected is null ? null : shiftJis[selected.Index]
 			: SelectModel(alternateModels, entryPath);
 		if (selected is null && alternateSelected is null)
+		{
+			if (entryPath is null && candidates.Length > 1)
+				throw ModelSelectionRequired(candidates.Select(e => NormalizePath(e.Path)).ToArray());
 			throw new InvalidDataException($"PMX ZIP 需要选定一个角色模型，当前找到 {candidates.Length} 个。"
 				+ (entryPath is null ? "" : $"请求的条目：{entryPath}。")
 				+ $"候选：{string.Join("、", candidates.Select(e => NormalizePath(e.Path)))}");
+		}
 		if (selected is not null && alternateSelected is not null && selected.Index != alternateSelected.Index)
 			throw new InvalidDataException($"PMX 条目在不同文件名编码下对应不同模型：{entryPath}");
 

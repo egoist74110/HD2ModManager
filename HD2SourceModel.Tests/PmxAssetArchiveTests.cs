@@ -356,6 +356,42 @@ public sealed class PmxAssetArchiveTests
 		Assert.All(model.Geometry.Vertices.Skip(3), v => Assert.Equal(new SourceVertexWeight(5, 1), Assert.Single(v.Influences())));
 	}
 
+	[Theory]
+	[InlineData(1f, 0)]
+	[InlineData(.5f, 0)]
+	[InlineData(1f, .1)]
+	public void DistinguishesAuthoredLegCopiesFromAmbiguousLegChains(float leftKneeGrant, double leftKneeOffset)
+	{
+		string[] names = ["下半身", "左足", "左ひざ", "左足首", "左足D", "左ひざD", "左足首D",
+			"右足", "右ひざ", "右足首", "右足D", "右ひざD", "右足首D",
+			"left hip cloth", "left knee cloth", "left shoelace", "right hip cloth", "right knee cloth", "right shoelace"];
+		Vec3[] positions = [new(0, 0, 11), new(1, 0, 10), new(1, 0, 6), new(1, 0, 2),
+			new(1, 0, 10), new(1 + leftKneeOffset, 0, 6), new(1, 0, 2),
+			new(-1, 0, 10), new(-1, 0, 6), new(-1, 0, 2), new(-1, 0, 10), new(-1, 0, 6), new(-1, 0, 2),
+			new(1, 0, 10), new(1, 0, 6), new(1, 0, 2), new(-1, 0, 10), new(-1, 0, 6), new(-1, 0, 2)];
+		using var bytes = new MemoryStream();
+		using var writer = new BinaryWriter(bytes);
+		WriteModel(writer, bonesOverride: names, positions: positions,
+			vertexBones: [4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+			parents: [-1, 0, 1, 2, 0, 4, 5, 0, 7, 8, 0, 10, 11, 1, 2, 3, 7, 8, 9],
+			grants: new() { [4] = (1, 1), [5] = (2, leftKneeGrant), [6] = (3, 1), [10] = (7, 1), [11] = (8, 1), [12] = (9, 1) });
+		bytes.Position = 0;
+		using var reader = new BinaryReader(bytes);
+		if (leftKneeGrant != 1 || leftKneeOffset != 0)
+		{
+			var error = Assert.Throws<InvalidDataException>(() => new PmxReader(reader).Read());
+			Assert.Contains("多条带权骨链", error.Message);
+			Assert.Contains("左ひざD", error.Message);
+			return;
+		}
+
+		var model = new PmxReader(reader).Read();
+		Assert.Equal("ValveBiped.Bip01_L_Calf", model.Bones[5].Name);
+		Assert.Equal("ValveBiped.Bip01_R_Calf", model.Bones[11].Name);
+		Assert.Equal(new[] { 4, 5, 6, 10, 11, 12, 4, 5, 6, 10, 11, 12 },
+			model.Geometry.Vertices.Select(vertex => Assert.Single(vertex.Influences()).BoneIndex));
+	}
+
 	[Fact]
 	public void DistantFootCopiesRequireUnambiguousSpringWeightsInEveryMaterial()
 	{

@@ -1,4 +1,6 @@
+using HD2ModCore.Infrastructure;
 using HD2SourceMigration.IasPackaging;
+using HD2SourceModel;
 
 namespace HD2ModCli;
 
@@ -45,7 +47,7 @@ internal static class CliIasPackaging
 {
 	internal static async Task<int> RunAsync(string[] command, CliInvocation invocation)
 	{
-		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：.vpk/.gma/.glb/.fbx/.vrm/.unitypackage/PMX zip/VRChat zip） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--model-stem <路径>] [--body-archive <归档> --helmet-archive <归档>（l4d2）] [--json]";
+		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--model-stem <路径>（PMX 用完整包内路径）] [--body-archive <归档> --helmet-archive <归档>（l4d2/source）] [--json]";
 		if (command.Length == 3 && command[2] == "help")
 		{
 			if (invocation.Options.Json) CliOutput.WriteJson(new { help = usage });
@@ -101,9 +103,20 @@ internal static class CliIasPackaging
 		IasPackagingResult result;
 		try
 		{
-			result = command[2] == "hd2"
-				? await service.ConvertPatchModAsync(invocation.Command[3], options, ct: cancellation.Token).ConfigureAwait(false)
-				: await service.ConvertSourceAsync(invocation.Command[3], options, ct: cancellation.Token).ConfigureAwait(false);
+			var input = invocation.Command[3];
+			if (command[2] == "hd2")
+				result = await service.ConvertPatchModAsync(input, options, ct: cancellation.Token).ConfigureAwait(false);
+			else
+			{
+				using var pmx = await PmxSourcePackage.TryOpenAsync(input, cancellation.Token).ConfigureAwait(false);
+				if (pmx is not null && pmx.Models.Count > 1 && pack.ModelStem is null)
+					throw PmxAssetArchive.ModelSelectionRequired(pmx.Models);
+				result = await service.ConvertSourceAsync(pmx?.ZipPath ?? input, options, ct: cancellation.Token).ConfigureAwait(false);
+			}
+		}
+		catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
+		{
+			throw new CliUserException("IasSourcePackageReadFailed", error.Message);
 		}
 		finally { Console.CancelKeyPress -= cancel; }
 

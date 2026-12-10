@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,6 +14,62 @@ namespace HD2ModManager.Views
     // Uses shared vector icons and button styles from Themes/Controls.xaml; safe to call from any thread.
     public static class AppDialog
     {
+        internal static Task<string?> ChoosePmxModelAsync(string source, IReadOnlyList<string> models, CancellationToken token)
+        {
+            var dispatcher = Application.Current.Dispatcher;
+            return dispatcher.InvokeAsync(Choose, System.Windows.Threading.DispatcherPriority.Normal, token).Task;
+
+            string? Choose()
+            {
+                token.ThrowIfCancellationRequested();
+                var window = new Window
+                {
+                    Title = "选择要导入的 PMX 模型",
+                    Width = 560,
+                    SizeToContent = SizeToContent.Height,
+                    ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen,
+                    Background = Brush("SurfaceCard", Brushes.White),
+                };
+                if (Application.Current.MainWindow is { IsLoaded: true } owner)
+                {
+                    window.Owner = owner;
+                    window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                }
+                var root = new StackPanel { Margin = new Thickness(20) };
+                root.Children.Add(new TextBlock
+                {
+                    Text = System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(source)),
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Brush("TextPrimary", Brushes.Black),
+                    Margin = new Thickness(0, 0, 0, 12),
+                });
+                var list = new ListBox { ItemsSource = models, MaxHeight = 340 };
+                root.Children.Add(list);
+                var buttons = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+                    Margin = new Thickness(0, 16, 0, 0),
+                };
+                var cancel = new Button { Content = "取消", MinWidth = 84, IsCancel = true };
+                var confirm = new Button { Content = "导入", MinWidth = 84, IsDefault = true, IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
+                if (Application.Current.TryFindResource("AppSecondaryButton") is Style secondary) cancel.Style = secondary;
+                if (Application.Current.TryFindResource("AppPrimaryButton") is Style primary) confirm.Style = primary;
+                list.SelectionChanged += (_, _) => confirm.IsEnabled = list.SelectedItem is string;
+                confirm.Click += (_, _) => window.DialogResult = true;
+                buttons.Children.Add(cancel);
+                buttons.Children.Add(confirm);
+                root.Children.Add(buttons);
+                window.Content = root;
+                using var registration = token.Register(() => dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (window.IsVisible) window.Close();
+                })));
+                return window.ShowDialog() == true ? list.SelectedItem as string : null;
+            }
+        }
+
         public static MessageBoxResult Show(string messageBoxText, string caption, MessageBoxButton button = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None)
             => Show(null, messageBoxText, caption, button, icon);
 

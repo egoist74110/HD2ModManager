@@ -45,9 +45,12 @@ public static class SourceAssetArchive
 		AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
-	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path) =>
+	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null) =>
 		IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
-			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path);
+			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path, modelStem);
+
+	public static IReadOnlyList<string> ListPmxModels(string path) =>
+		AvatarPackage.Contains(path) ? [] : PmxAssetArchive.ListModels(path);
 
 	public static ISourceAssetArchive Open(string path)
 	{

@@ -1,5 +1,6 @@
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
+using HD2ModCore.Ias;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -9,6 +10,7 @@ namespace HD2ModCore.Infrastructure;
 /// </summary>
 public sealed class ModImportPlanner : IModImportPlanner
 {
+	private const string ModelSourceCode = "ModelSourceOnly";
 	private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".zip", ".rar", ".7z" };
 	private readonly IObjectTreeImporter _treeImporter;
 	private readonly SevenZipArchiveExtractor _archiveExtractor = new();
@@ -63,6 +65,12 @@ public sealed class ModImportPlanner : IModImportPlanner
 		// A manifest owns the entire package. This is the same boundary used by
 		// ModLibraryImporter: nested archives remain ordinary package files.
 		if (packageRoot.Manifest is not null) return directPlan;
+		if (directPlan.Items.Count == 0)
+		{
+			var models = PmxSourcePackage.FindLooseModels(Directory.EnumerateFiles(actualRoot, "*", IasPackageDetector.SafeEnumeration)
+				.Select(file => Path.GetRelativePath(actualRoot, file)));
+			if (models.Length != 0) return DescribePmxSource(presentationSourcePath, displayName, models);
+		}
 
 		var componentPlans = new List<ImportPlan>();
 		if (directPlan.Items.Count > 0) componentPlans.Add(directPlan);
@@ -79,7 +87,7 @@ public sealed class ModImportPlanner : IModImportPlanner
 				Path.GetFileNameWithoutExtension(archivePath),
 				cancellationToken).ConfigureAwait(false);
 			if (nested.Items.Count > 0) componentPlans.Add(nested);
-			else if (nested.Diagnostics.Any(diagnostic => diagnostic.IsBlocking)) componentPlans.Add(nested);
+			else if (nested.Diagnostics.Any(diagnostic => diagnostic.IsBlocking || diagnostic.Code == ModelSourceCode)) componentPlans.Add(nested);
 		}
 
 		if (nestedArchiveCount == 0) return directPlan;
@@ -100,6 +108,15 @@ public sealed class ModImportPlanner : IModImportPlanner
 			componentPlans.SelectMany(plan => plan.Items).ToArray(),
 			diagnostics,
 			RequiresDerivedInformation: true);
+	}
+
+	public static ImportPlan DescribePmxSource(string sourcePath, string displayName, IReadOnlyList<string> models)
+	{
+		var paths = string.Join("、", models.Select(model => model.Replace('\\', '/')));
+		var message = $"发现 PMX 角色模型：{paths}。请拖入管理器转换，或使用 hd2mod ias pack source。";
+		if (models.Count > 1) message += "转换时请选择一个模型，命令行使用 --model-stem 指定包内路径。";
+		return new(sourcePath, displayName, ImportPlanMode.HeuristicFolder, [],
+			[new ImportPlanDiagnostic(ModelSourceCode, message, sourcePath)], RequiresDerivedInformation: false);
 	}
 
 	private async ValueTask<ImportPlan> PlanArchiveCoreAsync(

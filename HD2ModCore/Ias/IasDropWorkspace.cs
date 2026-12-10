@@ -19,7 +19,6 @@ public sealed class IasDropWorkspace : IDisposable
 {
 	private const string Prefix = "h2i-";
 	private const int MaxArchiveDepth = 3;
-	private readonly SevenZipArchiveExtractor _extractor = new();
 	private readonly string _root;
 	private int _nextArchive;
 
@@ -65,6 +64,13 @@ public sealed class IasDropWorkspace : IDisposable
 				return;
 			}
 			if (!File.Exists(path)) throw new FileNotFoundException("找不到 IAS 导入文件。", path);
+			if (depth == 0 && PmxSourcePackage.IsLooseModel(path))
+			{
+				var root = Path.GetDirectoryName(path)!;
+				await AddPmxAsync(root, Directory.EnumerateFiles(root, "*", IasPackageDetector.SafeEnumeration),
+					[Path.GetFileName(path)], path).ConfigureAwait(false);
+				return;
+			}
 			// PMX / VRChat 源模型本身是 zip：先认出来，不能当普通压缩包解开。
 			if (IasPackageDetector.IsSourceModel(path))
 			{
@@ -75,15 +81,7 @@ public sealed class IasDropWorkspace : IDisposable
 			{
 				if (depth == MaxArchiveDepth) throw new InvalidDataException("IAS 包嵌套层数过多。");
 				var destination = Path.Combine(_root, (++_nextArchive).ToString("x"));
-				if (isZip) ValidateZip(path, token);
-				else
-				{
-					var entries = await _extractor.ListAsync(path, token).ConfigureAwait(false);
-					var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-					foreach (var entry in entries) ValidateEntryName(entry, seen);
-				}
-				await _extractor.ExtractAsync(path, destination, token).ConfigureAwait(false);
-				RejectExtractedLinks(destination, token);
+				await ExtractValidatedAsync(path, destination, isZip, token).ConfigureAwait(false);
 				await ScanDirectoryAsync(destination, depth + 1, path).ConfigureAwait(false);
 			}
 			else if (IasPackageDetector.IsVpk(path))
@@ -102,6 +100,12 @@ public sealed class IasDropWorkspace : IDisposable
 					main.Add(directory);
 					namedMain |= IasPackageDetector.IsNamedMain(originalName);
 					explicitMain |= IasPackageDetector.HasExplicitMainName(originalName);
+				}
+				var models = PmxSourcePackage.FindLooseModels(files.Select(file => Path.GetRelativePath(directory, file)));
+				if (models.Length != 0)
+				{
+					await AddPmxAsync(directory, files, models, originalName).ConfigureAwait(false);
+					return;
 				}
 				foreach (var file in files.Where(file => !IasPackageDetector.IsPatch(file)))
 					await ScanAsync(file, depth).ConfigureAwait(false);
@@ -134,6 +138,34 @@ public sealed class IasDropWorkspace : IDisposable
 				await ScanAsync(child, depth).ConfigureAwait(false);
 			}
 		}
+
+		async Task AddPmxAsync(string directory, IEnumerable<string> files, IReadOnlyList<string> models, string originalName)
+		{
+			var stage = Path.Combine(_root, $"pmx{++_nextArchive:x}");
+			Directory.CreateDirectory(stage);
+			var zip = Path.Combine(stage, PmxSourcePackage.ZipName(originalName));
+			await PmxSourcePackage.WriteZipAsync(directory, files, models, zip, token).ConfigureAwait(false);
+			sources.Add(zip);
+		}
+	}
+
+	internal static async Task ExtractValidatedAsync(string path, string destination, bool isZip,
+		CancellationToken token, IReadOnlyList<string>? entries = null)
+	{
+		var extractor = new SevenZipArchiveExtractor();
+		if (isZip) ValidateZip(path, token);
+		else
+		{
+			entries ??= await extractor.ListAsync(path, token).ConfigureAwait(false);
+			var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			foreach (var entry in entries)
+			{
+				token.ThrowIfCancellationRequested();
+				ValidateEntryName(entry, seen);
+			}
+		}
+		await extractor.ExtractAsync(path, destination, token).ConfigureAwait(false);
+		RejectExtractedLinks(destination, token);
 	}
 
 	private static void ValidateZip(string path, CancellationToken token)
@@ -179,7 +211,7 @@ public sealed class IasDropWorkspace : IDisposable
 		}
 	}
 
-	private static void DeleteWithoutFollowingLinks(string path)
+	internal static void DeleteWithoutFollowingLinks(string path)
 	{
 		var attributes = File.GetAttributes(path);
 		var link = attributes.HasFlag(FileAttributes.ReparsePoint);

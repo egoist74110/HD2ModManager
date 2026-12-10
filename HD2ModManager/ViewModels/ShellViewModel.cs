@@ -1686,7 +1686,7 @@ namespace HD2ModManager.ViewModels
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "选择要导入的 Mod 文件",
-                Filter = "Mod 文件（压缩包、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*",
+                Filter = "Mod 文件（压缩包、PMX、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.pmx;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*",
                 Multiselect = true,
             };
             if (dialog.ShowDialog() == true)
