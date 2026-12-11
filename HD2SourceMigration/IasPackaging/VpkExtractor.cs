@@ -33,7 +33,7 @@ internal static class VpkExtractor
 	public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyDictionary<string, string> opts,
 		IReadOnlyList<string> materialVpks, bool withIasPhysics, string? textureEncodingDevice,
 		PackagingTiming timing, CancellationToken cancellationToken, IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Automatic,
-		bool fitBoneBudget = false)
+		bool fitBoneBudget = false, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -254,8 +254,12 @@ internal static class VpkExtractor
 		if (pak01 is not null)
 			matSources = matSources.Append(pak01);
 		var readSources = new ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+		using var accessories = new IasPmxAccessories(vpkPath, embedded as PmxAssetArchive, pmxAccessories ?? [],
+			regionGroups, inputs.Model.MaterialPaths.Count);
+		var accessoryMaterials = accessories.MaterialPaths;
+		var materialPaths = inputs.Model.MaterialPaths.Concat(accessoryMaterials).ToArray();
 		var matSource = embedded is not null
-			? timing.Measure("索引来源包材质与贴图", () => SourceMaterialSource.ScopeEmbedded(embedded, vpkPath))
+			? timing.Measure("索引来源包材质与贴图", () => SourceMaterialSource.ScopeEmbedded(embedded, vpkPath, accessories.Archives))
 			: timing.Measure("索引 VPK 材质与贴图", () => SourceMaterialSource.Open(matSources,
 				materialVpks.Count == 0 ? null : path => readSources.TryAdd(path, 0)));
 		warnings.AddRange(matSource.Failures.Select(failure => $"无法索引材质来源：{failure}"));
@@ -277,6 +281,7 @@ internal static class VpkExtractor
 		var requiredMaterialIndices = RegionSlots.Where(slot => regionGroups.ContainsKey(slot.Region))
 			.SelectMany(slot => regionGroups[slot.Region].TriangleIndices)
 			.Select(index => inputs.Geometry.Triangles[index].MaterialIndex)
+			.Concat(Enumerable.Range(inputs.Model.MaterialPaths.Count, accessoryMaterials.Count))
 			.Distinct().Order().ToArray();
 
 		var matOutDir = Path.Combine(outDir, "materials_patch");
@@ -293,7 +298,7 @@ internal static class VpkExtractor
 			patchFileName: null,
 			modelKey: embedded is null ? Path.GetFileNameWithoutExtension(vpkPath) : Path.GetFileName(inputs.ModelStem),
 			cancellationToken: cancellationToken,
-			sourceMaterialNames: inputs.Model.MaterialPaths,
+			sourceMaterialNames: materialPaths,
 			materialConverter: matConverter,
 			materialPackFileName: $"{bodyArchive}.patch_1",
 			materialSourceIndices: requiredMaterialIndices).ConfigureAwait(false)).ConfigureAwait(false);
@@ -307,7 +312,7 @@ internal static class VpkExtractor
 		var missing = requiredMaterialIndices.Where(index => !materialIdsBySourceMaterial.ContainsKey(index)).ToArray();
 		if (missing.Length != 0)
 			throw new InvalidDataException($"IAS 网格缺少随包材质：{string.Join("、", missing.Select(index =>
-				(uint)index < inputs.Model.MaterialPaths.Count ? inputs.Model.MaterialPaths[index] : $"#{index}"))}。");
+				(uint)index < materialPaths.Length ? materialPaths[index] : $"#{index}"))}。");
 
 		// 沿用 VpkPatchAssembler 的眼睛 UV 重投影口径。
 		var (geometry, _) = timing.Measure("眼睛 UV 投影",
@@ -342,6 +347,7 @@ internal static class VpkExtractor
 			tipBoneByJiggleName: tipBoneByJiggleName,
 			completeExtraFamilies: completeExtraFamilies,
 			fitBoneBudget: fitBoneBudget,
+			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
 			nameByHash: nameByHash,
@@ -366,6 +372,7 @@ internal static class VpkExtractor
 			tipBoneByJiggleName: tipBoneByJiggleName,
 			completeExtraFamilies: completeExtraFamilies,
 			fitBoneBudget: fitBoneBudget,
+			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
 			nameByHash: nameByHash,
@@ -691,6 +698,7 @@ internal static class VpkExtractor
 		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName,
 		IReadOnlyDictionary<uint, uint[]>? completeExtraFamilies,
 		bool fitBoneBudget,
+		IasPmxAccessories accessories,
 		IReadOnlyDictionary<int, ulong> materialIdsBySourceMaterial,
 		GameDataUnitMeshReader unitMeshReader,
 		IReadOnlyDictionary<uint, string> nameByHash,
@@ -715,6 +723,8 @@ internal static class VpkExtractor
 			var builtMesh = RetargetedMeshBuilder.Build(meshGroup, geometry, iasRetarget, fullCustomTransform, flipVForUnit: flipV);
 			var uvNorm = UvTileNormalizer.Apply(builtMesh);
 			builtMesh = uvNorm.Mesh;
+			string? accessory = accessories.Name(region);
+			var withAccessory = accessories.WithAccessory(region, builtMesh, customAvatarTransform, iasRetarget.Metrics.Scale);
 
 			var unitTransformInfo = customAvatarTransform;
 			var selectedExtraNames = new List<string>();
@@ -756,12 +766,7 @@ internal static class VpkExtractor
 			if (fitBoneBudget && unitTransformInfo.Matrices.Count > 256)
 				throw new InvalidDataException($"IAS {slotName} 部件重试后仍需 {unitTransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
 
-			var weightedHashes = CollectWeightedBoneHashes(builtMesh);
-			var weightedNames = weightedHashes
-				.Select(h => nameByHash.TryGetValue(h, out var n) ? n : h.ToString(CultureInfo.InvariantCulture))
-				.Distinct(StringComparer.Ordinal)
-				.OrderBy(n => n, StringComparer.Ordinal)
-				.ToArray();
+			var variants = withAccessory is null ? new[] { builtMesh } : new[] { builtMesh, withAccessory };
 
 			foreach (var nativeId in matchingNatives)
 			{
@@ -777,41 +782,48 @@ internal static class VpkExtractor
 				// 同一接缝可能跨多个 Unit。统一用半精度四槽，避免某个外壳
 				// 沿用 10:10:10:2 权重并在编码时丢掉第四根骨的影响。
 				var donor = IasNativeMesh.UseFourWeightStreams(donorRead.Model, onlyPacked: true);
-				var authored = author.Author(new UnitAuthorRequest(
-					donor,
-					donorRead.Payload.TocData,
-					unitTransformInfo,
-					builtMesh,
-					customization,
-					nativeId,
-					materialIdsBySourceMaterial), null, preserveAbsentCustomization: true);
-
-				if (!authored.IsValid || authored.TocData is null || authored.GpuData is null || authored.Model is null)
+				for (int variant = 0; variant < variants.Length; variant++)
 				{
-					var message = $"Failed to author {domain} slot {slotName} (0x{nativeId:x16}): {string.Join("; ", authored.Diagnostics)}";
-					if (authored.BoneIndexCapacityExceeded)
-						throw new IasUnitRigBudgetException(message);
-					throw new InvalidOperationException(message);
-				}
+					var variantMesh = variants[variant];
+					var weightedNames = CollectWeightedBoneHashes(variantMesh)
+						.Select(h => nameByHash.TryGetValue(h, out var n) ? n : h.ToString(CultureInfo.InvariantCulture))
+						.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+					var authored = author.Author(new UnitAuthorRequest(
+						donor,
+						donorRead.Payload.TocData,
+						unitTransformInfo,
+						variantMesh,
+						customization,
+						nativeId,
+						materialIdsBySourceMaterial), null, preserveAbsentCustomization: true);
 
-				var fixedToc = FixSelfParentedTransformEntries(authored.TocData);
-				var reReadModel = new UnitMeshReader().Read(fixedToc, authored.GpuData, options: UnitMeshReadOptions.StructureOnly);
-				if (fitBoneBudget && reReadModel.TransformInfo.Matrices.Count > 256)
-					throw new InvalidDataException($"IAS {slotName} 部件写入后仍需 {reReadModel.TransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
-				VerifyVisualMaterials(reReadModel, builtMesh, materialIdsBySourceMaterial, nativeId);
-				var decId = nativeId.ToString(CultureInfo.InvariantCulture);
-				var tocFile = Path.Combine(authoredDir, $"{decId}.toc");
-				var gpuFile = Path.Combine(authoredDir, $"{decId}.gpu");
-				await File.WriteAllBytesAsync(tocFile, fixedToc, cancellationToken).ConfigureAwait(false);
-				await File.WriteAllBytesAsync(gpuFile, authored.GpuData, cancellationToken).ConfigureAwait(false);
+					if (!authored.IsValid || authored.TocData is null || authored.GpuData is null || authored.Model is null)
+					{
+						var message = $"Failed to author {domain} slot {slotName} (0x{nativeId:x16}): {string.Join("; ", authored.Diagnostics)}";
+						if (authored.BoneIndexCapacityExceeded)
+							throw new IasUnitRigBudgetException(message);
+						throw new InvalidOperationException(message);
+					}
 
-				var snapshotNodes = BuildSnapshotNodes(reReadModel.TransformInfo, nameByHash);
-				string? previewModelPath = null;
-				if (withPreviewGeometry)
-				{
-					previewModelPath = Path.Combine(authoredDir, $"{decId}.preview.json");
-					await File.WriteAllTextAsync(previewModelPath, JsonSerializer.Serialize(BuildPreviewModel(reReadModel)),
-						cancellationToken).ConfigureAwait(false);
+					var fixedToc = FixSelfParentedTransformEntries(authored.TocData);
+					var reReadModel = new UnitMeshReader().Read(fixedToc, authored.GpuData, options: UnitMeshReadOptions.StructureOnly);
+					if (fitBoneBudget && reReadModel.TransformInfo.Matrices.Count > 256)
+						throw new InvalidDataException($"IAS {slotName} 部件写入后仍需 {reReadModel.TransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
+					VerifyVisualMaterials(reReadModel, variantMesh, materialIdsBySourceMaterial, nativeId);
+					var decId = nativeId.ToString(CultureInfo.InvariantCulture);
+					var fileStem = variant == 0 ? decId : $"{decId}.accessory";
+					var tocFile = Path.Combine(authoredDir, $"{fileStem}.toc");
+					var gpuFile = Path.Combine(authoredDir, $"{fileStem}.gpu");
+					await File.WriteAllBytesAsync(tocFile, fixedToc, cancellationToken).ConfigureAwait(false);
+					await File.WriteAllBytesAsync(gpuFile, authored.GpuData, cancellationToken).ConfigureAwait(false);
+
+					var snapshotNodes = BuildSnapshotNodes(reReadModel.TransformInfo, nameByHash);
+					string? previewModelPath = null;
+					if (withPreviewGeometry)
+					{
+						previewModelPath = Path.Combine(authoredDir, $"{fileStem}.preview.json");
+						await File.WriteAllTextAsync(previewModelPath, JsonSerializer.Serialize(BuildPreviewModel(reReadModel)),
+							cancellationToken).ConfigureAwait(false);
 				}
 				coveredNativeIds.Add(nativeId);
 				authoredRecords.Add(new
@@ -821,13 +833,16 @@ internal static class VpkExtractor
 					nativeUnitIdHex = nativeId.ToString("x16", CultureInfo.InvariantCulture),
 					tocPath = tocFile,
 					gpuPath = gpuFile,
-					vertexCount = builtMesh.VertexCount,
-					triangleCount = builtMesh.TriangleCount,
+					vertexCount = variantMesh.VertexCount,
+					triangleCount = variantMesh.TriangleCount,
+					accessory,
+					accessoryEnabled = variant != 0,
 					extraBones = selectedExtraNames.Concat(selectedTipNames).ToArray(),
 					weightedBones = weightedNames,
 					snapshotNodes,
 					previewModelPath,
 				});
+				}
 			}
 		}
 

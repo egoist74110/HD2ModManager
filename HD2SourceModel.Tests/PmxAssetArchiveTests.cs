@@ -145,6 +145,69 @@ public sealed class PmxAssetArchiveTests
 	}
 
 	[Theory]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void MixedArchiveSelectsByHumanoidSkinAndPreservesAmbiguousChoices(bool secondCharacter, bool uncertainCharacter)
+	{
+		const string accessory = "archive/character-accessory.pmx";
+		const string first = "archive/bag-shaped-name.pmx";
+		const string second = "archive/alternate.pmx";
+		const string uncertain = "archive/partial-rig.pmx";
+		WithZip(zip =>
+		{
+			using (var detail = new BinaryWriter(zip.CreateEntry(accessory).Open()))
+				WriteModel(detail, bonesOverride: ["Mount"], texture: "skin.tga");
+			AddHumanoid(zip, first);
+			if (secondCharacter) AddHumanoid(zip, second);
+			if (uncertainCharacter)
+			{
+				using var partial = new BinaryWriter(zip.CreateEntry(uncertain).Open());
+				WriteModel(partial, bonesOverride: ["頭"], texture: "skin.tga");
+			}
+			AddTexture(zip, "archive/skin.tga", 12);
+		}, path =>
+		{
+			var expected = secondCharacter ? new[] { first, second } : uncertainCharacter ? [first, uncertain] : [first];
+			Assert.Equal(expected, PmxAssetArchive.ListCharacterModels(path));
+			Assert.Contains(accessory, PmxAssetArchive.ListModels(path));
+			if (expected.Length > 1)
+			{
+				var error = Assert.Throws<InvalidDataException>(() => PmxAssetArchive.Open(path));
+				Assert.Contains(first, error.Message);
+				Assert.Contains(expected[1], error.Message);
+				Assert.DoesNotContain(accessory, error.Message);
+			}
+			else
+			{
+				using var character = PmxAssetArchive.Open(path);
+				Assert.Equal(first, character.ModelPath);
+				Assert.True(character.Character.RecognizeRig().HighConfidence);
+			}
+			using var explicitAttachment = PmxAssetArchive.Open(path, accessory);
+			Assert.Equal(accessory, explicitAttachment.ModelPath);
+		});
+	}
+
+	private static void AddHumanoid(ZipArchive zip, string path)
+	{
+		var names = new List<string> { "下半身", "上半身", "頭" };
+		var positions = new List<Vec3> { new(0, 0, 10), new(0, 0, 13), new(0, 0, 17) };
+		var parents = new List<int> { -1, 0, 1 };
+		foreach (var (side, sign) in new[] { ("左", 1), ("右", -1) })
+		{
+			int start = names.Count;
+			names.AddRange(new[] { "肩", "腕", "ひじ", "手首", "足", "ひざ", "足首" }.Select(name => side + name));
+			positions.AddRange([new(sign * .4, 0, 13), new(sign * 1.4, 0, 13), new(sign * 2.6, 0, 13), new(sign * 4, 0, 13),
+				new(sign, 0, 9), new(sign, 0, 5), new(sign, 0, 1)]);
+			parents.AddRange([1, start, start + 1, start + 2, 0, start + 4, start + 5]);
+		}
+		using var writer = new BinaryWriter(zip.CreateEntry(path).Open());
+		WriteModel(writer, bonesOverride: names.ToArray(), vertexBones: Enumerable.Range(0, names.Count).Select(i => (byte)i).ToArray(),
+			parents: parents.ToArray(), positions: positions.ToArray(), vertexPositions: positions.ToArray(), texture: "skin.tga");
+	}
+
+	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]
 	public void MissingTextureUsesMaterialColorUnlessEveryReferenceIsMissing(bool hasTexture)
@@ -415,7 +478,7 @@ public sealed class PmxAssetArchiveTests
 
 	internal static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,
 		byte[]? vertexBones = null, int[]? parents = null, Dictionary<int, (int Bone, float Fraction)>? grants = null,
-		string texture = "贴图.tga", string? secondTexture = null, Vec3[]? positions = null)
+		string texture = "贴图.tga", string? secondTexture = null, Vec3[]? positions = null, Vec3[]? vertexPositions = null)
 	{
 		void Text(string s)
 		{
@@ -431,7 +494,8 @@ public sealed class PmxAssetArchiveTests
 		w.Write(vertexCount);
 		for (int i = 0; i < vertexCount; i++)
 		{
-			foreach (var value in new[] { i == 1 ? 1f : 0f, i == 2 ? 1f : 0f, 0f, 0f, 0f, -1f, 0f, .25f })
+			var point = vertexPositions?[i] ?? new(i == 1 ? 1 : 0, 0, i == 2 ? 1 : 0);
+			foreach (var value in new[] { (float)point.X, (float)point.Z, (float)point.Y, 0f, 0f, -1f, 0f, .25f })
 				w.Write(value);
 			if (twist)
 			{

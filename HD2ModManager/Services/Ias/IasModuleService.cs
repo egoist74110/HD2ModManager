@@ -694,6 +694,7 @@ public sealed class IasModuleService(
         IReadOnlyList<string> MaterialVpks, bool RootPatchesOnly)
     {
         public string? ModelStem { get; init; }
+        public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
     }
 
     /// <summary>
@@ -773,8 +774,8 @@ public sealed class IasModuleService(
 
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
                 PackageRegisterAndEnableAsync(service, storage, officialDirectory, conversion.Path, conversion.Kind, name, targets,
-                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem);
-        }, ct, OptionChooser).ConfigureAwait(false);
+                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories);
+        }, ct, OptionChooser, selectPmxAccessories: true).ConfigureAwait(false);
         return ApplyHalfDropHint(result, halfDropHint);
     }
 
@@ -932,19 +933,21 @@ public sealed class IasModuleService(
     private async Task<IReadOnlyList<string>> PackageRegisterAndEnableAsync(IasDeploymentService service, StoragePaths storage,
         string officialDirectory, string input, IasDropItemKind kind, string name, IasVpkTargets? targets, string? sdk,
         IReadOnlyList<string> materialVpks, bool rootPatchesOnly, IProgress<IasPageProgress> progress,
-        Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct, string? modelStem = null)
+        Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct, string? modelStem = null,
+        IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
     {
         var stage = ConversionStage(storage);
         try
         {
             IasPackagingResult converted;
             if (OfficialPackaging is { } package)
-                converted = await package(new(input, kind, name, targets, materialVpks, rootPatchesOnly) { ModelStem = modelStem }, ct)
+                converted = await package(new(input, kind, name, targets, materialVpks, rootPatchesOnly)
+                    { ModelStem = modelStem, PmxAccessories = pmxAccessories ?? [] }, ct)
                     .ConfigureAwait(false);
             else
             {
                 converted = await PackageAsync(service, storage, stage, officialDirectory, input, kind, progress, ct, name, sdk, targets,
-                    materialVpks, rootPatchesOnly, preflight: false, modelStem).ConfigureAwait(false);
+                    materialVpks, rootPatchesOnly, preflight: false, modelStem, pmxAccessories).ConfigureAwait(false);
             }
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
@@ -1241,6 +1244,7 @@ public sealed class IasModuleService(
         IReadOnlyList<IasSourceStamp> Origins, IReadOnlyList<string> MaterialVpks)
     {
         public string? ModelStem { get; init; }
+        public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
     }
 
     internal static (IReadOnlyList<VpkModelGroup> Groups, string? NoModelsMessage) PlanDroppedVpks(
@@ -1279,7 +1283,7 @@ public sealed class IasModuleService(
     internal static async Task<IasOperationResult> AddDropConversionsAsync(IReadOnlyList<DropConversion> conversions,
         int count, List<string> warnings, string? noModels,
         Func<DropConversion, CancellationToken, Task<IReadOnlyList<string>>> convert, CancellationToken ct,
-        IasOptionChooser? optionChooser = null)
+        IasOptionChooser? optionChooser = null, bool selectPmxAccessories = false)
     {
         string? firstFailure = null;
         var downloadFailed = false;
@@ -1289,7 +1293,7 @@ public sealed class IasModuleService(
             ct.ThrowIfCancellationRequested();
             try
             {
-                var selected = await SelectSourceModelAsync(conversion, optionChooser, ct).ConfigureAwait(false);
+                var selected = await SelectSourceModelAsync(conversion, optionChooser, ct, selectPmxAccessories).ConfigureAwait(false);
                 if (selected is null)
                 {
                     warnings.Add($"已跳过「{conversion.Name ?? DropName(conversion.Path)}」。");
@@ -1317,7 +1321,7 @@ public sealed class IasModuleService(
     }
 
     private static async Task<DropConversion?> SelectSourceModelAsync(DropConversion conversion, IasOptionChooser? choose,
-        CancellationToken ct)
+        CancellationToken ct, bool selectPmxAccessories)
     {
         if (conversion.Kind != IasDropItemKind.SourceModel) return conversion;
         var path = conversion.Path;
@@ -1325,10 +1329,36 @@ public sealed class IasModuleService(
         if (pmx.Count == 1) return conversion;
         if (pmx.Count > 1)
         {
-            if (choose is null) throw PmxAssetArchive.ModelSelectionRequired(pmx);
-            var picked = await PickAsync("选择要转换的 PMX 角色模型。",
-                pmx.Select(model => new IasConversionOption(model, model)).ToArray()).ConfigureAwait(false);
-            return picked is null ? null : conversion with { ModelStem = picked };
+            var choices = await Task.Run(() => PmxAssetArchive.ListCharacterModels(path, ct), ct).ConfigureAwait(false);
+            if (choices.Count > 1 && choose is null) throw PmxAssetArchive.ModelSelectionRequired(choices);
+            var picked = choices.Count == 1 ? choices[0] : await PickAsync("选择要转换的 PMX 角色模型。",
+                choices.Select(model => new IasConversionOption(model, model)).ToArray()).ConfigureAwait(false);
+            if (picked is null) return null;
+            var accessories = new List<IasPmxAccessory>();
+            if (selectPmxAccessories && choose is not null)
+            {
+                var available = new List<IasConversionOption>
+                {
+                    new(nameof(IasAccessoryMount.Back), "背部"),
+                    new(nameof(IasAccessoryMount.Waist), "后腰"),
+                    new(nameof(IasAccessoryMount.Head), "头顶"),
+                    new(nameof(IasAccessoryMount.LeftHand), "左手"),
+                    new(nameof(IasAccessoryMount.RightHand), "右手"),
+                    new("skip", "跳过配件")
+                };
+                foreach (string accessory in pmx.Except(choices, StringComparer.Ordinal))
+                {
+                    if (available.Count <= 1) break;
+                    var mount = await PickAsync($"选择配件「{Path.GetFileNameWithoutExtension(accessory)}」的挂点。", available,
+                        "配件默认关闭，可在游戏 F4 的「差分选择」中打开。")
+                        .ConfigureAwait(false);
+                    if (mount is null) return null;
+                    if (mount == "skip") continue;
+                    accessories.Add(new(accessory, Enum.Parse<IasAccessoryMount>(mount)));
+                    available.RemoveAll(option => option.Key == mount);
+                }
+            }
+            return conversion with { ModelStem = picked, PmxAccessories = accessories };
         }
         if (!path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path)) return conversion;
         var models = SourceAssetArchive.GetGmodPlayerModels(path);
@@ -1343,11 +1373,12 @@ public sealed class IasModuleService(
         var selected = await PickAsync("选择要转换的 GMod 玩家模型。", options).ConfigureAwait(false);
         return selected is null ? null : conversion with { ModelStem = selected };
 
-        async Task<string?> PickAsync(string reason, IReadOnlyList<IasConversionOption> candidates)
+        async Task<string?> PickAsync(string reason, IReadOnlyList<IasConversionOption> candidates, string? description = null)
         {
             var prompt = new IasOptionPrompt(conversion.Name ?? DropName(path), reason, candidates, false, [])
             {
-                SingleChoice = true
+                SingleChoice = true,
+                Description = description
             };
             var selection = await choose!(prompt, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -1497,7 +1528,7 @@ public sealed class IasModuleService(
     private async Task<IasPackagingResult> PackageAsync(IasDeploymentService service, StoragePaths paths, string stage,
         string generator, string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct,
         string? name, string? sdk, IasVpkTargets? vpkTargets, IReadOnlyList<string>? materialVpks, bool rootPatchesOnly,
-        bool preflight, string? modelStem)
+        bool preflight, string? modelStem, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
     {
         var packaging = new IasPackagingService();
         var vpk = UsesVpkTargets(kind);
@@ -1514,6 +1545,7 @@ public sealed class IasModuleService(
             L4d2Directory = Environment.GetEnvironmentVariable("HD2_L4D2_DIR"),
             MaterialVpkPaths = materialVpks ?? [],
             ModelStem = modelStem,
+            PmxAccessories = pmxAccessories ?? [],
             Name = name ?? (Directory.Exists(input)
                 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(input)) : Path.GetFileNameWithoutExtension(input))
         };

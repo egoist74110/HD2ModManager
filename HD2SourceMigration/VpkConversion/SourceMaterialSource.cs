@@ -94,11 +94,13 @@ public sealed class SourceMaterialSource
 	public static SourceMaterialSource Open(IEnumerable<string> vpkPaths, Action<string>? onAssetRead)
 		=> Open(vpkPaths, onAssetRead, openEmbedded: null);
 
-	internal static SourceMaterialSource ScopeEmbedded(EmbeddedCharacterArchive archive, string path)
-		=> Open([path], onAssetRead: null, openEmbedded: archive).ScopedTo(path);
+	internal static SourceMaterialSource ScopeEmbedded(EmbeddedCharacterArchive archive, string path,
+		IReadOnlyList<EmbeddedCharacterArchive>? additionalArchives = null)
+		=> Open([path], onAssetRead: null, openEmbedded: archive, additionalArchives).ScopedTo(path);
 
 	private static SourceMaterialSource Open(
-		IEnumerable<string> vpkPaths, Action<string>? onAssetRead, EmbeddedCharacterArchive? openEmbedded)
+		IEnumerable<string> vpkPaths, Action<string>? onAssetRead, EmbeddedCharacterArchive? openEmbedded,
+		IReadOnlyList<EmbeddedCharacterArchive>? additionalArchives = null)
 	{
 		ArgumentNullException.ThrowIfNull(vpkPaths);
 		var ordered = new List<string>();
@@ -119,7 +121,7 @@ public sealed class SourceMaterialSource
 		var embeddedAssets = new Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>>(StringComparer.OrdinalIgnoreCase);
 		var failures = new List<string>();
 		foreach (var path in ordered)
-			Index(path, vmts, vtfs, vtfPaths, embeddedAssets, failures, openEmbedded);
+			Index(path, vmts, vtfs, vtfPaths, embeddedAssets, failures, openEmbedded, additionalArchives);
 
 		return new SourceMaterialSource(
 			ordered, vmts, vtfs, vtfPaths, failures,
@@ -164,21 +166,23 @@ public sealed class SourceMaterialSource
 		Dictionary<string, (string VpkPath, string EntryPath)> vtfPaths,
 		Dictionary<string, IReadOnlyDictionary<string, Func<byte[]>>> embeddedAssets,
 		List<string> failures,
-		EmbeddedCharacterArchive? openEmbedded = null)
+		EmbeddedCharacterArchive? openEmbedded = null, IReadOnlyList<EmbeddedCharacterArchive>? additionalArchives = null)
 	{
 		try
 		{
 			using var opened = openEmbedded is null ? SourceAssetArchive.Open(vpkPath) : null;
 			var archive = openEmbedded ?? opened!;
 			// GLB 的 VMT/VTF 都是内存资源。调用方持有档案时直接复用，否则只留下材质条目。
+			IEnumerable<ISourceAssetArchive> sources = new[] { archive }.Concat(additionalArchives ?? []);
 			if (archive is EmbeddedCharacterArchive)
-				embeddedAssets.Add(vpkPath, archive.Entries.ToDictionary(entry => entry.Path, entry =>
+				embeddedAssets.Add(vpkPath, sources.SelectMany(source => source.Entries.Select(entry => (source, entry)))
+					.DistinctBy(pair => pair.entry.Path, StringComparer.OrdinalIgnoreCase).ToDictionary(pair => pair.entry.Path, pair =>
 				{
-					if (openEmbedded is not null) return (Func<byte[]>)(() => openEmbedded.Read(entry));
-					var bytes = archive.Read(entry);
+					if (openEmbedded is not null) return (Func<byte[]>)(() => pair.source.Read(pair.entry));
+					var bytes = pair.source.Read(pair.entry);
 					return () => bytes.ToArray();
 				}, StringComparer.OrdinalIgnoreCase));
-			foreach (var entry in archive.Entries)
+			foreach (var entry in sources.SelectMany(source => source.Entries))
 			{
 				if (entry.Extension.Equals("vmt", StringComparison.OrdinalIgnoreCase))
 					vmts.TryAdd(entry.FileName, (vpkPath, entry.Path));

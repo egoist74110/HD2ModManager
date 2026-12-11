@@ -11,7 +11,7 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     {
         RoleName = prompt.RoleName;
         Title = prompt.Reason;
-        Description = prompt.SingleChoice ? "这次只转换选中的玩家模型。" : "转换前请选一下要转换的外观，选的内容会记在这个角色上。";
+        Description = prompt.Description ?? (prompt.SingleChoice ? "这次只转换选中的玩家模型。" : "转换前请选一下要转换的外观，选的内容会记在这个角色上。");
         Retry = prompt.Retry;
         PositionText = total > 1 ? $"第 {position} / {total} 个" : "";
         Groups = prompt.SingleChoice ? [new("选一个", true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);

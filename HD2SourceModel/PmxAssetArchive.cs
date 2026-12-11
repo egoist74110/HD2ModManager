@@ -38,7 +38,12 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 
 	internal static bool ContainsModel(string path) => ListModels(path).Count != 0;
 
-	public static IReadOnlyList<string> ListModels(string path)
+	public static IReadOnlyList<string> ListModels(string path) => ListModels(path, preferHumanoids: false, default);
+
+	public static IReadOnlyList<string> ListCharacterModels(string path, CancellationToken token = default) =>
+		ListModels(path, preferHumanoids: true, token);
+
+	private static IReadOnlyList<string> ListModels(string path, bool preferHumanoids, CancellationToken token)
 	{
 		if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return [];
 		try
@@ -47,8 +52,9 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			var (gbk, shiftJis) = ReadZipItems(path, archive);
 			if (gbk.Concat(shiftJis).Any(e => e.Path.Contains(".patch_", StringComparison.OrdinalIgnoreCase) ||
 				e.Path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))) return [];
-			return gbk.Concat(shiftJis).Where(e => IsModel(e.Path)).DistinctBy(e => e.Index)
-				.Select(e => NormalizePath(e.Path)).ToArray();
+			var models = gbk.Concat(shiftJis).Where(e => IsModel(e.Path)).DistinctBy(e => e.Index).ToArray();
+			var choices = preferHumanoids ? CharacterChoices(models, token) : models;
+			return choices.Select(e => NormalizePath(e.Path)).ToArray();
 		}
 		catch (Exception error) when (error is InvalidDataException or EndOfStreamException) { return []; }
 	}
@@ -65,6 +71,38 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 	public static InvalidDataException ModelSelectionRequired(IReadOnlyList<string> models) =>
 		new($"PMX 包含多个角色模型。请在管理器中选择一个，或使用 --model-stem 指定完整包内路径。候选：{string.Join("、", models)}");
 
+	private enum ModelRole { Humanoid, NonHumanoid, Uncertain }
+
+	private static ZipItem[] CharacterChoices(ZipItem[] models, CancellationToken token)
+	{
+		if (models.Length < 2) return models;
+		var profiles = models.Select(item => (Item: item, Role: InspectRole(item, token))).ToArray();
+		// With no confirmed character, keep the previous choices. A partially
+		// recognized or unreadable model may still be the user's intended input.
+		return profiles.Any(profile => profile.Role == ModelRole.Humanoid)
+			? profiles.Where(profile => profile.Role != ModelRole.NonHumanoid).Select(profile => profile.Item).ToArray()
+			: models;
+	}
+
+	private static ModelRole InspectRole(ZipItem item, CancellationToken token)
+	{
+		token.ThrowIfCancellationRequested();
+		try
+		{
+			using var reader = new BinaryReader(new MemoryStream(ReadBytes(item.Entry), writable: false));
+			var pmx = new PmxReader(reader).Read();
+			token.ThrowIfCancellationRequested();
+			var model = new SourceModelDocument(2, pmx.Name, 0, pmx.Bones, [], [], []);
+			var rig = SourceRigRecognition.Analyze(model, pmx.Geometry);
+			if (rig.HighConfidence) return ModelRole.Humanoid;
+			return rig.Parts.Any(part => part.SelectedBone is not null) ? ModelRole.Uncertain : ModelRole.NonHumanoid;
+		}
+		catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+		{
+			return ModelRole.Uncertain;
+		}
+	}
+
 	public static PmxAssetArchive Open(string path, string? entryPath = null)
 	{
 		using var archive = ZipFile.OpenRead(path);
@@ -75,6 +113,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		if (entryPath is not null && (string.IsNullOrWhiteSpace(entryPath) || Path.IsPathRooted(entryPath) ||
 			entryPath[0] is '/' or '\\' || entryPath.Replace('\\', '/').Split('/').Contains("..")))
 			throw new InvalidDataException($"PMX 条目必须是包内相对路径：{entryPath}");
+		if (entryPath is null)
+			candidates = CharacterChoices(candidates, default);
 		var selected = entryPath is null
 			? candidates.Length == 1 ? gbk[candidates[0].Index] : null
 			: SelectModel(models, entryPath);

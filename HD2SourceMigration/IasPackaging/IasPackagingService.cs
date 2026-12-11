@@ -76,6 +76,8 @@ public sealed class IasPackagingService
 				throw new ArgumentException(isVpk ? SourceInputRequirement : "输入必须是存在的 patch 目录。");
 			// 自包含来源（GLB / FBX / VRM / Unity 包 / PMX zip / VRChat zip）自带材质；求生 VPK 与 GMod 才需要材质 VPK / L4D2 目录。
 			var embedded = isVpk && SourceAssetArchive.IsEmbeddedCharacterPath(input);
+			if (options.PmxAccessories.Count > 0 && (!embedded || options.AutoIasPhysics))
+				throw new ArgumentException("PMX 配件需要同包的 PMX 角色，不能与自动补 IAS 物理同时使用。");
 			if (embedded && (options.L4d2Directory is not null || options.MaterialVpkPaths.Count != 0))
 				warnings.Add($"「{Path.GetFileName(input)}」是自包含的角色来源，已忽略 Left 4 Dead 2 目录与材质 VPK 参数。");
 			var gameData = NormalizePath(options.GameDataDirectory, "游戏 data 目录");
@@ -169,7 +171,7 @@ public sealed class IasPackagingService
 				{
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
-						timing, ct, pmxPhysics, fitBoneBudget);
+						timing, ct, pmxPhysics, fitBoneBudget, options.PmxAccessories);
 				};
 			}
 			else

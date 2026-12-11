@@ -3,6 +3,8 @@ namespace HD2SourceMigration.IasPackaging;
 public enum IasRigGender { Female, Male }
 
 public enum IasPmxPhysicsTrial { Off, Contacts, Strips, Automatic }
+public enum IasAccessoryMount { Back, Waist, Head, LeftHand, RightHand }
+public sealed record IasPmxAccessory(string EntryPath, IasAccessoryMount Mount);
 
 public sealed record IasPackagingOptions(string OutputDirectory, string GameDataDirectory)
 {
@@ -21,6 +23,7 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	/// <summary>附加材质来源。按文件名升序叠加，同文件名取列表中的最后一份。</summary>
 	public IReadOnlyList<string> MaterialVpkPaths { get; init; } = [];
 	public string? ModelStem { get; init; }
+	public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
 	public string? BodyArchive { get; init; }
 	public string? HelmetArchive { get; init; }
 	public Action<string, TimeSpan>? RecordTiming { get; init; }

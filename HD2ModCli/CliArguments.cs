@@ -409,6 +409,7 @@ public static class CliArgumentParser
 				case "--l4d2-root":
 				case "--material-vpk":
 				case "--model-stem":
+				case "--pmx-accessory":
 				case "--body-archive":
 				case "--helmet-archive":
 				case "--pmx-physics-trial":

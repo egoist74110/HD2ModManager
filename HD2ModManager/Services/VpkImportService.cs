@@ -169,12 +169,18 @@ public sealed class VpkImportService
 			string? model = null;
 			if (pmx.Models.Count > 1)
 			{
-				if (choosePmxModel is null) throw PmxAssetArchive.ModelSelectionRequired(pmx.Models);
-				model = await choosePmxModel(path, pmx.Models, cancellationToken).ConfigureAwait(false);
-				cancellationToken.ThrowIfCancellationRequested();
-				if (model is null) throw new OperationCanceledException("已取消选择 PMX 模型。", cancellationToken);
-				if (!pmx.Models.Contains(model, StringComparer.Ordinal))
-					throw new InvalidDataException("请选择包内的一个 PMX 模型。");
+				var models = await Task.Run(() => PmxAssetArchive.ListCharacterModels(pmx.ZipPath, cancellationToken), cancellationToken)
+					.ConfigureAwait(false);
+				if (models.Count == 1) model = models[0];
+				else
+				{
+					if (choosePmxModel is null) throw PmxAssetArchive.ModelSelectionRequired(models);
+					model = await choosePmxModel(path, models, cancellationToken).ConfigureAwait(false);
+					cancellationToken.ThrowIfCancellationRequested();
+					if (model is null) throw new OperationCanceledException("已取消选择 PMX 模型。", cancellationToken);
+					if (!models.Contains(model, StringComparer.Ordinal))
+						throw new InvalidDataException("请选择包内的一个 PMX 模型。");
+				}
 			}
 			var pmxStage = CreateStaging();
 			try

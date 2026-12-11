@@ -248,6 +248,13 @@ def build_domain_chains(
     return chains
 
 
+def authored_object_name(row):
+    name = f"IAS_{row['partSlot']}"
+    if row.get("accessory") is not None:
+        return name + ("_on" if row["accessoryEnabled"] else "_off")
+    return name
+
+
 def build_domain_package(
     *,
     project_id: str,
@@ -267,21 +274,29 @@ def build_domain_package(
     authored_units = domain_meta["authoredUnits"]
     point_units_by_native = {int(row["nativeUnitIdDecimal"]): row for row in domain_meta["pointUnits"]}
 
-    seen_slots: dict[str, str] = {}
+    use_free_parts = any(row.get("accessory") is not None for row in authored_units)
+    seen_objects = set()
     objects = []
     for row in authored_units:
         slot = row["partSlot"]
-        if slot not in seen_slots:
-            obj_name = f"IAS_{slot}"
-            seen_slots[slot] = obj_name
-            objects.append((
-                obj_name,
-                {
-                    ipkg.PROP_PART_SLOT: slot,
-                    ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_BASE,
-                    ipkg.PROP_BASE_GROUP: "基础组",
-                },
-            ))
+        object_name = authored_object_name(row)
+        if object_name in seen_objects:
+            continue
+        seen_objects.add(object_name)
+        properties = {ipkg.PROP_PART_SLOT: slot, ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_BASE,
+                      ipkg.PROP_BASE_GROUP: "基础组"}
+        if use_free_parts:
+            properties["HD2BT_DifferenceLogic"] = "FREE"
+        if row.get("accessory") is not None:
+            enabled = row["accessoryEnabled"]
+            name = "".join("_" if ord(c) < 32 or c in "#;" else c for c in row["accessory"])
+            name = name[:64].encode("utf-8")[:127].decode("utf-8", errors="ignore").strip() or slot
+            properties.update(HD2BT_VariantKind="FREE_PART",
+                              HD2BT_DifferenceGroup=name,
+                              HD2BT_DifferenceName="开" if enabled else "关",
+                              HD2BT_DifferenceId=f"{slot}_{'on' if enabled else 'off'}",
+                              HD2BT_DifferenceOrder=int(enabled))
+        objects.append((object_name, properties))
 
     plan = ipkg.build_package_plan(
         project_name=project_id,
@@ -294,8 +309,8 @@ def build_domain_package(
     plan["rig_gender"] = rig_gender
 
     jobs = sdk_adapter.build_save_jobs(plan)
-    native_to_published = {int(j.native_unit_id): int(j.published_unit_id) for j in jobs}
-    saved_published_ids = set(native_to_published.values())
+    published_by_object = {(j.object_name, int(j.native_unit_id)): int(j.published_unit_id) for j in jobs}
+    saved_published_ids = set(published_by_object.values())
 
     cleanup_rows = armor_cleanup.build_cleanup_plan(
         plan,
@@ -313,9 +328,9 @@ def build_domain_package(
     weighted_by_part: dict[str, set[str]] = {}
     for row in authored_units:
         native_id = int(row["nativeUnitIdDecimal"])
-        if native_id not in native_to_published:
+        pub_id = published_by_object.get((authored_object_name(row), native_id))
+        if pub_id is None:
             continue
-        pub_id = native_to_published[native_id]
         toc_bytes = Path(row["tocPath"]).read_bytes()
         gpu_bytes = Path(row["gpuPath"]).read_bytes()
         candidate_entries.append(SimpleEntry(pub_id, UNIT_TYPE, bytearray(toc_bytes), bytearray(gpu_bytes), bytearray()))
@@ -460,7 +475,7 @@ def build_domain_package(
                 units = {entry.FileID: entry for entry in isolated_entries if entry.TypeID == UNIT_TYPE}
                 preview_models = {}
                 for row in authored_units:
-                    uid = native_to_published.get(int(row["nativeUnitIdDecimal"]))
+                    uid = published_by_object.get((authored_object_name(row), int(row["nativeUnitIdDecimal"])))
                     if uid is not None:
                         entry = units[uid]
                         with Path(row["previewModelPath"]).open(encoding="utf-8") as metadata:

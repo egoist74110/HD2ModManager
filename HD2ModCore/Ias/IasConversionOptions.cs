@@ -7,6 +7,7 @@ public sealed record IasOptionPrompt(string RoleName, string Reason, IReadOnlyLi
 	IReadOnlyList<string> Preselected)
 {
 	public bool SingleChoice { get; init; }
+	public string? Description { get; init; }
 }
 
 /// <summary>返回选中的分支键；null 表示用户跳过这个 Mod。</summary>
