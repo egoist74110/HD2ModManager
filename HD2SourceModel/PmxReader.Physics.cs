@@ -2,84 +2,89 @@ namespace HD2SourceModel;
 
 internal sealed partial class PmxReader
 {
-	private sealed record RigidBody(int Bone, byte Mode, float Damping, Vec3 Center);
-
-	private bool ReadAccessoryPhysics(SourceBone[] bones, double[] lengths, PmxMaterial[] materials, List<SourceVisibilityOption> options)
+	private PmxPhysicsData? ReadAccessoryPhysics(SourceBone[] bones, double[] lengths, PmxMaterial[] materials, List<SourceVisibilityOption> options)
 	{
 		// Geometry-only inputs accepted by older versions can end at the bone table.
-		if (Remaining == 0) return false;
+		if (Remaining == 0) return null;
 		ReadMorphsAndDisplayFrames(materials, options);
-		var bodies = new RigidBody[Count(65_536, 69 + globals[5])];
+		var bodies = new PmxRigidBody[Count(65_536, 69 + globals[5])];
 		for (int i = 0; i < bodies.Length; i++)
 		{
 			Text(); Text();
 			var bone = Index(globals[5]);
-			Skip(4 + 12); // collision group, mask, shape, dimensions
+			var group = reader.ReadByte();
+			var mask = reader.ReadUInt16();
+			var shape = reader.ReadByte();
+			var dimensions = ReadPmxAxes() * InchesPerUnit;
 			var center = Vector() * InchesPerUnit;
-			Skip(12 + 8); // rotation, mass, linear damping
+			var orientation = ReadPmxAxes();
+			Skip(8); // mass, linear damping
 			float damping = Number();
 			Skip(8);
 			var mode = reader.ReadByte();
 			if (bone < -1 || bone >= bones.Length || mode > 2) throw new InvalidDataException("PMX 刚体绑定无效。");
-			bodies[i] = new(bone, mode, damping, center);
+			bodies[i] = new(bone, mode, shape, group, mask, dimensions, center, orientation, damping);
 		}
 
-		var accessoryBones = AccessoryDescendants(bones);
+		var legacyAccessories = AccessoryDescendants(bones, includeClothing: false);
+		var accessoryBones = AccessoryDescendants(bones, includeClothing: true);
 		int count = Count(131_072, 105 + 2 * globals[7]);
+		var joints = new List<PmxRigidJoint>();
 		for (int i = 0; i < count; i++)
 		{
 			Text(); Text();
 			var type = reader.ReadByte();
 			var a = Index(globals[7]);
 			var b = Index(globals[7]);
-			Skip(48); // joint transform and translation limits
-			var min = Vector();
-			var max = Vector();
+			Skip(12); // joint position
+			var rotation = ReadPmxAxes();
+			Skip(24); // translation limits
+			var min = ReadPmxAxes();
+			var max = ReadPmxAxes();
 			Skip(12); // linear spring
-			var spring = Vector();
+			var spring = ReadPmxAxes();
 			if (a < -1 || b < -1 || a >= bodies.Length || b >= bodies.Length)
 				throw new InvalidDataException("PMX 关节刚体索引越界。");
 			if (type > 1 || a < 0 || b < 0) continue;
-			Bind(bodies[a], bodies[b]);
-			Bind(bodies[b], bodies[a]);
+			var joint = new PmxRigidJoint(type, a, b, rotation, min, max, type == 0 ? spring : Vec3.Zero);
+			joints.Add(joint);
+			Bind(bodies[a], b);
+			Bind(bodies[b], a);
 
-			void Bind(RigidBody parent, RigidBody child)
+			void Bind(PmxRigidBody parent, int childIndex)
 			{
+				var child = bodies[childIndex];
 				if (child.Mode == 0 || child.Bone < 0 || parent.Bone < 0 || !accessoryBones.Contains(child.Bone))
 					return;
 				var bone = bones[child.Bone];
-				if (bone.ParentIndex != parent.Bone || bone.Jiggle is not null) return;
+				if (bone.ParentIndex != parent.Bone || bone.PmxMotion is not null) return;
 				var length = lengths[bone.Index];
 				if (length < 1e-5) length = 2 * Vec3.Distance(child.Center, bone.WorldBind.Origin);
 				if (length < 1e-5) return;
 
-				// The runtime uses a swing cone rather than Bullet's rotated per-axis constraint.
-				// A zero cone means unlimited in the runtime, hence the small positive floor for a lock.
-				static double Bound(double lo, double hi) => lo > hi ? Math.PI : Math.Max(Math.Abs(lo), Math.Abs(hi));
-				var angle = Math.Max(Bound(min.X, max.X), Math.Max(Bound(min.Y, max.Y), Bound(min.Z, max.Z)));
-				var limit = (float)Math.Clamp(angle, .0001, Math.PI / 2);
-				var k = (float)Math.Clamp(10 + (type == 0 ? spring.Length : 0), 10, 100);
-				// Bullet retains (1 - damping)^dt of the angular velocity. Convert that
-				// fraction to a continuous drag rate; cap a full stop at 1 ppm after 1 s.
-				var drag = -Math.Log(Math.Max(1e-6, 1 - Math.Clamp(child.Damping, 0, 1)));
-				var damping = (float)(Math.Sqrt(k) + drag);
-				// tipMass is acceleration in Source units/s². The Lua solver scales it by 0.01905.
-				bones[bone.Index] = bone with { Jiggle = new SourceJiggleBone(
-					SourceJiggleBone.Flexible | SourceJiggleBone.AngleConstrained,
-					(float)length, 9.81f / .01905f, k, damping, k, damping, 100, 0, limit,
-					0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) };
+				var motion = joint.MotionFor(childIndex, child, length);
+				bones[bone.Index] = bone with
+				{
+					Jiggle = legacyAccessories.Contains(bone.Index) ? motion.Jiggle : null,
+					PmxMotion = motion,
+				};
 			}
 		}
-		return bodies.Any(body => body.Mode != 0 && body.Bone >= 0);
+		return new(bodies, joints);
 	}
 
-	private static HashSet<int> AccessoryDescendants(SourceBone[] bones)
+	private Vec3 ReadPmxAxes() => new(Number(), Number(), Number());
+
+	private static HashSet<int> AccessoryDescendants(SourceBone[] bones, bool includeClothing)
 	{
 		var children = bones.ToLookup(b => b.ParentIndex);
 		var pending = new Queue<int>(bones.Where(b => b.Name is "ValveBiped.Bip01_Head1"
 			or "ValveBiped.Bip01_L_UpperArm" or "ValveBiped.Bip01_R_UpperArm"
 			or "ValveBiped.Bip01_L_Forearm" or "ValveBiped.Bip01_R_Forearm"
-			or "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand").Select(b => b.Index));
+			or "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand"
+			|| includeClothing && b.Name is "ValveBiped.Bip01_Pelvis" or "ValveBiped.Bip01_Spine"
+				or "ValveBiped.Bip01_Spine4" or "ValveBiped.Bip01_Neck1"
+				or "ValveBiped.Bip01_L_Thigh" or "ValveBiped.Bip01_R_Thigh").Select(b => b.Index));
 		var result = new HashSet<int>();
 		while (pending.TryDequeue(out var parent))
 			foreach (var child in children[parent])

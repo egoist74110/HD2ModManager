@@ -8,6 +8,7 @@ internal sealed record PmxModel(string Name, SourceBone[] Bones, SourceGeometry 
 	PmxMaterial[] Materials, int ReducedWeights, bool HasAuthoredPhysics)
 {
 	public int RepairedFootWeights { get; init; }
+	public PmxPhysicsData? Physics { get; init; }
 	public IReadOnlyList<SourceVisibilityOption> VisibilityOptions { get; init; } = [];
 }
 
@@ -70,13 +71,14 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		if (recognition.Parts.Any(p => p.CompetingBones.Count != 0)) recognition.ThrowIfLowConfidence(name);
 		bones = SourceRigRecognition.ApplySelection(bones, recognition);
 		var options = new List<SourceVisibilityOption>();
-		var hasAuthoredPhysics = ReadAccessoryPhysics(bones, lengths, materials, options);
+		var physics = ReadAccessoryPhysics(bones, lengths, materials, options);
+		var hasAuthoredPhysics = physics?.Bodies.Any(body => body.Mode != 0 && body.Bone >= 0) == true;
 		var drivers = SkinDrivers(bones, candidateNames, grants);
 		var vertices = rawVertices.Select(vertex => BindVertex(vertex, drivers)).ToArray();
 		var repaired = RepairCoincidentFootWeights(vertices, triangles, bones);
 		var part = new SourceGeometryPart("PMX", name, 0, vertices.Length, 0, triangles.Length) { BodyPartIndex = 0, ModelIndex = 0 };
 		return new(name, bones, new(vertices, triangles, [part]), textures, materials, reducedWeights, hasAuthoredPhysics)
-			{ RepairedFootWeights = repaired, VisibilityOptions = options };
+			{ RepairedFootWeights = repaired, VisibilityOptions = options, Physics = physics };
 	}
 
 	internal string[] ReadTextureReferences(CancellationToken token)

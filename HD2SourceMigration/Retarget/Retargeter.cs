@@ -64,6 +64,7 @@ public sealed partial class Retargeter
 	private readonly Dictionary<int, Mat4> _shippedRest = [];
 	private readonly Dictionary<string, Mat4> _basis = new(StringComparer.Ordinal);
 	private readonly Dictionary<int, Mat4> _deform = [];
+	private readonly Dictionary<int, Mat4> _physicsStance = [];
 	private Dictionary<int, int> _resolved = [];
 	private Dictionary<int, int> _hops = [];
 	private double _scale;
@@ -384,11 +385,21 @@ public sealed partial class Retargeter
 			foreach (var extra in extraBones)
 			{
 				var origin = extra.WorldOrigin;
+				var axes = extra.SourceAxes;
+				if (_physicsStance.TryGetValue(extra.AnchorIndex, out var stance))
+				{
+					origin = stance.TransformPoint(origin);
+					axes = Mat3.FromMat4(stance * axes.ToMat4());
+				}
 				if (_deform.TryGetValue(extra.AnchorIndex, out var anchorDeform))
+				{
 					origin = anchorDeform.TransformPoint(origin);
+					if (_options.MatchPhysicsToStance)
+						axes = Mat3.FromMat4(anchorDeform * axes.ToMat4());
+				}
 				if (_nativeArmFrames.ContainsKey(extra.AnchorIndex))
 					origin = Post(origin) + new Vec3(0, 0, _options.GroundLift);
-				posedExtras.Add(extra with { WorldOrigin = origin });
+				posedExtras.Add(extra with { WorldOrigin = origin, SourceAxes = axes });
 			}
 
 			extraBones = posedExtras;
@@ -507,8 +518,34 @@ public sealed partial class Retargeter
 			KneeBlend = _options.KneeBlend,
 			DepthAdjustedKnees = depthAdjustedKnees,
 			NativeFittedHands = fittedHands,
+			PmxBodyTransforms = PmxBodyTransforms(resolved),
 			SkinReviewPoses = _rig.SkinReviewPoses,
 		};
+	}
+
+	private Dictionary<int, Mat4> PmxBodyTransforms(IReadOnlyDictionary<int, int> resolved)
+	{
+		var transforms = new Dictionary<int, Mat4>();
+		if (!_options.ImportPmxBodyContacts || _model.PmxPhysics is not { } physics)
+			return transforms;
+
+		var scale = RetargetConstants.InchesToMetres * _scale;
+		var linear = _alignment.ToMat4() * new Mat4(scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, scale, 0, 0, 0, 0, 1);
+		foreach (var body in physics.Bodies)
+		{
+			var index = body.Bone;
+			if (body.Mode != 0 || index < 0 || transforms.ContainsKey(index)
+				|| !resolved.TryGetValue(index, out var anchor))
+				continue;
+			var transform = RetargetMath.Trans(AlignedSourceJoint(index)) * linear
+				* RetargetMath.Trans(_model.Bones[index].WorldBind.Origin * -1);
+			if (_physicsStance.TryGetValue(anchor, out var stance))
+				transform = stance * transform;
+			if (_deform.TryGetValue(anchor, out var deform))
+				transform = deform * transform;
+			transforms[index] = transform;
+		}
+		return transforms;
 	}
 
 	/// <summary>

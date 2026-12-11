@@ -27,7 +27,10 @@ public sealed record RetargetExtraBone(
 	uint NameHash,
 	int ParentIndex,
 	Vec3 WorldOrigin,
-	int AnchorIndex = -1);
+	int AnchorIndex = -1)
+{
+	internal Mat3 SourceAxes { get; init; } = Mat3.Identity;
+}
 
 public sealed partial class Retargeter
 {
@@ -49,6 +52,9 @@ public sealed partial class Retargeter
 
 		var scratch = new Dictionary<int, int>(resolved);
 		var extras = PlanJiggleBones(_model.Bones, scratch, _rig.Bones.Count, AlignedSourceJoint);
+		if (_options.MatchPhysicsToStance)
+			for (var i = 0; i < extras.Count; i++)
+				extras[i] = extras[i] with { SourceAxes = _alignment };
 		var targets = new Dictionary<int, int>();
 		foreach (var (sourceIndex, target) in scratch)
 		{

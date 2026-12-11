@@ -48,6 +48,7 @@ def main() -> None:
     parser.add_argument("--rig-gender", choices=("FEMALE", "MALE"))
     parser.add_argument("--generator-version", default="未知")
     parser.add_argument("--check-interface", action="store_true")
+    parser.add_argument("--worker", action="store_true")
     parser.add_argument("--with-physics", action="store_true")
     args = parser.parse_args()
     if not args.check_interface and any(value is None for value in
@@ -55,13 +56,18 @@ def main() -> None:
         parser.error("打包需要 --raw、--out、--warnings、--name、--id 和 --rig-gender")
 
     sys.path[:0] = [
+        *([str(args.generator), str(args.generator / "converter")] if args.worker else []),
         str(Path(__file__).resolve().parent),
-        str(args.generator / "runtime" / "companion"),
+        *([] if args.worker else [str(args.generator / "runtime" / "companion")]),
         str(args.aqsdk),
     ]
     started = perf_counter()
     try:
-        check_generator(args.generator_version, args.with_physics)
+        if args.worker:
+            from ias_patch_payloads import check_worker
+            check_worker()
+        else:
+            check_generator(args.generator_version, args.with_physics)
         try:
             from package_model import pack, check_sdk
             check_sdk(args.with_physics)

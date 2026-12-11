@@ -32,7 +32,8 @@ internal static class VpkExtractor
 
 	public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyDictionary<string, string> opts,
 		IReadOnlyList<string> materialVpks, bool withIasPhysics, string? textureEncodingDevice,
-		PackagingTiming timing, CancellationToken cancellationToken)
+		PackagingTiming timing, CancellationToken cancellationToken, IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Automatic,
+		IasBoneBudgetOverflow? overflow = null)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -73,7 +74,19 @@ internal static class VpkExtractor
 			? SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record)
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
 
-		var customSolution = timing.Measure("几何重定向", () => CustomProportionRetarget.Solve(inputs, rig));
+		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive;
+		if (pmxTrial == IasPmxPhysicsTrial.Automatic && (!authoredPmxPhysics || inputs.Model.PmxPhysics is null))
+			pmxTrial = IasPmxPhysicsTrial.Off;
+		if (pmxTrial != IasPmxPhysicsTrial.Off && !authoredPmxPhysics)
+			throw new ArgumentException("PMX 碰撞试验需要 PMX 来源。");
+		var skirtBudget = overflow == IasBoneBudgetOverflow.Unit && embedded is PmxAssetArchive
+			? PmxSkirtBudget.Recognize(inputs.Model) : null;
+		if (skirtBudget is not null)
+			inputs = skirtBudget.Apply(inputs);
+		if (authoredPmxPhysics)
+			inputs = inputs with { Model = PmxPhysicsAuthoring.Prepare(inputs.Model, pmxTrial == IasPmxPhysicsTrial.Strips) };
+		var customSolution = timing.Measure("几何重定向",
+			() => CustomProportionRetarget.Solve(inputs, rig, authoredPmxPhysics, pmxTrial));
 		var iasRetarget = customSolution.Retarget;
 
 		// 在自定义静止姿态上应用 BatchTool 的掌部坐标系握持骨求解（rigging.py:766-860）。
@@ -86,11 +99,56 @@ internal static class VpkExtractor
 
 		// 为 IAS 原生 .hd2phys 编译添加无顶点权重的末端骨。
 		var extraBaseCount = customAvatarTransform.Matrices.Count;
+		var splitResult = timing.Measure("几何分区",
+			() => SourceSegmentation.Split(inputs.Model, inputs.Geometry, new BodyRegionResolver(rig), iasRetarget.Resolved));
+		var regionGroups = BuildMergedRegionGroups(splitResult.Groups);
+		// 导出身体与头盔的原版资源，供 AQSDK 查表。
+		var stockBodyDir = Path.Combine(outDir, "stock_body");
+		var stockHelmetDir = Path.Combine(outDir, "stock_helmet");
+		var stockBodyManifest = await timing.MeasureAsync("读取原版身体归档",
+			() => DumpStockArchiveAsync(resolver, tocScanner, bodyArchive, stockBodyDir, cancellationToken, inventoryOnly: true)).ConfigureAwait(false);
+		var stockHelmetManifest = await timing.MeasureAsync("读取原版头盔归档",
+			() => DumpStockArchiveAsync(resolver, tocScanner, helmetArchive, stockHelmetDir, cancellationToken, inventoryOnly: true)).ConfigureAwait(false);
+		int collapsedExtras = 0;
+		if (overflow is not null && skirtBudget is null)
+		{
+			var budgets = new List<IasBoneBudgetPart>();
+			var expander = new CanonicalTransformInfoExpander();
+			foreach (var (region, slots) in RegionSlots)
+			{
+				if (!regionGroups.TryGetValue(region, out var group))
+					continue;
+				bool isHead = region == BodyRegion.Head;
+				var archive = isHead ? helmetArchive : bodyArchive;
+				var stock = isHead ? stockHelmetManifest.UnitIds : stockBodyManifest.UnitIds;
+				var owned = isHead ? helmetTarget.OwnedUnits : bodyTarget.OwnedUnits;
+				var (_, units) = ResolvePartUnits(region, slots, archive, stock, owned, partSlots);
+				int donorOnlyBones = 0;
+				foreach (ulong unit in units)
+				{
+					var donor = await unitMeshReader.ReadAsync(archive, new AssetKey(PatchUnitMeshReader.UnitTypeId, unit),
+						dependencyArchiveNames: null, allowGlobalDependencySearch: true, cancellationToken).ConfigureAwait(false);
+					var palette = expander.Expand(donor.Model, [], customAvatarTransform, includeAvatarSkeleton: true).TransformInfo;
+					donorOnlyBones = Math.Max(donorOnlyBones, palette.Matrices.Count - extraBaseCount);
+				}
+				budgets.Add(new(group.VertexIndices, isHead, donorOnlyBones));
+			}
+			if (overflow == IasBoneBudgetOverflow.SharedBody)
+				budgets.Add(new(regionGroups.Where(group => group.Key != BodyRegion.Head)
+					.SelectMany(group => group.Value.VertexIndices).Distinct().ToArray(), false));
+			var fitted = IasSourceBoneBudget.Fit(iasRetarget, inputs.Geometry, budgets, extraBaseCount, withIasPhysics, cancellationToken);
+			collapsedExtras = iasRetarget.ExtraBones.Count - fitted.ExtraBones.Count;
+			iasRetarget = fitted;
+		}
 		var allExtrasWithTips = new List<RetargetExtraBone>(iasRetarget.ExtraBones);
 		var tipBoneByJiggleName = new Dictionary<string, RetargetExtraBone>(StringComparer.Ordinal);
+		var tipOwners = authoredPmxPhysics || overflow is not null
+			? ChainTipOwners(regionGroups, inputs.Geometry, iasRetarget, extraBaseCount) : null;
 		for (var eIdx = 0; withIasPhysics && eIdx < iasRetarget.ExtraBones.Count; eIdx++)
 		{
 			var eb = iasRetarget.ExtraBones[eIdx];
+			if (tipOwners is not null && !tipOwners.Contains(eb.NameHash))
+				continue;
 			var tipName = MakeSafeTipName(eb.Name);
 			var tipWorld = customSolution.JiggleTipWorldByBoneName[eb.Name];
 			var tipBone = new RetargetExtraBone(
@@ -113,19 +171,15 @@ internal static class VpkExtractor
 		{
 			var jiggleFacts = SourceModelInspector.JiggleFacts(inputs.Model);
 			// 导出 IAS .hd2phys 编译所需的摆动骨事实。
-			var exportedJiggleRows = BuildJiggleExportRows(jiggleFacts, iasRetarget, fullTransformBaseCount: extraBaseCount, tipBoneByJiggleName);
+			var exportedJiggleRows = BuildJiggleExportRows(jiggleFacts, iasRetarget, fullTransformBaseCount: extraBaseCount,
+				tipBoneByJiggleName, authoredPmxPhysics ? inputs.Model.Bones : []);
 			await File.WriteAllTextAsync(
 				Path.Combine(outDir, "jiggle_facts.json"),
 				JsonSerializer.Serialize(exportedJiggleRows, new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
+			if (customSolution.PmxPhysics is { } physics)
+				await File.WriteAllTextAsync(Path.Combine(outDir, "pmx_physics.json"),
+					JsonSerializer.Serialize(physics), cancellationToken).ConfigureAwait(false);
 		}
-
-		// 导出身体与头盔的原版资源，供 AQSDK 查表。
-		var stockBodyDir = Path.Combine(outDir, "stock_body");
-		var stockHelmetDir = Path.Combine(outDir, "stock_helmet");
-		var stockBodyManifest = await timing.MeasureAsync("读取原版身体归档",
-			() => DumpStockArchiveAsync(resolver, tocScanner, bodyArchive, stockBodyDir, cancellationToken, inventoryOnly: true)).ConfigureAwait(false);
-		var stockHelmetManifest = await timing.MeasureAsync("读取原版头盔归档",
-			() => DumpStockArchiveAsync(resolver, tocScanner, helmetArchive, stockHelmetDir, cancellationToken, inventoryOnly: true)).ConfigureAwait(false);
 
 		// 沿用现有流程生成 VPK 材质和 BC7 贴图。
 		var texconvPath = opts["--texconv"];
@@ -133,6 +187,12 @@ internal static class VpkExtractor
 			?? throw new InvalidOperationException("Could not locate Hd2MaterialTemplateLibrary.");
 		var pak01 = l4d2Root is null ? null : Path.Combine(l4d2Root, "pak01_dir.vpk");
 		var warnings = new List<string>();
+		if (skirtBudget is not null)
+			warnings.Add($"裙摆骨超出 IAS 的 256 骨上限，已把 {skirtBudget.SourceColumns} 列减为 {skirtBudget.KeptColumns} 列，保留每列的纵向层级和网格。");
+		else if (overflow is not null && collapsedExtras > 0)
+			warnings.Add($"模型超出 IAS 的 256 骨上限，已减少 {collapsedExtras} 根附属骨，保留主骨架和网格，合并权重后重试。");
+		else if (overflow is not null)
+			warnings.Add("模型超出 IAS 的 256 骨上限，使用必要的物理链末端节点重新打包。");
 		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code == "PMX_TEXTURE_MISSING")
 			.Select(diagnostic => diagnostic.Message));
 		var switchPaths = VpkImportPlanner.FindComponentSwitches(materialVpks)
@@ -176,9 +236,6 @@ internal static class VpkExtractor
 			matConverter.SetModelAlphaGeometry(inputs.Geometry, inputs.Model.MaterialPaths);
 
 		// EyeUv 只改变顶点 UV。先分区，材质转换只处理本次会写入的默认 bodygroup。
-		var splitResult = timing.Measure("几何分区",
-			() => SourceSegmentation.Split(inputs.Model, inputs.Geometry, new BodyRegionResolver(rig), iasRetarget.Resolved));
-		var regionGroups = BuildMergedRegionGroups(splitResult.Groups);
 		var requiredMaterialIndices = RegionSlots.Where(slot => regionGroups.ContainsKey(slot.Region))
 			.SelectMany(slot => regionGroups[slot.Region].TriangleIndices)
 			.Select(index => inputs.Geometry.Triangles[index].MaterialIndex)
@@ -225,6 +282,8 @@ internal static class VpkExtractor
 		var pointUnitsDir = Path.Combine(outDir, "units_point");
 		Directory.CreateDirectory(authoredUnitsDir);
 		Directory.CreateDirectory(pointUnitsDir);
+		var completeExtraFamilies = overflow is not null && skirtBudget is null && withIasPhysics
+			? IasSourceBoneBudget.CompleteFamilies(iasRetarget.ExtraBones, extraBaseCount) : null;
 
 		var unitsStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		// V 方向：自包含来源（GLB/PMX/FBX/VRM 等）的 UV 与引擎贴图行序相反，写几何时翻 UV（不翻图片）。
@@ -243,6 +302,7 @@ internal static class VpkExtractor
 			fullCustomTransform: fullCustomTransform,
 			extraBaseCount: extraBaseCount,
 			tipBoneByJiggleName: tipBoneByJiggleName,
+			completeExtraFamilies: completeExtraFamilies,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
 			nameByHash: nameByHash,
@@ -265,6 +325,7 @@ internal static class VpkExtractor
 			fullCustomTransform: fullCustomTransform,
 			extraBaseCount: extraBaseCount,
 			tipBoneByJiggleName: tipBoneByJiggleName,
+			completeExtraFamilies: completeExtraFamilies,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
 			nameByHash: nameByHash,
@@ -489,6 +550,33 @@ internal static class VpkExtractor
 		return result;
 	}
 
+	private static HashSet<uint> ChainTipOwners(IReadOnlyDictionary<BodyRegion, MeshGroup> groups,
+		SourceGeometry geometry, RetargetResult retarget, int extraBaseCount)
+	{
+		// An interior bone already has an endpoint. Adding a second invisible endpoint
+		// to every physical bone consumes the IAS rig budget on long skirts.
+		var result = new HashSet<uint>();
+		foreach (var domain in groups.GroupBy(group => group.Key == BodyRegion.Head))
+		{
+			var active = new HashSet<int>();
+			foreach (var index in domain.SelectMany(group => group.Value.VertexIndices).Distinct())
+			{
+				var vertex = geometry.Vertices[index];
+				foreach (var weight in new[] { vertex.Weight0, vertex.Weight1, vertex.Weight2 })
+				{
+					if (weight.Weight <= 1e-4 || !retarget.JiggleWeightTargets.TryGetValue(weight.BoneIndex, out var node))
+						continue;
+					while (node >= extraBaseCount && active.Add(node))
+						node = retarget.ExtraBones[node - extraBaseCount].ParentIndex;
+				}
+			}
+			var interior = active.Select(i => retarget.ExtraBones[i - extraBaseCount].ParentIndex).ToHashSet();
+			result.UnionWith(active.Where(i => !interior.Contains(i))
+				.Select(i => retarget.ExtraBones[i - extraBaseCount].NameHash));
+		}
+		return result;
+	}
+
 	private static async Task<object> BuildDomainUnitsAsync(
 		string domain,
 		string archiveName,
@@ -502,6 +590,7 @@ internal static class VpkExtractor
 		UnitTransformInfo fullCustomTransform,
 		int extraBaseCount,
 		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName,
+		IReadOnlyDictionary<uint, uint[]>? completeExtraFamilies,
 		IReadOnlyDictionary<int, ulong> materialIdsBySourceMaterial,
 		GameDataUnitMeshReader unitMeshReader,
 		IReadOnlyDictionary<uint, string> nameByHash,
@@ -521,11 +610,7 @@ internal static class VpkExtractor
 				continue;
 			if (!regionGroups.TryGetValue(region, out var meshGroup))
 				continue;
-			var (slotName, matchingNatives) = slots.Where(partSlots.ContainsKey)
-				.Select(slot => (slot, stockUnitIds.Intersect(partSlots[slot]).Intersect(ownedEquipmentUnits).Order().ToArray()))
-				.FirstOrDefault(candidate => candidate.Item2.Length != 0);
-			if (matchingNatives is null)
-				throw new InvalidDataException($"IAS 底子归档 {archiveName} 缺少可接收 {region} 几何的格子（{string.Join("、", slots)}）。");
+			var (slotName, matchingNatives) = ResolvePartUnits(region, slots, archiveName, stockUnitIds, ownedEquipmentUnits, partSlots);
 
 			var builtMesh = RetargetedMeshBuilder.Build(meshGroup, geometry, iasRetarget, fullCustomTransform, flipVForUnit: flipV);
 			var uvNorm = UvTileNormalizer.Apply(builtMesh);
@@ -537,6 +622,11 @@ internal static class VpkExtractor
 			if (iasRetarget.ExtraBones.Count > 0)
 			{
 				var selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, builtMesh);
+				if (completeExtraFamilies is not null)
+				{
+					var required = selection.Extras.SelectMany(extra => completeExtraFamilies[extra.NameHash]).Distinct().ToArray();
+					selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, required);
+				}
 				selectedExtraNames.AddRange(selection.Extras.Select(e => e.Name));
 				if (fullCustomTransform.Matrices.Count <= 256)
 				{
@@ -562,6 +652,8 @@ internal static class VpkExtractor
 					unitTransformInfo = UnitTransformInfoAppender.Append(customAvatarTransform, combinedExtras)!;
 					UnitTransformInfoAppender.AssertLocalAndWorldAgree(unitTransformInfo, extraBaseCount);
 				}
+				if (completeExtraFamilies is not null && unitTransformInfo.Matrices.Count > 256)
+					throw new InvalidDataException($"IAS {slotName} 部件重试后仍需 {unitTransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
 			}
 
 			var weightedHashes = CollectWeightedBoneHashes(builtMesh);
@@ -602,6 +694,8 @@ internal static class VpkExtractor
 
 				var fixedToc = FixSelfParentedTransformEntries(authored.TocData);
 				var reReadModel = new UnitMeshReader().Read(fixedToc, authored.GpuData, options: UnitMeshReadOptions.StructureOnly);
+				if (completeExtraFamilies is not null && reReadModel.TransformInfo.Matrices.Count > 256)
+					throw new InvalidDataException($"IAS {slotName} 部件写入后仍需 {reReadModel.TransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
 				VerifyVisualMaterials(reReadModel, builtMesh, materialIdsBySourceMaterial, nativeId);
 				var decId = nativeId.ToString(CultureInfo.InvariantCulture);
 				var tocFile = Path.Combine(authoredDir, $"{decId}.toc");
@@ -670,6 +764,21 @@ internal static class VpkExtractor
 			authoredUnits = authoredRecords,
 			pointUnits = pointRecords,
 		};
+	}
+
+	private static (string Slot, ulong[] Units) ResolvePartUnits(BodyRegion region, string[] slots,
+		string archiveName, IReadOnlySet<ulong> stockUnitIds, IReadOnlySet<ulong> ownedEquipmentUnits,
+		IReadOnlyDictionary<string, HashSet<ulong>> partSlots)
+	{
+		foreach (var slot in slots)
+		{
+			if (!partSlots.TryGetValue(slot, out var units))
+				continue;
+			var matching = stockUnitIds.Intersect(units).Intersect(ownedEquipmentUnits).Order().ToArray();
+			if (matching.Length != 0)
+				return (slot, matching);
+		}
+		throw new InvalidDataException($"IAS 底子归档 {archiveName} 缺少可接收 {region} 几何的格子（{string.Join("、", slots)}）。");
 	}
 
 	private static void VerifyVisualMaterials(UnitMeshModel unit, RetargetedMesh source,
@@ -837,9 +946,12 @@ internal static class VpkExtractor
 		IReadOnlyList<SourceJiggleBoneFact> jiggleFacts,
 		RetargetResult retarget,
 		int fullTransformBaseCount,
-		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName)
+		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName,
+		IReadOnlyList<SourceBone> pmxBones)
 	{
 		var factByName = jiggleFacts.ToDictionary(f => f.BoneName, f => f, StringComparer.Ordinal);
+		var pmxByName = pmxBones.Where(bone => bone.PmxMotion is not null).ToDictionary(bone => bone.DisplayName,
+			bone => bone.PmxMotion!, StringComparer.Ordinal);
 		var rows = new List<object>(retarget.ExtraBones.Count);
 		foreach (var extra in retarget.ExtraBones)
 		{
@@ -873,15 +985,36 @@ internal static class VpkExtractor
 			{
 				bone = extra.Name,
 				parentInExtra = extra.ParentIndex >= fullTransformBaseCount ? parentName : null,
-				tipBone = tipBoneByJiggleName[extra.Name].Name,
+				tipBone = tipBoneByJiggleName.GetValueOrDefault(extra.Name)?.Name,
 				sourceStiffness = rawStiff,
 				sourceDamping = rawDamp,
 				sourceAngularDamping = p is { IsFlexible: true } ? Math.Max(p.YawDamping, p.PitchDamping) : (float?)null,
 				angleLimitRad = Math.Round(angleLimRad, 5),
+				pmxJoint = pmxByName.TryGetValue(extra.Name, out var motion) ? ExportPmxJoint(motion, extra.SourceAxes) : null,
 				flags = fact?.FlagNames ?? [],
 			});
 		}
 
 		return rows;
+	}
+
+	private static object ExportPmxJoint(PmxJointMotion motion, Mat3 axes)
+	{
+		// Bullet's PMX constraint frame uses XYZ Euler angles with Rz * Ry * Rx.
+		var q = PmxPhysicsAuthoring.JointRotation(motion.Rotation);
+		Vec3 Map(Vec3 axis)
+		{
+			var raw = q.Transform(axis);
+			// The PMX reader exchanges up and depth. Rotation axes change sign under reflection.
+			return axes.Transform(new(-raw.X, -raw.Z, -raw.Y)).Normalized();
+		}
+		static double[] Values(Vec3 v) => [v.X, v.Y, v.Z];
+		return new
+		{
+			mode = motion.BodyMode,
+			minimum = Values(motion.Minimum), maximum = Values(motion.Maximum),
+			axes = new[] { Values(Map(new(1, 0, 0))), Values(Map(new(0, 1, 0))), Values(Map(new(0, 0, 1))) },
+			angularSpring = Values(motion.Spring), angularDamping = motion.AngularDamping,
+		};
 	}
 }

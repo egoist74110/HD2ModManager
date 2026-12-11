@@ -927,7 +927,7 @@ public sealed class IasModuleService(
 
     /// <summary>
     /// 用我们的打包把输入（源模型 / 求生 VPK / 普通补丁目录）打成主包 + 配套包，再走共用的登记 + 转换 + 启用。
-    /// 打包要 1.x 的 Generator：没有就单独下载（不安装 IAS 1.x、不动配置），进度写进队列项。
+    /// IAS 2.0 使用当前安装客户端的 Worker 打包并转换。
     /// </summary>
     private async Task<IReadOnlyList<string>> PackageRegisterAndEnableAsync(IasDeploymentService service, StoragePaths storage,
         string officialDirectory, string input, IasDropItemKind kind, string name, IasVpkTargets? targets, string? sdk,
@@ -943,8 +943,7 @@ public sealed class IasModuleService(
                     .ConfigureAwait(false);
             else
             {
-                var generator = await service.EnsurePackagingGeneratorAsync(new ProgressAdapter(progress), ct).ConfigureAwait(false);
-                converted = await PackageAsync(service, storage, stage, generator, input, kind, progress, ct, name, sdk, targets,
+                converted = await PackageAsync(service, storage, stage, officialDirectory, input, kind, progress, ct, name, sdk, targets,
                     materialVpks, rootPatchesOnly, preflight: false, modelStem).ConfigureAwait(false);
             }
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));

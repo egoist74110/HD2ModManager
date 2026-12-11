@@ -5,6 +5,7 @@ namespace HD2SourceMigration.IasPackaging;
 public sealed record IasPackagingDependencies(string GeneratorDirectory, string AqSdkDirectory, string? TexconvPath)
 {
 	public string GeneratorVersion { get; init; } = "未知";
+	internal string? WorkerArchive { get; init; }
 	internal string PythonPath => Path.Combine(GeneratorDirectory, "python", "python.exe");
 	internal string PartCatalog => Path.Combine(AqSdkDirectory, "hd2_system", "armor_table", "armor_part_unit_ids.json");
 	internal string BindingCatalog => Path.Combine(AqSdkDirectory, "hd2_system", "resource_binding_targets.json");
@@ -27,11 +28,12 @@ public sealed class IasDirectoryDependencyLocator : IasDependencyLocator
 	{
 		var errors = new List<string>();
 		var generator = FullPath(options.GeneratorDirectory);
+		var worker = generator is null ? null : FindWorker(generator);
 		if (generator is not null && Directory.Exists(Path.Combine(generator, "Generator")))
 			generator = Path.Combine(generator, "Generator");
 		var version = generator is null ? "未知" : ReadGeneratorVersion(generator);
 		var generatorFiles = new[] { "python/python.exe", "runtime/companion/archive_payloads.py", "runtime/companion/library_catalog.py" };
-		var missingGenerator = generatorFiles.Where(file => generator is null || !File.Exists(Path.Combine(generator, file))).ToArray();
+		var missingGenerator = worker is not null ? [] : generatorFiles.Where(file => generator is null || !File.Exists(Path.Combine(generator, file))).ToArray();
 		if (missingGenerator.Length != 0)
 			errors.Add($"IAS Generator（版本 {version}）缺少 {string.Join("、", missingGenerator)}。请从 {IasDownload} 下载并解压官方 Generator。");
 
@@ -51,8 +53,15 @@ public sealed class IasDirectoryDependencyLocator : IasDependencyLocator
 				errors.Add($"求生 VPK 转换需要 texconv.exe。可以使用 AQSDK 附带的 deps/texconv.exe，或从 {TexconvDownload} 下载并指定路径。");
 		}
 
-		return new(errors.Count == 0 ? new(generator!, sdk!, texconv) { GeneratorVersion = version } : null, errors.ToArray());
+		return new(errors.Count == 0 ? new(generator!, sdk!, texconv)
+		{
+			GeneratorVersion = worker is null ? version : "2.x",
+			WorkerArchive = worker,
+		} : null, errors.ToArray());
 	}
+
+	private static string? FindWorker(string directory) => new[] { directory, Path.Combine(directory, "app") }
+		.Select(path => Path.Combine(path, "Assets", "Patch", "Worker.zip")).FirstOrDefault(File.Exists);
 
 	private static string? FullPath(string? path) => string.IsNullOrWhiteSpace(path) ? null : Path.GetFullPath(path);
 

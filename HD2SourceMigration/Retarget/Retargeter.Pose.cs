@@ -505,13 +505,13 @@ public sealed partial class Retargeter
 			planted.Add($"{side}_toe");
 		}
 
-		Vec3 Move(string name, Vec3 point) =>
-			turned.Contains(name) ? rotation.TransformPoint(point)
-			: planted.Contains(name) ? point
-			: point + delta;
+		Mat4 Stance(string? name) => name is not null && turned.Contains(name) ? rotation
+			: name is not null && planted.Contains(name) ? Mat4.Identity
+			: RetargetMath.Trans(delta);
 
 		foreach (var name in _newHead.Keys.ToArray())
-			_newHead[name] = Move(name, _newHead[name]);
+			_newHead[name] = Stance(name).TransformPoint(_newHead[name]);
+		TrackPhysicsStance(Stance);
 
 		// 网格必须跟着变，否则腿会被剪切。
 		var resolved = ResolveBoneMap().Resolved;
@@ -526,9 +526,7 @@ public sealed partial class Retargeter
 				if (weight <= 0)
 					continue;
 				var name = resolved.TryGetValue(_boneIndices[k][j], out var hd2) ? _nameByIndex[hd2] : null;
-				var transform = name is not null && turned.Contains(name) ? rotation
-					: name is not null && planted.Contains(name) ? Mat4.Identity
-					: RetargetMath.Trans(delta);
+				var transform = Stance(name);
 				accumulated += transform.TransformPoint(aligned[k]) * weight;
 				total += weight;
 			}
@@ -580,6 +578,9 @@ public sealed partial class Retargeter
 			if (transforms.TryGetValue(name, out var transform))
 				_newHead[name] = transform.TransformPoint(_newHead[name]);
 		}
+		Mat4 Stance(string? name) => name is not null && transforms.TryGetValue(name, out var transform)
+			? transform : Mat4.Identity;
+		TrackPhysicsStance(Stance);
 
 		var resolved = ResolveBoneMap().Resolved;
 		var result = new Vec3[aligned.Length];
@@ -593,9 +594,7 @@ public sealed partial class Retargeter
 				if (weight <= 0)
 					continue;
 				var name = resolved.TryGetValue(_boneIndices[k][j], out var hd2) ? _nameByIndex[hd2] : null;
-				var transform = name is not null && transforms.TryGetValue(name, out var found)
-					? found
-					: Mat4.Identity;
+				var transform = Stance(name);
 				accumulated += transform.TransformPoint(aligned[k]) * weight;
 				total += weight;
 			}
@@ -605,5 +604,14 @@ public sealed partial class Retargeter
 
 		_stageCallback?.Invoke("02_legs", (Vec3[])result.Clone());
 		return result;
+	}
+
+	private void TrackPhysicsStance(Func<string?, Mat4> transform)
+	{
+		if (!_options.MatchPhysicsToStance)
+			return;
+		foreach (var index in _order)
+			_physicsStance[index] = transform(_nameByIndex[index])
+				* _physicsStance.GetValueOrDefault(index, Mat4.Identity);
 	}
 }

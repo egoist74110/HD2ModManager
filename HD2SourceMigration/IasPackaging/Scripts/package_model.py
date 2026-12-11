@@ -12,7 +12,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from uuid import UUID
 
-from archive_payloads import decode, encode  # type: ignore
+from ias_patch_payloads import decode, encode
 from hd2_system import (  # type: ignore
     armor_cleanup,
     author_credit,
@@ -31,6 +31,8 @@ from hd2_system import (  # type: ignore
 )
 
 from ias_physics.format_v1 import build as physbone_build
+from pmx_contacts import body_colliders as pmx_body_colliders, strip_links as pmx_strip_links
+from pmx_swing import apply_motion as apply_pmx_motion
 from project_identity import owner_id, point_id, project_filename
 
 UNIT_TYPE = 0xE0A48D0BE9A7453F
@@ -135,6 +137,8 @@ def build_domain_chains(
     weighted_bones_in_domain: set[str],
     domain_label: str,
     fixed_dt: float = IAS_DEFAULT_FIXED_DT,
+    rest_world: dict | None = None,
+    native_head_motion: bool = False,
 ) -> list[dict]:
     """Decompose jiggle bone forest consumed by this domain into disjoint HD2PHY1 chains."""
     by_bone = {row["bone"]: row for row in jiggle_rows}
@@ -188,6 +192,8 @@ def build_domain_chains(
             continue
 
         tip_name = by_bone[seq[-1]]["tipBone"]
+        if tip_name is None:
+            raise ValueError(f"IAS {domain_label} 物理链末端缺少对应节点：{seq[-1]}")
         full_bones = seq + [tip_name]
 
         avg_stiff = sum(float(by_bone[b]["sourceStiffness"]) for b in seq) / len(seq)
@@ -235,6 +241,8 @@ def build_domain_chains(
                 chain["damping"] = -math.expm1(-fixed_dt * max(0.0, sum(angular) / len(angular)))
             else:
                 del chain["damping"]
+        apply_pmx_motion(chain, full_bones, by_bone, rest_world, fixed_dt,
+                         native_head_motion, body_skirt_damping=domain_label == "body")
         chains.append(chain)
 
     return chains
@@ -252,6 +260,7 @@ def build_domain_package(
     rig_gender: str,
     jiggle_rows: list[dict],
     domain_kind: str,
+    pmx_physics: dict | None = None,
 ) -> tuple[str, bool]:
     archive_hex = str(domain_meta["archive"]).lower()
     active_unit_ids = [int(x) for x in domain_meta["stockUnitIdsDecimal"]]
@@ -377,13 +386,21 @@ def build_domain_package(
     if jiggle_rows or auto_chains:
         all_domain_weighted = set().union(*weighted_by_part.values()) if weighted_by_part else set()
         fixed_dt = float(authoring_project.get("fixed_dt", IAS_DEFAULT_FIXED_DT))
-        dom_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(), fixed_dt) + auto_chains
+        rest_world = {node["name"]: node["world"] for unit in unit_snapshots for node in unit["nodes"]}
+        native_head_motion = domain_kind == "HELMET" and bool(pmx_physics and pmx_physics.get("nativeHeadMotion"))
+        source_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(),
+                                            fixed_dt, rest_world, native_head_motion)
+        dom_chains = source_chains + auto_chains
         if dom_chains:
             phys_authoring = copy.deepcopy(authoring_project)
             phys_authoring["fixed_dt"] = fixed_dt
             phys_authoring["chains"] = dom_chains
             phys_authoring["colliders"] = domain_meta.get("autoColliders", [])
             phys_authoring["chain_links"] = domain_meta.get("autoChainLinks", [])
+            if pmx_physics and source_chains:
+                phys_authoring["colliders"] = phys_authoring["colliders"] + pmx_body_colliders(
+                    pmx_physics, source_chains, rest_world)
+                phys_authoring["chain_links"] = phys_authoring["chain_links"] + pmx_strip_links(pmx_physics, source_chains)
 
             if domain_meta.get("autoPoseRules"):
                 pose = phys_authoring.setdefault("clothing_pose", {"schema": clothing_pose.CAPABILITY, "rules": []})
@@ -410,16 +427,34 @@ def build_domain_package(
                 rig_gender=rig_gender,
             )
             if domain_kind == "BODY":
-                compiled_phys = shared_physics.compile_shared_physics_pack(
+                weights = {k: sorted(v) for k, v in weighted_by_part.items()}
+                try:
+                    compiled_phys = shared_physics.compile_shared_physics_pack(
+                        plan, phys_authoring, weights, weights, phys_rig_doc, physbone_build,
+                        runtime_capabilities=(shared_physics.CAPABILITY_RUNTIME, clothing_pose.CAPABILITY),
+                        weighted_bones_by_unit=weighted_by_unit,
+                    )
+                except shared_physics.SharedPhysicsError as error:
+                    if not any(row.get("pmxJoint") for row in jiggle_rows) or "共享规范骨架超过" not in str(error):
+                        raise
+                    # The single-part compiler independently rejects chains with more
+                    # than one consumer; nothing is dropped to fit the shared rig.
+                    try:
+                        compiled_phys = physics_compiler.compile_physics_pack(
+                            plan, phys_authoring, weights, phys_rig_doc, physbone_build,
+                        )
+                    except ValueError as independent_error:
+                        raise ValueError(f"{error}。PMX 分部位物理也不可用：{independent_error}") from independent_error
+            else:
+                compiled_phys = physics_compiler.compile_physics_pack(
                     plan,
                     phys_authoring,
                     {k: sorted(v) for k, v in weighted_by_part.items()},
-                    {k: sorted(v) for k, v in weighted_by_part.items()},
                     phys_rig_doc,
                     physbone_build,
-                    runtime_capabilities=(shared_physics.CAPABILITY_RUNTIME, clothing_pose.CAPABILITY),
-                    weighted_bones_by_unit=weighted_by_unit,
                 )
+
+            if compiled_phys["manifest"]["solver_scope"] == "shared_body_v2":
                 # 作者声明不会进入客户端的运行时 rig 目录。共享物理沿用
                 # SDK 的预览配套，把项目身份和最终模型、消费者骨架一起绑定。
                 units = {entry.FileID: entry for entry in isolated_entries if entry.TypeID == UNIT_TYPE}
@@ -438,15 +473,6 @@ def build_domain_package(
                 if preview is None or preview[0] != project_filename(project_id, archive_hex, "hd2preview"):
                     raise ValueError(f"IAS 共享物理无法生成项目预览配套：{archive_hex}")
                 compiled_phys["files"][preview[0]] = preview[1]
-            else:
-                compiled_phys = physics_compiler.compile_physics_pack(
-                    plan,
-                    phys_authoring,
-                    {k: sorted(v) for k, v in weighted_by_part.items()},
-                    phys_rig_doc,
-                    physbone_build,
-                )
-
             runtime_payloads = {
                 fname: fbytes
                 for fname, fbytes in compiled_phys["files"].items()
@@ -479,6 +505,8 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
     authoring_project = json.loads((raw_dir / "authoring_project.json").read_text(encoding="utf-8"))
     jiggle_path = raw_dir / "jiggle_facts.json"
     jiggle_rows = json.loads(jiggle_path.read_text(encoding="utf-8")) if with_physics and jiggle_path.is_file() else []
+    pmx_path = raw_dir / "pmx_physics.json"
+    pmx_physics = json.loads(pmx_path.read_text(encoding="utf-8")) if jiggle_rows and pmx_path.is_file() else None
     avatar_source_bones = urig.load_avatar_source()
 
     stock_body = load_stock_lookup([raw_dir / "stock_body"]) if (raw_dir / "stock_body").exists() else {}
@@ -537,6 +565,7 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
                 rig_gender=rig_gender,
                 jiggle_rows=jiggle_rows,
                 domain_kind=key.upper(),
+                pmx_physics=pmx_physics,
             )
             companion_members.append(member)
             physics_emitted |= has_physics

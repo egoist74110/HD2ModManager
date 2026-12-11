@@ -205,6 +205,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		{
 			MaterialRefs = names.Select(n => new SourceMaterialRef(n, "", 0)).ToArray(),
 			VisibilityOptions = pmx.VisibilityOptions,
+			PmxPhysics = pmx.Physics,
 		};
 		var character = new SourceCharacter(model, geometry, part.VertexCount, false) { HasAuthoredPhysics = pmx.HasAuthoredPhysics };
 		return new(selectedContents.ModelPath, character, assets, path, useShiftJis, originalImages);

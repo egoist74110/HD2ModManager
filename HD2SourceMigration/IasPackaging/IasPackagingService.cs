@@ -88,6 +88,11 @@ public sealed class IasPackagingService
 				throw new ArgumentException("骨架性别必须是 Female 或 Male。");
 			if (options.AutoIasPhysics && !options.WithIasPhys)
 				throw new ArgumentException("自动补 IAS 物理需要启用 IAS 物理配套。");
+			if (!Enum.IsDefined(options.PmxPhysicsTrial))
+				throw new ArgumentException("PMX 物理模式无效。");
+			if (options.PmxPhysicsTrial is IasPmxPhysicsTrial.Contacts or IasPmxPhysicsTrial.Strips
+				&& (!embedded || !options.WithIasPhys || options.AutoIasPhysics))
+				throw new ArgumentException("PMX 碰撞试验仅用于启用 IAS 物理的 PMX 来源，不能与自动补物理同时使用。");
 			if (options.ModelId == Guid.Empty)
 				throw new ArgumentException("复用的模型 UUID 不能是全零。");
 
@@ -136,6 +141,8 @@ public sealed class IasPackagingService
 			staging = Directory.CreateDirectory(Path.Combine(parent, ".ias-pack-" + Guid.NewGuid().ToString("N"))).FullName;
 			var raw = Path.Combine(staging, "raw");
 			var packaged = Path.Combine(staging, "output");
+			Func<string, IasBoneBudgetOverflow?, Task<IReadOnlyList<string>>>? extractSource = null;
+			int sourceWarningStart = warnings.Count;
 			if (isVpk)
 			{
 				var targets = await timing.MeasureAsync("核对 IAS 底子",
@@ -151,14 +158,19 @@ public sealed class IasPackagingService
 					["--body-archive"] = RequireTarget(options.BodyArchive, targets.BodyArchives, "body", "护甲"),
 					["--helmet-archive"] = RequireTarget(options.HelmetArchive, targets.HelmetArchives, "helmet", "头盔"),
 					["--texconv"] = tools.TexconvPath ?? throw new InvalidOperationException("依赖定位结果缺少 texconv.exe。"),
-					["--out"] = raw,
 				};
 				if (l4d2Directory is not null)
 					extraction.Add("--l4d2-root", l4d2Directory);
 				if (options.ModelStem is not null)
 					extraction.Add("--model-stem", options.ModelStem);
-				warnings.AddRange(await VpkExtractor.RunAsync(extraction, materialVpks, options.WithIasPhys,
-					options.TextureEncodingDevice, timing, ct).ConfigureAwait(false));
+				var pmxPhysics = options.AutoIasPhysics ? IasPmxPhysicsTrial.Off : options.PmxPhysicsTrial;
+				extractSource = (target, overflow) =>
+				{
+					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
+					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
+						timing, ct, pmxPhysics, overflow);
+				};
+				warnings.AddRange(await extractSource(raw, null).ConfigureAwait(false));
 			}
 			else
 			{
@@ -174,9 +186,28 @@ public sealed class IasPackagingService
 
 			id = options.ModelId ?? Guid.NewGuid();
 			progress?.Report("正在生成 IAS 主包与配套包。");
-			warnings.AddRange(await timing.MeasureAsync("Python 打包",
-				() => PackageAsync(tools, script, staging, raw, packaged, id.Value, name, options, timing, ct))
-				.ConfigureAwait(false));
+			try
+			{
+				warnings.AddRange(await timing.MeasureAsync("Python 打包",
+					() => PackageAsync(tools, script, staging, raw, packaged, id.Value, name, options, timing, ct))
+					.ConfigureAwait(false));
+			}
+			catch (IasUnitRigBudgetException error) when (extractSource is not null)
+			{
+				progress?.Report("模型超过 IAS 的 256 骨上限，正在调整附属骨后重新打包。");
+				var retry = Directory.CreateDirectory(Path.Combine(staging, "bone-budget-retry")).FullName;
+				raw = Path.Combine(retry, "raw");
+				packaged = Path.Combine(retry, "output");
+				var fitted = await extractSource(raw, error.Overflow).ConfigureAwait(false);
+				warnings.RemoveRange(sourceWarningStart, warnings.Count - sourceWarningStart);
+				warnings.AddRange(fitted);
+				if (options.AutoIasPhysics)
+					autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
+						() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
+				warnings.AddRange(await timing.MeasureAsync("Python 打包（限制附属骨）",
+					() => PackageAsync(tools, script, retry, raw, packaged, id.Value, name, options, timing, ct))
+					.ConfigureAwait(false));
+			}
 			if (!File.Exists(Path.Combine(packaged, MainFileName)) || !File.Exists(Path.Combine(packaged, CompanionFileName)))
 				throw new InvalidDataException("IAS 打包未生成完整的两份 ZIP。");
 			ct.ThrowIfCancellationRequested();
@@ -212,7 +243,15 @@ public sealed class IasPackagingService
 	{
 		ct.ThrowIfCancellationRequested();
 		var warningsPath = Path.Combine(staging, "warnings.json");
-		var start = new ProcessStartInfo(tools.PythonPath)
+		var generator = tools.GeneratorDirectory;
+		var python = tools.PythonPath;
+		if (tools.WorkerArchive is { } worker)
+		{
+			generator = Path.Combine(staging, "worker");
+			System.IO.Compression.ZipFile.ExtractToDirectory(worker, generator);
+			python = Path.Combine(generator, "runtime", "python.exe");
+		}
+		var start = new ProcessStartInfo(python)
 		{
 			WorkingDirectory = staging,
 			UseShellExecute = false,
@@ -224,15 +263,19 @@ public sealed class IasPackagingService
 		};
 		start.Environment["TEMP"] = staging;
 		start.Environment["TMP"] = staging;
+		if (tools.WorkerArchive is not null)
+			start.Environment["HD2_ADDONS"] = Path.Combine(generator, "addons");
 		foreach (var argument in new[]
 		{
 			"-B", "-X", "utf8", script, "--raw", raw, "--out", output,
-			"--generator", tools.GeneratorDirectory, "--aqsdk", tools.AqSdkDirectory,
+			"--generator", generator, "--aqsdk", tools.AqSdkDirectory,
 			"--generator-version", tools.GeneratorVersion,
 			$"--name={name}", "--id", id.ToString("D"), "--rig-gender", options.RigGender.ToString().ToUpperInvariant(),
 			"--warnings", warningsPath,
 		})
 			start.ArgumentList.Add(argument);
+		if (tools.WorkerArchive is not null)
+			start.ArgumentList.Add("--worker");
 		if (options.WithIasPhys)
 			start.ArgumentList.Add("--with-physics");
 
@@ -260,9 +303,21 @@ public sealed class IasPackagingService
 				timing.Record(fields[1], TimeSpan.FromMilliseconds(milliseconds));
 		}
 		if (process.ExitCode != 0)
-			throw new InvalidOperationException($"IAS 打包失败（退出码 {process.ExitCode}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}");
+		{
+			var message = $"IAS 打包失败（退出码 {process.ExitCode}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}";
+			if (logs[1].Contains("UnitRigProfileError: Unit Rig Profile 骨骼超过运行时上限 256", StringComparison.Ordinal))
+				throw new IasUnitRigBudgetException(message, IasBoneBudgetOverflow.Unit);
+			if (logs[1].Contains("SharedPhysicsError: 共享规范骨架超过本轮 256 骨上限", StringComparison.Ordinal))
+				throw new IasUnitRigBudgetException(message, IasBoneBudgetOverflow.SharedBody);
+			throw new InvalidOperationException(message);
+		}
 		return JsonSerializer.Deserialize<string[]>(await File.ReadAllTextAsync(warningsPath, ct).ConfigureAwait(false))
 			?? throw new InvalidDataException("IAS 打包警告文件格式无效。");
+	}
+
+	private sealed class IasUnitRigBudgetException(string message, IasBoneBudgetOverflow overflow) : InvalidOperationException(message)
+	{
+		public IasBoneBudgetOverflow Overflow { get; } = overflow;
 	}
 
 	// 默认模型名：文件名去扩展名；"xxx.pmx.zip" 同时去掉 ".pmx"。

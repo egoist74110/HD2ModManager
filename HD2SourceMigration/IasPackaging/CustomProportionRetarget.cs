@@ -18,7 +18,8 @@ internal sealed record CustomProportionSolution(
 	RetargetResult Retarget,
 	Dictionary<int, Mat4> CustomWorldByIndex,
 	IReadOnlyList<CustomHandDiagnostics> HandDiagnostics,
-	IReadOnlyDictionary<string, Vec3> JiggleTipWorldByBoneName);
+	IReadOnlyDictionary<string, Vec3> JiggleTipWorldByBoneName,
+	object? PmxPhysics);
 
 /// <summary>
 /// 保留 VPK 的肩宽和四肢比例，使用原版 HD2 骨骼的静止旋转，让 IAS 沿原版轴驱动。
@@ -35,7 +36,8 @@ internal static class CustomProportionRetarget
 		("pinky", "Finger4"),
 	];
 
-	public static CustomProportionSolution Solve(RetargetInputs inputs, Hd2Rig rig)
+	public static CustomProportionSolution Solve(RetargetInputs inputs, Hd2Rig rig, bool authoredPmxPhysics = false,
+		IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Off)
 	{
 		var unposedOptions = new RetargetOptions
 		{
@@ -48,6 +50,8 @@ internal static class CustomProportionRetarget
 			AxisDeltas = false,
 			AxisRoundtrip = false,
 			IncludeJiggleBones = true,
+			MatchPhysicsToStance = authoredPmxPhysics,
+			ImportPmxBodyContacts = pmxTrial != IasPmxPhysicsTrial.Off,
 			MeshShift = Vec3.Zero,
 			GroundLift = 0.0,
 			UpperScale = 1.0,
@@ -376,22 +380,28 @@ internal static class CustomProportionRetarget
 
 		// 更新摆动骨姿态，计算 IAS .hd2phys 所需的末端位置。
 		var posedExtras = new List<RetargetExtraBone>(unposed.ExtraBones.Count);
-		var extraOriginByName = new Dictionary<string, Vec3>(StringComparer.Ordinal);
 		foreach (var extra in unposed.ExtraBones)
 		{
-			var posedOrigin = extra.AnchorIndex >= 0 && fullPointTransformsByBone.TryGetValue(extra.AnchorIndex, out var fn)
-				? fn(extra.WorldOrigin)
-				: extra.WorldOrigin;
-			posedExtras.Add(extra with { WorldOrigin = posedOrigin });
-			extraOriginByName[extra.Name] = posedOrigin;
+			if (!fullPointTransformsByBone.TryGetValue(extra.AnchorIndex, out var pose))
+			{
+				posedExtras.Add(extra);
+				continue;
+			}
+			var posedOrigin = pose(extra.WorldOrigin);
+			var axes = extra.SourceAxes;
+			if (authoredPmxPhysics)
+			{
+				Vec3 Axis(Vec3 axis) => (pose(extra.WorldOrigin + axes.Transform(axis) * .001) - posedOrigin).Normalized();
+				axes = Mat3.FromColumns(Axis(new(1, 0, 0)), Axis(new(0, 1, 0)), Axis(new(0, 0, 1)));
+			}
+			posedExtras.Add(extra with { WorldOrigin = posedOrigin, SourceAxes = axes });
 		}
 
 		var tipWorldByName = ComputeJiggleTipWorlds(
 			inputs.Model,
 			unposed,
 			posedExtras,
-			extraOriginByName,
-			customWorld);
+			customWorld, authoredPmxPhysics);
 
 		var updatedMetrics = unposed.Metrics with
 		{
@@ -417,17 +427,20 @@ internal static class CustomProportionRetarget
 			JiggleAnchors: unposed.JiggleAnchors,
 			Metrics: updatedMetrics);
 
-		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldByName);
+		var pmxPhysics = pmxTrial != IasPmxPhysicsTrial.Off
+			? PmxPhysicsAuthoring.Export(inputs.Model, unposed, rig, customWorld, fullPointTransformsByBone,
+				pmxTrial)
+			: null;
+		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldByName, pmxPhysics);
 	}
 
 	private static Dictionary<string, Vec3> ComputeJiggleTipWorlds(
 		SourceModelDocument model,
 		RetargetResult unposed,
 		IReadOnlyList<RetargetExtraBone> posedExtras,
-		IReadOnlyDictionary<string, Vec3> extraOriginByName,
-		IReadOnlyDictionary<int, Mat4> customWorld)
+		IReadOnlyDictionary<int, Mat4> customWorld, bool authoredPmxPhysics)
 	{
-		var srcBoneByName = model.Bones.ToDictionary(b => b.DisplayName, b => b, StringComparer.Ordinal);
+		var srcBoneByName = model.JiggleBones.ToDictionary(b => b.DisplayName, b => b, StringComparer.Ordinal);
 		var scale = unposed.Metrics.Scale;
 		var tips = new Dictionary<string, Vec3>(StringComparer.Ordinal);
 
@@ -453,7 +466,9 @@ internal static class CustomProportionRetarget
 				rawLen = Math.Clamp(sb.Jiggle.Length * RetargetConstants.InchesToMetres * scale, 0.02, 0.22);
 			}
 
-			var dir = head - parentPos;
+			var dir = authoredPmxPhysics && sb?.PmxMotion is not null
+				? extra.SourceAxes.Transform(sb.WorldAxis)
+				: head - parentPos;
 			dir = dir.Length > 1e-4
 				? dir.Normalized()
 				: new Vec3(0, 0, -1);

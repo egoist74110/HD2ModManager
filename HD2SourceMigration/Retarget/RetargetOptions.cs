@@ -82,6 +82,9 @@ public enum HandReorientMode
 /// </summary>
 public sealed record RetargetOptions
 {
+	internal bool MatchPhysicsToStance { get; init; }
+	internal bool ImportPmxBodyContacts { get; init; }
+
 	// ---- 1a / 1b: 对齐与统一缩放 -------------------------------------------
 	public RetargetAlignment Alignment { get; init; } = RetargetAlignment.Yaw;
 

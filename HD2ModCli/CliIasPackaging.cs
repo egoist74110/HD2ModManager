@@ -18,11 +18,12 @@ public sealed record IasPackArguments
 	public string? HelmetArchive { get; init; }
 	public bool WithPhysics { get; init; } = true;
 	public bool AutoPhysics { get; init; }
+	public IasPmxPhysicsTrial PmxPhysicsTrial { get; init; } = IasPmxPhysicsTrial.Automatic;
 
 	/// <summary>只设置了 --id（ias review 只用它）。</summary>
 	internal bool IsReviewOnly => Generator is null && AqSdk is null && Texconv is null && RigGender is null &&
 		L4d2Directory is null && MaterialVpkPaths.Count == 0 && ModelStem is null && BodyArchive is null &&
-		HelmetArchive is null && WithPhysics && !AutoPhysics;
+		HelmetArchive is null && WithPhysics && !AutoPhysics && PmxPhysicsTrial == IasPmxPhysicsTrial.Automatic;
 
 	internal IasPackArguments WithValue(string option, string value)
 	{
@@ -38,6 +39,12 @@ public sealed record IasPackArguments
 			"--model-stem" => this with { ModelStem = value },
 			"--body-archive" => this with { BodyArchive = value },
 			"--helmet-archive" => this with { HelmetArchive = value },
+			"--pmx-physics-trial" => this with { PmxPhysicsTrial = value switch
+			{
+				"contacts" => IasPmxPhysicsTrial.Contacts,
+				"strips" => IasPmxPhysicsTrial.Strips,
+				_ => throw new CliUserException("InvalidPmxPhysicsTrial", "--pmx-physics-trial 必须是 contacts 或 strips。"),
+			} },
 			_ => throw new CliUserException("UnknownOption", $"不支持的参数：{option}"),
 		};
 	}
@@ -47,7 +54,7 @@ internal static class CliIasPackaging
 {
 	internal static async Task<int> RunAsync(string[] command, CliInvocation invocation)
 	{
-		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--model-stem <路径>（PMX 用完整包内路径）] [--body-archive <归档> --helmet-archive <归档>（l4d2/source）] [--json]";
+		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--pmx-physics-trial contacts|strips] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--model-stem <路径>（PMX 用完整包内路径）] [--body-archive <归档> --helmet-archive <归档>（l4d2/source）] [--json]";
 		if (command.Length == 3 && command[2] == "help")
 		{
 			if (invocation.Options.Json) CliOutput.WriteJson(new { help = usage });
@@ -87,6 +94,7 @@ internal static class CliIasPackaging
 			RigGender = gender,
 			WithIasPhys = pack.WithPhysics,
 			AutoIasPhysics = pack.AutoPhysics,
+			PmxPhysicsTrial = pack.PmxPhysicsTrial,
 			ModelId = modelId,
 			BoneHashPath = global.BoneHash,
 			L4d2Directory = pack.L4d2Directory,

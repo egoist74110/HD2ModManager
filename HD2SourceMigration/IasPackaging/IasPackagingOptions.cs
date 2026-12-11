@@ -2,6 +2,8 @@ namespace HD2SourceMigration.IasPackaging;
 
 public enum IasRigGender { Female, Male }
 
+public enum IasPmxPhysicsTrial { Off, Contacts, Strips, Automatic }
+
 public sealed record IasPackagingOptions(string OutputDirectory, string GameDataDirectory)
 {
 	public string? GeneratorDirectory { get; init; }
@@ -12,6 +14,7 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
 	public bool AutoIasPhysics { get; init; }
+	public IasPmxPhysicsTrial PmxPhysicsTrial { get; init; } = IasPmxPhysicsTrial.Automatic;
 	public Guid? ModelId { get; init; }
 	public string? BoneHashPath { get; init; }
 	public string? L4d2Directory { get; init; }

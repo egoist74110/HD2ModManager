@@ -411,6 +411,7 @@ public static class CliArgumentParser
 				case "--model-stem":
 				case "--body-archive":
 				case "--helmet-archive":
+				case "--pmx-physics-trial":
 					iasPack = (iasPack ?? new()).WithValue(argument, ReadValue(args, ref index, argument));
 					break;
 				case "--no-ias-phys":

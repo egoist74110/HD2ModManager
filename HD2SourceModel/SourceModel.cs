@@ -80,6 +80,13 @@ public sealed record SourceJiggleBone(
 	}
 }
 
+/// <summary>PMX 6DoF joint data in authored X/Y/Z order, before the IAS swing projection.</summary>
+public sealed record PmxJointMotion(byte BodyMode, Vec3 Rotation, Vec3 Minimum, Vec3 Maximum,
+	Vec3 Spring, float AngularDamping, SourceJiggleBone Jiggle)
+{
+	public int RigidBodyIndex { get; init; } = -1;
+}
+
 /// <summary>源模型里的一根骨骼。</summary>
 /// <param name="Index">骨骼数组下标；顶点权重引用的就是这个值。</param>
 /// <param name="Name">
@@ -100,6 +107,7 @@ public sealed record SourceBone(
 {
 	public bool HasName => !string.IsNullOrEmpty(Name);
 	public string? OriginalName { get; init; }
+	public PmxJointMotion? PmxMotion { get; init; }
 
 	/// <summary>
 	/// 没有可读名字时的占位名。名字读不出来的骨（头发/裙摆/大袖子的 helper）数量很大，
@@ -287,6 +295,7 @@ public sealed record SourceModelDocument(
 	IReadOnlyList<SourceModelDiagnostic> Diagnostics)
 {
 	public IEnumerable<SourceBone> JiggleBones => Bones.Where(bone => bone.Jiggle is not null);
+	public PmxPhysicsData? PmxPhysics { get; init; }
 	public IReadOnlyList<SourceVisibilityOption> VisibilityOptions { get; init; } = [];
 
 	/// <summary>
