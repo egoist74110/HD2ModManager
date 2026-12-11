@@ -3,7 +3,8 @@ using HD2SourceModel;
 
 namespace HD2SourceMigration.IasPackaging;
 
-internal enum IasBoneBudgetOverflow { Unit, SharedBody }
+internal sealed class IasUnitRigBudgetException(string message) : InvalidOperationException(message);
+
 internal sealed record IasBoneBudgetPart(IReadOnlyList<int> Vertices, bool IsHead, int DonorOnlyBones = 0);
 
 internal static class IasSourceBoneBudget
@@ -11,7 +12,8 @@ internal static class IasSourceBoneBudget
 	private const int SlotLimit = 256;
 
 	internal static RetargetResult Fit(RetargetResult retarget, SourceGeometry geometry,
-		IReadOnlyList<IasBoneBudgetPart> parts, int nativeCount, bool withPhysics, CancellationToken ct)
+		IReadOnlyList<IasBoneBudgetPart> parts, int nativeCount, bool withPhysics, CancellationToken ct,
+		int? sharedNativeCount = null)
 	{
 		var extras = retarget.ExtraBones;
 		if (extras.Count == 0)
@@ -59,6 +61,7 @@ internal static class IasSourceBoneBudget
 				if (retarget.JiggleWeightTargets.TryGetValue(weight.BoneIndex, out int target) && target >= nativeCount)
 					skinMass[target - nativeCount] += weight.Weight;
 
+		var scopes = new List<(HashSet<int> Bones, int ExtraSlots, bool Shared)>(parts.Count + 1);
 		for (int part = 0; part < parts.Count; part++)
 		{
 			ct.ThrowIfCancellationRequested();
@@ -73,26 +76,56 @@ internal static class IasSourceBoneBudget
 				foreach (int root in requested)
 					active.UnionWith(families[root].Where(i => kept[i]));
 			}
-			if (ProfileSlots(active) <= extraSlots)
-				continue;
+			// A Unit fitting here also fits its byte-indexed local palettes.
+			scopes.Add((active, extraSlots, false));
+		}
+		if (withPhysics && tipSeeds[0].Count > 0)
+		{
+			// Donor-only nodes belong to individual Units, outside the shared rig.
+			var body = scopes.Where((_, i) => !parts[i].IsHead).SelectMany(scope => scope.Bones).ToHashSet();
+			scopes.Add((body, SlotLimit - (sharedNativeCount ?? nativeCount), true));
+		}
 
-			var leaves = new PriorityQueue<int, (double SkinMass, int Order)>();
-			foreach (int i in active)
-				if (totalChildren[i] == 0)
-					leaves.Enqueue(i, (skinMass[i], i));
-			while (ProfileSlots(active) > extraSlots)
+		var removed = new List<int>();
+		var overflow = OverBudget();
+		while (overflow.Count > 0)
+		{
+			ct.ThrowIfCancellationRequested();
+			int leaf = -1;
+			int bestCoverage = 0;
+			for (int i = 0; i < extras.Count; i++)
 			{
-				if (!leaves.TryDequeue(out int leaf, out _))
-					throw new InvalidDataException("IAS 骨骼超过 256，现有附属骨的父链在各部件间共用，无法继续合并末端。");
-				active.Remove(leaf);
-				kept[leaf] = false;
-				int parent = parents[leaf];
-				if (parent < 0)
+				if (!kept[i] || totalChildren[i] != 0)
 					continue;
-				skinMass[parent] += skinMass[leaf];
-				if (--totalChildren[parent] == 0)
-					leaves.Enqueue(parent, (skinMass[parent], parent));
+				int coverage = overflow.Count(scope => scopes[scope].Bones.Contains(i));
+				if (coverage == 0 || coverage < bestCoverage || coverage == bestCoverage && skinMass[i] >= skinMass[leaf])
+					continue;
+				leaf = i;
+				bestCoverage = coverage;
 			}
+			if (leaf < 0)
+				throw new InvalidDataException("IAS 骨骼超过 256，现有附属骨的父链在各部件间共用，无法继续合并末端。");
+			kept[leaf] = false;
+			removed.Add(leaf);
+			int parent = parents[leaf];
+			if (parent >= 0)
+			{
+				skinMass[parent] += skinMass[leaf];
+				totalChildren[parent]--;
+			}
+			overflow = OverBudget();
+		}
+
+		// Work back through dropped leaves, visiting parents before children.
+		for (int i = removed.Count - 1; i >= 0; i--)
+		{
+			ct.ThrowIfCancellationRequested();
+			int node = removed[i];
+			if (parents[node] >= 0 && !kept[parents[node]])
+				continue;
+			kept[node] = true;
+			if (OverBudget().Count > 0)
+				kept[node] = false;
 		}
 
 		if (kept.All(keep => keep))
@@ -113,21 +146,29 @@ internal static class IasSourceBoneBudget
 				kv => kv.Value < nativeCount ? kv.Value : remap[kv.Value - nativeCount]),
 		};
 
-		int ProfileSlots(HashSet<int> active)
+		List<int> OverBudget()
 		{
-			if (!withPhysics)
-				return active.Count;
-
-			// Endpoints are authored for the body and head separately. A shared
-			// family can require an endpoint on what's an interior bone elsewhere.
-			var tips = new HashSet<int>();
-			foreach (var seeds in tipSeeds)
+			var bodyTips = Tips(tipSeeds[0]);
+			var unitTips = new HashSet<int>(bodyTips);
+			unitTips.UnionWith(Tips(tipSeeds[1]));
+			var exceeded = new List<int>();
+			for (int i = 0; i < scopes.Count; i++)
 			{
-				var chainNodes = FindUsed(seeds);
-				var interior = chainNodes.Select(i => parents[i]).ToHashSet();
-				tips.UnionWith(chainNodes.Where(i => !interior.Contains(i) && active.Contains(i)));
+				var (bones, capacity, shared) = scopes[i];
+				var tips = shared ? bodyTips : unitTips;
+				int slots = bones.Count(node => kept[node]) + tips.Count(bones.Contains);
+				if (slots > capacity)
+					exceeded.Add(i);
 			}
-			return active.Count + tips.Count;
+			return exceeded;
+		}
+
+		HashSet<int> Tips(HashSet<int> seeds)
+		{
+			var chainNodes = FindUsed(seeds);
+			var interior = chainNodes.Select(i => parents[i]).ToHashSet();
+			chainNodes.ExceptWith(interior);
+			return chainNodes;
 		}
 
 		HashSet<int> FindUsed(IEnumerable<int> weighted)

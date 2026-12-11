@@ -50,6 +50,27 @@ public sealed class CanonicalMeshPreparationTests
 		Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Code == "IndexOutOfRange");
 	}
 
+	[Theory]
+	[InlineData(255, true)]
+	[InlineData(256, false)]
+	public void Prepare_ReportsByteBoneIndexCapacityOnlyWhenTheEncodedIndexExceedsIt(uint index, bool valid)
+	{
+		var source = Mesh([
+			new UnitVertexComponentValue(6, "bone_index", 28, "vec4_uint8", 0, [], [0, index, 0, 0], []),
+			Component(7, "bone_weight", 31, "vec4_half", [0, 1, 0, 0])
+		]);
+		var stream = Stream(12, [
+			StreamComponent(6, 28, "vec4_uint8", 0, 4),
+			StreamComponent(7, 31, "vec4_half", 0, 8)
+		]);
+
+		var result = new CanonicalMeshPreparation().TryPrepare(source, stream);
+
+		Assert.Equal(valid, result.IsValid);
+		if (!valid)
+			Assert.Equal("BoneIndexCapacityExceeded", Assert.Single(result.Diagnostics).Code);
+	}
+
 	[Fact]
 	public void Prepare_RejectsUnknownTargetComponentFormat()
 	{

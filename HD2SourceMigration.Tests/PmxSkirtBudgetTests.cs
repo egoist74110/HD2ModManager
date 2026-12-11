@@ -11,9 +11,8 @@ public sealed class PmxSkirtBudgetTests
 	{
 		var source = MakeSkirt();
 		var plan = Assert.IsType<PmxSkirtBudget>(PmxSkirtBudget.Recognize(source.Model));
-		var fitted = plan.Apply(source);
+		var fitted = plan.Apply(source, 9);
 		Assert.Equal(21, plan.SourceColumns);
-		Assert.Equal(9, plan.KeptColumns);
 		Assert.Same(source.Geometry.Triangles, fitted.Geometry.Triangles);
 		Assert.Same(source.Geometry.Parts, fitted.Geometry.Parts);
 		Assert.Equal(source.Geometry.Vertices[0].Position, fitted.Geometry.Vertices[0].Position);
@@ -28,6 +27,8 @@ public sealed class PmxSkirtBudgetTests
 		Assert.Contains(fitted.Model.PmxPhysics.Joints, j => j.A == 1 && j.B == 3);
 		Assert.DoesNotContain(fitted.Model.PmxPhysics.Joints, j => j.A == 2 || j.B == 2);
 		Assert.Equal(source.Model.Bones[22], fitted.Model.Bones[22]);
+		var wider = plan.Apply(source, 13);
+		Assert.Equal(26, wider.Model.PmxPhysics!.Bodies.Count(body => body.Mode != 0 && body.Bone >= 0));
 	}
 
 	[Fact]

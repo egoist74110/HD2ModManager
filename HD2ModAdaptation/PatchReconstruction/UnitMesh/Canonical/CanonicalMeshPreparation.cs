@@ -16,6 +16,8 @@ public sealed record CanonicalMeshPreparationResult(
 
 public sealed class CanonicalMeshPreparation
 {
+	public const string BoneIndexCapacityExceeded = nameof(BoneIndexCapacityExceeded);
+
 	private static readonly float[] DefaultZero = [0f, 0f, 0f, 0f];
 	private static readonly float[] DefaultNormal = [0f, 0f, 1f, 0f];
 	private static readonly float[] DefaultTangent = [0f, 1f, 0f, 0f];
@@ -182,6 +184,15 @@ public sealed class CanonicalMeshPreparation
 		{
 			Encode(target, floats, uints, destination);
 			return true;
+		}
+		catch (OverflowException) when (target.Type == 6 && target.FormatName == "vec4_uint8"
+			&& uints.Take(4).Any(index => index > byte.MaxValue))
+		{
+			var maximum = uints.Take(4).Max();
+			diagnostics.Add(new(BoneIndexCapacityExceeded,
+				$"Vertex {vertexIndex}, bone index group {target.Index} references local palette index {maximum}, " +
+				$"which exceeds the {target.FormatName} limit of {byte.MaxValue}."));
+			return false;
 		}
 		catch (Exception exception) when (exception is InvalidDataException or IndexOutOfRangeException or ArgumentOutOfRangeException or OverflowException)
 		{

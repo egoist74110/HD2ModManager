@@ -64,6 +64,38 @@ public sealed class IasSourceBoneBudgetTests
 		Assert.All(fitted.JiggleWeightTargets.Values, target => Assert.Equal(native, target));
 	}
 
+	[Fact]
+	public void 重试同时满足部件和身体共享预算且保留头部附属骨()
+	{
+		const int native = 250;
+		var extras = new RetargetExtraBone[]
+		{
+			new("body_heavy", 10, 6, Vec3.Zero),
+			new("body_light", 11, 6, Vec3.Zero),
+			new("other_body_heavy", 12, 7, Vec3.Zero),
+			new("other_body_light", 13, 7, Vec3.Zero),
+			new("head", 14, 8, Vec3.Zero),
+		};
+		var result = Input(extras, native);
+		var geometry = new SourceGeometry(
+		[
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(0, 1), default, default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(1, .1f), new(6, .9f), default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(2, 1), default, default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(3, .2f), new(7, .8f), default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(4, .01f), new(8, .99f), default),
+		], [], []);
+		var parts = new IasBoneBudgetPart[] { new([0, 1], false), new([2, 3], false), new([4], true) };
+
+		var fitted = IasSourceBoneBudget.Fit(result, geometry, parts, native, true, default);
+
+		Assert.Equal(new[] { "body_heavy", "other_body_heavy", "other_body_light", "head" }, fitted.ExtraBones.Select(bone => bone.Name));
+		Assert.Equal(6, fitted.JiggleWeightTargets[1]);
+		Assert.Same(result, IasSourceBoneBudget.Fit(result, geometry, parts, native, false, default));
+		// All four body leaves fit once the two game-only native slots are excluded from the shared rig.
+		Assert.Same(result, IasSourceBoneBudget.Fit(result, geometry, parts, native, true, default, sharedNativeCount: 248));
+	}
+
 	private static RetargetResult Input(IReadOnlyList<RetargetExtraBone> extras, int native)
 	{
 		var matrices = new Dictionary<int, Mat4>();

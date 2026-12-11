@@ -6,17 +6,25 @@ namespace HD2SourceMigration.IasPackaging;
 
 internal sealed class PmxSkirtBudget
 {
-	private const int TargetColumns = 9;
-	private readonly IReadOnlyDictionary<int, int> replacements;
-	private readonly PmxPhysicsData physics;
+	private readonly IReadOnlyDictionary<(int Row, int Column), SourceBone> grid;
+	private readonly IReadOnlyDictionary<(int Row, int Column), int> bodyByCell;
+	private readonly IReadOnlyDictionary<(int, int), PmxRigidJoint> jointByPair;
+	private readonly PmxPhysicsData source;
+	private readonly HashSet<int> skirtBones;
+	private readonly int rows;
 	public int SourceColumns { get; }
-	public int KeptColumns => TargetColumns;
 
-	private PmxSkirtBudget(int sourceColumns, IReadOnlyDictionary<int, int> replacements, PmxPhysicsData physics)
+	private PmxSkirtBudget(int rows, int columns, IReadOnlyDictionary<(int Row, int Column), SourceBone> grid,
+		IReadOnlyDictionary<(int Row, int Column), int> bodyByCell,
+		IReadOnlyDictionary<(int, int), PmxRigidJoint> jointByPair, PmxPhysicsData source)
 	{
-		SourceColumns = sourceColumns;
-		this.replacements = replacements;
-		this.physics = physics;
+		this.rows = rows;
+		SourceColumns = columns;
+		this.grid = grid;
+		this.bodyByCell = bodyByCell;
+		this.jointByPair = jointByPair;
+		this.source = source;
+		skirtBones = grid.Values.Select(bone => bone.Index).ToHashSet();
 	}
 
 	public static PmxSkirtBudget? Recognize(SourceModelDocument model)
@@ -41,7 +49,7 @@ internal sealed class PmxSkirtBudget
 			return null;
 		long rows = 1L + grid.Keys.Max(key => key.Row);
 		long columns = 1L + grid.Keys.Max(key => key.Column);
-		if (rows < 3 || columns <= TargetColumns || rows * columns != grid.Count)
+		if (rows < 3 || columns < 3 || rows > grid.Count || columns > grid.Count || rows * columns != grid.Count)
 			return null;
 
 		var cellByBone = grid.ToDictionary(entry => entry.Value.Index, entry => entry.Key);
@@ -88,7 +96,31 @@ internal sealed class PmxSkirtBudget
 				return null;
 		}
 
-		var keep = Enumerable.Range(0, TargetColumns).Select(i => (int)Math.Round(i * columns / (double)TargetColumns)).ToArray();
+		return new((int)rows, (int)columns, grid, bodyByCell, jointByPair, source);
+	}
+
+	internal (int Skirt, int Other) CountWeightedMerges(SourceGeometry geometry, RetargetResult full,
+		RetargetResult fitted, int nativeCount)
+	{
+		if (ReferenceEquals(full, fitted))
+			return (0, 0);
+		var remaining = fitted.ExtraBones.Select(bone => bone.NameHash).ToHashSet();
+		var merged = full.JiggleWeightTargets.Where(pair => pair.Value >= nativeCount
+			&& !remaining.Contains(full.ExtraBones[pair.Value - nativeCount].NameHash)).Select(pair => pair.Key).ToHashSet();
+		if (merged.Count == 0)
+			return (0, 0);
+		var weighted = geometry.Vertices.SelectMany(vertex => vertex.Influences()).Select(weight => weight.BoneIndex)
+			.Where(merged.Contains).ToHashSet();
+		int skirtCount = weighted.Count(skirtBones.Contains);
+		return (skirtCount, weighted.Count - skirtCount);
+	}
+
+	public RetargetInputs Apply(RetargetInputs inputs, int keptColumnCount)
+	{
+		ArgumentOutOfRangeException.ThrowIfLessThan(keptColumnCount, 2);
+		ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(keptColumnCount, SourceColumns);
+		var keep = Enumerable.Range(0, keptColumnCount)
+			.Select(i => (int)Math.Round(i * (double)SourceColumns / keptColumnCount)).ToArray();
 		var keptColumns = keep.ToHashSet();
 		var replacements = new Dictionary<int, int>();
 		foreach (var (cell, bone) in grid)
@@ -115,15 +147,15 @@ internal sealed class PmxSkirtBudget
 			for (int i = 0; i < keep.Length; i++)
 			{
 				int first = keep[i];
-				int last = i + 1 < keep.Length ? keep[i + 1] : (int)columns + keep[0];
+				int last = i + 1 < keep.Length ? keep[i + 1] : SourceColumns + keep[0];
 				int a = bodyByCell[(row, first)];
-				int b = bodyByCell[(row, last % (int)columns)];
+				int b = bodyByCell[(row, last % SourceColumns)];
 				if (last == first + 1 || jointByPair.ContainsKey(Pair(a, b)))
 					continue;
 				PmxRigidJoint? firstLink = null;
 				for (int col = first; col < last; col++)
 				{
-					var edge = Pair(bodyByCell[(row, col % (int)columns)], bodyByCell[(row, (col + 1) % (int)columns)]);
+					var edge = Pair(bodyByCell[(row, col % SourceColumns)], bodyByCell[(row, (col + 1) % SourceColumns)]);
 					if (!jointByPair.TryGetValue(edge, out var link))
 					{
 						firstLink = null;
@@ -135,13 +167,6 @@ internal sealed class PmxSkirtBudget
 					joints.Add(firstLink.A == a ? firstLink with { B = b } : firstLink with { A = b });
 			}
 		}
-		return new((int)columns, replacements, new(bodies, joints));
-	}
-
-	private static (int, int) Pair(int a, int b) => a < b ? (a, b) : (b, a);
-
-	public RetargetInputs Apply(RetargetInputs inputs)
-	{
 		var bones = inputs.Model.Bones.Select(bone => replacements.ContainsKey(bone.Index)
 			? bone with { Jiggle = null, PmxMotion = null } : bone).ToArray();
 		var vertices = inputs.Geometry.Vertices.Select(vertex =>
@@ -156,11 +181,13 @@ internal sealed class PmxSkirtBudget
 				.Select(group => new SourceVertexWeight(group.Key, group.Sum(weight => weight.Weight))).ToArray();
 			return vertex with { Weight0 = weights[0], Weight1 = weights.ElementAtOrDefault(1), Weight2 = weights.ElementAtOrDefault(2) };
 		}).ToArray();
-		return inputs with { Model = inputs.Model with { Bones = bones, PmxPhysics = physics },
+		return inputs with { Model = inputs.Model with { Bones = bones, PmxPhysics = new(bodies, joints) },
 			Geometry = inputs.Geometry with { Vertices = vertices } };
+
+		SourceVertexWeight Remap(SourceVertexWeight weight) =>
+			weight.Weight > 0 && replacements.TryGetValue(weight.BoneIndex, out int bone)
+				? weight with { BoneIndex = bone } : weight;
 	}
 
-	private SourceVertexWeight Remap(SourceVertexWeight weight) =>
-		weight.Weight > 0 && replacements.TryGetValue(weight.BoneIndex, out int bone)
-			? weight with { BoneIndex = bone } : weight;
+	private static (int, int) Pair(int a, int b) => a < b ? (a, b) : (b, a);
 }

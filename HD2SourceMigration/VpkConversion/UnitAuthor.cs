@@ -30,6 +30,7 @@ public sealed record UnitAuthorResult(
 	IReadOnlyList<string> Diagnostics)
 {
 	public bool IsValid => TocData is not null && GpuData is not null && Diagnostics.Count == 0;
+	internal bool BoneIndexCapacityExceeded { get; init; }
 }
 
 /// <summary>
@@ -220,7 +221,11 @@ public sealed class UnitAuthor
 			if (!encoded.IsValid || encoded.Mesh is null)
 			{
 				diagnostics.AddRange(encoded.Diagnostics.Select(diagnostic => $"[{diagnostic.Code}] {diagnostic.Message}"));
-				return new(null, null, null, diagnostics);
+				return new(null, null, null, diagnostics)
+				{
+					BoneIndexCapacityExceeded = encoded.Diagnostics.Any(diagnostic =>
+						diagnostic.Code == CanonicalMeshPreparation.BoneIndexCapacityExceeded),
+				};
 			}
 
 			prepared.Add(encoded.Mesh);
