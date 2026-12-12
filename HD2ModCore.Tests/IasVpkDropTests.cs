@@ -18,6 +18,7 @@ public sealed class IasVpkDropTests : IDisposable
         Assert.Equal("登记", result.FailureStage);
         Assert.NotNull(result.ReportPath);
         var lines = File.ReadAllLines(result.ReportPath);
+        Assert.Matches(@"^管理器 \d+\.\d+\.\d+", lines[1]);
         Assert.Single(lines, line => line == "重复");
         Assert.Contains("原始错误", lines);
     }

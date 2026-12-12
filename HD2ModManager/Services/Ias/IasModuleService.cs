@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using HD2GameItemAssets;
 using HD2ModAdaptation.Analysis;
@@ -1958,7 +1959,8 @@ public sealed class IasModuleService(
             var directory = Directory.CreateDirectory(Path.Combine(paths.AppRootDirectory, "logs", "ias")).FullName;
             var file = Path.Combine(directory, run + ".txt");
             var assembly = typeof(IasModuleService).Assembly;
-            var build = System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location).ProductVersion;
+            var build = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                ?? assembly.GetName().Version?.ToString() ?? "未知版本";
             File.WriteAllLines(file, new[] { $"{title} · {run}", $"管理器 {build}", $"阶段 {stage}", result.Message }
                 .Concat(result.Warnings.Distinct()).Concat(lines));
             return result with { ReportPath = file, FailureStage = stage };
