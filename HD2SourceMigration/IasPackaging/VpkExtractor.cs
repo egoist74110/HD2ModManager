@@ -80,9 +80,12 @@ internal static class VpkExtractor
 		if (pmxTrial != IasPmxPhysicsTrial.Off && !authoredPmxPhysics)
 			throw new ArgumentException("PMX 碰撞试验需要 PMX 来源。");
 		var sourceInputs = inputs;
+		var skirtGeometry = embedded is PmxAssetArchive
+			? PmxSkirtAnalysis.Analyze(sourceInputs.Model, sourceInputs.Geometry)
+			: PmxSkirtAnalysis.Empty;
 		inputs = PreparePmx(inputs);
 		var customSolution = timing.Measure("几何重定向",
-			() => CustomProportionRetarget.Solve(inputs, rig, authoredPmxPhysics, pmxTrial));
+			() => CustomProportionRetarget.Solve(inputs, rig, stockAvatarTransform.NameHashes, authoredPmxPhysics, pmxTrial));
 		var iasRetarget = customSolution.Retarget;
 		var customAvatarTransform = BuildAvatar(customSolution);
 		var extraBaseCount = customAvatarTransform.Matrices.Count;
@@ -119,15 +122,16 @@ internal static class VpkExtractor
 				}
 				donorCounts.Add(region, donorOnlyBones);
 			}
+			var skirts = PmxSkirtBudget.Recognize(sourceInputs.Model, skirtGeometry);
 			var fitted = Fit(inputs, customSolution, regionGroups);
-			if (embedded is PmxAssetArchive && PmxSkirtBudget.Recognize(sourceInputs.Model) is { } skirt)
+			foreach (var skirt in skirts)
 			{
 				var originalMerges = skirt.CountWeightedMerges(inputs.Geometry, iasRetarget, fitted, extraBaseCount);
 				for (int columns = skirt.SourceColumns - 1; originalMerges.Skirt > 0 && columns >= 2; columns--)
 				{
 					cancellationToken.ThrowIfCancellationRequested();
 					var candidate = PreparePmx(skirt.Apply(sourceInputs, columns));
-					var solution = CustomProportionRetarget.Solve(candidate, rig, authoredPmxPhysics, pmxTrial);
+					var solution = CustomProportionRetarget.Solve(candidate, rig, stockAvatarTransform.NameHashes, authoredPmxPhysics, pmxTrial);
 					var groups = Segment(candidate, solution.Retarget);
 					if (groups.Keys.Any(region => !donorCounts.ContainsKey(region)))
 						continue;
@@ -144,6 +148,8 @@ internal static class VpkExtractor
 					skirtDiagnostic = $"裙摆按骨骼预算由 {skirt.SourceColumns} 列减为 {columns} 列，保留每列纵向层级和网格。";
 					break;
 				}
+				if (skirtDiagnostic is not null)
+					break;
 			}
 			collapsedExtras = iasRetarget.ExtraBones.Count - fitted.ExtraBones.Count;
 			iasRetarget = fitted;
@@ -156,7 +162,7 @@ internal static class VpkExtractor
 					? CountSharedNativeBones(opts.GetValueOrDefault("--avatar-source"), customAvatarTransform, solution, candidate.Geometry, groups)
 					: extraBaseCount;
 				return IasSourceBoneBudget.Fit(solution.Retarget, candidate.Geometry, parts, extraBaseCount, withIasPhysics,
-					cancellationToken, sharedNativeCount);
+					cancellationToken, sharedNativeCount, preservePhysicsBranches: authoredPmxPhysics && skirts.Count == 0);
 			}
 		}
 
@@ -164,9 +170,14 @@ internal static class VpkExtractor
 			? candidate with { Model = PmxPhysicsAuthoring.Prepare(candidate.Model, pmxTrial == IasPmxPhysicsTrial.Strips) }
 			: candidate;
 
-		Dictionary<BodyRegion, MeshGroup> Segment(RetargetInputs candidate, RetargetResult retarget) =>
-			BuildMergedRegionGroups(SourceSegmentation.Split(candidate.Model, candidate.Geometry,
-				new BodyRegionResolver(rig), retarget.Resolved).Groups);
+		Dictionary<BodyRegion, MeshGroup> Segment(RetargetInputs candidate, RetargetResult retarget)
+		{
+			var regions = new BodyRegionResolver(rig);
+			var vertices = SourceSegmentation.ResolveVertexRegions(candidate.Geometry, regions, retarget.Resolved);
+			if (embedded is PmxAssetArchive)
+				PmxShoulderSegmentation.Refine(candidate.Geometry, regions, retarget.Resolved, vertices);
+			return BuildMergedRegionGroups(SourceSegmentation.Split(candidate.Model, candidate.Geometry, vertices).Groups);
+		}
 
 		UnitTransformInfo BuildAvatar(CustomProportionSolution solution)
 		{
@@ -179,24 +190,25 @@ internal static class VpkExtractor
 		}
 
 		var allExtrasWithTips = new List<RetargetExtraBone>(iasRetarget.ExtraBones);
-		var tipBoneByJiggleName = new Dictionary<string, RetargetExtraBone>(StringComparer.Ordinal);
+		var tipBySourceIndex = new Dictionary<int, RetargetExtraBone>();
+		var tipNames = new IasBoneNames(customAvatarTransform.NameHashes.Concat(iasRetarget.ExtraBones.Select(extra => extra.NameHash)));
 		var tipOwners = authoredPmxPhysics || fitBoneBudget
 			? ChainTipOwners(regionGroups, inputs.Geometry, iasRetarget, extraBaseCount) : null;
 		for (var eIdx = 0; withIasPhysics && eIdx < iasRetarget.ExtraBones.Count; eIdx++)
 		{
 			var eb = iasRetarget.ExtraBones[eIdx];
-			if (tipOwners is not null && !tipOwners.Contains(eb.NameHash))
+			if (tipOwners is not null && !tipOwners.Contains(eb.SourceIndex))
 				continue;
-			var tipName = MakeSafeTipName(eb.Name);
-			var tipWorld = customSolution.JiggleTipWorldByBoneName[eb.Name];
+			var (tipName, tipHash) = tipNames.Tip(eb);
+			var tipWorld = customSolution.JiggleTipWorldBySourceIndex[eb.SourceIndex];
 			var tipBone = new RetargetExtraBone(
 				Name: tipName,
-				NameHash: Hd2NameHash.Of(tipName),
+				NameHash: tipHash,
 				ParentIndex: extraBaseCount + eIdx,
 				WorldOrigin: tipWorld,
 				AnchorIndex: eb.AnchorIndex);
 			allExtrasWithTips.Add(tipBone);
-			tipBoneByJiggleName[eb.Name] = tipBone;
+			tipBySourceIndex[eb.SourceIndex] = tipBone;
 		}
 
 		// 登记摆动骨和末端骨的名称，供导出快照时查找。
@@ -210,7 +222,7 @@ internal static class VpkExtractor
 			var jiggleFacts = SourceModelInspector.JiggleFacts(inputs.Model);
 			// 导出 IAS .hd2phys 编译所需的摆动骨事实。
 			var exportedJiggleRows = BuildJiggleExportRows(jiggleFacts, iasRetarget, fullTransformBaseCount: extraBaseCount,
-				tipBoneByJiggleName, authoredPmxPhysics ? inputs.Model.Bones : []);
+				tipBySourceIndex, authoredPmxPhysics ? inputs.Model.Bones : [], skirtGeometry.BoneIndices);
 			await File.WriteAllTextAsync(
 				Path.Combine(outDir, "jiggle_facts.json"),
 				JsonSerializer.Serialize(exportedJiggleRows, new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
@@ -327,7 +339,10 @@ internal static class VpkExtractor
 		Directory.CreateDirectory(pointUnitsDir);
 		var completeExtraFamilies = fitBoneBudget && withIasPhysics
 			? IasSourceBoneBudget.CompleteFamilies(iasRetarget.ExtraBones, extraBaseCount) : null;
+		bool completePmxChains = authoredPmxPhysics && !fitBoneBudget &&
+			fullCustomTransform.Matrices.Count > IasSourceBoneBudget.SlotLimit;
 
+		var materialVisibility = new IasMaterialVisibility(inputs.Model.VisibilityOptions);
 		var unitsStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		// V 方向：自包含来源（GLB/PMX/FBX/VRM 等）的 UV 与引擎贴图行序相反，写几何时翻 UV（不翻图片）。
 		// 与普通 Mod 路径一致：flipVForUnit = IsEmbeddedCharacterPath。
@@ -344,16 +359,18 @@ internal static class VpkExtractor
 			customAvatarTransform: customAvatarTransform,
 			fullCustomTransform: fullCustomTransform,
 			extraBaseCount: extraBaseCount,
-			tipBoneByJiggleName: tipBoneByJiggleName,
+			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
+			completePmxChains: completePmxChains,
 			fitBoneBudget: fitBoneBudget,
+			materialVisibility: materialVisibility,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
 			nameByHash: nameByHash,
 			authoredDir: authoredUnitsDir,
 			pointDir: pointUnitsDir,
-			withPreviewGeometry: withIasPhysics && tipBoneByJiggleName.Count > 0,
+			withPreviewGeometry: withIasPhysics && tipBySourceIndex.Count > 0,
 			flipV: flipV,
 			cancellationToken: cancellationToken).ConfigureAwait(false);
 
@@ -369,9 +386,11 @@ internal static class VpkExtractor
 			customAvatarTransform: customAvatarTransform,
 			fullCustomTransform: fullCustomTransform,
 			extraBaseCount: extraBaseCount,
-			tipBoneByJiggleName: tipBoneByJiggleName,
+			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
+			completePmxChains: completePmxChains,
 			fitBoneBudget: fitBoneBudget,
+			materialVisibility: materialVisibility,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
@@ -419,12 +438,11 @@ internal static class VpkExtractor
 
 	/// <summary>一个 Unit 该带的末端骨名：只含它已选中的合成骨各自的末端骨。</summary>
 	internal static IReadOnlyList<string> TipNamesForSelectedExtras(
-		IEnumerable<string> selectedExtraNames,
-		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName) =>
-		selectedExtraNames
-			.Where(tipBoneByJiggleName.ContainsKey)
-			.Select(name => tipBoneByJiggleName[name].Name)
-			.Distinct(StringComparer.Ordinal)
+		IEnumerable<RetargetExtraBone> selectedExtras,
+		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex) =>
+		selectedExtras.Select(extra => extra.SourceIndex).Distinct()
+			.Where(tipBySourceIndex.ContainsKey)
+			.Select(index => tipBySourceIndex[index].Name)
 			.ToArray();
 
 	/// <summary>写 Unit 几何时是否翻 V：与普通 Mod 路径同一规则（自包含来源翻，.vpk/.gma 不翻）。</summary>
@@ -656,12 +674,12 @@ internal static class VpkExtractor
 		}
 	}
 
-	private static HashSet<uint> ChainTipOwners(IReadOnlyDictionary<BodyRegion, MeshGroup> groups,
+	private static HashSet<int> ChainTipOwners(IReadOnlyDictionary<BodyRegion, MeshGroup> groups,
 		SourceGeometry geometry, RetargetResult retarget, int extraBaseCount)
 	{
 		// An interior bone already has an endpoint. Adding a second invisible endpoint
 		// to every physical bone consumes the IAS rig budget on long skirts.
-		var result = new HashSet<uint>();
+		var result = new HashSet<int>();
 		foreach (var domain in groups.GroupBy(group => group.Key == BodyRegion.Head))
 		{
 			var active = new HashSet<int>();
@@ -678,7 +696,7 @@ internal static class VpkExtractor
 			}
 			var interior = active.Select(i => retarget.ExtraBones[i - extraBaseCount].ParentIndex).ToHashSet();
 			result.UnionWith(active.Where(i => !interior.Contains(i))
-				.Select(i => retarget.ExtraBones[i - extraBaseCount].NameHash));
+				.Select(i => retarget.ExtraBones[i - extraBaseCount].SourceIndex));
 		}
 		return result;
 	}
@@ -695,9 +713,11 @@ internal static class VpkExtractor
 		UnitTransformInfo customAvatarTransform,
 		UnitTransformInfo fullCustomTransform,
 		int extraBaseCount,
-		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName,
+		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
 		IReadOnlyDictionary<uint, uint[]>? completeExtraFamilies,
+		bool completePmxChains,
 		bool fitBoneBudget,
+		IasMaterialVisibility materialVisibility,
 		IasPmxAccessories accessories,
 		IReadOnlyDictionary<int, ulong> materialIdsBySourceMaterial,
 		GameDataUnitMeshReader unitMeshReader,
@@ -710,25 +730,36 @@ internal static class VpkExtractor
 	{
 		var authoredRecords = new List<object>();
 		var coveredNativeIds = new HashSet<ulong>();
+		int previewStockNodes = 0;
+		bool isHelmet = domain == "HELMET";
+		var defaultHidden = materialVisibility.DefaultHidden;
+		var materialChoices = materialVisibility.Choices().ToArray();
+		var domainChoices = new HashSet<int>();
+		// Read the same output weights that are recorded for AQSDK, after retargeting.
+		var preparedMeshes = completePmxChains
+			? RegionSlots.Where(slot => (slot.Region == BodyRegion.Head) == isHelmet && regionGroups.ContainsKey(slot.Region))
+				.ToDictionary(slot => slot.Region, slot => BuildPartMesh(regionGroups[slot.Region]))
+			: null;
+		var weightsByRegion = preparedMeshes?.ToDictionary(part => part.Key, part => CollectWeightedBoneHashes(part.Value));
+		var activeChains = weightsByRegion is null ? null : IasSourceBoneBudget.ActiveChains(
+			iasRetarget.ExtraBones, extraBaseCount, weightsByRegion.Values.SelectMany(weights => weights).ToHashSet());
 
 		foreach (var (region, slots) in RegionSlots)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			if ((region == BodyRegion.Head) != (domain == "HELMET"))
+			if ((region == BodyRegion.Head) != isHelmet)
 				continue;
 			if (!regionGroups.TryGetValue(region, out var meshGroup))
 				continue;
 			var (slotName, matchingNatives) = ResolvePartUnits(region, slots, archiveName, stockUnitIds, ownedEquipmentUnits, partSlots);
 
-			var builtMesh = RetargetedMeshBuilder.Build(meshGroup, geometry, iasRetarget, fullCustomTransform, flipVForUnit: flipV);
-			var uvNorm = UvTileNormalizer.Apply(builtMesh);
-			builtMesh = uvNorm.Mesh;
+			var builtMesh = preparedMeshes is null ? BuildPartMesh(meshGroup) : preparedMeshes[region];
 			string? accessory = accessories.Name(region);
-			var withAccessory = accessories.WithAccessory(region, builtMesh, customAvatarTransform, iasRetarget.Metrics.Scale);
+			var defaultMesh = IasMaterialVisibility.Apply(builtMesh, defaultHidden);
+			var withAccessory = accessories.WithAccessory(region, defaultMesh, customAvatarTransform, iasRetarget.Metrics.Scale);
 
-			var unitTransformInfo = customAvatarTransform;
-			var selectedExtraNames = new List<string>();
-			var selectedTipNames = new List<string>();
+			(UnitTransformInfo Transform, string[] ExtraBones) unitRig = (customAvatarTransform, []);
+			(UnitTransformInfo Transform, string[] ExtraBones)? completedRig = null;
 			if (iasRetarget.ExtraBones.Count > 0)
 			{
 				var selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, builtMesh);
@@ -737,36 +768,53 @@ internal static class VpkExtractor
 					var required = selection.Extras.SelectMany(extra => completeExtraFamilies[extra.NameHash]).Distinct().ToArray();
 					selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, required);
 				}
-				selectedExtraNames.AddRange(selection.Extras.Select(e => e.Name));
-				if (!fitBoneBudget && fullCustomTransform.Matrices.Count <= 256)
+				if (!fitBoneBudget && fullCustomTransform.Matrices.Count <= IasSourceBoneBudget.SlotLimit)
 				{
 					// 在 IAS 256 节点限制内时，每个 Unit 都保留完整的共享链。
-					unitTransformInfo = fullCustomTransform;
 					// 末端骨只跟这个 Unit 真正带的合成骨走：官方 2.0 转换器要求一条链在一个 Unit 里
 					// 要么整条都在、要么一根都不在，给没带链的 Unit 单留末端骨会让整包转换失败。
-					selectedTipNames.AddRange(TipNamesForSelectedExtras(selection.Extras.Select(e => e.Name), tipBoneByJiggleName));
+					var selectedNames = selection.Extras.Select(e => e.Name).ToArray();
+					unitRig = (fullCustomTransform, [.. selectedNames, .. TipNamesForSelectedExtras(selection.Extras, tipBySourceIndex)]);
 				}
 				else
 				{
-					var combinedExtras = new List<RetargetExtraBone>(selection.Extras);
-					for (var sIdx = 0; sIdx < selection.Extras.Count; sIdx++)
+					unitRig = BuildSubset(selection);
+					if (activeChains is not null && weightsByRegion is not null)
 					{
-						var sel = selection.Extras[sIdx];
-						if (tipBoneByJiggleName.TryGetValue(sel.Name, out var tipTemplate))
+						var used = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, weightsByRegion[region]);
+						var required = selection.Extras.Select(extra => extra.NameHash).ToHashSet();
+						foreach (var extra in used.Extras)
+							if (activeChains.TryGetValue(extra.NameHash, out var chain))
+								required.UnionWith(chain);
+						if (required.Count > selection.Extras.Count)
 						{
-							var remappedTip = tipTemplate with { ParentIndex = extraBaseCount + sIdx };
-							combinedExtras.Add(remappedTip);
-							selectedTipNames.Add(remappedTip.Name);
+							var complete = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, required);
+							int slotsUsed = extraBaseCount + complete.Extras.Count +
+								complete.Extras.Count(extra => tipBySourceIndex.ContainsKey(extra.SourceIndex));
+							if (slotsUsed <= IasSourceBoneBudget.SlotLimit)
+								completedRig = BuildSubset(complete);
 						}
 					}
-					unitTransformInfo = UnitTransformInfoAppender.Append(customAvatarTransform, combinedExtras)!;
-					UnitTransformInfoAppender.AssertLocalAndWorldAgree(unitTransformInfo, extraBaseCount);
 				}
 			}
-			if (fitBoneBudget && unitTransformInfo.Matrices.Count > 256)
-				throw new InvalidDataException($"IAS {slotName} 部件重试后仍需 {unitTransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
+			if (fitBoneBudget && unitRig.Transform.Matrices.Count > IasSourceBoneBudget.SlotLimit)
+				throw new InvalidDataException($"IAS {slotName} 部件重试后仍需 {unitRig.Transform.Matrices.Count} 骨，超过 256 骨上限。");
 
-			var variants = withAccessory is null ? new[] { builtMesh } : new[] { builtMesh, withAccessory };
+			var variants = new List<(RetargetedMesh Mesh, IasMaterialChoice? VisibilityChoice, bool AccessoryEnabled)>
+			{
+				(defaultMesh, null, false),
+			};
+			if (withAccessory is not null)
+				variants.Add((withAccessory, null, true));
+			foreach (var choice in materialChoices)
+			{
+				if (builtMesh.Sections.Any(section =>
+					defaultHidden.Contains(section.SourceMaterialIndex) != choice.Hidden.Contains(section.SourceMaterialIndex)))
+				{
+					domainChoices.Add(choice.Id);
+					variants.Add((IasMaterialVisibility.Apply(builtMesh, choice.Hidden), choice, false));
+				}
+			}
 
 			foreach (var nativeId in matchingNatives)
 			{
@@ -777,49 +825,59 @@ internal static class VpkExtractor
 					allowGlobalDependencySearch: true,
 					cancellationToken: cancellationToken).ConfigureAwait(false);
 
+				previewStockNodes = Math.Max(previewStockNodes, donorRead.Model.TransformInfo.Matrices.Count);
 				var customization = donorRead.Model.CustomizationInfo;
 				var author = new UnitAuthor();
 				// 同一接缝可能跨多个 Unit。统一用半精度四槽，避免某个外壳
 				// 沿用 10:10:10:2 权重并在编码时丢掉第四根骨的影响。
 				var donor = IasNativeMesh.UseFourWeightStreams(donorRead.Model, onlyPacked: true);
-				for (int variant = 0; variant < variants.Length; variant++)
+				// UnitAuthor keeps the donor nodes as well as the avatar skeleton.
+				var rigForDonor = completedRig is { } completeRig &&
+					donor.TransformInfo.NameHashes.Union(completeRig.Transform.NameHashes).Count() <= IasSourceBoneBudget.SlotLimit
+					? completeRig : unitRig;
+				foreach (var (variantMesh, visibilityChoice, accessoryEnabled) in variants)
 				{
-					var variantMesh = variants[variant];
 					var weightedNames = CollectWeightedBoneHashes(variantMesh)
 						.Select(h => nameByHash.TryGetValue(h, out var n) ? n : h.ToString(CultureInfo.InvariantCulture))
 						.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-					var authored = author.Author(new UnitAuthorRequest(
-						donor,
-						donorRead.Payload.TocData,
-						unitTransformInfo,
-						variantMesh,
-						customization,
-						nativeId,
-						materialIdsBySourceMaterial), null, preserveAbsentCustomization: true);
-
-					if (!authored.IsValid || authored.TocData is null || authored.GpuData is null || authored.Model is null)
+					bool hiddenSlot = variantMesh.TriangleCount == 0;
+					byte[] fixedToc;
+					byte[] gpuData;
+					if (hiddenSlot)
 					{
-						var message = $"Failed to author {domain} slot {slotName} (0x{nativeId:x16}): {string.Join("; ", authored.Diagnostics)}";
-						if (authored.BoneIndexCapacityExceeded)
-							throw new IasUnitRigBudgetException(message);
-						throw new InvalidOperationException(message);
+						(fixedToc, gpuData) = BuildIasPointUnit(donorRead.Model, donorRead.Payload.TocData);
 					}
-
-					var fixedToc = FixSelfParentedTransformEntries(authored.TocData);
-					var reReadModel = new UnitMeshReader().Read(fixedToc, authored.GpuData, options: UnitMeshReadOptions.StructureOnly);
+					else
+					{
+						var authored = author.Author(new UnitAuthorRequest(
+							donor, donorRead.Payload.TocData, rigForDonor.Transform, variantMesh, customization,
+							nativeId, materialIdsBySourceMaterial), null, preserveAbsentCustomization: true);
+						if (!authored.IsValid || authored.TocData is null || authored.GpuData is null || authored.Model is null)
+						{
+							var message = $"Failed to author {domain} slot {slotName} (0x{nativeId:x16}): {string.Join("; ", authored.Diagnostics)}";
+							if (authored.BoneIndexCapacityExceeded)
+								throw new IasUnitRigBudgetException(message);
+							throw new InvalidOperationException(message);
+						}
+						fixedToc = FixSelfParentedTransformEntries(authored.TocData);
+						gpuData = authored.GpuData;
+					}
+					var reReadModel = new UnitMeshReader().Read(fixedToc, gpuData, options: UnitMeshReadOptions.StructureOnly);
 					if (fitBoneBudget && reReadModel.TransformInfo.Matrices.Count > 256)
 						throw new InvalidDataException($"IAS {slotName} 部件写入后仍需 {reReadModel.TransformInfo.Matrices.Count} 骨，超过 256 骨上限。");
-					VerifyVisualMaterials(reReadModel, variantMesh, materialIdsBySourceMaterial, nativeId);
+					if (!hiddenSlot)
+						VerifyVisualMaterials(reReadModel, variantMesh, materialIdsBySourceMaterial, nativeId);
 					var decId = nativeId.ToString(CultureInfo.InvariantCulture);
-					var fileStem = variant == 0 ? decId : $"{decId}.accessory";
+					var fileStem = visibilityChoice is not null ? $"{decId}.material-{visibilityChoice.Id}"
+						: accessoryEnabled ? $"{decId}.accessory" : decId;
 					var tocFile = Path.Combine(authoredDir, $"{fileStem}.toc");
 					var gpuFile = Path.Combine(authoredDir, $"{fileStem}.gpu");
 					await File.WriteAllBytesAsync(tocFile, fixedToc, cancellationToken).ConfigureAwait(false);
-					await File.WriteAllBytesAsync(gpuFile, authored.GpuData, cancellationToken).ConfigureAwait(false);
+					await File.WriteAllBytesAsync(gpuFile, gpuData, cancellationToken).ConfigureAwait(false);
 
 					var snapshotNodes = BuildSnapshotNodes(reReadModel.TransformInfo, nameByHash);
 					string? previewModelPath = null;
-					if (withPreviewGeometry)
+					if (withPreviewGeometry && !hiddenSlot)
 					{
 						previewModelPath = Path.Combine(authoredDir, $"{fileStem}.preview.json");
 						await File.WriteAllTextAsync(previewModelPath, JsonSerializer.Serialize(BuildPreviewModel(reReadModel)),
@@ -835,9 +893,13 @@ internal static class VpkExtractor
 					gpuPath = gpuFile,
 					vertexCount = variantMesh.VertexCount,
 					triangleCount = variantMesh.TriangleCount,
-					accessory,
-					accessoryEnabled = variant != 0,
-					extraBones = selectedExtraNames.Concat(selectedTipNames).ToArray(),
+					accessory = visibilityChoice is null ? accessory : null,
+					accessoryEnabled,
+					visibilityChoice = visibilityChoice is null ? null : new
+						{ id = visibilityChoice.Id, name = visibilityChoice.Name, exclusive = visibilityChoice.Exclusive },
+					previewNodes = hiddenSlot ? 0 : 2 + variantMesh.Vertices.SelectMany(vertex => vertex.Influences)
+						.Where(influence => influence.Weight > 0).Select(influence => influence.BoneHash).Distinct().Count(),
+					extraBones = hiddenSlot ? [] : rigForDonor.ExtraBones,
 					weightedBones = weightedNames,
 					snapshotNodes,
 					previewModelPath,
@@ -858,6 +920,7 @@ internal static class VpkExtractor
 				allowGlobalDependencySearch: true,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 
+			previewStockNodes = Math.Max(previewStockNodes, donorRead.Model.TransformInfo.Matrices.Count);
 			var (ptToc, ptGpu) = BuildIasPointUnit(donorRead.Model, donorRead.Payload.TocData);
 			var decId = nativeId.ToString(CultureInfo.InvariantCulture);
 			var tocFile = Path.Combine(pointDir, $"{decId}.toc");
@@ -878,9 +941,28 @@ internal static class VpkExtractor
 		{
 			archive = archiveName,
 			stockUnitIdsDecimal = stockUnitIds.OrderBy(x => x).Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray(),
+			visibilityBaseName = materialVisibility.DefaultNameFor(domainChoices.Order()),
+			previewStockNodes,
 			authoredUnits = authoredRecords,
 			pointUnits = pointRecords,
 		};
+
+		RetargetedMesh BuildPartMesh(MeshGroup group)
+		{
+			var mesh = RetargetedMeshBuilder.Build(group, geometry, iasRetarget, fullCustomTransform, flipVForUnit: flipV);
+			return UvTileNormalizer.Apply(mesh).Mesh;
+		}
+
+		(UnitTransformInfo Transform, string[] ExtraBones) BuildSubset(ExtraBoneSelection selection)
+		{
+			var combined = new List<RetargetExtraBone>(selection.Extras);
+			for (int i = 0; i < selection.Extras.Count; i++)
+				if (tipBySourceIndex.TryGetValue(selection.Extras[i].SourceIndex, out var tip))
+					combined.Add(tip with { ParentIndex = extraBaseCount + i });
+			var transform = UnitTransformInfoAppender.Append(customAvatarTransform, combined)!;
+			UnitTransformInfoAppender.AssertLocalAndWorldAgree(transform, extraBaseCount);
+			return (transform, combined.Select(extra => extra.Name).ToArray());
+		}
 	}
 
 	private static (string Slot, ulong[] Units) ResolvePartUnits(BodyRegion region, string[] slots,
@@ -1048,46 +1130,22 @@ internal static class VpkExtractor
 			colliders = Array.Empty<object>(),
 		};
 	}
-	private static string MakeSafeTipName(string boneName)
-	{
-		const string suffix = "_HD2PB_Tip";
-		var utf8 = System.Text.Encoding.UTF8.GetBytes(boneName);
-		var maxStem = 63 - suffix.Length;
-		var stem = utf8.Length <= maxStem
-			? boneName
-			: System.Text.Encoding.UTF8.GetString(utf8, 0, maxStem);
-		return stem + suffix;
-	}
-
 	private static List<object> BuildJiggleExportRows(
 		IReadOnlyList<SourceJiggleBoneFact> jiggleFacts,
 		RetargetResult retarget,
 		int fullTransformBaseCount,
-		IReadOnlyDictionary<string, RetargetExtraBone> tipBoneByJiggleName,
-		IReadOnlyList<SourceBone> pmxBones)
+		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
+		IReadOnlyList<SourceBone> pmxBones,
+		IReadOnlySet<int> skirtBones)
 	{
-		var factByName = jiggleFacts.ToDictionary(f => f.BoneName, f => f, StringComparer.Ordinal);
-		var pmxByName = pmxBones.Where(bone => bone.PmxMotion is not null).ToDictionary(bone => bone.DisplayName,
-			bone => bone.PmxMotion!, StringComparer.Ordinal);
+		var factsByIndex = jiggleFacts.ToDictionary(fact => fact.BoneIndex);
 		var rows = new List<object>(retarget.ExtraBones.Count);
 		foreach (var extra in retarget.ExtraBones)
 		{
-			string parentName;
-			if (extra.ParentIndex < fullTransformBaseCount)
-			{
-				parentName = "unknown";
-				if (factByName.TryGetValue(extra.Name, out var f0)
-					&& retarget.JiggleAnchors.TryGetValue(f0.ParentName, out var anchored))
-				{
-					parentName = anchored;
-				}
-			}
-			else
-			{
-				parentName = retarget.ExtraBones[extra.ParentIndex - fullTransformBaseCount].Name;
-			}
-
-			var p = factByName.TryGetValue(extra.Name, out var fact) ? fact.Parameters : null;
+			var parentName = extra.ParentIndex >= fullTransformBaseCount
+				? retarget.ExtraBones[extra.ParentIndex - fullTransformBaseCount].Name : null;
+			var fact = factsByIndex.GetValueOrDefault(extra.SourceIndex);
+			var p = fact?.Parameters;
 			var rawStiff = p is null
 				? 100f
 				: Math.Max(Math.Max(p.YawStiffness, p.PitchStiffness), p.BaseStiffness > 0 ? p.BaseStiffness : 80f);
@@ -1098,16 +1156,18 @@ internal static class VpkExtractor
 				? Math.Clamp((double)p.AngleLimit, 0.05, 1.40)
 				: Math.PI / 6.0;
 
+			var pmxBone = (uint)extra.SourceIndex < pmxBones.Count ? pmxBones[extra.SourceIndex] : null;
 			rows.Add(new
 			{
 				bone = extra.Name,
-				parentInExtra = extra.ParentIndex >= fullTransformBaseCount ? parentName : null,
-				tipBone = tipBoneByJiggleName.GetValueOrDefault(extra.Name)?.Name,
+				parentInExtra = parentName,
+				tipBone = tipBySourceIndex.GetValueOrDefault(extra.SourceIndex)?.Name,
 				sourceStiffness = rawStiff,
 				sourceDamping = rawDamp,
 				sourceAngularDamping = p is { IsFlexible: true } ? Math.Max(p.YawDamping, p.PitchDamping) : (float?)null,
 				angleLimitRad = Math.Round(angleLimRad, 5),
-				pmxJoint = pmxByName.TryGetValue(extra.Name, out var motion) ? ExportPmxJoint(motion, extra.SourceAxes) : null,
+				pmxJoint = pmxBone?.PmxMotion is { } motion ? ExportPmxJoint(motion, extra.SourceAxes) : null,
+				isSkirt = pmxBone is not null && skirtBones.Contains(pmxBone.Index),
 				flags = fact?.FlagNames ?? [],
 			});
 		}

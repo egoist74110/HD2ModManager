@@ -19,18 +19,22 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Card" CornerRadius="8" BorderThickness="1" Padding="12,9" MinWidth="200" MaxWidth="320"
                                 BorderBrush="{StaticResource StrokeSubtle}" Background="{StaticResource SurfaceCard}">
-                            <StackPanel Orientation="Horizontal">
+                            <DockPanel>
                                 <Grid Width="16" Height="16" Margin="0,2,10,0" VerticalAlignment="Top">
                                     <Border x:Name="Mark" BorderThickness="1.5" BorderBrush="{StaticResource AppControlBorderBrush}"
                                             Background="{StaticResource SurfaceCard}" CornerRadius="4"/>
                                     <Border x:Name="Dot" Margin="4" Background="{StaticResource Accent}" Visibility="Collapsed" CornerRadius="2"/>
                                 </Grid>
-                                <StackPanel>
+                                <Image Width="72" Height="72" Source="{Binding PreviewPath}" Stretch="Uniform"
+                                       Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}" Margin="0,0,8,0"/>
+                                <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding Notes}" TextWrapping="Wrap" Style="{StaticResource AppSupportingText}"
+                                               Visibility="{Binding HasNotes, Converter={StaticResource BoolToVis}}"/>
                                     <TextBlock Text="{Binding BlockedText}" Style="{StaticResource AppSupportingText}"
                                                Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}}"/>
                                 </StackPanel>
-                            </StackPanel>
+                            </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -117,7 +121,7 @@
                     BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SurfaceCard}">
                 <StackPanel Margin="14,12,14,0" DataContext="{Binding OptionPrompt}">
                     <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding Description}" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
+                    <TextBlock Text="{Binding Description}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <TextBlock Text="{Binding RoleName}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0"/>
                     <ItemsControl ItemsSource="{Binding Groups}">
                         <ItemsControl.ItemTemplate>

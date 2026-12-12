@@ -30,7 +30,7 @@ internal static class PmxPhysicsAuthoring
 					body = joint.A;
 				}
 				if (upper.ParentIndex < 0 || upper.ParentIndex != lower.ParentIndex
-					|| lower.PmxMotion is not null || lower.Name?.StartsWith("ValveBiped.", StringComparison.Ordinal) == true)
+					|| lower.PmxMotion is not null || lower.IsPmxHumanoid)
 					continue;
 				var delta = upper.WorldBind.Origin - lower.WorldBind.Origin;
 				var length = delta.Length;
@@ -63,9 +63,9 @@ internal static class PmxPhysicsAuthoring
 		IasPmxPhysicsTrial mode)
 	{
 		var physics = model.PmxPhysics;
-		var simulated = retarget.ExtraBones.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
-		var bones = model.Bones.Where(b => b.PmxMotion is { RigidBodyIndex: >= 0 } && simulated.Contains(b.DisplayName))
-			.ToDictionary(b => b.PmxMotion!.RigidBodyIndex, b => b.DisplayName);
+		var bones = retarget.ExtraBones
+			.Where(extra => model.Bones[extra.SourceIndex].PmxMotion is { RigidBodyIndex: >= 0 })
+			.ToDictionary(extra => model.Bones[extra.SourceIndex].PmxMotion!.RigidBodyIndex, extra => extra.Name);
 		var filters = bones.Select(pair =>
 		{
 			var body = physics!.Bodies[pair.Key];

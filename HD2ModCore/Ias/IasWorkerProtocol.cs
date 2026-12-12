@@ -7,7 +7,13 @@ public sealed record IasNativeRoleInputs(string Model, string? Companion)
 }
 
 /// <summary>官方转换器 options 列表里的一项。<see cref="Conflicts"/> 是与它互斥的其它项的键。</summary>
-public sealed record IasConversionOption(string Key, string Name, string[]? Conflicts = null);
+public sealed record IasConversionOption(string Key, string Name, string[]? Conflicts = null)
+{
+	public string? GroupTitle { get; init; }
+	public string? PreviewPath { get; init; }
+	public string? Notes { get; init; }
+	public string? ParentKey { get; init; }
+}
 
 /// <summary>官方 2.0 客户端输入检查器对一个路径的分类：rig / ready / ordinary / model / unsupported。</summary>
 public sealed record IasOfficialInput(string Path, string Kind, string? Detail = null)

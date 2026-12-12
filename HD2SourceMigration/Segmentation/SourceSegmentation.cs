@@ -98,8 +98,13 @@ public static class SourceSegmentation
 		ArgumentNullException.ThrowIfNull(resolver);
 		ArgumentNullException.ThrowIfNull(resolvedSourceToHd2);
 
-		var diagnostics = new List<string>();
 		var vertexRegion = ResolveVertexRegions(geometry, resolver, resolvedSourceToHd2);
+		return Split(model, geometry, vertexRegion);
+	}
+
+	internal static Result Split(SourceModelDocument model, SourceGeometry geometry, BodyRegion[] vertexRegion)
+	{
+		var diagnostics = new List<string>();
 		var bodyParts = new List<MeshGroup>();
 		var components = new List<(int PartIndex, MeshGroup Group)>();
 
@@ -185,7 +190,7 @@ public static class SourceSegmentation
 	}
 
 	/// <summary>逐顶点算部位。主骨 = 三组权重里最大的那个；权重全零或绑不上的归胸。</summary>
-	private static BodyRegion[] ResolveVertexRegions(
+	internal static BodyRegion[] ResolveVertexRegions(
 		SourceGeometry geometry,
 		BodyRegionResolver resolver,
 		IReadOnlyDictionary<int, int> resolvedSourceToHd2)

@@ -7,6 +7,52 @@ namespace HD2SourceMigration.Tests;
 public sealed class IasSourceBoneBudgetTests
 {
 	[Fact]
+	public void 物理链沿原导出顺序延伸且只纳入域内有权重的分支()
+	{
+		const int native = 100;
+		var extras = new RetargetExtraBone[]
+		{
+			new("root", 10, 7, Vec3.Zero),
+			new("z_first_child", 11, native, Vec3.Zero),
+			new("a_side_branch", 12, native, Vec3.Zero),
+			new("first_tip_parent", 13, native + 1, Vec3.Zero),
+			new("head_only_branch", 14, native, Vec3.Zero),
+		};
+
+		var body = IasSourceBoneBudget.ActiveChains(extras, native, new HashSet<uint> { 10, 12, 13 });
+		Assert.Equal(new uint[] { 10, 11, 13 }, body[10]);
+		Assert.Same(body[10], body[13]);
+		Assert.Equal(new uint[] { 12 }, body[12]);
+		Assert.False(body.ContainsKey(14));
+
+		var head = IasSourceBoneBudget.ActiveChains(extras, native, new HashSet<uint> { 14 });
+		Assert.Equal(new uint[] { 10, 14 }, head[14]);
+		Assert.False(head.ContainsKey(13));
+	}
+
+	[Fact]
+	public void 共享预算允许时先缩短长链再删除整条轻链()
+	{
+		const int native = 252;
+		var result = Input([
+			new("long_chain", 10, 7, Vec3.Zero),
+			new("long_chain_leaf", 11, native, Vec3.Zero),
+			new("light_chain", 12, 7, Vec3.Zero),
+		], native);
+		var geometry = new SourceGeometry([
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(1, 1), default, default),
+			new(Vec3.Zero, Vec3.Zero, 0, 0, new(2, .1f), new(7, .9f), default),
+		], [], []);
+
+		var fitted = IasSourceBoneBudget.Fit(result, geometry, [new([0, 1], false)], native, true, default,
+			preservePhysicsBranches: true);
+
+		Assert.Equal(new[] { "long_chain", "light_chain" }, fitted.ExtraBones.Select(bone => bone.Name));
+		Assert.Equal(native, fitted.JiggleWeightTargets[1]);
+		Assert.Equal(native + 1, fitted.JiggleWeightTargets[2]);
+	}
+
+	[Fact]
 	public void 跨部件共用权重映射并保留主骨和较重的附属骨()
 	{
 		const int native = 252;

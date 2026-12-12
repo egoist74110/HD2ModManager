@@ -17,7 +17,7 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
         Groups = prompt.SingleChoice ? [new("选一个", true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);
         // 上次的选择优先；没有时，作者在选项名里标了「必选」的默认勾上（如 Airi 的 RS89 模型和默认配色）。
         foreach (var option in Groups.SelectMany(group => group.Options).Where(option => prompt.Preselected.Count > 0
-            ? prompt.Preselected.Contains(option.Key) : !prompt.SingleChoice && IsMarkedRequired(option.Name)))
+            ? prompt.Preselected.Contains(option.Key) : !prompt.SingleChoice && !option.FromLibrary && IsMarkedRequired(option.Name)))
             option.SetSelected(true);
         ConfirmCommand = new(_ => _result.TrySetResult([.. SelectedKeys]), _ => CanConfirm);
         SkipCommand = new(_ => _result.TrySetResult(null));
@@ -26,6 +26,9 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
 
     private IReadOnlyList<IasOptionGroupViewModel> BuildAppearanceGroups(IReadOnlyList<IasConversionOption> options)
     {
+        if (options.Count > 0 && options.All(item => item.ParentKey != null))
+            return [.. options.GroupBy(item => item.ParentKey).Select(group =>
+                new IasOptionGroupViewModel(group.First().GroupTitle ?? "独立选项", false, group.ToArray(), this))];
         var groups = IasOptionGroups.Split(options);
         var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
         var list = groups.Where(IasOptionGroups.IsExclusive)
@@ -98,6 +101,11 @@ public sealed class IasOptionItemViewModel : BaseViewModel
     internal IasOptionGroupViewModel? Group { get; init; }
     public string Key => _option.Key;
     public string Name => _option.Name;
+    internal bool FromLibrary => _option.ParentKey != null;
+    public string? PreviewPath => _option.PreviewPath;
+    public bool HasPreview => PreviewPath != null;
+    public string? Notes => _option.Notes;
+    public bool HasNotes => !string.IsNullOrWhiteSpace(Notes);
     public bool IsExclusive { get; }
     public RelayCommand ToggleCommand { get; }
 

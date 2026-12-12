@@ -3,11 +3,85 @@ import math
 import unittest
 
 from ias_physics.format_v1 import build, parse
-from package_model import build_domain_chains
+from package_model import build_domain_chains, compile_helmet_jobs, helmet_physics_jobs
 from pmx_contacts import body_colliders, strip_links
 
 
 class IasVpkPhysicsTests(unittest.TestCase):
+    def test_helmet_inherits_unweighted_parent_motion_and_scopes_colliders(self):
+        plan = {"schema": "HD2IndependentPackagePlan1", "project_id": "hair",
+                "native_saves": [{"part_slot": "Head", "base_unit_id": 1}],
+                "difference_manifest": {"helmet_differences": [
+                    {"name": "short", "routes": [{"difference_unit_id": 2}]}]}}
+        project = {
+            "schema": "HD2PhysBoneAuthoringProject1",
+            "shared_bones": [{"name": "head"}, {"name": "hair", "parent": "head"},
+                             {"name": "weighted", "parent": "hair"}, {"name": "tip", "parent": "hair"}],
+            "chains": [{"name": "swing", "root_swing": True, "joints": [{"bone": "hair"}, {"bone": "tip"}]}],
+            "chain_links": [],
+            "colliders": [{"name": "dynamic", "bone": "hair", "dynamic": True},
+                          {"name": "neck", "bone": "head", "bone_b": "neck"}],
+        }
+        warnings = []
+        jobs, required = helmet_physics_jobs(
+            plan, project, {"Head": ["head", "weighted"]}, {1: ["weighted"], 2: ["head"]},
+            {1: {"head", "hair", "tip", "weighted"}, 2: {"head", "hair", "tip"}}, warnings)
+        self.assertEqual(required, {1: {"hair", "tip"}, 2: set()})
+        self.assertEqual(list(jobs), [1])
+        self.assertEqual([c["name"] for c in jobs[1][1]["colliders"]], ["dynamic"])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("neck", warnings[0])
+
+    def test_helmet_options_compile_only_their_own_chains_and_keep_both_rigs(self):
+        plan = {"schema": "HD2IndependentPackagePlan1", "project_id": "helmet",
+                "archive_name": "0121fd0e8370a1dc",
+                "native_saves": [{"part_slot": "Head", "base_unit_id": 1}],
+                "difference_manifest": {"free_parts": [{"part_slot": "Head", "options": [
+                    {"id": "alternative", "routes": [{"difference_unit_id": 2}]}]}]}}
+        for a, b in (("hair", "braid"), ("z9", "a1")):
+            rows = [{"bone": name, "tipBone": name + "_end", "sourceStiffness": 100,
+                     "sourceDamping": 10} for name in (a, b)]
+            bones = [{"name": "head"}]
+            for name in (a, b):
+                bones.extend([{"name": name, "parent": "head"}, {"name": name + "_end", "parent": name}])
+            chains = build_domain_chains(rows, {a, b}, "helmet")
+            project = {"schema": "HD2PhysBoneAuthoringProject1", "shared_bones": bones,
+                       "chains": chains, "colliders": [], "chain_links": [
+                           {"chain_a": chains[0]["name"], "chain_b": chains[1]["name"]}]}
+            for missing in (False, True):
+                with self.subTest(a=a, b=b, missing=missing):
+                    def bone(name, index):
+                        return {"name": name, "parent": index - 1, "source_index": 0 if not index else -1,
+                                "palette_slot": index, "rest_local": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, .1]}
+
+                    rig = {"source_bones": [bone("head", 0)], "profiles": []}
+                    available = {}
+                    for uid, name in ((1, a), (2, b)):
+                        names = ["head", name]
+                        if uid != 1 or not missing:
+                            names.append(name + "_end")
+                        available[uid] = set(names)
+                        rig["profiles"].append({"unit_id": f"{uid:016x}", "palette_slots": len(names),
+                            "needle_hex": "00" * 16, "needle_to_palette": 0,
+                            "target_bones": [bone(n, i) for i, n in enumerate(names)]})
+                    warnings = []
+                    jobs, required = helmet_physics_jobs(
+                        plan, project, {"Head": [a, b]}, {1: [a], 2: [b]}, available, warnings)
+                    self.assertEqual(required[1], set() if missing else {a, a + "_end"})
+                    self.assertEqual(required[2], {b, b + "_end"})
+                    self.assertEqual(len(warnings), int(missing))
+                    if missing:
+                        self.assertIn(a + "_end", warnings[0])
+                    result = compile_helmet_jobs(plan, jobs, rig)
+                    first, second = result["manifest"]["units"]
+                    self.assertEqual(second["kind"], "free_difference:alternative")
+                    for unit, name in ((first, a), (second, b)):
+                        if unit is first and missing:
+                            self.assertIsNone(unit["physics_file"])
+                            continue
+                        doc = parse(result["files"][unit["physics_file"]])
+                        self.assertEqual([j["bone"] for j in doc["joints"]], [name, name + "_end"])
+
     def test_pmx_collision_keeps_authored_pairs_and_ignores_rest_overlap(self):
         def chain(name):
             return {"name": name, "joints": [{"bone": name}, {"bone": name + "_tip", "radius": .005}]}
@@ -101,16 +175,17 @@ class IasVpkPhysicsTests(unittest.TestCase):
                  "axes": [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
                  "angularSpring": [0., 0., 22.], "angularDamping": .6}
 
-        def chain(name, length, domain="body", fixed_dt=1 / 60):
+        def chain(name, length, domain="body", fixed_dt=1 / 60, is_skirt=True):
             row = {"bone": name, "tipBone": "tip", "sourceStiffness": 80,
-                   "sourceDamping": 10, "pmxJoint": joint}
+                   "sourceDamping": 10, "pmxJoint": joint, "isSkirt": is_skirt}
             rest = {name: [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0.],
                     "tip": [1., 0., 0., length, 0., 1., 0., 0., 0., 0., 1., 0.]}
             result, = build_domain_chains([row], {name}, domain, fixed_dt=fixed_dt, rest_world=rest)
             return result
 
-        baseline = chain("coat", 1.04)
-        skirt = chain("pmx_abcd_12_Skirt_00", 1.04)
+        baseline = chain("coat", 1.04, is_skirt=False)
+        skirt = chain("pmx_abcd_12_numbered", 1.04)
+        self.assertEqual(chain("Skirt_00", 1.04, is_skirt=False)["damping"], baseline["damping"])
         self.assertAlmostEqual(skirt["damping"], .29)
         self.assertAlmostEqual(chain("裙摆", .46)["damping"], .20)
         self.assertAlmostEqual(chain("ｽｶｰﾄ", .46, fixed_dt=1 / 120)["damping"], 1 - math.sqrt(.8))

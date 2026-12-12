@@ -271,6 +271,8 @@ public static class SourceRigRecognition
 	private sealed record Candidate(SourceBone Bone, SourceRigBoneEvidence BoneEvidence, int WeightedVertices,
 		SourceRigBoneEvidence[] WeightedChildren);
 
+	internal static bool IsRequiredRole(string? name) => PartIndex(name) >= 0;
+
 	private static int PartIndex(string? name) => name is null ? -1 : PartIndices.GetValueOrDefault(name, -1);
 	private static int Side(int part) => (part - 3) % 2;
 	private static bool IsFinite(Vec3 p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);

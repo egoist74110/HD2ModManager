@@ -531,6 +531,41 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task OrdinaryBundleWithoutGroupsCanRetryAfterRemovingAnAccessory()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		var folder = Path.Combine(fixture.Root, "bundle");
+		foreach (var part in new[] { "a", "b", "c" })
+		{
+			var dir = Directory.CreateDirectory(Path.Combine(folder, part)).FullName;
+			File.WriteAllText(Path.Combine(dir, "1234567890abcdef.patch_0"), part);
+		}
+		File.WriteAllText(Path.Combine(folder, "manifest.json"), $$"""
+			{"Version":1,"Guid":"{{Guid.NewGuid()}}","Name":"Example","Options":[
+			  {"Name":"Accessories","Include":["c"]},{"Name":"Set","Include":["a","b"]}]}
+			""");
+		var source = await fixture.Service.ImportLibraryModAsync(folder, "示例", default);
+		var prompts = new List<IasOptionPrompt>();
+		fixture.Service.OptionChooser = (prompt, _) =>
+		{
+			prompts.Add(prompt);
+			Assert.Equal(["Accessories", "Set"], prompt.Options.Select(item => item.Name));
+			return Task.FromResult<string[]?>(prompt.Retry ? [prompt.Options[1].Key] : [.. prompt.Options.Select(item => item.Key)]);
+		};
+		fixture.Worker.ConvertFailure = inputs =>
+		{
+			using var zip = ZipFile.OpenRead(inputs.Model);
+			Assert.Equal(prompts.Count == 1 ? 3 : 2, zip.Entries.Count);
+			return prompts.Count == 1 ? "这个包包含护甲外观以外的资源" : null;
+		};
+		await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(source.ModId, true, client, default);
+		Assert.Equal(2, prompts.Count);
+		Assert.True(prompts[1].Retry);
+		Assert.Equal(prompts[0].Options.Select(item => item.Key), prompts[1].Preselected);
+	}
+
+	[Fact]
 	public async Task OfficialAddFromTheLibraryConvertsTheLibraryEntryItselfAndFallsBackToPackaging()
 	{
 		using var fixture = await Fixture.CreateAsync();

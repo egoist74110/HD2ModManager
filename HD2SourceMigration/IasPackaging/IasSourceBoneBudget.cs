@@ -1,4 +1,5 @@
 using HD2SourceMigration.Retarget;
+using HD2SourceMigration.VpkConversion;
 using HD2SourceModel;
 
 namespace HD2SourceMigration.IasPackaging;
@@ -9,11 +10,11 @@ internal sealed record IasBoneBudgetPart(IReadOnlyList<int> Vertices, bool IsHea
 
 internal static class IasSourceBoneBudget
 {
-	private const int SlotLimit = 256;
+	internal const int SlotLimit = 256;
 
 	internal static RetargetResult Fit(RetargetResult retarget, SourceGeometry geometry,
 		IReadOnlyList<IasBoneBudgetPart> parts, int nativeCount, bool withPhysics, CancellationToken ct,
-		int? sharedNativeCount = null)
+		int? sharedNativeCount = null, bool preservePhysicsBranches = false)
 	{
 		var extras = retarget.ExtraBones;
 		if (extras.Count == 0)
@@ -49,6 +50,19 @@ internal static class IasSourceBoneBudget
 		var families = used.ToLookup(i => roots[i]);
 		for (int i = 0; i < kept.Length; i++)
 			kept[i] = used.Contains(i);
+
+		var branchStarts = new HashSet<int>();
+		if (withPhysics && preservePhysicsBranches)
+		{
+			foreach (var seeds in tipSeeds)
+			{
+				var active = FindUsed(seeds);
+				var children = active.ToLookup(i => parents[i]);
+				// Retaining each active branch start prevents a sibling chain from
+				// becoming the main continuation when shortening its neighbors.
+				branchStarts.UnionWith(active.Where(i => parents[i] < 0 || children[parents[i]].Count() > 1));
+			}
+		}
 
 		var totalChildren = new int[extras.Count];
 		foreach (int i in used)
@@ -93,15 +107,19 @@ internal static class IasSourceBoneBudget
 			ct.ThrowIfCancellationRequested();
 			int leaf = -1;
 			int bestCoverage = 0;
+			int bestBranchCost = int.MaxValue;
 			for (int i = 0; i < extras.Count; i++)
 			{
 				if (!kept[i] || totalChildren[i] != 0)
 					continue;
 				int coverage = overflow.Count(scope => scopes[scope].Bones.Contains(i));
-				if (coverage == 0 || coverage < bestCoverage || coverage == bestCoverage && skinMass[i] >= skinMass[leaf])
+				int branchCost = branchStarts.Contains(i) ? 1 : 0;
+				if (coverage == 0 || branchCost > bestBranchCost ||
+					branchCost == bestBranchCost && (coverage < bestCoverage || coverage == bestCoverage && skinMass[i] >= skinMass[leaf]))
 					continue;
 				leaf = i;
 				bestCoverage = coverage;
+				bestBranchCost = branchCost;
 			}
 			if (leaf < 0)
 				throw new InvalidDataException("IAS 骨骼超过 256，现有附属骨的父链在各部件间共用，无法继续合并末端。");
@@ -189,6 +207,38 @@ internal static class IasSourceBoneBudget
 		foreach (var family in Enumerable.Range(0, extras.Count).GroupBy(i => roots[i]))
 		{
 			var hashes = family.Select(i => extras[i].NameHash).ToArray();
+			foreach (uint hash in hashes)
+				result.Add(hash, hashes);
+		}
+		return result;
+	}
+
+	internal static IReadOnlyDictionary<uint, uint[]> ActiveChains(IReadOnlyList<RetargetExtraBone> extras,
+		int nativeCount, IReadOnlySet<uint> domainWeights)
+	{
+		var active = ExtraBoneSubset.Select(extras, nativeCount, domainWeights).Extras;
+		var continuation = Enumerable.Repeat(-1, active.Count).ToArray();
+		var roots = new List<int>();
+		// Match build_domain_chains: extend through the first active child in export order
+		// and give each additional branch its own chain.
+		for (int i = 0; i < active.Count; i++)
+		{
+			int parent = active[i].ParentIndex - nativeCount;
+			if (parent < 0 || continuation[parent] >= 0)
+				roots.Add(i);
+			else
+				continuation[parent] = i;
+		}
+
+		var result = new Dictionary<uint, uint[]>();
+		foreach (int root in roots)
+		{
+			var chain = new List<uint>();
+			for (int i = root; i >= 0; i = continuation[i])
+				chain.Add(active[i].NameHash);
+			if (!chain.Any(domainWeights.Contains))
+				continue;
+			var hashes = chain.ToArray();
 			foreach (uint hash in hashes)
 				result.Add(hash, hashes);
 		}

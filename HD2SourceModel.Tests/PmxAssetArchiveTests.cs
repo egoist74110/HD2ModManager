@@ -317,6 +317,31 @@ public sealed class PmxAssetArchiveTests
 	}
 
 	[Theory]
+	[InlineData(-3.5, true)]
+	[InlineData(-2, false)]
+	public void NumberedTwistBonesUseTheFixedAxisAndRotationGrant(double helperX, bool insideSegment)
+	{
+		using var bytes = new MemoryStream();
+		using var writer = new BinaryWriter(bytes);
+		WriteModel(writer, twist: true, bonesOverride: ["右腕", "piece_1", "piece_2", "右ひじ", "右手首"],
+			positions: [new(-2, 0, 9), new(-3, 0, 9), new(helperX, 0, 9), new(-4, 0, 9), new(-6, 0, 9)],
+			parents: [-1, 0, 0, 1, 3], grants: new() { [2] = (1, .5f) },
+			fixedAxes: new() { [1] = new(-1, 0, 0) });
+		bytes.Position = 0;
+		using var reader = new BinaryReader(bytes);
+		var model = new PmxReader(reader).Read();
+		foreach (var vertex in model.Geometry.Vertices)
+		{
+			var weights = vertex.Influences().ToDictionary(w => w.BoneIndex, w => w.Weight);
+			Assert.Equal(insideSegment ? .85f : .6f, weights[0], 5);
+			Assert.Equal(.15f, weights[3], 5);
+			Assert.Equal(insideSegment ? 2 : 3, weights.Count);
+			if (!insideSegment)
+				Assert.Equal(.25f, weights[2], 5);
+		}
+	}
+
+	[Theory]
 	[InlineData("png")]
 	[InlineData("tga")]
 	public void ShrinksDiffuseBeyond8kWithAlphaAndRowOrderPreserved(string format)
@@ -356,12 +381,14 @@ public sealed class PmxAssetArchiveTests
 		finally { File.Delete(path); }
 	}
 
-	[Fact]
-	public void LinkedDynamicHairAndSleeveBonesBecomeSprings()
+	[Theory]
+	[InlineData("strandA", "strandB", "sleeve")]
+	[InlineData("ValveBiped.attachment", "ValveBiped.attachment", "sleeve")]
+	public void LinkedDynamicHairAndSleeveBonesBecomeSprings(string first, string second, string sleeve)
 	{
 		using var bytes = new MemoryStream();
 		using var writer = new BinaryWriter(bytes);
-		WriteModel(writer, bonesOverride: ["頭", "strandA", "strandB", "unconnected", "左腕", "sleeve"]);
+		WriteModel(writer, bonesOverride: ["頭", first, second, "unconnected", "左腕", sleeve]);
 		writer.Write(0); writer.Write(0); // morphs and display frames
 		writer.Write(6);
 		for (int i = 0; i < 6; i++)
@@ -381,7 +408,8 @@ public sealed class PmxAssetArchiveTests
 		bytes.Position = 0;
 		using var reader = new BinaryReader(bytes);
 		var springs = new PmxReader(reader).Read().Bones.Where(b => b.Jiggle is not null).ToArray();
-		Assert.Equal(new[] { "strandA", "strandB", "sleeve" }, springs.Select(b => b.Name));
+		Assert.Equal(new[] { 1, 2, 5 }, springs.Select(b => b.Index));
+		Assert.Equal(new[] { first, second, sleeve }, springs.Select(b => b.Name));
 		Assert.All(springs, b => Assert.Equal(.4f, b.Jiggle!.AngleLimit));
 	}
 
@@ -420,14 +448,18 @@ public sealed class PmxAssetArchiveTests
 	}
 
 	[Theory]
-	[InlineData(1f, 0)]
-	[InlineData(.5f, 0)]
-	[InlineData(1f, .1)]
-	public void DistinguishesAuthoredLegCopiesFromAmbiguousLegChains(float leftKneeGrant, double leftKneeOffset)
+	[InlineData(1f, 0, false)]
+	[InlineData(1f, 0, true)]
+	[InlineData(.5f, 0, false)]
+	[InlineData(1f, .1, false)]
+	public void DistinguishesAuthoredLegCopiesFromAmbiguousLegChains(float leftKneeGrant, double leftKneeOffset, bool renumber)
 	{
 		string[] names = ["下半身", "左足", "左ひざ", "左足首", "左足D", "左ひざD", "左足首D",
 			"右足", "右ひざ", "右足首", "右足D", "右ひざD", "右足首D",
 			"left hip cloth", "left knee cloth", "left shoelace", "right hip cloth", "right knee cloth", "right shoelace"];
+		if (renumber)
+			foreach (int index in new[] { 4, 5, 6, 10, 11, 12 })
+				names[index] = $"piece_{index}";
 		Vec3[] positions = [new(0, 0, 11), new(1, 0, 10), new(1, 0, 6), new(1, 0, 2),
 			new(1, 0, 10), new(1 + leftKneeOffset, 0, 6), new(1, 0, 2),
 			new(-1, 0, 10), new(-1, 0, 6), new(-1, 0, 2), new(-1, 0, 10), new(-1, 0, 6), new(-1, 0, 2),
@@ -478,7 +510,8 @@ public sealed class PmxAssetArchiveTests
 
 	internal static void WriteModel(BinaryWriter w, bool twist = false, string[]? bonesOverride = null,
 		byte[]? vertexBones = null, int[]? parents = null, Dictionary<int, (int Bone, float Fraction)>? grants = null,
-		string texture = "贴图.tga", string? secondTexture = null, Vec3[]? positions = null, Vec3[]? vertexPositions = null)
+		string texture = "贴图.tga", string? secondTexture = null, Vec3[]? positions = null, Vec3[]? vertexPositions = null,
+		Dictionary<int, Vec3>? fixedAxes = null)
 	{
 		void Text(string s)
 		{
@@ -529,9 +562,12 @@ public sealed class PmxAssetArchiveTests
 			var p = positions?[i] ?? Vec3.Zero;
 			w.Write((float)p.X); w.Write((float)p.Z); w.Write((float)p.Y);
 			w.Write((sbyte)(parents?[i] ?? (i - 1))); w.Write(0);
-			w.Write((ushort)(grants?.ContainsKey(i) == true ? 0x100 : 0));
+			bool hasGrant = grants?.ContainsKey(i) == true;
+			bool hasAxis = fixedAxes?.ContainsKey(i) == true;
+			w.Write((ushort)((hasGrant ? 0x100 : 0) | (hasAxis ? 0x400 : 0)));
 			w.Write(1f); w.Write(0f); w.Write(0f);
-			if (grants != null && grants.TryGetValue(i, out var grant)) { w.Write((sbyte)grant.Bone); w.Write(grant.Fraction); }
+			if (hasGrant) { var grant = grants![i]; w.Write((sbyte)grant.Bone); w.Write(grant.Fraction); }
+			if (hasAxis) { var axis = fixedAxes![i]; w.Write((float)axis.X); w.Write((float)axis.Z); w.Write((float)axis.Y); }
 		}
 	}
 }

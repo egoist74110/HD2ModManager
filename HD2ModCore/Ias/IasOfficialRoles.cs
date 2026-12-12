@@ -287,9 +287,18 @@ public sealed partial class IasDeploymentService
 					companion = archive;
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
-				var model = await new ModExporter(_paths).ExportForIasAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
-				(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
-					companion, token).ConfigureAwait(false);
+				var exporter = new ModExporter(_paths);
+				if (string.IsNullOrEmpty(companion) && exporter.GetAppearances(original, snapshot) is { } appearances)
+				{
+					(chosen, conversionWarning) = await ConvertAppearanceAsync(exporter, appearances, original, snapshot,
+						officialDirectory, tx, output, token).ConfigureAwait(false);
+				}
+				else
+				{
+					var model = await exporter.ExportForIasAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
+					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
+						companion, token).ConfigureAwait(false);
+				}
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,
 					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
 				next = imported.Snapshot;
@@ -305,6 +314,42 @@ public sealed partial class IasDeploymentService
 		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
 		if (chosen is not null) WriteSelection(source, chosen);
 		return (message, conversionWarning);
+	}
+
+	private async Task<(string[], string?)> ConvertAppearanceAsync(ModExporter exporter, ModExporter.Appearance[] items,
+		ModNode original, LibrarySnapshot snapshot, string officialDirectory, IasModTransaction tx, string output, CancellationToken token)
+	{
+		var keys = ReadSelection(original.Id.Value);
+		string? rejection = null;
+		while (true)
+		{
+			token.ThrowIfCancellationRequested();
+			if (rejection != null || !ModExporter.ValidAppearance(items, keys))
+			{
+				var choose = OptionChooser ?? throw new InvalidOperationException("请在 IAS 页面选择要转换的外观。");
+				var initial = rejection != null ? keys! : ModExporter.InitialAppearance(items, original, snapshot,
+					(_optionActivations ?? CoreServices.CreateOptionActivationStore(_paths)).CreateSnapshot(), token);
+				keys = await choose(new(original.Metadata.Name, rejection ?? "选择要转换的外观",
+					[.. items.Select(item => item.Option)], rejection != null, initial)
+					{ Description = "请只勾选护甲外观需要的内容。可以多选，切换配色时请取消原来的选择。" }, token)
+					.ConfigureAwait(false) ?? throw new OperationCanceledException("已跳过这个 Mod。");
+			}
+			var selected = await exporter.ExportAppearanceAsync(items, keys!, tx.Work, token).ConfigureAwait(false);
+			try
+			{
+				var warning = await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
+					string.Empty, tx.Backup, output, string.Empty, "2.0") { NativeRole = new(selected, null) }, token).ConfigureAwait(false);
+				return (keys!, warning);
+			}
+			catch (InvalidOperationException error) when (OptionChooser != null &&
+				(error.Message.Contains("护甲外观以外的资源", StringComparison.Ordinal) ||
+				 error.Message.Contains("互相覆盖的 Patch", StringComparison.Ordinal)))
+			{
+				rejection = error.Message;
+				IasFileTree.Delete(selected);
+				if (File.Exists(output)) IasFileTree.Delete(output);
+			}
+		}
 	}
 
 	/// <summary>

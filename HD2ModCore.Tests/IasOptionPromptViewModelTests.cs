@@ -9,6 +9,20 @@ public sealed class IasOptionPromptViewModelTests
         new(new("角色", "选择外观", options, false, preselected), 1, 1);
 
     [Fact]
+    public void LibraryChoicesRespectDisabledOptionsAndAllowStackingEvenWithIdenticalGroupNames()
+    {
+        var card = Create([new("a", "Required trim") { ParentKey = "first", GroupTitle = "Details", Notes = "MUST SELECT" },
+            new("b", "Trim") { ParentKey = "first", GroupTitle = "Details" },
+            new("c", "Trim") { ParentKey = "second", GroupTitle = "Details" }]);
+        Assert.Equal(2, card.Groups.Count);
+        Assert.Empty(card.SelectedKeys);
+        foreach (var item in card.Groups[0].Options) item.ToggleCommand.Execute(null);
+        Assert.Equal(["a", "b"], card.SelectedKeys);
+        card.Groups[0].Options[0].ToggleCommand.Execute(null);
+        Assert.Equal(["b"], card.SelectedKeys);
+    }
+
+    [Fact]
     public async Task ResolutionPromptNeedsOneChoiceAndSwitchesBetweenExclusiveOptions()
     {
         var card = Create([new("0", "4K", ["1"]), new("1", "8K", ["0"])]);

@@ -55,13 +55,15 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			}
 		}
 		if (first != indices.Length) throw new InvalidDataException("PMX 材质未覆盖全部三角形。");
-		var bones = ReadBones(out var lengths, out var grants);
+		var bones = ReadBones(out var lengths, out var grants, out var fixedAxes, out var tails);
 		var candidateNames = bones.Select(CandidateName).ToArray();
 		var influences = rawVertices.SelectMany((vertex, index) => vertex.Weights.Select(weight => (Vertex: index, weight)));
+		var directlyWeighted = influences.Where(item => item.weight.Weight > 0).Select(item => item.weight.BoneIndex).ToHashSet();
+		InferMirroredLimbRoles(bones, candidateNames, directlyWeighted, tails);
+		InferLegCopyRoles(bones, candidateNames, grants);
 		var recognition = SourceRigRecognition.Analyze(bones, influences, bone => candidateNames[bone.Index]);
 		if (recognition.Parts.Any(part => part.CompetingBones.Count != 0))
 		{
-			var directlyWeighted = influences.Where(item => item.weight.Weight > 0).Select(item => item.weight.BoneIndex).ToHashSet();
 			var superseded = SupersededLegControls(bones, candidateNames, grants, recognition, directlyWeighted);
 			if (superseded.Count != 0)
 				recognition = SourceRigRecognition.Analyze(bones, influences,
@@ -70,10 +72,14 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		// Renaming would hide the competing chain from subsequent checks.
 		if (recognition.Parts.Any(p => p.CompetingBones.Count != 0)) recognition.ThrowIfLowConfidence(name);
 		bones = SourceRigRecognition.ApplySelection(bones, recognition);
+		var selected = recognition.Parts.Select(part => part.SelectedBone?.Index).ToHashSet();
+		foreach (var bone in bones)
+			if (selected.Contains(bone.Index) || IsAdditionalHumanoidRole(bone.Name))
+				bones[bone.Index] = bone with { IsPmxHumanoid = true };
 		var options = new List<SourceVisibilityOption>();
 		var physics = ReadAccessoryPhysics(bones, lengths, materials, options);
 		var hasAuthoredPhysics = physics?.Bodies.Any(body => body.Mode != 0 && body.Bone >= 0) == true;
-		var drivers = SkinDrivers(bones, candidateNames, grants);
+		var drivers = SkinDrivers(bones, candidateNames, grants, fixedAxes);
 		var vertices = rawVertices.Select(vertex => BindVertex(vertex, drivers)).ToArray();
 		var repaired = RepairCoincidentFootWeights(vertices, triangles, bones);
 		var part = new SourceGeometryPart("PMX", name, 0, vertices.Length, 0, triangles.Length) { BodyPartIndex = 0, ModelIndex = 0 };
@@ -203,7 +209,6 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		// Attached clothing can give both chains skin evidence. Only collapse the pair when the
 		// authored rotation grants identify the directly weighted deform joints unambiguously.
 		var superseded = new HashSet<int>();
-		var names = bones.Select(NormalizedBoneName).ToArray();
 		AddLeg("L_");
 		AddLeg("R_");
 		return superseded;
@@ -218,10 +223,10 @@ internal sealed partial class PmxReader(BinaryReader reader)
 				if (candidates.Count != 2) return;
 				int first = candidates[0];
 				int second = candidates[1];
-				int deform = DeformControl(first, names, roles, grants) == second ? first : second;
-				int control = DeformControl(deform, names, roles, grants);
-				if (control != (deform == first ? second : first) || IsDeformName(names[control]) ||
-					!directlyWeighted.Contains(deform) || (bones[deform].WorldOrigin - bones[control].WorldOrigin).Length > 1e-5)
+				int deform = DeformControl(first, bones, roles, grants) == second ? first : second;
+				int control = DeformControl(deform, bones, roles, grants);
+				if (control != (deform == first ? second : first) ||
+					!directlyWeighted.Contains(deform))
 					return;
 				if (previousDeform < 0
 					? bones[deform].ParentIndex != bones[control].ParentIndex
@@ -234,22 +239,22 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		}
 	}
 
-	private static int DeformControl(int index, string[] names, string?[] roles, RotationGrant[] grants)
+	private static int DeformControl(int index, SourceBone[] bones, string?[] roles, RotationGrant[] grants)
 	{
 		var grant = grants[index];
-		return grant.Fraction == 1 && grant.Bone >= 0 && roles[index] is { } role &&
-			role == roles[grant.Bone] && IsDeformName(names[index]) ? grant.Bone : -1;
+		return grant.Bone >= 0 && roles[grant.Bone] is { } role && roles[index] == role
+			&& IsLegCopy(bones, grants, index, role) ? grant.Bone : -1;
 	}
 
-	private static SkinDriver[] SkinDrivers(SourceBone[] bones, string?[] candidateNames, RotationGrant[] grants)
+	private static SkinDriver[] SkinDrivers(SourceBone[] bones, string?[] candidateNames, RotationGrant[] grants, Vec3[] fixedAxes)
 	{
-		var drivers = bones.Select(b => new SkinDriver(TwistDriver(bones, b), -1)).ToArray();
+		var drivers = ArmTwistDrivers(bones, grants, fixedAxes);
 		var names = bones.Select(NormalizedBoneName).ToArray();
 		var byName = bones.ToLookup(b => b.Name, b => b.Index, StringComparer.Ordinal);
 		var deform = new bool[bones.Length];
 		foreach (var bone in bones)
 		{
-			int control = DeformControl(bone.Index, names, candidateNames, grants);
+			int control = DeformControl(bone.Index, bones, candidateNames, grants);
 			var role = candidateNames[bone.Index];
 			if (control < 0) continue;
 			deform[bone.Index] = true;
@@ -258,12 +263,13 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			else if (bones[control].Name == role && bone.Name != role)
 				drivers[bone.Index] = new(control, -1);
 		}
-		// PMX helpers can blend the parent segment and a same-side child using a fractional rotation grant.
+		BindLegHelpers(bones, candidateNames, grants, deform, drivers);
+		// Names remain a fallback for files that encode no usable helper geometry.
 		foreach (var bone in bones)
 		{
 			int parent = bone.ParentIndex;
 			string name = names[bone.Index];
-			if (parent < 0 || !deform[parent] || name.Length < 3 || name[0] is not ('左' or '右') ||
+			if (drivers[bone.Index].Primary != bone.Index || parent < 0 || !deform[parent] || name.Length < 3 || name[0] is not ('左' or '右') ||
 				!names[parent].StartsWith(name[0])) continue;
 			int proximal = drivers[parent].Primary;
 			if (name.StartsWith(names[parent], StringComparison.Ordinal) &&
@@ -347,11 +353,13 @@ internal sealed partial class PmxReader(BinaryReader reader)
 		return new(name, diffuse, texture, (flags & 1) != 0, reader.ReadInt32());
 	}
 
-	private SourceBone[] ReadBones(out double[] lengths, out RotationGrant[] grants)
+	private SourceBone[] ReadBones(out double[] lengths, out RotationGrant[] grants, out Vec3[] fixedAxes, out int[] tails)
 	{
 		int size = globals[5];
 		var bones = new Bone[Count(16_384, 24)];
 		grants = new RotationGrant[bones.Length];
+		fixedAxes = new Vec3[bones.Length];
+		tails = new int[bones.Length];
 		for (int i = 0; i < bones.Length; i++)
 		{
 			var name = Text();
@@ -360,7 +368,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 			var parent = Index(size);
 			Skip(4);
 			var flags = reader.ReadUInt16();
-			var tail = (flags & 1) != 0 ? Index(size) : -1;
+			var tail = tails[i] = (flags & 1) != 0 ? Index(size) : -1;
 			var offset = (flags & 1) == 0 ? Vector() * InchesPerUnit : Vec3.Zero;
 			if ((flags & 0x300) != 0)
 			{
@@ -369,7 +377,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 				if (driver < -1 || driver >= bones.Length) throw new InvalidDataException("PMX 付与亲骨索引越界。");
 				if ((flags & 0x100) != 0) grants[i] = new(driver, fraction);
 			}
-			if ((flags & 0x400) != 0) Skip(12);
+			if ((flags & 0x400) != 0) fixedAxes[i] = Vector();
 			if ((flags & 0x800) != 0) Skip(24);
 			if ((flags & 0x2000) != 0) Skip(4);
 			if ((flags & 0x20) != 0)

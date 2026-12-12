@@ -78,19 +78,31 @@ internal sealed partial class PmxReader
 	private static HashSet<int> AccessoryDescendants(SourceBone[] bones, bool includeClothing)
 	{
 		var children = bones.ToLookup(b => b.ParentIndex);
-		var pending = new Queue<int>(bones.Where(b => b.Name is "ValveBiped.Bip01_Head1"
+		var pending = new Queue<int>(bones.Where(b => b.IsPmxHumanoid && (b.Name is "ValveBiped.Bip01_Head1"
 			or "ValveBiped.Bip01_L_UpperArm" or "ValveBiped.Bip01_R_UpperArm"
 			or "ValveBiped.Bip01_L_Forearm" or "ValveBiped.Bip01_R_Forearm"
 			or "ValveBiped.Bip01_L_Hand" or "ValveBiped.Bip01_R_Hand"
 			|| includeClothing && b.Name is "ValveBiped.Bip01_Pelvis" or "ValveBiped.Bip01_Spine"
 				or "ValveBiped.Bip01_Spine4" or "ValveBiped.Bip01_Neck1"
-				or "ValveBiped.Bip01_L_Thigh" or "ValveBiped.Bip01_R_Thigh").Select(b => b.Index));
+				or "ValveBiped.Bip01_L_Thigh" or "ValveBiped.Bip01_R_Thigh")).Select(b => b.Index));
 		var result = new HashSet<int>();
 		while (pending.TryDequeue(out var parent))
 			foreach (var child in children[parent])
-				if (!child.Name!.StartsWith("ValveBiped.", StringComparison.Ordinal) && result.Add(child.Index))
+				if (!child.IsPmxHumanoid && result.Add(child.Index))
 					pending.Enqueue(child.Index);
 		return result;
+	}
+
+	private static bool IsAdditionalHumanoidRole(string? name)
+	{
+		if (name is "ValveBiped.Bip01_Neck1" or "ValveBiped.Bip01_Spine4" or
+			"ValveBiped.Bip01_L_Toe0" or "ValveBiped.Bip01_R_Toe0")
+			return true;
+		if (name is null || !(name.StartsWith("ValveBiped.Bip01_L_Finger", StringComparison.Ordinal) ||
+			name.StartsWith("ValveBiped.Bip01_R_Finger", StringComparison.Ordinal)))
+			return false;
+		return name.AsSpan("ValveBiped.Bip01_L_Finger".Length) is
+			[>= '0' and <= '4'] or [>= '0' and <= '4', '1' or '2'];
 	}
 
 	private void ReadMorphsAndDisplayFrames(PmxMaterial[] materials, List<SourceVisibilityOption> options)

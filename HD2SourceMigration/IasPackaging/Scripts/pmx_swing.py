@@ -1,11 +1,6 @@
 """Project an authored PMX angular box onto the two swing directions of an IAS edge."""
 
 import math
-import re
-import unicodedata
-
-
-SKIRT_BONE = re.compile(r"(?<![a-z])skirt|裙|スカート", re.IGNORECASE)
 
 
 def dot(a, b):
@@ -98,7 +93,7 @@ def apply_motion(chain, names, rows, rest_world, fixed_dt, native_head_motion=Fa
         drag_at_60hz = min(.75, .35 + .03 * (segments - 4))
         stiffness = [max(rate, return_rate) for rate in stiffness]
         chain["gravity"][2] = -3. * min(1., 12. / segments)
-    elif body_skirt_damping and any(SKIRT_BONE.search(unicodedata.normalize("NFKC", name)) for name in names[:-1]):
+    elif body_skirt_damping and any(rows[name].get("isSkirt", False) for name in names[:-1]):
         # Use the lower end of authored IAS clothes damping for short hems.
         # Longer chains carry motion farther, so add damping based on bind length.
         points = [tuple(rest_world[name][i] for i in (3, 7, 11)) for name in names]

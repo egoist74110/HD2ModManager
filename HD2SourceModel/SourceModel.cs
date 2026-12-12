@@ -108,6 +108,8 @@ public sealed record SourceBone(
 	public bool HasName => !string.IsNullOrEmpty(Name);
 	public string? OriginalName { get; init; }
 	public PmxJointMotion? PmxMotion { get; init; }
+	/// <summary>PMX import assigned this bone a humanoid role, so accessory physics cannot take it over.</summary>
+	public bool IsPmxHumanoid { get; init; }
 
 	/// <summary>
 	/// 没有可读名字时的占位名。名字读不出来的骨（头发/裙摆/大袖子的 helper）数量很大，

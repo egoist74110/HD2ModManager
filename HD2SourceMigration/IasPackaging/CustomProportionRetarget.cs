@@ -18,7 +18,7 @@ internal sealed record CustomProportionSolution(
 	RetargetResult Retarget,
 	Dictionary<int, Mat4> CustomWorldByIndex,
 	IReadOnlyList<CustomHandDiagnostics> HandDiagnostics,
-	IReadOnlyDictionary<string, Vec3> JiggleTipWorldByBoneName,
+	IReadOnlyDictionary<int, Vec3> JiggleTipWorldBySourceIndex,
 	object? PmxPhysics);
 
 /// <summary>
@@ -36,8 +36,8 @@ internal static class CustomProportionRetarget
 		("pinky", "Finger4"),
 	];
 
-	public static CustomProportionSolution Solve(RetargetInputs inputs, Hd2Rig rig, bool authoredPmxPhysics = false,
-		IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Off)
+	public static CustomProportionSolution Solve(RetargetInputs inputs, Hd2Rig rig, IReadOnlyCollection<uint> nativeHashes,
+		bool authoredPmxPhysics, IasPmxPhysicsTrial pmxTrial)
 	{
 		var unposedOptions = new RetargetOptions
 		{
@@ -380,8 +380,10 @@ internal static class CustomProportionRetarget
 
 		// 更新摆动骨姿态，计算 IAS .hd2phys 所需的末端位置。
 		var posedExtras = new List<RetargetExtraBone>(unposed.ExtraBones.Count);
-		foreach (var extra in unposed.ExtraBones)
+		var names = new IasBoneNames(nativeHashes);
+		foreach (var planned in unposed.ExtraBones)
 		{
+			var extra = authoredPmxPhysics ? names.PmxNode(planned, inputs.Model.Bones[planned.SourceIndex]) : planned;
 			if (!fullPointTransformsByBone.TryGetValue(extra.AnchorIndex, out var pose))
 			{
 				posedExtras.Add(extra);
@@ -397,7 +399,7 @@ internal static class CustomProportionRetarget
 			posedExtras.Add(extra with { WorldOrigin = posedOrigin, SourceAxes = axes });
 		}
 
-		var tipWorldByName = ComputeJiggleTipWorlds(
+		var tipWorldBySourceIndex = ComputeJiggleTipWorlds(
 			inputs.Model,
 			unposed,
 			posedExtras,
@@ -428,21 +430,20 @@ internal static class CustomProportionRetarget
 			Metrics: updatedMetrics);
 
 		var pmxPhysics = pmxTrial != IasPmxPhysicsTrial.Off
-			? PmxPhysicsAuthoring.Export(inputs.Model, unposed, rig, customWorld, fullPointTransformsByBone,
+			? PmxPhysicsAuthoring.Export(inputs.Model, unposed with { ExtraBones = posedExtras }, rig, customWorld, fullPointTransformsByBone,
 				pmxTrial)
 			: null;
-		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldByName, pmxPhysics);
+		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldBySourceIndex, pmxPhysics);
 	}
 
-	private static Dictionary<string, Vec3> ComputeJiggleTipWorlds(
+	private static Dictionary<int, Vec3> ComputeJiggleTipWorlds(
 		SourceModelDocument model,
 		RetargetResult unposed,
 		IReadOnlyList<RetargetExtraBone> posedExtras,
 		IReadOnlyDictionary<int, Mat4> customWorld, bool authoredPmxPhysics)
 	{
-		var srcBoneByName = model.JiggleBones.ToDictionary(b => b.DisplayName, b => b, StringComparer.Ordinal);
 		var scale = unposed.Metrics.Scale;
-		var tips = new Dictionary<string, Vec3>(StringComparer.Ordinal);
+		var tips = new Dictionary<int, Vec3>(posedExtras.Count);
 
 		foreach (var extra in posedExtras)
 		{
@@ -461,19 +462,18 @@ internal static class CustomProportionRetarget
 			}
 
 			var rawLen = 0.05;
-			if (srcBoneByName.TryGetValue(extra.Name, out var sb) && sb.Jiggle is not null)
-			{
-				rawLen = Math.Clamp(sb.Jiggle.Length * RetargetConstants.InchesToMetres * scale, 0.02, 0.22);
-			}
+			var sb = model.Bones[extra.SourceIndex];
+			if (sb.Jiggle is { } jiggle)
+				rawLen = Math.Clamp(jiggle.Length * RetargetConstants.InchesToMetres * scale, 0.02, 0.22);
 
-			var dir = authoredPmxPhysics && sb?.PmxMotion is not null
+			var dir = authoredPmxPhysics && sb.PmxMotion is not null
 				? extra.SourceAxes.Transform(sb.WorldAxis)
 				: head - parentPos;
 			dir = dir.Length > 1e-4
 				? dir.Normalized()
 				: new Vec3(0, 0, -1);
 
-			tips[extra.Name] = head + (dir * rawLen);
+			tips[extra.SourceIndex] = head + (dir * rawLen);
 		}
 
 		return tips;

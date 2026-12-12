@@ -42,6 +42,9 @@ COMPANION_NAME_LIMIT = 80
 SHARED_RESOURCE_ARCHIVE = "9ba626afa44a3aa3"
 COMPANION_FILENAME = "IAS_Companion.hd2irpack.zip"
 IAS_DEFAULT_FIXED_DT = 1.0 / 60.0  # AQ SDK physics_packaging 的默认步长
+# IAS 2.0.6's armory host appends the weighted joints of each visible choice
+# and rejects a total of 512 nodes. The stock host may differ from the original slot.
+IAS_PREVIEW_NODE_LIMIT = 512
 
 
 def check_sdk(with_physics: bool) -> None:
@@ -72,6 +75,9 @@ def check_sdk(with_physics: bool) -> None:
             if not isinstance(getattr(module, name, None), str):
                 raise ValueError(f"缺少字符串常量 {module.__name__}.{name}")
     if with_physics:
+        require(physics_packaging, "unit_weight_sets", 3)
+        require(physics_packaging, "consumer_bones_by_part", 2)
+        require(physics_compiler, "compile_rig_pack", 2)
         require(physics_packaging, "required_profile_bones_by_unit", 3, ("solver_scope", "weighted_bones_by_unit"))
         require(shared_physics, "compile_shared_physics_pack", 6, ("runtime_capabilities", "weighted_bones_by_unit"))
         require(preview_transport, "compile_preview", 5)
@@ -250,9 +256,210 @@ def build_domain_chains(
 
 def authored_object_name(row):
     name = f"IAS_{row['partSlot']}"
+    if (choice := row.get("visibilityChoice")) is not None:
+        return f"{name}_material_{choice['id']}"
     if row.get("accessory") is not None:
         return name + ("_on" if row["accessoryEnabled"] else "_off")
     return name
+
+
+def _difference_name(value, fallback):
+    cleaned = "".join("_" if ord(c) < 32 or c in "#;," else c for c in (value or ""))
+    return cleaned[:64].encode("utf-8")[:127].decode("utf-8", errors="ignore").strip() or fallback
+
+
+def fit_material_preview(domain_meta, domain_kind, warnings):
+    rows = domain_meta["authoredUnits"]
+    choices = {}
+    used = {}
+    for row in rows:
+        native_id = row["nativeUnitIdDecimal"]
+        choice = row.get("visibilityChoice")
+        if choice is None:
+            used[native_id] = used.get(native_id, 0) + row.get("previewNodes", 0)
+        else:
+            choices.setdefault(choice["id"], []).append(row)
+    if not choices:
+        return rows
+
+    stock = domain_meta["previewStockNodes"]
+    admitted = set()
+    omitted = []
+    # Preserve outfit replacements before optional hide/show switches. A
+    # cross-slot choice is admitted all at once so it never swaps half an outfit.
+    for choice_id, members in sorted(choices.items(), key=lambda item: (
+            not item[1][0]["visibilityChoice"]["exclusive"], item[0])):
+        required = {row["nativeUnitIdDecimal"]: row["previewNodes"] for row in members}
+        if any(stock + used.get(native, 0) + nodes >= IAS_PREVIEW_NODE_LIMIT
+               for native, nodes in required.items() if nodes):
+            omitted.append(members[0]["visibilityChoice"]["name"])
+            continue
+        admitted.add(choice_id)
+        for native, nodes in required.items():
+            used[native] = used.get(native, 0) + nodes
+    if omitted:
+        region = "头盔" if domain_kind == "HELMET" else "身体"
+        warnings.append(f"IAS 军械库预览骨架容量不足，{region}未导出这些差分：{'、'.join(omitted)}。")
+    return [row for row in rows if (choice := row.get("visibilityChoice")) is None or choice["id"] in admitted]
+
+
+def authored_objects(domain_meta, domain_kind):
+    units = domain_meta["authoredUnits"]
+    use_groups = any(row.get("visibilityChoice") is not None for row in units)
+    use_free_parts = not use_groups and any(row.get("accessory") is not None for row in units)
+    base_name = _difference_name(domain_meta.get("visibilityBaseName"), "基础组") if use_groups else "基础组"
+    used_labels = {base_name.casefold()}
+    labels = {}
+    seen_objects = set()
+    objects = []
+
+    def group_name(key, value):
+        if key not in labels:
+            proposed = _difference_name(value, "材质差分")
+            suffix = 1
+            label = proposed
+            while label.casefold() in used_labels:
+                suffix += 1
+                tail = f" ({suffix})"
+                stem = proposed[:64 - len(tail)].encode("utf-8")[:127 - len(tail)]
+                label = stem.decode("utf-8", errors="ignore").rstrip() + tail
+            used_labels.add(label.casefold())
+            labels[key] = label
+        return labels[key]
+
+    for row in units:
+        slot = row["partSlot"]
+        object_name = authored_object_name(row)
+        if object_name in seen_objects:
+            continue
+        seen_objects.add(object_name)
+        properties = {ipkg.PROP_PART_SLOT: slot, ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_BASE,
+                      ipkg.PROP_BASE_GROUP: base_name}
+        accessory = row.get("accessory")
+        if use_free_parts:
+            properties["HD2BT_DifferenceLogic"] = "FREE"
+            if accessory is not None:
+                enabled = row["accessoryEnabled"]
+                properties.update(HD2BT_VariantKind="FREE_PART",
+                                  HD2BT_DifferenceGroup=_difference_name(accessory, slot),
+                                  HD2BT_DifferenceName="开" if enabled else "关",
+                                  HD2BT_DifferenceId=f"{slot}_{'on' if enabled else 'off'}",
+                                  HD2BT_DifferenceOrder=int(enabled))
+        elif (choice := row.get("visibilityChoice")) is not None or (accessory is not None and row["accessoryEnabled"]):
+            label = group_name(("material", choice["id"]), choice["name"]) if choice is not None else group_name(
+                ("accessory", slot), f"{accessory}（开）")
+            if domain_kind == "HELMET":
+                properties.update({ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_HELMET_SINGLE,
+                                   ipkg.PROP_DIFFERENCE_NAME: label})
+            else:
+                properties.update({ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_BODY_GROUP,
+                                   ipkg.PROP_DIFFERENCE_GROUP: label})
+        objects.append((object_name, properties))
+    return objects
+
+
+def prune_physics_for_missing_bones(project, available_by_unit, dependencies, *, independent=False, warnings=None):
+    """Shared chains need all consumers. Independent options keep only chains they drive."""
+    retained_chains = []
+    simulated_consumers = {}
+    retained_consumers = set()
+    for chain in project["chains"]:
+        bones = {joint["bone"] for joint in chain["joints"]}
+        affected = chain["joints"] if chain.get("root_swing") else chain["joints"][1:]
+        simulated = {joint["bone"] for joint in affected}
+        consumers = {uid for uid, names in dependencies.items() if names & simulated}
+        complete = bool(consumers) or not independent
+        for uid in consumers:
+            missing = bones - available_by_unit[uid]
+            if missing:
+                complete = False
+                if warnings is not None:
+                    warnings.append(f"IAS 头部 Unit {uid:016x} 缺少 {', '.join(sorted(missing))}，"
+                                    f"已跳过物理链 {chain['name']}。")
+        for bone in simulated:
+            simulated_consumers[bone] = consumers if complete else set()
+        if complete:
+            retained_chains.append(chain)
+            retained_consumers.update(consumers)
+
+    retained_colliders = []
+    for collider in project["colliders"]:
+        bone = collider.get("bone")
+        if collider.get("dynamic") is True and bone in simulated_consumers:
+            consumers = simulated_consumers[bone]
+            if not consumers:
+                continue
+        else:
+            consumers = retained_consumers
+        anchors = {anchor for anchor in (bone, collider.get("bone_b")) if anchor}
+        if all(anchors <= available_by_unit[uid] for uid in consumers):
+            retained_colliders.append(collider)
+        elif warnings is not None:
+            for uid in consumers:
+                missing = anchors - available_by_unit[uid]
+                if missing:
+                    warnings.append(f"IAS 头部 Unit {uid:016x} 缺少 {', '.join(sorted(missing))}，"
+                                    f"已跳过碰撞体 {collider['name']}。")
+
+    retained_names = {chain["name"] for chain in retained_chains}
+    return {
+        **project,
+        "chains": retained_chains,
+        "colliders": retained_colliders,
+        "chain_links": [
+            link for link in project["chain_links"]
+            if {link["chain_a"], link["chain_b"]} <= retained_names
+        ],
+    }
+
+
+def helmet_physics_jobs(plan, project, weights, weighted_by_unit, available, warnings):
+    """The SDK single-unit compiler broadcasts a slot's chains to all its identities.
+    Scope only its physics input. Keep the original save plan for F4 and isolation.
+    """
+    validated = physics_packaging.unit_weight_sets(plan, weights, weighted_by_unit)
+    dependencies = physics_packaging.consumer_bones_by_part(project, validated)
+    jobs = {}
+    required = {}
+    for uid, names in weighted_by_unit.items():
+        # Preserve the published ID even for a difference routed from a native Unit.
+        local_plan = {**plan, "native_saves": [{"part_slot": "Head", "base_unit_id": uid}],
+                      "difference_manifest": {}}
+        local_weights = {"Head": names}
+        local = prune_physics_for_missing_bones(
+            project, available, {uid: dependencies[uid]}, independent=True, warnings=warnings)
+        required[uid] = set()
+        if local["chains"]:
+            needed = physics_packaging.required_profile_bones_by_unit(
+                local_plan, local, local_weights)[uid]
+            if missing := needed - available[uid]:
+                warnings.append(f"IAS 头部 Unit {uid:016x} 缺少 {', '.join(sorted(missing))}，已跳过该差分的物理。")
+                continue
+            required[uid] = needed
+            jobs[uid] = local_plan, local, local_weights
+    return jobs, required
+
+
+def compile_helmet_jobs(plan, jobs, rig_document):
+    # Keep a single canonical rig including options with no remaining physics.
+    result = physics_compiler.compile_rig_pack(plan, rig_document)
+    manifest = result["manifest"]
+    manifest["solver_scope"] = "single_consumer_part_v1"
+    profiles = {int(p["unit_id"], 16): p for p in rig_document["profiles"]}
+    for row in manifest["units"]:
+        uid = int(row["unit_id"], 16)
+        if uid not in jobs:
+            continue
+        compiled = physics_compiler.compile_physics_pack(
+            *jobs[uid], {**rig_document, "profiles": [profiles[uid]]}, physbone_build)
+        unit, = compiled["manifest"]["units"]
+        name = unit["physics_file"]
+        result["files"][name] = compiled["files"][name]
+        row.update(physics_file=name, physics_summary=unit["physics_summary"])
+        manifest["chain_consumers"].update(compiled["manifest"]["chain_consumers"])
+    # The intermediate SDK manifest is never shipped or signed.
+    result["files"] = {k: v for k, v in result["files"].items() if not k.endswith(".hd2physpack.json")}
+    return result
 
 
 def build_domain_package(
@@ -267,37 +474,15 @@ def build_domain_package(
     rig_gender: str,
     jiggle_rows: list[dict],
     domain_kind: str,
+    warnings: list[str],
     pmx_physics: dict | None = None,
 ) -> tuple[str, bool]:
     archive_hex = str(domain_meta["archive"]).lower()
     active_unit_ids = [int(x) for x in domain_meta["stockUnitIdsDecimal"]]
-    authored_units = domain_meta["authoredUnits"]
+    authored_units = fit_material_preview(domain_meta, domain_kind, warnings)
     point_units_by_native = {int(row["nativeUnitIdDecimal"]): row for row in domain_meta["pointUnits"]}
 
-    use_free_parts = any(row.get("accessory") is not None for row in authored_units)
-    seen_objects = set()
-    objects = []
-    for row in authored_units:
-        slot = row["partSlot"]
-        object_name = authored_object_name(row)
-        if object_name in seen_objects:
-            continue
-        seen_objects.add(object_name)
-        properties = {ipkg.PROP_PART_SLOT: slot, ipkg.PROP_VARIANT_KIND: ipkg.VARIANT_BASE,
-                      ipkg.PROP_BASE_GROUP: "基础组"}
-        if use_free_parts:
-            properties["HD2BT_DifferenceLogic"] = "FREE"
-        if row.get("accessory") is not None:
-            enabled = row["accessoryEnabled"]
-            name = "".join("_" if ord(c) < 32 or c in "#;" else c for c in row["accessory"])
-            name = name[:64].encode("utf-8")[:127].decode("utf-8", errors="ignore").strip() or slot
-            properties.update(HD2BT_VariantKind="FREE_PART",
-                              HD2BT_DifferenceGroup=name,
-                              HD2BT_DifferenceName="开" if enabled else "关",
-                              HD2BT_DifferenceId=f"{slot}_{'on' if enabled else 'off'}",
-                              HD2BT_DifferenceOrder=int(enabled))
-        objects.append((object_name, properties))
-
+    objects = authored_objects({**domain_meta, "authoredUnits": authored_units}, domain_kind)
     plan = ipkg.build_package_plan(
         project_name=project_id,
         archive_name=archive_hex,
@@ -422,13 +607,44 @@ def build_domain_package(
                 pose["rules"].extend(domain_meta["autoPoseRules"][:max(0, 64 - len(pose["rules"]))])
 
             solver_scope = "shared_body_v2" if domain_kind == "BODY" else "single_unit"
-            req_phys_by_unit = physics_packaging.required_profile_bones_by_unit(
-                plan,
-                phys_authoring,
-                {k: sorted(v) for k, v in weighted_by_part.items()},
-                solver_scope=solver_scope,
-                weighted_bones_by_unit=weighted_by_unit,
-            )
+            weights = {k: sorted(v) for k, v in weighted_by_part.items()}
+
+            def physics_requirements(project):
+                return physics_packaging.required_profile_bones_by_unit(
+                    plan, project, weights, solver_scope=solver_scope,
+                    weighted_bones_by_unit=weighted_by_unit,
+                )
+
+            available = {row["unit_id"]: {node["name"] for node in row["nodes"]} for row in unit_snapshots}
+            helmet_jobs = None
+            if domain_kind == "HELMET" and len(weighted_by_unit) > 1:
+                helmet_jobs, req_phys_by_unit = helmet_physics_jobs(
+                    plan, phys_authoring, weights, weighted_by_unit, available, warnings)
+                if not helmet_jobs:
+                    return str(member_rigonly_zip), False
+            else:
+                req_phys_by_unit = physics_requirements(phys_authoring)
+            missing_details = {
+                (row["source_label"], tuple(sorted(req_phys_by_unit[row["unit_id"]] - available[row["unit_id"]])))
+                for row in unit_snapshots
+                if req_phys_by_unit[row["unit_id"]] - available[row["unit_id"]]
+            }
+            if missing_details:
+                details = "；".join(f"{label} 缺少 {', '.join(bones)}" for label, bones in sorted(missing_details))
+                original_physics = phys_authoring
+                dependencies = physics_packaging.consumer_bones_by_part(original_physics, weighted_by_unit)
+                phys_authoring = prune_physics_for_missing_bones(original_physics, available, dependencies)
+                req_phys_by_unit = physics_requirements(phys_authoring) if phys_authoring["chains"] else {}
+                if not req_phys_by_unit or any(bones - available[uid] for uid, bones in req_phys_by_unit.items()):
+                    warnings.append(f"IAS 已跳过 {archive_hex} 的物理，保留基础骨架和模型。{details}。")
+                    return str(member_rigonly_zip), False
+                removed_chains = len(original_physics["chains"]) - len(phys_authoring["chains"])
+                removed_colliders = len(original_physics["colliders"]) - len(phys_authoring["colliders"])
+                removed_links = len(original_physics["chain_links"]) - len(phys_authoring["chain_links"])
+                warnings.append(
+                    f"IAS 因部件缺骨跳过 {removed_chains} 条物理链、{removed_colliders} 个碰撞体、"
+                    f"{removed_links} 条链间连接，其余物理继续打包。{details}。"
+                )
             merged_req = {
                 uid: sorted(set(required_rigonly_by_unit.get(uid, ())) | set(req_phys_by_unit.get(uid, ())))
                 for uid in weighted_by_unit
@@ -441,8 +657,9 @@ def build_domain_package(
                 weighted_bones_by_unit=weighted_by_unit,
                 rig_gender=rig_gender,
             )
-            if domain_kind == "BODY":
-                weights = {k: sorted(v) for k, v in weighted_by_part.items()}
+            if helmet_jobs is not None:
+                compiled_phys = compile_helmet_jobs(plan, helmet_jobs, phys_rig_doc)
+            elif domain_kind == "BODY":
                 try:
                     compiled_phys = shared_physics.compile_shared_physics_pack(
                         plan, phys_authoring, weights, weights, phys_rig_doc, physbone_build,
@@ -464,7 +681,7 @@ def build_domain_package(
                 compiled_phys = physics_compiler.compile_physics_pack(
                     plan,
                     phys_authoring,
-                    {k: sorted(v) for k, v in weighted_by_part.items()},
+                    weights,
                     phys_rig_doc,
                     physbone_build,
                 )
@@ -566,6 +783,7 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
 
     companion_members = []
     physics_emitted = False
+    warnings = []
     for key, stock in (("body", stock_body), ("helmet", stock_helmet)):
         domain = authored_manifest.get(key)
         if domain and domain["authoredUnits"]:
@@ -580,6 +798,7 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
                 rig_gender=rig_gender,
                 jiggle_rows=jiggle_rows,
                 domain_kind=key.upper(),
+                warnings=warnings,
                 pmx_physics=pmx_physics,
             )
             companion_members.append(member)
@@ -621,4 +840,6 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
             archive.write(file, f"Files/{file.name}")
     print(f"IAS_TIMING\t压缩输出\t{round((perf_counter() - started) * 1000)}")
 
-    return ["输入中没有可编译的 IAS 物理链，配套包仅包含骨架和绑定。"] if with_physics and not physics_emitted else []
+    if with_physics and not physics_emitted and not warnings:
+        warnings.append("输入中没有可编译的 IAS 物理链，配套包仅包含骨架和绑定。")
+    return warnings

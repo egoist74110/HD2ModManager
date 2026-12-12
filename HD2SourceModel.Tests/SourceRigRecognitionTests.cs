@@ -105,6 +105,37 @@ public sealed class SourceRigRecognitionTests
 		Assert.Equal("arm_L", report.Parts.Single(p => p.Part == "L_UpperArm").SelectedBone!.SourceName);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ResolvesOnlyUniqueWeightedMirroredLimbJoints(bool ambiguous)
+	{
+		var names = Japanese.ToList();
+		names[5] = "piece_05";
+		names[15] = "piece_15";
+		var parents = Parents.ToList();
+		var positions = Positions.ToList();
+		if (ambiguous)
+		{
+			names.Add("second_elbow");
+			parents.Add(Parents[5]);
+			positions.Add(Positions[5]);
+		}
+		var report = PmxRig(names.ToArray(), parents.ToArray(), positions.ToArray()).RecognizeRig();
+		Assert.Equal(15, report.Parts.Single(part => part.Part == "R_Calf").SelectedBone!.Index);
+		var elbow = report.Parts.Single(part => part.Part == "L_Forearm");
+		if (ambiguous)
+		{
+			Assert.Null(elbow.SelectedBone);
+			Assert.Contains("缺少候选骨", elbow.Problem);
+		}
+		else
+		{
+			AssertHigh(report);
+			Assert.Equal(5, elbow.SelectedBone!.Index);
+		}
+	}
+
 	[Fact]
 	public void SelectsParallelDeformChainsWithoutDependingOnRotationGrants()
 	{

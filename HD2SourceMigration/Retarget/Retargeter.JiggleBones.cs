@@ -30,6 +30,7 @@ public sealed record RetargetExtraBone(
 	int AnchorIndex = -1)
 {
 	internal Mat3 SourceAxes { get; init; } = Mat3.Identity;
+	internal int SourceIndex { get; init; } = -1;
 }
 
 public sealed partial class Retargeter
@@ -123,7 +124,7 @@ public sealed partial class Retargeter
 					Hd2NameHash.Of(bone.DisplayName),
 					parentIndex,
 					jointOf(bone.Index),
-					anchorIndex));
+					anchorIndex) { SourceIndex = bone.Index });
 				assigned[bone.Index] = index;
 				resolved[bone.Index] = index;
 				pending.Remove(bone.Index);

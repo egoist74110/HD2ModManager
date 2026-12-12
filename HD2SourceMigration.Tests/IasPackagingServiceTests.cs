@@ -134,15 +134,38 @@ public sealed class IasPackagingServiceTests : IDisposable
 	[Fact]
 	public void UnitTipBonesFollowOnlyTheExtraBonesTheUnitCarries()
 	{
-		var tips = new Dictionary<string, HD2SourceMigration.Retarget.RetargetExtraBone>(StringComparer.Ordinal);
-		foreach (var name in new[] { "Choker", "Strap", "Hair" })
-			tips[name] = new HD2SourceMigration.Retarget.RetargetExtraBone(name + "_HD2PB_Tip", 1, 0, default);
+		var choker = new HD2SourceMigration.Retarget.RetargetExtraBone("sameDisplayName", 1, 0, default) { SourceIndex = 3 };
+		var hair = choker with { SourceIndex = 7 };
+		var spine = choker with { SourceIndex = 9 };
+		var tips = new Dictionary<int, HD2SourceMigration.Retarget.RetargetExtraBone>
+		{
+			[3] = choker with { Name = "Choker_HD2PB_Tip" },
+			[7] = hair with { Name = "Hair_HD2PB_Tip" },
+		};
 
-		// 只带 Hair 的 Unit 不能拿到 Choker / Strap 的末端骨，否则链只剩末端、官方 2.0 转换器会拒绝整包。
-		Assert.Equal(["Hair_HD2PB_Tip"], VpkExtractor.TipNamesForSelectedExtras(["Hair", "Hair"], tips));
-		Assert.Empty(VpkExtractor.TipNamesForSelectedExtras(["Spine_Unrelated"], tips));
-		Assert.Equal(["Choker_HD2PB_Tip", "Hair_HD2PB_Tip"],
-			VpkExtractor.TipNamesForSelectedExtras(["Choker", "Hair"], tips));
+		Assert.Equal(["Hair_HD2PB_Tip"], VpkExtractor.TipNamesForSelectedExtras([hair, hair], tips));
+		Assert.Empty(VpkExtractor.TipNamesForSelectedExtras([spine], tips));
+		Assert.Equal(["Choker_HD2PB_Tip", "Hair_HD2PB_Tip"], VpkExtractor.TipNamesForSelectedExtras([choker, hair], tips));
+	}
+
+	[Fact]
+	public void PmxOutputNamesReserveNativeHashesAndKeepDistinctTipOwners()
+	{
+		const string scope = "pmx_sample";
+		uint nativeHash = Hd2NameHash.Of(scope + "_bone_3");
+		var names = new IasBoneNames([nativeHash]);
+		var source = new HD2SourceModel.SourceBone(3, "ValveBiped." + new string('裙', 80), 0, default, default, null, scope);
+		var extra = new HD2SourceMigration.Retarget.RetargetExtraBone(source.DisplayName, 0, 0, default) { SourceIndex = 3 };
+
+		var first = names.PmxNode(extra, source);
+		var second = names.PmxNode(extra with { SourceIndex = 7 }, source with { Index = 7 });
+		var firstTip = names.Tip(first);
+		var secondTip = names.Tip(second);
+		Assert.Equal(5, new[] { nativeHash, first.NameHash, second.NameHash, firstTip.Hash, secondTip.Hash }.Distinct().Count());
+		Assert.All(new[] { first.Name, second.Name, firstTip.Name, secondTip.Name },
+			name => Assert.InRange(System.Text.Encoding.UTF8.GetByteCount(name), 1, 63));
+		Assert.Equal(3, first.SourceIndex);
+		Assert.Equal(7, second.SourceIndex);
 	}
 
 	[Fact]

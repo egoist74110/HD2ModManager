@@ -9,6 +9,56 @@ namespace HD2ModCore.Tests;
 // Purpose: Verifies export produces a zip containing manifest.json and zip name equals the root node name.
 public sealed class ModExporterTests
 {
+	[Fact]
+	public async Task IasAppearanceKeepsIncludesTogetherAndRenumbersSidecars()
+	{
+		var root = Directory.CreateTempSubdirectory("ias-appearance-").FullName;
+		try
+		{
+			var paths = new StoragePaths(Path.Combine(root, "app"));
+			var source = Directory.CreateDirectory(Path.Combine(root, "package")).FullName;
+			const string patch = "9ba626afa44a3aa3.patch_0";
+			foreach (var name in new[] { "base", "fabric", "black", "white" })
+			{
+				var dir = Directory.CreateDirectory(Path.Combine(source, name)).FullName;
+				foreach (var suffix in new[] { "", ".gpu_resources", ".stream" })
+					File.WriteAllText(Path.Combine(dir, patch + suffix), name);
+			}
+			var id = Guid.NewGuid();
+			File.WriteAllText(Path.Combine(source, "manifest.json"), $$"""
+				{"Version":1,"Guid":"{{id}}","Name":"Fixture","Options":[
+				  {"Name":"Main","Description":"MUST SELECT","Include":["base","fabric"]},
+				  {"Name":"Color","Include":[],"SubOptions":[
+				    {"Name":"Black","Include":["black"]},{"Name":"White","Include":["white"]}]}
+				]}
+				""");
+			var importer = new ModLibraryImporter(paths, new ObjectTreeImporter(new PatchFileNameParser()),
+				new ArchiveObjectTreeImporter(new ObjectTreeImporter(new PatchFileNameParser())), new JsonModLibraryStore(paths));
+			var snapshot = (await importer.ImportFolderAsync(source)).Snapshot;
+			var exporter = new ModExporter(paths);
+			var items = exporter.GetAppearances(snapshot.Nodes[new(id)], snapshot)!;
+			Assert.Equal(["Main", "Black", "White"], items.Select(item => item.Option.Name));
+			Assert.Equal("MUST SELECT", items[0].Option.Notes);
+			Assert.Equal("Color", items[1].Option.GroupTitle);
+			var states = new OptionActivationStore(Path.Combine(root, "states.json")).CreateSnapshot();
+			Assert.Equal([items[0].Option.Key, items[1].Option.Key],
+				ModExporter.InitialAppearance(items, snapshot.Nodes[new(id)], snapshot, states, default));
+			Assert.True(ModExporter.ValidAppearance(items, [items[1].Option.Key]));
+			Assert.True(ModExporter.ValidAppearance(items, [.. items.Select(item => item.Option.Key)]));
+			Assert.False(ModExporter.ValidAppearance(items, ["stale"]));
+			var archive = await exporter.ExportAppearanceAsync(items, [items[0].Option.Key, items[2].Option.Key], root, default);
+			using var zip = ZipFile.OpenRead(archive);
+			Assert.Equal(9, zip.Entries.Count);
+			foreach (var (index, expected) in new[] { "base", "fabric", "white" }.Select((value, index) => (index, value)))
+				foreach (var suffix in new[] { "", ".gpu_resources", ".stream" })
+				{
+					using var reader = new StreamReader(zip.GetEntry($"9ba626afa44a3aa3.patch_{index}{suffix}")!.Open());
+					Assert.Equal(expected, reader.ReadToEnd());
+				}
+		}
+		finally { HD2ModCore.Ias.IasFileTree.Delete(root); }
+	}
+
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

@@ -1,4 +1,3 @@
-using System.Globalization;
 using HD2SourceMigration.Retarget;
 using HD2SourceModel;
 
@@ -27,37 +26,26 @@ internal sealed class PmxSkirtBudget
 		skirtBones = grid.Values.Select(bone => bone.Index).ToHashSet();
 	}
 
-	public static PmxSkirtBudget? Recognize(SourceModelDocument model)
+	internal static IReadOnlyList<PmxSkirtBudget> Recognize(SourceModelDocument model, PmxSkirtAnalysis analysis)
 	{
 		if (model.PmxPhysics is not { } source)
-			return null;
+			return [];
+		return analysis.Layers.Select(layer => Create(model, source, layer)).OfType<PmxSkirtBudget>().ToArray();
+	}
 
+	private static PmxSkirtBudget? Create(SourceModelDocument model, PmxPhysicsData source, int[][] layer)
+	{
+		int columns = layer.Length;
+		int rows = layer[0].Length;
+		if (rows < 3 || layer.Any(column => column.Length != rows))
+			return null;
 		var grid = new Dictionary<(int Row, int Column), SourceBone>();
-		foreach (var bone in model.Bones)
-		{
-			if (bone.OriginalName is not { } name || !name.StartsWith("Skirt_", StringComparison.OrdinalIgnoreCase))
-				continue;
-			var coordinates = name.AsSpan(6);
-			int separator = coordinates.IndexOf('_');
-			if (separator < 1
-				|| !int.TryParse(coordinates[..separator], NumberStyles.None, CultureInfo.InvariantCulture, out int row)
-				|| !int.TryParse(coordinates[(separator + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out int column)
-				|| !grid.TryAdd((row, column), bone))
-				return null;
-		}
-		if (grid.Count == 0)
-			return null;
-		long rows = 1L + grid.Keys.Max(key => key.Row);
-		long columns = 1L + grid.Keys.Max(key => key.Column);
-		if (rows < 3 || columns < 3 || rows > grid.Count || columns > grid.Count || rows * columns != grid.Count)
-			return null;
+		for (int row = 0; row < rows; row++)
+			for (int column = 0; column < columns; column++)
+				grid.Add((row, column), model.Bones[layer[column][row]]);
 
 		var cellByBone = grid.ToDictionary(entry => entry.Value.Index, entry => entry.Key);
-		int anchor = grid[(0, 0)].ParentIndex;
-		if (anchor < 0 || cellByBone.ContainsKey(anchor)
-			|| grid.Any(entry => entry.Value.ParentIndex != (entry.Key.Row == 0
-				? anchor : grid[(entry.Key.Row - 1, entry.Key.Column)].Index))
-			|| model.Bones.Any(bone => !cellByBone.ContainsKey(bone.Index) && cellByBone.ContainsKey(bone.ParentIndex)))
+		if (model.Bones.Any(bone => !cellByBone.ContainsKey(bone.Index) && cellByBone.ContainsKey(bone.ParentIndex)))
 			return null;
 
 		var bodyByCell = new Dictionary<(int Row, int Column), int>();
@@ -96,7 +84,7 @@ internal sealed class PmxSkirtBudget
 				return null;
 		}
 
-		return new((int)rows, (int)columns, grid, bodyByCell, jointByPair, source);
+		return new(rows, columns, grid, bodyByCell, jointByPair, source);
 	}
 
 	internal (int Skirt, int Other) CountWeightedMerges(SourceGeometry geometry, RetargetResult full,

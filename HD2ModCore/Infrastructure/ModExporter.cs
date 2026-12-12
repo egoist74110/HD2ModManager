@@ -9,7 +9,7 @@ namespace HD2ModCore.Infrastructure;
 
 // 作用：将库中指定主体及其递归选项树导出为可重新导入的 zip，并内置标准 manifest.json。
 // Purpose: Exports a host and its recursive Option tree as a re-importable zip with a standard manifest.json.
-public sealed class ModExporter : IModExporter
+public sealed partial class ModExporter : IModExporter
 {
 	private const int ManifestVersion = 1;
 	private static readonly JsonSerializerOptions ManifestSerializerOptions = new(JsonSerializerDefaults.Web)

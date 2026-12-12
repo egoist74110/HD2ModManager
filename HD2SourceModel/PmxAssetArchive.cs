@@ -231,8 +231,11 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		var part = geometry.Parts.Single();
 		// Multiple equipped PMX models can reuse identical MMD bone names. Keep the spring
 		// records and their skinning nodes unique to the model when the runtime matches rigs.
-		var bones = pmx.Bones.Select(b => b.Jiggle is null ? b :
-			b with { Name = $"{prefix}_hair_{b.Index}_{b.Name}" }).ToArray();
+		var bones = pmx.Bones.Select(b => b with
+		{
+			Namespace = prefix,
+			Name = b.Jiggle is null ? b.Name : $"{prefix}_hair_{b.Index}_{b.Name}",
+		}).ToArray();
 		foreach (var plan in plans.Values.Where(p => p.Width != p.SourceWidth || p.Height != p.SourceHeight))
 			diagnostics.Add(new("PMX_TEXTURE_RESIZED", $"{plan.Path}：{plan.SourceWidth}×{plan.SourceHeight} → {plan.Width}×{plan.Height}"));
 		foreach (var layer in bakedLayers)
