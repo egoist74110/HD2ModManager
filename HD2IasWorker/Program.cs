@@ -72,16 +72,18 @@ static class OfficialRoleConverter
 				[typeof(string), typeof(string), typeof(string), typeof(string), typeof(string), typeof(Action<string>), typeof(CancellationToken)]);
 			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
 			var staged = request.DisableLegacyRoleAdaptation ? null
-				: IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup, warn);
+				: IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup, warn,
+					inputs.RepairRepeatedSkinIndex && inputs.Companion is null);
 			var chosen = staged?.Role switch
 			{
-				null => await ReadSelectionAsync(client, inputs),
+				null or IasLegacyRoleCompatibility.Adaptation.None => await ReadSelectionAsync(client, inputs),
 				IasLegacyRoleCompatibility.Adaptation.AiriColorChoice => await ReadSelectionAsync(client, inputs, airiColors: true),
 				_ => null,
 			};
 			if (staged is not null)
 			{
-				Console.Error.WriteLine($"IAS 旧角色适配：{staged.Role}");
+				if (staged.Role != IasLegacyRoleCompatibility.Adaptation.None)
+					Console.Error.WriteLine($"IAS 旧角色适配：{staged.Role}");
 				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged.Directory + Path.DirectorySeparatorChar);
 			}
 			var conversion = chosen is null

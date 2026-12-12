@@ -28,10 +28,10 @@ internal static class IasLegacyRoleCompatibility
 
 	internal sealed record StagedWorker(string Directory, Adaptation Role);
 
-	internal static StagedWorker? Stage(string appDirectory, string? companion, string workspace, Action<string> warn)
+	internal static StagedWorker? Stage(string appDirectory, string? companion, string workspace, Action<string> warn,
+		bool repairSkin = false)
 	{
 		var group = ReadManifestValue(companion, "mod_group.json", "id");
-		if (FindAdaptation(group, Worker200Hash) == Adaptation.None) return null;
 
 		var assets = Path.Combine("Assets", "Patch");
 		var workerPath = Path.Combine(appDirectory, assets, "Worker.zip");
@@ -43,12 +43,20 @@ internal static class IasLegacyRoleCompatibility
 			return null;
 		}
 		using var worker = original;
-		var role = FindAdaptation(group, Convert.ToHexString(SHA256.HashData(worker)));
-		if (role == Adaptation.None) return null;
+		// Only the historical Airi/Milfy overrides distinguish specific old releases.
+		var hash = group is AiriGroup or "deca3070d87752dc9f291677f680b2c7"
+			? Convert.ToHexString(SHA256.HashData(worker)) : null;
+		var role = FindAdaptation(group, hash);
 		worker.Position = 0;
 		using var source = new ZipArchive(worker, ZipArchiveMode.Read, leaveOpen: true);
-		var scripts = Probe(source, role, warn);
-		if (scripts is null) return null;
+		var scripts = ProbeRole(source, role, warn);
+		if (scripts is null)
+		{
+			role = Adaptation.None;
+			scripts = new(StringComparer.Ordinal);
+		}
+		ApplySharedEdits(source, scripts, repairSkin, Console.Error.WriteLine);
+		if (scripts.Count == 0) return null;
 
 		var root = Path.Combine(workspace, "legacy-role");
 		Directory.CreateDirectory(Path.Combine(root, assets));
@@ -68,19 +76,24 @@ internal static class IasLegacyRoleCompatibility
 					input.CopyTo(output);
 				}
 			}
-			using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream(Module + ".py")
-				?? throw new InvalidOperationException("IAS 旧角色适配脚本缺失。");
-			using var module = adapted.CreateEntry(Module + ".py").Open();
-			code.CopyTo(module);
+			if (role != Adaptation.None)
+			{
+				using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream(Module + ".py")
+					?? throw new InvalidOperationException("IAS 旧角色适配脚本缺失。");
+				using var module = adapted.CreateEntry(Module + ".py").Open();
+				code.CopyTo(module);
+			}
 		}
 		return new(root, role);
 	}
 
-	private static Dictionary<string, string>? Probe(ZipArchive archive, Adaptation role, Action<string> warn)
+	private static Dictionary<string, string>? ProbeRole(ZipArchive archive, Adaptation role, Action<string> warn)
 	{
 		var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
 		var problems = new List<string>();
-		foreach (var file in Edits(role).GroupBy(edit => edit.Path))
+		var edits = Edits(role);
+		if (edits.Length == 0) return scripts;
+		foreach (var file in edits.GroupBy(edit => edit.Path))
 		{
 			var entries = archive.Entries.Where(entry => entry.FullName == file.Key).ToArray();
 			if (entries.Length != 1)
@@ -105,7 +118,7 @@ internal static class IasLegacyRoleCompatibility
 		}
 		if (archive.GetEntry(Module + ".py") is not null) problems.Add($"压缩包已包含 {Module}.py");
 		if (problems.Count == 0) return scripts;
-		warn($"IAS 旧角色适配已跳过（{role}）：{string.Join("；", problems)}。将尝试官方原样转换。");
+		warn($"IAS 旧角色适配已跳过（{role}）：{string.Join("；", problems)}。");
 		return null;
 	}
 
@@ -131,6 +144,82 @@ internal static class IasLegacyRoleCompatibility
 
 	private sealed record Edit(string Path, string Marker, string Replacement);
 
+	// Match the failing branches in the original scripts. Apply each fix atomically
+	// to the staged text so two independent edits can share native_menu_host.py.
+	internal static void ApplySharedEdits(ZipArchive archive, Dictionary<string, string> scripts,
+		bool repairSkin, Action<string> log)
+	{
+		string Read(string path)
+		{
+			var entries = archive.Entries.Where(e => e.FullName == path).Take(2).ToArray();
+			if (entries.Length != 1) return "";
+			using var reader = new StreamReader(entries[0].Open());
+			return reader.ReadToEnd().ReplaceLineEndings("\n");
+		}
+
+		static bool Unique(string text, string block)
+		{
+			var needle = "\n" + block + "\n";
+			var lines = "\n" + text + "\n";
+			var start = lines.IndexOf(needle, StringComparison.Ordinal);
+			return start >= 0 && lines.IndexOf(needle, start + 1, StringComparison.Ordinal) < 0;
+		}
+
+		void Apply(string name, string original, bool matches, params Edit[] edits)
+		{
+			var path = edits[0].Path;
+			var text = scripts.GetValueOrDefault(path, original);
+			if (!matches || edits.Any(e => !Unique(text, e.Marker)))
+			{
+				log($"IAS 跳过{name}适配：官方脚本结构已变化或无法唯一匹配，保留官方逻辑。");
+				return;
+			}
+			text = "\n" + text + "\n";
+			foreach (var edit in edits)
+				text = text.Replace("\n" + edit.Marker + "\n", "\n" + edit.Replacement + "\n", StringComparison.Ordinal);
+			scripts[path] = text[1..^1];
+			log($"IAS 已启用{name}适配。");
+		}
+
+		var host = Read(MenuHost);
+		var allocator = Read(Allocate);
+		var active = Unique(host, "def active_nodes(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None):");
+		Apply("扩展顶点预览", host, active && Unique(host, """
+			    src=positions(d,u(d,92))[u(d,m+60)]
+			    off=0;fields={}
+			    sizes={0:4,1:8,2:12,3:16,4:4,30:4,28:4,35:8,33:4}
+			    for j in range(u(d,src+328)):
+			        ty,fmt,idx=st.unpack_from('<3I',d,src+8+j*20)
+			        if fmt not in sizes or (ty in (6,7) and (idx or ty in fields)):
+			            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+			"""), ExtendedPreview);
+		Apply("空 LOD ", allocator, Unique(host, "        self.key=key;self.d=d;self.gpu=bytearray(gpu)") &&
+			Unique(host, """
+			        lod=d[u(d,48):tf];gs=positions(lod,0);newmeshes=list(range(self.oldmesh,len(self.meshes)))
+			        if len(gs)==1: raw+=expand_lod(lod,newmeshes)
+			        else:
+			            chunks=[];draw_groups=0
+			""") && Unique(host, "            assert draw_groups==1") &&
+			Unique(allocator, "                    try:preview(h,targets);cache[key]=True\n" + RejectEmptyLod.Marker),
+			CheckLod, RejectEmptyLod);
+		if (!repairSkin) return;
+		Apply("重复骨骼索引权重", host, active &&
+			Unique(Read("ordinary.py"), "        gpu = bytearray(gpu)\n        units[uid] = main,stream,gpu") &&
+			Unique(host, """
+			    idx=np.ndarray((nv,4),dtype='u1',buffer=gpu,offset=v+fields[6][1],strides=(stride,1))
+			    scalar=fields[7][0]==0
+			    wt=np.ndarray((nv,1 if scalar else 4),dtype='<f4' if scalar else '<f2',buffer=gpu,offset=v+fields[7][1],strides=(stride,4 if scalar else 2))
+			""") &&
+			Unique(host, "        mapping=draw_palette(palette,group)") &&
+			Unique(host, "            edit_weights(wt,used,w)") && Unique(host, """
+			        used=used.astype('i8')+vo
+			        w=wt[used]
+			        if not np.isfinite(w).all() or (w<0).any():raise ValueError(f'分组 {group} 含非法权重')
+			        if not scalar and not (w>0).any(axis=1).all():
+			            raise ValueError(f'分组 {group} 含无有效骨骼权重的顶点')
+			"""), RepeatedSkinIndex);
+	}
+
 	private static readonly Edit AiriColors = new("convert.py", "if __name__=='__main__':\n", """
 				if __name__=='__main__':
 				    from hd2mm_legacy_roles import configure_airi
@@ -142,6 +231,50 @@ internal static class IasLegacyRoleCompatibility
 				                if slot(previous) >= slot(stem) or not (is_material_overlay(units[key], data, materials) or is_wendy_patch_override(previous, stem)):
 				""");
 	private const string MenuHost = "converter/native_menu_host.py";
+	// Only on an explicit retry, in ordinary.py's private writable GPU copy.
+	// The fourth slot is unused padding. Never infer a joint from conflicting indices.
+	private static readonly Edit RepeatedSkinIndex = new(MenuHost, "        w=wt[used]", """
+			        w=wt[used]
+			        if edit_weights is not None and stride==56 and fields.get(7)==(35,44) and fields.get(6)==(28,52):
+			            empty=(w==0).all(axis=1)
+			            if empty.any():
+			                slots0=idx[used[empty]]
+			                if (slots0[:,:3]==slots0[:,:1]).all() and (slots0[:,3]==0).all() and (slots0[:,0]<len(mapping)).all():
+			                    wt[used[empty],0]=1
+			                    w=wt[used]
+			""");
+	// Reject only this candidate. The official allocator retries other hosts and
+	// restores stock equipment if the complete preview cannot be assigned.
+	private const string Allocate = "converter/allocate.py";
+	private static readonly Edit CheckLod = new(Allocate, """
+			            def preview(h,targets):
+			                host=Host(namespace,h,*read_stock(arc,h),draw_cache=draw_cache)
+			""", """
+			            from native_menu_host import u as read_u32
+			            class EmptyPreviewLod(Exception): pass
+			            def preview(h,targets):
+			                host=Host(namespace,h,*read_stock(arc,h),draw_cache=draw_cache)
+			                stock=host.d
+			                start=read_u32(stock,48)
+			                if 0 < start and start+4 <= read_u32(stock,52) <= len(stock) and read_u32(stock,start)==0:
+			                    raise EmptyPreviewLod()
+			""");
+	private static readonly Edit RejectEmptyLod = new(Allocate, "                    except PreviewCapacityError as exc:", """
+			                    except EmptyPreviewLod:
+			                        cache[key]=False
+			                    except PreviewCapacityError as exc:
+			""");
+	// Menu and first-person node collection can retain the entire palette. Never
+	// use it as evidence of positive weights or skip the official weight editor.
+	private static readonly Edit ExtendedPreview = new(MenuHost, "    off=0;fields={}", """
+			    if edit_weights is None and positive_nodes is None and u(d,src+328) in (8,9):
+			        layout=[st.unpack_from('<3I',d,src+8+j*20) for j in range(u(d,src+328))]
+			        prefix=[(0,2,0),(1,30,0),(4,33,0),(4,33,1)]
+			        suffix=[(7,35,0),(6,28,0),(6,28,1),(6,24,2)]
+			        if (u(d,src+356),layout) in ((56,prefix+suffix),(60,prefix+[(4,33,2)]+suffix)):
+			            return set(pal)
+			    off=0;fields={}
+			""");
 	private static readonly Edit MilfyPreview = new(MenuHost, "        donor_count=u(d,u(d,52))", """
 				        from hd2mm_legacy_roles import milfy_preview_nodes
 				        nodes=milfy_preview_nodes(self,target,d,m,palette,pal,nodes)

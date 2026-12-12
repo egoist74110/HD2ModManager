@@ -2021,6 +2021,40 @@ public sealed class IasDeploymentTests
 			throw new NotSupportedException();
 	}
 
+	[Fact]
+	public async Task RequiredAppearanceIsTrialConvertedAndRepairNeedsConfirmationWithoutRebuilding()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		var folder = Path.Combine(fixture.Root, "bundle");
+		var dir = Directory.CreateDirectory(Path.Combine(folder, "base")).FullName;
+		File.WriteAllText(Path.Combine(dir, "1234567890abcdef.patch_0"), "base");
+		var extra = Directory.CreateDirectory(Path.Combine(folder, "trim")).FullName;
+		var fabric = Directory.CreateDirectory(Path.Combine(folder, "fabric")).FullName;
+		File.WriteAllText(Path.Combine(fabric, "1234567890abcdef.patch_0"), "fabric");
+		File.WriteAllText(Path.Combine(extra, "1234567890abcdef.patch_0"), "trim");
+		File.WriteAllText(Path.Combine(folder, "manifest.json"), $$"""
+			{"Version":1,"Guid":"{{Guid.NewGuid()}}","Name":"Example","Options":[
+			  {"Name":"Main","Description":"MUST SELECT","Include":["base","fabric"]},
+			  {"Name":"Trim","Include":["trim"]}]}
+			""");
+		var source = await fixture.Service.ImportLibraryModAsync(folder, "示例", default);
+		fixture.Worker.ConvertFailure = input => input.RepairRepeatedSkinIndex ? null : "分组 0 含无有效骨骼权重的顶点";
+		int prompts = 0;
+		fixture.Service.OptionChooser = (prompt, _) =>
+		{
+			prompts++;
+			Assert.True(prompt.Verified);
+			Assert.Equal("Main", Assert.Single(prompt.Options, o => o.Required).Name);
+			Assert.Contains("权重", prompt.Description);
+			return Task.FromResult<string[]?>(prompt.Preselected.ToArray());
+		};
+		await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(source.ModId, true, client, default);
+		Assert.Equal(1, prompts);
+		Assert.Equal(2, fixture.Worker.Conversions.Count);
+		Assert.True((await fixture.Service.LoadModsAsync(default)).Nodes.ContainsKey(new(source.ModId)));
+	}
+
 	private sealed class Fixture : IDisposable
 	{
 		internal string Root { get; } = Path.Combine(Path.GetTempPath(), "ias-deploy-tests", Guid.NewGuid().ToString("N"));

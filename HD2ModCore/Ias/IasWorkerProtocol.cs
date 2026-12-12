@@ -4,6 +4,7 @@ public sealed record IasNativeRoleInputs(string Model, string? Companion)
 {
 	/// <summary>用户在官方转换器 options 列表里选定的分支键；为 null 表示没选过。</summary>
 	public string[]? Branches { get; init; }
+	public bool RepairRepeatedSkinIndex { get; init; }
 }
 
 /// <summary>官方转换器 options 列表里的一项。<see cref="Conflicts"/> 是与它互斥的其它项的键。</summary>
@@ -13,6 +14,9 @@ public sealed record IasConversionOption(string Key, string Name, string[]? Conf
 	public string? PreviewPath { get; init; }
 	public string? Notes { get; init; }
 	public string? ParentKey { get; init; }
+	public bool Required { get; init; }
+	public bool Exclusive { get; init; }
+	public string? Unavailable { get; init; }
 }
 
 /// <summary>官方 2.0 客户端输入检查器对一个路径的分类：rig / ready / ordinary / model / unsupported。</summary>

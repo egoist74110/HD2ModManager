@@ -79,6 +79,22 @@ public sealed class IasOptionPromptViewModelTests
     }
 
     [Fact]
+    public void TrialSelectionLocksRequiredAndBlockedItemsAndInvalidatesVerificationOnSwitch()
+    {
+        var card = new IasOptionPromptViewModel(new("角色", "试转成功",
+            [new("m","Main") { Required = true, ParentKey = "root" },
+             new("x","extra") { Unavailable = "非护甲", ParentKey = "root" },
+             new("a","Red") { GroupTitle = "Color", Exclusive = true, ParentKey = "color" },
+             new("b","Blue") { GroupTitle = "Color", Exclusive = true, ParentKey = "color" }],
+            false, ["m","a"]) { Verified = true }, 1, 1);
+        Assert.Equal("使用试转成品", card.ConfirmText);
+        Assert.All(card.Groups[0].Options, item => Assert.False(item.ToggleCommand.CanExecute(null)));
+        card.Groups[1].Options[1].ToggleCommand.Execute(null);
+        Assert.Equal(["m","b"], card.SelectedKeys);
+        Assert.Equal("开始转换", card.ConfirmText);
+    }
+
+    [Fact]
     public async Task SkippingReturnsNull()
     {
         var card = Create([new("0", "A")]);

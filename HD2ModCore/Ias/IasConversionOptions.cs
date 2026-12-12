@@ -7,6 +7,7 @@ public sealed record IasOptionPrompt(string RoleName, string Reason, IReadOnlyLi
 	IReadOnlyList<string> Preselected)
 {
 	public bool SingleChoice { get; init; }
+	public bool Verified { get; init; }
 	public string? Description { get; init; }
 }
 

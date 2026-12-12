@@ -171,6 +171,15 @@ public sealed class IasPageViewModelTests
             });
         }
 
+        var trial = new IasOptionPromptViewModel(new("示例护甲", "当前组合已试转成功",
+            [new("m","Main") { Required = true, ParentKey = "root" },
+             new("x","Extra") { Unavailable = "含 IAS 不支持的非护甲资源", ParentKey = "root" },
+             .. Enumerable.Range(1,3).SelectMany(i => new[] { "白色","黑色" }.Select(color =>
+                new IasConversionOption(i + color, color) { GroupTitle = $"配色 {i}", ParentKey = i.ToString(), Exclusive = true }))],
+            false, ["m","1白色","2白色","3白色"]) { Verified = true, Description = "已在转换副本中推断缺失的蒙皮权重，动作效果可能有差异。" }, 1, 1);
+        Save("appearance-trial", "当前组合已试转成功", additional: ["使用试转成品", "Main · 必选", "配色 1 · 单选"],
+            interact: canvas => ((FrameworkElement)canvas.Child).DataContext = new { HasOptionPrompt = true, OptionPrompt = trial });
+
         const string armorCarrierLabel = "头盔并进护甲（只占护甲位，不用穿头盔）";
         const string helmetCarrierLabel = "头盔带全身（需同时穿目标护甲和头盔）";
         var conversionRow = page.Characters.Single(item => item.Id == roles[0].Id);

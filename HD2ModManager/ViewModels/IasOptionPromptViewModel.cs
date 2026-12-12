@@ -10,14 +10,15 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     public IasOptionPromptViewModel(IasOptionPrompt prompt, int position, int total)
     {
         RoleName = prompt.RoleName;
-        Title = prompt.Reason;
+        _prompt = prompt;
         Description = prompt.Description ?? (prompt.SingleChoice ? "这次只转换选中的玩家模型。" : "转换前请选一下要转换的外观，选的内容会记在这个角色上。");
         Retry = prompt.Retry;
         PositionText = total > 1 ? $"第 {position} / {total} 个" : "";
         Groups = prompt.SingleChoice ? [new("选一个", true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);
         // 上次的选择优先；没有时，作者在选项名里标了「必选」的默认勾上（如 Airi 的 RS89 模型和默认配色）。
-        foreach (var option in Groups.SelectMany(group => group.Options).Where(option => prompt.Preselected.Count > 0
-            ? prompt.Preselected.Contains(option.Key) : !prompt.SingleChoice && !option.FromLibrary && IsMarkedRequired(option.Name)))
+        foreach (var option in Groups.SelectMany(group => group.Options).Where(option => option.Required ||
+            (prompt.Preselected.Count > 0 ? prompt.Preselected.Contains(option.Key) :
+                !prompt.SingleChoice && !option.FromLibrary && IsMarkedRequired(option.Name))))
             option.SetSelected(true);
         ConfirmCommand = new(_ => _result.TrySetResult([.. SelectedKeys]), _ => CanConfirm);
         SkipCommand = new(_ => _result.TrySetResult(null));
@@ -28,7 +29,8 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     {
         if (options.Count > 0 && options.All(item => item.ParentKey != null))
             return [.. options.GroupBy(item => item.ParentKey).Select(group =>
-                new IasOptionGroupViewModel(group.First().GroupTitle ?? "独立选项", false, group.ToArray(), this))];
+                new IasOptionGroupViewModel((group.First().GroupTitle ?? "独立选项") +
+                    (group.First().Exclusive ? " · 单选" : " · 可多选"), group.First().Exclusive, group.ToArray(), this))];
         var groups = IasOptionGroups.Split(options);
         var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
         var list = groups.Where(IasOptionGroups.IsExclusive)
@@ -41,7 +43,12 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
         name.Contains("必选", StringComparison.Ordinal) || name.Contains("required", StringComparison.OrdinalIgnoreCase);
 
     public string RoleName { get; }
-    public string Title { get; }
+    private readonly IasOptionPrompt _prompt;
+    private bool Unchanged => SelectedKeys.ToHashSet().SetEquals(_prompt.Preselected);
+    private bool Verified => _prompt.Verified && Unchanged;
+    public string Title => (_prompt.Verified || Retry) && !Unchanged ? "已调整外观，需重新转换" : _prompt.Reason;
+    public string ConfirmText => Verified ? "使用试转成品" : "开始转换";
+    public bool ShowQuickConfirm => Verified && Groups.Count > 3;
     public string Description { get; }
     public bool Retry { get; }
     public string PositionText { get; }
@@ -54,15 +61,18 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     public IEnumerable<string> SelectedKeys => Groups.SelectMany(group => group.Options).Where(option => option.IsSelected)
         .Select(option => option.Key);
 
-    public bool CanConfirm => SelectedKeys.Any();
+    public bool CanConfirm => SelectedKeys.Any() && !(Retry && Unchanged);
 
-    public string HintText => Retry ? "上次的选择官方不接受，请调整后再试。" :
+    public string HintText => Verified ? "确认后直接使用试转成品。" : Retry && Unchanged ? "上次的选择官方不接受，请调整后再试。" :
         CanConfirm ? "选好了，点「开始转换」。" : "请先选一项。";
 
     internal void Refresh()
     {
         OnPropertyChanged(nameof(CanConfirm));
         OnPropertyChanged(nameof(HintText));
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(ConfirmText));
+        OnPropertyChanged(nameof(ShowQuickConfirm));
         ConfirmCommand.RaiseCanExecuteChanged();
     }
 
@@ -95,12 +105,13 @@ public sealed class IasOptionItemViewModel : BaseViewModel
         _option = option;
         _owner = owner;
         IsExclusive = exclusive;
-        ToggleCommand = new(_ => Toggle());
+        ToggleCommand = new(_ => Toggle(), _ => !Required && _option.Unavailable is null);
     }
 
     internal IasOptionGroupViewModel? Group { get; init; }
     public string Key => _option.Key;
-    public string Name => _option.Name;
+    public string Name => Required ? _option.Name + " · 必选" : _option.Name;
+    public bool Required => _option.Required;
     internal bool FromLibrary => _option.ParentKey != null;
     public string? PreviewPath => _option.PreviewPath;
     public bool HasPreview => PreviewPath != null;
@@ -116,11 +127,11 @@ public sealed class IasOptionItemViewModel : BaseViewModel
     }
 
     /// <summary>已选的项与它互斥（可叠加项的情形）。互斥组内用单选切换，不会置灰。</summary>
-    public bool IsBlocked => !IsExclusive && !_selected && OwnerSelectedConflicts();
+    public bool IsBlocked => _option.Unavailable != null || (!IsExclusive && !_selected && OwnerSelectedConflicts());
 
-    public string? BlockedText => IsBlocked ? "与已选的项互斥" : null;
+    public string? BlockedText => _option.Unavailable ?? (IsBlocked ? "与已选的项互斥" : null);
 
-    internal void SetSelected(bool value) => IsSelected = value;
+    internal void SetSelected(bool value) => IsSelected = value && _option.Unavailable is null;
 
     private void RefreshBlocked()
     {
@@ -134,7 +145,7 @@ public sealed class IasOptionItemViewModel : BaseViewModel
 
     private void Toggle()
     {
-        if (IsBlocked) return;
+        if (IsBlocked || Required) return;
         if (IsExclusive)
         {
             foreach (var other in Group!.Options) other.IsSelected = other == this;

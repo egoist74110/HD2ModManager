@@ -134,6 +134,9 @@ internal sealed class IasModTransaction : IDisposable
 			var isRoot = roots.Contains(id);
 			var targetId = mapping[id];
 			nodes.TryGetValue(targetId, out var existingNode);
+			if (isRoot && existingNode is not null && label is null && replacement is null && roleReplacement is null &&
+				existingNode.Metadata.IsLogicalContainer && !IasLibraryScan.IsMarked(existingNode))
+				throw new InvalidOperationException($"库中已有同编号的「{existingNode.Metadata.Name}」。如要转换库里的版本，请在 IAS 页点「从库里选 Mod 转 IAS」。原包未覆盖。");
 			if (existingNode is not null && !owned.Contains(targetId) && !reclaimable.Contains(targetId))
 				throw new InvalidOperationException($"IAS 主包和库里的「{existingNode.Metadata.Name}」使用了同一个 Mod 编号，无法安全覆盖。");
 			var existingPath = existingNode is null ? null : ModPath(existingNode.RelativePath);

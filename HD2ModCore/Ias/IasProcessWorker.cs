@@ -107,6 +107,11 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		}
 		var output = await stdout.ConfigureAwait(false);
 		var diagnostics = (await stderr.ConfigureAwait(false)).Trim();
+		// The official conversion workspace is transient. Keep probe diagnostics after cleanup.
+		if (request.Command == "convert-official-role")
+			foreach (var line in diagnostics.Split('\n'))
+				if (line.StartsWith("IAS 跳过", StringComparison.Ordinal) || line.StartsWith("IAS 已启用", StringComparison.Ordinal))
+					IasTiming.Record(line.TrimEnd(), TimeSpan.Zero);
 		foreach (var line in readOnly ? [] : diagnostics.Split('\n'))
 		{
 			// worker 用 "IAS计时\t阶段\t毫秒" 报告内部各步耗时。

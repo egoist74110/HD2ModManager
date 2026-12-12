@@ -10,6 +10,24 @@ namespace HD2ModCore.Tests;
 public sealed class ModExporterTests
 {
 	[Fact]
+	public void IasRecommendationUsesResourceSetsAndPreservesExistingColor()
+	{
+		ModExporter.Appearance Item(string key, string? group = null) =>
+			new(new(key, key) { ParentKey = group ?? "root", GroupTitle = group, Notes = key == "base" ? "MUST SELECT" : null }, []);
+		var items = ModExporter.ClassifyAppearances([Item("base"), Item("other"), Item("a","color"), Item("b","color"),
+			Item("x","details"), Item("y","details")], new()
+		{
+			["base"] = [new(0xe0a48d0be9a7453f, 1)], ["other"] = [new(42, 2)],
+			["a"] = [new(0xcd4238c6a0c69e32, 3)], ["b"] = [new(0xcd4238c6a0c69e32, 3)],
+			["x"] = [new(0xcd4238c6a0c69e32, 4)], ["y"] = [new(0xcd4238c6a0c69e32, 5)]
+		});
+		Assert.Equal(["base", "b", "x", "y"], ModExporter.Recommend(items, ["other", "b", "x", "y"]));
+		Assert.False(ModExporter.ValidAppearance(items, ["base", "other"]));
+		Assert.False(ModExporter.ValidAppearance(items, ["base", "a", "b"]));
+		Assert.False(ModExporter.ValidAppearance(items, ["a"]));
+	}
+
+	[Fact]
 	public async Task IasAppearanceKeepsIncludesTogetherAndRenumbersSidecars()
 	{
 		var root = Directory.CreateTempSubdirectory("ias-appearance-").FullName;

@@ -891,7 +891,7 @@ public sealed class IasModuleService(
         }
         try
         {
-            progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
+            progress.Report(new($"正在检查外观并试转「{name}」…", null, null, true));
             var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(sourceId, true, officialDirectory, ct).ConfigureAwait(false);
             return warning is null ? [] : [warning];
         }

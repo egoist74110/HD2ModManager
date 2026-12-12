@@ -319,36 +319,73 @@ public sealed partial class IasDeploymentService
 	private async Task<(string[], string?)> ConvertAppearanceAsync(ModExporter exporter, ModExporter.Appearance[] items,
 		ModNode original, LibrarySnapshot snapshot, string officialDirectory, IasModTransaction tx, string output, CancellationToken token)
 	{
-		var keys = ReadSelection(original.Id.Value);
+		items = await exporter.InspectAppearancesAsync(items, token).ConfigureAwait(false);
+		var options = items.Select(i => i.Option).ToArray();
+		if (options.FirstOrDefault(o => o.Required && o.Unavailable != null) is { } blocked)
+			throw new InvalidOperationException($"必选项「{blocked.Name}」{blocked.Unavailable}，无法完整转换。");
+		if (options.All(o => o.Unavailable != null))
+			throw new InvalidOperationException("没有 IAS 支持的护甲选项。");
+		var saved = ReadSelection(original.Id.Value);
+		var reuse = ModExporter.ValidAppearance(items, saved);
+		var keys = reuse ? saved! : ModExporter.Recommend(items, ModExporter.InitialAppearance(items, original, snapshot,
+			(_optionActivations ?? CoreServices.CreateOptionActivationStore(_paths)).CreateSnapshot(), token));
+		var preview = !reuse && keys.Length > 0 && options.Any(o => o.Exclusive || o.Required || o.Unavailable != null);
+		var ask = !reuse && !preview;
+		var repaired = false;
 		string? rejection = null;
+		string? warning = null;
 		while (true)
 		{
 			token.ThrowIfCancellationRequested();
-			if (rejection != null || !ModExporter.ValidAppearance(items, keys))
+			if (ask)
 			{
 				var choose = OptionChooser ?? throw new InvalidOperationException("请在 IAS 页面选择要转换的外观。");
-				var initial = rejection != null ? keys! : ModExporter.InitialAppearance(items, original, snapshot,
-					(_optionActivations ?? CoreServices.CreateOptionActivationStore(_paths)).CreateSnapshot(), token);
-				keys = await choose(new(original.Metadata.Name, rejection ?? "选择要转换的外观",
-					[.. items.Select(item => item.Option)], rejection != null, initial)
-					{ Description = "请只勾选护甲外观需要的内容。可以多选，切换配色时请取消原来的选择。" }, token)
-					.ConfigureAwait(false) ?? throw new OperationCanceledException("已跳过这个 Mod。");
+				var ready = File.Exists(output);
+				var title = rejection ?? (ready ? "当前组合已试转成功" : "选择要转换的外观");
+				var description = repaired
+					? "已在转换副本中推断缺失的蒙皮权重，动作效果可能有差异。确认后使用修复版，跳过则不安装。"
+					: "必选项已勾选。单选组点击即可换款，其他选项可叠加。灰色项无法用于 IAS。";
+				var next = await choose(new(original.Metadata.Name, title, options, rejection != null, keys)
+					{ Description = description, Verified = ready }, token).ConfigureAwait(false)
+					?? throw new OperationCanceledException("已跳过这个 Mod。");
+				if (!ModExporter.ValidAppearance(items, next)) throw new InvalidDataException("外观选项已失效，请重新选择。");
+				if (ready && keys.ToHashSet().SetEquals(next)) return (keys, warning);
+				if (ready) IasFileTree.Delete(output);
+				keys = next;
+				rejection = null;
+				repaired = false;
 			}
-			var selected = await exporter.ExportAppearanceAsync(items, keys!, tx.Work, token).ConfigureAwait(false);
+			var selected = await exporter.ExportAppearanceAsync(items, keys, tx.Work, token).ConfigureAwait(false);
+			Task<string?> Convert(bool repair) => RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game,
+				officialDirectory, string.Empty, tx.Backup, output, string.Empty, "2.0")
+				{ NativeRole = new(selected, null) { RepairRepeatedSkinIndex = repair } }, token);
 			try
 			{
-				var warning = await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, officialDirectory,
-					string.Empty, tx.Backup, output, string.Empty, "2.0") { NativeRole = new(selected, null) }, token).ConfigureAwait(false);
-				return (keys!, warning);
+				try { warning = await Convert(false).ConfigureAwait(false); }
+				catch (InvalidOperationException e) when (OptionChooser != null && e.Message.Contains("含无有效骨骼权重的顶点"))
+				{
+					if (File.Exists(output)) IasFileTree.Delete(output);
+					warning = await Convert(true).ConfigureAwait(false);
+					repaired = true;
+				}
+				if (!preview && !repaired) return (keys, warning);
 			}
-			catch (InvalidOperationException error) when (OptionChooser != null &&
-				(error.Message.Contains("护甲外观以外的资源", StringComparison.Ordinal) ||
-				 error.Message.Contains("互相覆盖的 Patch", StringComparison.Ordinal)))
+			catch (InvalidOperationException e) when (OptionChooser != null &&
+				(e.Message.Contains("护甲外观以外的资源") || e.Message.Contains("互相覆盖的 Patch") ||
+				 e.Message.Contains("蒙皮读取失败") || e.Message.Contains("此包没有护甲模型") ||
+				 e.Message.Contains("互相冲突的资源")))
 			{
-				rejection = error.Message;
-				IasFileTree.Delete(selected);
 				if (File.Exists(output)) IasFileTree.Delete(output);
+				var failed = items.FirstOrDefault(i => keys.Contains(i.Option.Key) &&
+					i.Units.Any(id => e.Message.Contains(id.ToString("x16"), StringComparison.OrdinalIgnoreCase)))?.Option;
+				if (failed?.Required == true && e.Message.Contains("蒙皮读取失败"))
+					throw new InvalidOperationException($"必选项「{failed.Name}」的蒙皮无法安全转换。更换配色无法解决。\n{e.Message}", e);
+				rejection = failed is null ? e.Message :
+					$"「{failed.GroupTitle} {failed.Name}」未能转换。请换一个选项，其他选择已保留。\n{e.Message}";
 			}
+			finally { IasFileTree.Delete(selected); }
+			preview = false;
+			ask = true;
 		}
 	}
 

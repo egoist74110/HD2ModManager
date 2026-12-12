@@ -120,7 +120,12 @@
                     IsVisibleChanged="OptionPromptVisibilityChanged"
                     BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Background="{StaticResource SurfaceCard}">
                 <StackPanel Margin="14,12,14,0" DataContext="{Binding OptionPrompt}">
-                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap"/>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="{Binding ConfirmText}" Command="{Binding ConfirmCommand}"
+                                Visibility="{Binding ShowQuickConfirm, Converter={StaticResource BoolToVis}}"
+                                Style="{StaticResource AppPrimaryButton}" Margin="12,0,0,0"/>
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
                     <TextBlock Text="{Binding Description}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <TextBlock Text="{Binding RoleName}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0"/>
                     <ItemsControl ItemsSource="{Binding Groups}">
@@ -144,7 +149,7 @@
                     </ItemsControl>
                     <Border BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,12" Margin="0,4,0,0">
                         <DockPanel LastChildFill="False">
-                            <Button Content="开始转换" DockPanel.Dock="Right" Style="{StaticResource AppPrimaryButton}" Command="{Binding ConfirmCommand}"/>
+                            <Button Content="{Binding ConfirmText}" DockPanel.Dock="Right" Style="{StaticResource AppPrimaryButton}" Command="{Binding ConfirmCommand}"/>
                             <Button Content="跳过这个" DockPanel.Dock="Right" Style="{StaticResource AppSecondaryButton}" Command="{Binding SkipCommand}" Margin="0,0,8,0"/>
                             <TextBlock Text="{Binding HintText}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center"/>
                         </DockPanel>

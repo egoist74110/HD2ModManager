@@ -16,6 +16,84 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 	private readonly string _root = Directory.CreateTempSubdirectory("ias-anchors-").FullName;
 	private string WorkerPath => Path.Combine(_root, "Assets", "Patch", "Worker.zip");
 
+	private const string HostPath = "converter/native_menu_host.py";
+	private const string AllocatorPath = "converter/allocate.py";
+	private const string Host = """
+		def active_nodes(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None):
+		    src=positions(d,u(d,92))[u(d,m+60)]
+		    off=0;fields={}
+		    sizes={0:4,1:8,2:12,3:16,4:4,30:4,28:4,35:8,33:4}
+		    for j in range(u(d,src+328)):
+		        ty,fmt,idx=st.unpack_from('<3I',d,src+8+j*20)
+		        if fmt not in sizes or (ty in (6,7) and (idx or ty in fields)):
+		            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+		    idx=np.ndarray((nv,4),dtype='u1',buffer=gpu,offset=v+fields[6][1],strides=(stride,1))
+		    scalar=fields[7][0]==0
+		    wt=np.ndarray((nv,1 if scalar else 4),dtype='<f4' if scalar else '<f2',buffer=gpu,offset=v+fields[7][1],strides=(stride,4 if scalar else 2))
+		        mapping=draw_palette(palette,group)
+		        used=used.astype('i8')+vo
+		        w=wt[used]
+		        if not np.isfinite(w).all() or (w<0).any():raise ValueError(f'分组 {group} 含非法权重')
+		        if not scalar and not (w>0).any(axis=1).all():
+		            raise ValueError(f'分组 {group} 含无有效骨骼权重的顶点')
+		            edit_weights(wt,used,w)
+		        self.key=key;self.d=d;self.gpu=bytearray(gpu)
+		        lod=d[u(d,48):tf];gs=positions(lod,0);newmeshes=list(range(self.oldmesh,len(self.meshes)))
+		        if len(gs)==1: raw+=expand_lod(lod,newmeshes)
+		        else:
+		            chunks=[];draw_groups=0
+		            assert draw_groups==1
+		""";
+	private const string Allocator = """
+		            def preview(h,targets):
+		                host=Host(namespace,h,*read_stock(arc,h),draw_cache=draw_cache)
+		                    try:preview(h,targets);cache[key]=True
+		                    except PreviewCapacityError as exc:
+		""";
+	private const string Ordinary = "        gpu = bytearray(gpu)\n        units[uid] = main,stream,gpu";
+
+	[Theory]
+	[InlineData("unrelated", true, true, true)]
+	[InlineData("idx or ty in fields", false, true, true)]
+	[InlineData("assert draw_groups==1", true, false, true)]
+	[InlineData("含无有效骨骼权重的顶点", true, true, false)]
+	[InlineData("gpu = bytearray(gpu)", true, true, false)]
+	[InlineData("self.d=d", true, false, true)]
+	[InlineData("wt=np.ndarray", true, true, false)]
+	[InlineData("except PreviewCapacityError", true, false, true)]
+	public void SharedFixesFollowIndependentCodePaths(string change, bool vertex, bool lod, bool skin)
+	{
+		string Update(string text) => text.Replace(change, "changed").ReplaceLineEndings("\r\n");
+		WriteZip(WorkerPath, (HostPath, Update(Host)), (AllocatorPath, Update(Allocator)),
+			("ordinary.py", Update(Ordinary)), ("unrelated.txt", Guid.NewGuid().ToString()));
+		var original = File.ReadAllBytes(WorkerPath);
+		var staged = Assert.IsType<StagedWorker>(Stage(_root, null, _root, Assert.Fail, repairSkin: true));
+		Assert.Equal(Adaptation.None, staged.Role);
+		using var zip = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
+		using var menu = new StreamReader(zip.GetEntry(HostPath)!.Open());
+		using var allocation = new StreamReader(zip.GetEntry(AllocatorPath)!.Open());
+		var script = menu.ReadToEnd();
+		var allocator = allocation.ReadToEnd();
+		Assert.Equal(vertex, script.Contains("return set(pal)"));
+		Assert.Equal(skin, script.Contains("wt[used[empty],0]=1"));
+		Assert.Equal(lod, allocator.Contains("read_u32(stock,start)==0"));
+		Assert.Equal(lod, allocator.Contains("except EmptyPreviewLod:"));
+		Assert.Equal(original, File.ReadAllBytes(WorkerPath));
+	}
+
+	[Fact]
+	public void AmbiguousPreviewMarkerAndMissingAllocatorDoNotStageOrEnableRepairOnFirstAttempt()
+	{
+		WriteZip(WorkerPath, (HostPath, Host + "\n    off=0;fields={}"), ("ordinary.py", Ordinary));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string,string>();
+		var messages = new List<string>();
+		ApplySharedEdits(archive, scripts, false, messages.Add);
+		Assert.Empty(scripts);
+		Assert.Equal(2, messages.Count);
+		Assert.All(messages, message => Assert.Contains("跳过", message));
+	}
+
 	[Theory]
 	[InlineData(Worker200, Adaptation.AiriLegacy, Adaptation.Milfy)]
 	[InlineData(Worker202, Adaptation.AiriColorChoice, Adaptation.None)]
