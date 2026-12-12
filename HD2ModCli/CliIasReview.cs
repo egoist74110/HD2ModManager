@@ -119,7 +119,7 @@ internal static class CliIasReview
 			var motion = await RegressionMotion.ReadAsync(gameData, boneNames, token).ConfigureAwait(false);
 
 			stage = "回读";
-			var readback = await RegressionPatch.ReadAsync(files, boneNames, token, requireLayout: false).ConfigureAwait(false);
+			var readback = await RegressionPatch.ReadAsync(Path.Combine(files, "Files"), boneNames, token, requireLayout: false).ConfigureAwait(false);
 			units = readback.Units;
 			var (fromCompanion, derived) = RegressionIas.AttachProfiles(readback.Surfaces, profiles);
 			details.Add($"骨架资料 · 伴生包 rigbin {fromCompanion} 套，按 Unit 变换表推出 {derived} 套（保留 IAS 自带骨长，只套用原版旋转）");

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from ias_patch_payloads import decode, encode
+import preview_capacity
 from hd2_system import (  # type: ignore
     armor_cleanup,
     author_credit,
@@ -33,6 +34,7 @@ from hd2_system import (  # type: ignore
 from ias_physics.format_v1 import build as physbone_build
 from pmx_contacts import body_colliders as pmx_body_colliders, strip_links as pmx_strip_links
 from pmx_swing import apply_motion as apply_pmx_motion
+from source_motion import FLEXIBLE, RIGID, source_chain
 from project_identity import owner_id, point_id, project_filename
 
 UNIT_TYPE = 0xE0A48D0BE9A7453F
@@ -145,6 +147,7 @@ def build_domain_chains(
     fixed_dt: float = IAS_DEFAULT_FIXED_DT,
     rest_world: dict | None = None,
     native_head_motion: bool = False,
+    warnings: list[str] | None = None,
 ) -> list[dict]:
     """Decompose jiggle bone forest consumed by this domain into disjoint HD2PHY1 chains."""
     by_bone = {row["bone"]: row for row in jiggle_rows}
@@ -185,6 +188,7 @@ def build_domain_chains(
                 roots.append(b)
 
     chains: list[dict] = []
+    approximations = {}
     for idx, root_bone in enumerate(roots):
         seq = [root_bone]
         cur = root_bone
@@ -195,6 +199,30 @@ def build_domain_chains(
 
         # Confirm at least one bone in seq is directly weighted in this domain
         if not any(b in weighted_bones_in_domain for b in seq):
+            continue
+
+        if any(by_bone[b].get("sourceJiggle") is not None for b in seq):
+            # A translation-only joint can terminate its parent's edge but
+            # cannot drive its own edge. Restart below it without adding bones.
+            start = 0
+            for end in range(len(seq) + 1):
+                if end < len(seq):
+                    params = by_bone[seq[end]].get("sourceJiggle")
+                    if params is None or params.get("flags", 0) & (FLEXIBLE | RIGID):
+                        continue
+                    if warnings is not None:
+                        warnings.append(f"Source {seq[end]} 未声明可用的摆动，已跳过该骨的底座平移或形变。")
+                segment = seq[start:end]
+                if segment:
+                    tip = seq[end] if end < len(seq) else by_bone[seq[-1]]["tipBone"]
+                    if tip is None:
+                        raise ValueError(f"IAS {domain_label} 物理链末端缺少对应节点：{segment[-1]}")
+                    suffix = f"_{start}" if start else ""
+                    chain = source_chain(f"{domain_label}_chain_{idx:02d}{suffix}", segment + [tip],
+                                         by_bone, rest_world or {}, fixed_dt, warnings, approximations)
+                    if chain is not None:
+                        chains.append(chain)
+                start = end + 1
             continue
 
         tip_name = by_bone[seq[-1]]["tipBone"]
@@ -251,6 +279,9 @@ def build_domain_chains(
                          native_head_motion, body_skirt_damping=domain_label == "body")
         chains.append(chain)
 
+    if warnings is not None:
+        for reason, roots in approximations.items():
+            warnings.append(f"Source {domain_label} {len(roots)} 条链（{'、'.join(roots)}）{reason}。")
     return chains
 
 
@@ -268,7 +299,7 @@ def _difference_name(value, fallback):
     return cleaned[:64].encode("utf-8")[:127].decode("utf-8", errors="ignore").strip() or fallback
 
 
-def fit_material_preview(domain_meta, domain_kind, warnings):
+def fit_material_preview(domain_meta, domain_kind, warnings, capacity=None):
     rows = domain_meta["authoredUnits"]
     choices = {}
     used = {}
@@ -299,6 +330,12 @@ def fit_material_preview(domain_meta, domain_kind, warnings):
             used[native] = used.get(native, 0) + nodes
     if omitted:
         region = "头盔" if domain_kind == "HELMET" else "身体"
+        if domain_meta.get("explicitVisibilitySelection"):
+            message = f"IAS {region}预览骨架容量不足，无法保留已选差分：{'、'.join(omitted)}。请减少差分后重试。"
+            if capacity is not None:
+                capacity.update(status="exceeded", adjustable=True, error=message, omitted=omitted,
+                                nodeLimit=IAS_PREVIEW_NODE_LIMIT)
+            raise ValueError(message)
         warnings.append(f"IAS 军械库预览骨架容量不足，{region}未导出这些差分：{'、'.join(omitted)}。")
     return [row for row in rows if (choice := row.get("visibilityChoice")) is None or choice["id"] in admitted]
 
@@ -475,11 +512,12 @@ def build_domain_package(
     jiggle_rows: list[dict],
     domain_kind: str,
     warnings: list[str],
+    capacity: dict,
     pmx_physics: dict | None = None,
 ) -> tuple[str, bool]:
     archive_hex = str(domain_meta["archive"]).lower()
     active_unit_ids = [int(x) for x in domain_meta["stockUnitIdsDecimal"]]
-    authored_units = fit_material_preview(domain_meta, domain_kind, warnings)
+    authored_units = fit_material_preview(domain_meta, domain_kind, warnings, capacity)
     point_units_by_native = {int(row["nativeUnitIdDecimal"]): row for row in domain_meta["pointUnits"]}
 
     objects = authored_objects({**domain_meta, "authoredUnits": authored_units}, domain_kind)
@@ -589,7 +627,7 @@ def build_domain_package(
         rest_world = {node["name"]: node["world"] for unit in unit_snapshots for node in unit["nodes"]}
         native_head_motion = domain_kind == "HELMET" and bool(pmx_physics and pmx_physics.get("nativeHeadMotion"))
         source_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(),
-                                            fixed_dt, rest_world, native_head_motion)
+                                            fixed_dt, rest_world, native_head_motion, warnings=warnings)
         dom_chains = source_chains + auto_chains
         if dom_chains:
             phys_authoring = copy.deepcopy(authoring_project)
@@ -597,6 +635,9 @@ def build_domain_package(
             phys_authoring["chains"] = dom_chains
             phys_authoring["colliders"] = domain_meta.get("autoColliders", [])
             phys_authoring["chain_links"] = domain_meta.get("autoChainLinks", [])
+            if source_chains and any(row.get("sourceJiggle") for row in jiggle_rows):
+                from source_contacts import add_body_contacts
+                add_body_contacts(phys_authoring, source_chains, jiggle_rows, rest_world, authored_units, warnings)
             if pmx_physics and source_chains:
                 phys_authoring["colliders"] = phys_authoring["colliders"] + pmx_body_colliders(
                     pmx_physics, source_chains, rest_world)
@@ -691,6 +732,7 @@ def build_domain_package(
                 # SDK 的预览配套，把项目身份和最终模型、消费者骨架一起绑定。
                 units = {entry.FileID: entry for entry in isolated_entries if entry.TypeID == UNIT_TYPE}
                 preview_models = {}
+                preview_rows = {}
                 for row in authored_units:
                     uid = published_by_object.get((authored_object_name(row), int(row["nativeUnitIdDecimal"])))
                     if uid is not None:
@@ -698,10 +740,11 @@ def build_domain_package(
                         with Path(row["previewModelPath"]).open(encoding="utf-8") as metadata:
                             entry.LoadedData = json.load(metadata, object_hook=lambda fields: SimpleNamespace(**fields))
                         preview_models[uid] = entry
+                        preview_rows[uid] = row
                 rig_name = compiled_phys["manifest"]["rig"]["file"]
-                preview = preview_transport.compile_preview(
+                preview = preview_capacity.compile_checked(
                     plan, phys_rig_doc, preview_models, rig_name, compiled_phys["files"][rig_name],
-                )
+                    preview_rows, capacity)
                 if preview is None or preview[0] != project_filename(project_id, archive_hex, "hd2preview"):
                     raise ValueError(f"IAS 共享物理无法生成项目预览配套：{archive_hex}")
                 compiled_phys["files"][preview[0]] = preview[1]
@@ -730,7 +773,8 @@ def build_domain_package(
     return str(member_rigonly_zip), False
 
 
-def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_name: str, rig_gender: str, with_physics: bool) -> list[str]:
+def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_name: str, rig_gender: str, with_physics: bool,
+         capacity: dict | None = None) -> list[str]:
     started = perf_counter()
     project_id = model_id.hex
     authored_manifest = json.loads((raw_dir / "authored_manifest.json").read_text(encoding="utf-8"))
@@ -784,9 +828,16 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
     companion_members = []
     physics_emitted = False
     warnings = []
+    if capacity is None:
+        capacity = {}
+    capacity["domains"] = [
+        dict(domain=key.upper(), archive=authored_manifest[key]["archive"], status="pending")
+        for key in ("body", "helmet") if (authored_manifest.get(key) or {}).get("authoredUnits")
+    ]
     for key, stock in (("body", stock_body), ("helmet", stock_helmet)):
         domain = authored_manifest.get(key)
         if domain and domain["authoredUnits"]:
+            current = next(item for item in capacity["domains"] if item["domain"] == key.upper())
             member, has_physics = build_domain_package(
                 project_id=project_id,
                 domain_meta=domain,
@@ -799,8 +850,11 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
                 jiggle_rows=jiggle_rows,
                 domain_kind=key.upper(),
                 warnings=warnings,
+                capacity=current,
                 pmx_physics=pmx_physics,
             )
+            if current["status"] == "pending":
+                current.update(status="no-preview", records=0, bytes=0)
             companion_members.append(member)
             physics_emitted |= has_physics
 

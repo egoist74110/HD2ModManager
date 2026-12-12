@@ -27,6 +27,9 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		        ty,fmt,idx=st.unpack_from('<3I',d,src+8+j*20)
 		        if fmt not in sizes or (ty in (6,7) and (idx or ty in fields)):
 		            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+		        fields[ty]=fmt,off;off+=sizes[fmt]
+		    if fields.get(6,(None,))[0]!=28 or fields.get(7,(None,))[0] not in (0,35):
+		        raise ValueError(f'网格 {target} 无法识别骨骼索引与权重格式 {fields.get(6)} / {fields.get(7)}')
 		    idx=np.ndarray((nv,4),dtype='u1',buffer=gpu,offset=v+fields[6][1],strides=(stride,1))
 		    scalar=fields[7][0]==0
 		    wt=np.ndarray((nv,1 if scalar else 4),dtype='<f4' if scalar else '<f2',buffer=gpu,offset=v+fields[7][1],strides=(stride,4 if scalar else 2))
@@ -52,9 +55,101 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		""";
 	private const string Ordinary = "        gpu = bytearray(gpu)\n        units[uid] = main,stream,gpu";
 
+	private const string FastPath = """
+		class PreviewHostsUnavailable(ValueError):
+		    pass
+		def build_hosts(stock,host_id):
+		    namespace,archive,key='ns','arc','key'
+		    variants={key:['first','second']}
+		    def read_stock(a,h):return stock,None
+		    if True:
+		        if True:
+		            if True:
+		                host = Host(namespace, host_id, *read_stock(archive,host_id))
+		                for target in sorted(variants[key]):
+		                    host.append(target)
+		                unit, gpu, info = host.finish()
+		                return info
+		""";
+	private const string Exporter = """
+		        try:
+		            out,native=build_hosts(job['namespace'],model,routes,archives,stock_catalog,original,donor)
+		        except (PreviewHostsUnavailable,PreviewCapacityError):
+		            from allocate import allocate
+		            out,native=allocate(job['namespace'],model,routes,archives,stock_catalog,original,donor,verify_shared)
+		""";
+	private const string FastPathName = "converter/rc64_model.py";
+
+	[Theory]
+	[InlineData("unrelated", true)]
+	[InlineData("duplicate", false)]
+	[InlineData("upstream-fixed", false)]
+	[InlineData("assert draw_groups==1", false)]
+	[InlineData("except PreviewCapacityError", false)]
+	[InlineData("except (PreviewHostsUnavailable,PreviewCapacityError)", false)]
+	[InlineData("host.finish()", false)]
+	[InlineData("out,native=allocate", false)]
+	public void ExclusiveHostRequiresIntactFallbackAndUniqueAnchors(string change, bool expected)
+	{
+		string Update(string source) => source.Replace(change, "changed").ReplaceLineEndings("\r\n");
+		var direct = change switch
+		{
+			"duplicate" => FastPath + "\n" + FastPath,
+			"upstream-fixed" => FastPath.Replace("                for target",
+				"                if not host.has_lod(): raise PreviewHostsUnavailable()\n                for target"),
+			_ => FastPath + "\n# unrelated"
+		};
+		WriteZip(WorkerPath, (HostPath, Update(Host)), (AllocatorPath, Update(Allocator)),
+			(FastPathName, Update(direct)), ("converter/export_appearance.py", Update(Exporter)));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		ApplySharedEdits(archive, scripts, false, _ => { });
+		Assert.Equal(expected, scripts.ContainsKey(FastPathName));
+		Assert.Contains("return set(pal)", scripts[HostPath]);
+	}
+
+	[PythonFact]
+	public async Task EmptyExclusiveHostReturnsToAllocatorWithoutChangingValidHosts()
+	{
+		WriteZip(WorkerPath, (HostPath, Host), (AllocatorPath, Allocator), (FastPathName, FastPath),
+			("converter/export_appearance.py", Exporter));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		ApplySharedEdits(archive, scripts, false, _ => { });
+		var file = Path.Combine(_root, "exclusive.py");
+		File.WriteAllText(file, scripts[FastPathName] + "\n" + """
+			import sys, struct
+			sys.modules['native_menu_host']=sys.modules[__name__]
+			def u(data,offset):return struct.unpack_from('<I',data,offset)[0]
+			class Host:
+			    def __init__(self,namespace,host_id,stock,gpu):
+			        self.d=stock
+			        self.parts=[]
+			    def append(self,part):self.parts.append(part)
+			    def finish(self):return None,None,self.parts
+			for offset in (64,128):
+			    stock=bytearray(200)
+			    struct.pack_into('<II',stock,48,offset,192)
+			    try:build_hosts(stock,str(offset))
+			    except PreviewHostsUnavailable:pass
+			    else:raise AssertionError('empty LOD accepted')
+			    for count in (1,2):
+			        struct.pack_into('<I',stock,offset,count)
+			        assert build_hosts(stock,'normal')==['first','second']
+			""");
+		using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Python!)
+		{
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, ArgumentList = { "-I", "-X", "utf8", file }
+		})!;
+		var errors = await process.StandardError.ReadToEndAsync();
+		await process.WaitForExitAsync();
+		Assert.True(process.ExitCode == 0, errors);
+	}
+
 	[Theory]
 	[InlineData("unrelated", true, true, true)]
 	[InlineData("idx or ty in fields", false, true, true)]
+	[InlineData("not in (0,35)", true, true, true)]
 	[InlineData("assert draw_groups==1", true, false, true)]
 	[InlineData("含无有效骨骼权重的顶点", true, true, false)]
 	[InlineData("gpu = bytearray(gpu)", true, true, false)]
@@ -75,10 +170,98 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		var script = menu.ReadToEnd();
 		var allocator = allocation.ReadToEnd();
 		Assert.Equal(vertex, script.Contains("return set(pal)"));
+		Assert.Equal(vertex && change != "not in (0,35)", script.Contains("layout[-2] in ((7,29,0),(7,33,0))"));
 		Assert.Equal(skin, script.Contains("wt[used[empty],0]=1"));
 		Assert.Equal(lod, allocator.Contains("read_u32(stock,start)==0"));
 		Assert.Equal(lod, allocator.Contains("except EmptyPreviewLod:"));
 		Assert.Equal(original, File.ReadAllBytes(WorkerPath));
+	}
+
+	private static string? Python => Environment.GetEnvironmentVariable("HD2_IAS_TEST_PYTHON") ??
+		(Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+			.Where(dir => Path.IsPathFullyQualified(dir) && !dir.EndsWith("WindowsApps", StringComparison.OrdinalIgnoreCase))
+			.Select(dir => Path.Combine(dir, OperatingSystem.IsWindows() ? "python.exe" : "python3"))
+			.FirstOrDefault(File.Exists);
+
+	private sealed class PythonFactAttribute : FactAttribute
+	{
+		public PythonFactAttribute()
+		{
+			if (Python is null) Skip = "需要 Python 3，可设置 HD2_IAS_TEST_PYTHON。";
+		}
+	}
+
+	[PythonFact]
+	public async Task ExtendedPreviewChecksLayoutStrideAndReadOnlyContext()
+	{
+		// Run the actual staged branch without importing the game runtime or numpy.
+		WriteZip(WorkerPath, (HostPath, Host));
+		var staged = Assert.IsType<StagedWorker>(Stage(_root, null, _root, Assert.Fail));
+		using var zip = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
+		using var menu = new StreamReader(zip.GetEntry(HostPath)!.Open());
+		var script = menu.ReadToEnd().Split("    off=0;fields={}")[0];
+		var file = Path.Combine(_root, "preview.py");
+		File.WriteAllText(file, script + """
+			    return None
+
+			import struct as st
+			def positions(data, offset): return [128]
+			def u(data, offset): return st.unpack_from('<I',data,offset)[0]
+			def preview(fields, stride, **kwargs):
+			    data=bytearray(512)
+			    st.pack_into('<I',data,128+328,len(fields))
+			    st.pack_into('<I',data,128+356,stride)
+			    for j,field in enumerate(fields):
+			        st.pack_into('<3I',data,128+8+j*20,*field)
+			    return active_nodes(None,data,None,0,None,[2,5,2],None,**kwargs)
+
+			base=[(0,2,0),(1,30,0),(4,33,0)]
+			tail=[(6,28,0),(6,28,1),(6,24,2)]
+			import itertools
+			for color,uv,weight in itertools.product([False,True],range(1,5),[0,29,33,35]):
+			    prefix=([(5,4,0)] if color else [])+base+[(4,33,i) for i in range(1,uv)]
+			    stride=44+4*(color+uv+(weight==35))
+			    fields=prefix+[(7,weight,0)]+tail
+			    assert preview(fields,stride)=={2,5}
+			    assert preview(fields,stride+4) is None
+			    assert preview(fields,stride,edit_weights=True) is None
+			    assert preview(fields,stride,positive_nodes=set()) is None
+			    assert preview(fields[:-1]+[(6,24,3)],stride) is None
+			    assert preview(prefix+[(7,99,0)]+tail,stride) is None
+			    rebuilt=[(ty,1 if ty==4 else fmt,idx) for ty,fmt,idx in fields[:-1]]+[(6,28,2)]
+			    rebuilt_stride=stride+4*uv-12
+			    assert preview(rebuilt,rebuilt_stride)=={2,5}
+			    assert preview(rebuilt,rebuilt_stride+4) is None
+			    assert preview(rebuilt,rebuilt_stride,edit_weights=True) is None
+			    assert preview(fields[:-1]+[(6,28,2)],stride) is None
+			    single=fields[:-2]
+			    expected={2,5} if weight in (29,33) else None
+			    assert preview(single,stride-20)==expected
+			    assert preview(single,stride-16) is None
+			    assert preview(single,stride-20,edit_weights=True) is None
+			    assert preview(single,stride-20,positive_nodes=set()) is None
+			    assert preview(single[:-1]+[(6,28,1)],stride-20) is None
+
+			# Optional local coverage against every indexed game layout, including future additions.
+			import json,os,pathlib,sqlite3
+			if os.getenv('HD2_IAS_LAYOUT_INDEX'):
+			    uri=pathlib.Path(os.environ['HD2_IAS_LAYOUT_INDEX']).resolve().as_uri()+'?mode=ro'
+			    db=sqlite3.connect(uri,uri=True)
+			    rows=db.execute('select distinct vertex_stride,components_json from game_data_stream_layouts where is_skinned=1').fetchall()
+			    assert rows
+			    for stride,raw in rows:
+			        fields=[(f['Type'],f['Format'],f['Index']) for f in json.loads(raw)]
+			        native=fields[-2:] in ([(7,0,0),(6,28,0)],[(7,35,0),(6,28,0)])
+			        assert preview(fields,stride)==(None if native else {2,5}), (stride,fields)
+			    db.close()
+			""");
+		using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Python!)
+		{
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, ArgumentList = { "-I", file }
+		})!;
+		var errors = await process.StandardError.ReadToEndAsync();
+		await process.WaitForExitAsync();
+		Assert.True(process.ExitCode == 0, errors);
 	}
 
 	[Fact]
@@ -90,7 +273,7 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		var messages = new List<string>();
 		ApplySharedEdits(archive, scripts, false, messages.Add);
 		Assert.Empty(scripts);
-		Assert.Equal(2, messages.Count);
+		Assert.Equal(4, messages.Count);
 		Assert.All(messages, message => Assert.Contains("跳过", message));
 	}
 

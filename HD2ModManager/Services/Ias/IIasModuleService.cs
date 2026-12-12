@@ -169,6 +169,8 @@ public sealed record IasPageProgress(string Title, double? Percent, string? Deta
 
 public sealed record IasOperationResult(bool Success, string Message, IReadOnlyList<string> Warnings, string? CreatedModId = null)
 {
+    public string? ReportPath { get; init; }
+    public string? FailureStage { get; init; }
     /// <summary>失败原因是下载连不上（换下载来源可能解决）。</summary>
     public bool DownloadFailed { get; init; }
     public bool Warning { get; init; }

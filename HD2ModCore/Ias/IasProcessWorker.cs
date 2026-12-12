@@ -84,6 +84,9 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		limit.CancelAfter(TimeSpan.FromMinutes(15));
 		using var process = Process.Start(start) ?? throw new IOException("无法启动 IAS 部署 worker。");
+		if (usesOfficialClient)
+			IasTiming.Record($"{request.Command} IAS={request.Version} 客户端={request.Components} " +
+				$"Worker={sourceExe} 副本={start.FileName} PID={process.Id}", copy.Elapsed);
 		var stdout = process.StandardOutput.ReadToEndAsync();
 		var stderr = process.StandardError.ReadToEndAsync();
 		try
@@ -136,6 +139,8 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		if (request.Command == "convert-official-role" && process.ExitCode == 1 &&
 			result is { Success: false, ErrorKind: IasWorkerErrorKind.OptionsRequired, Value.Length: > 0 })
 			return result;
+		if (request.Command == "convert-official-role" && diagnostics.Length > 0)
+			IasTiming.Diagnostic(diagnostics);
 		var detail = readOnly ? "" : $"\n诊断日志：{request.Backup}";
 		return new(false, Error: $"IAS worker {request.Command} 失败（退出码 {process.ExitCode}）：{result?.Error ?? output}{detail}");
 	}

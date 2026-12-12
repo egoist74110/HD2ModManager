@@ -63,6 +63,10 @@ public sealed class IasPackagingService
 		Guid? id = null;
 		IReadOnlyList<string> errors = [];
 		IasAutoPhysicsResult? autoPhysics = null;
+		JsonElement? previewCapacity = null;
+		string? missingSlotArchive = null;
+		var availableChoices = new Dictionary<int, string>();
+		IReadOnlyDictionary<int, string>? adjustableChoices = null;
 		var timing = new PackagingTiming(options?.RecordTiming);
 		using var total = timing.Start("IAS 打包总计");
 		try
@@ -171,7 +175,8 @@ public sealed class IasPackagingService
 				{
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
-						timing, ct, pmxPhysics, fitBoneBudget, options.PmxAccessories);
+						timing, ct, pmxPhysics, fitBoneBudget, options.PmxAccessories,
+						options.IncludedVisibilityChoices, availableChoices);
 				};
 			}
 			else
@@ -193,7 +198,7 @@ public sealed class IasPackagingService
 
 				progress?.Report("正在生成 IAS 主包与配套包。");
 				warnings.AddRange(await timing.MeasureAsync("Python 打包",
-					() => PackageAsync(tools, script, staging, raw, packaged, id.Value, name, options, timing, ct))
+					() => PackageAsync(tools, script, staging, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
 					.ConfigureAwait(false));
 			}
 			catch (IasUnitRigBudgetException) when (extractSource is not null)
@@ -209,7 +214,7 @@ public sealed class IasPackagingService
 					autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
 						() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
 				warnings.AddRange(await timing.MeasureAsync("Python 打包（限制附属骨）",
-					() => PackageAsync(tools, script, retry, raw, packaged, id.Value, name, options, timing, ct))
+					() => PackageAsync(tools, script, retry, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
 					.ConfigureAwait(false));
 			}
 			if (!File.Exists(Path.Combine(packaged, MainFileName)) || !File.Exists(Path.Combine(packaged, CompanionFileName)))
@@ -222,6 +227,7 @@ public sealed class IasPackagingService
 			or InvalidOperationException or JsonException or KeyNotFoundException or FormatException
 			or OverflowException or Win32Exception or NotSupportedException)
 		{
+			missingSlotArchive = (error as VpkExtractor.MissingSlotException)?.Archive;
 			errors = [error.Message];
 		}
 		finally
@@ -238,12 +244,30 @@ public sealed class IasPackagingService
 
 		return new(output is null ? null : Path.Combine(output, MainFileName),
 			output is null ? null : Path.Combine(output, CompanionFileName),
-			output is null ? null : id, name, warnings.ToArray(), errors) { AutoPhysics = autoPhysics };
+			output is null ? null : id, name, warnings.ToArray(), errors)
+		{
+			AutoPhysics = autoPhysics,
+			PreviewCapacity = previewCapacity,
+			MissingSlotArchive = missingSlotArchive,
+			AdjustableVisibilityChoices = adjustableChoices,
+		};
+
+		void ReadCapacity(JsonElement report)
+		{
+			previewCapacity = report;
+			foreach (var domain in report.GetProperty("domains").EnumerateArray())
+			{
+				if (domain.GetProperty("status").GetString() != "exceeded") continue;
+				if (availableChoices.Count > 0 && domain.GetProperty("adjustable").GetBoolean())
+					adjustableChoices = availableChoices;
+				throw new InvalidDataException(domain.GetProperty("error").GetString());
+			}
+		}
 	}
 
 	private static async Task<IReadOnlyList<string>> PackageAsync(IasPackagingDependencies tools, string script,
 		string staging, string raw, string output, Guid id, string name, IasPackagingOptions options,
-		PackagingTiming timing, CancellationToken ct)
+		PackagingTiming timing, Action<JsonElement> readCapacity, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
 		var warningsPath = Path.Combine(staging, "warnings.json");
@@ -299,6 +323,9 @@ public sealed class IasPackagingService
 			throw;
 		}
 		var logs = await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+		var report = Path.Combine(staging, "preview-capacity.json");
+		if (File.Exists(report))
+			readCapacity(JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(report, ct).ConfigureAwait(false)));
 		foreach (var line in logs[0].Split('\n'))
 		{
 			var fields = line.Split('\t');

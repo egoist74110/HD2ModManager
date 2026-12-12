@@ -722,7 +722,8 @@ public sealed class SourceMaterialConverter
 		}
 	}
 
-	internal static MaterialAlphaMode ResolveAlphaIntent(VmtDocument vmt, MaterialAlpha measured, bool atlasHasExplicitOpacity = false)
+	internal static MaterialAlphaMode ResolveAlphaIntent(VmtDocument vmt, MaterialAlpha measured, bool atlasHasExplicitOpacity = false,
+		(byte Min, byte Max, bool AdjacentOpaque)? evidence = null)
 	{
 		// Alpha-to-coverage modifies alpha testing; it does not enable transparency on its own.
 		if (vmt.WantsTranslucency || (vmt.WantsAlphaTest && vmt.WantsAlphaToCoverage)) return MaterialAlphaMode.Translucent;
@@ -734,6 +735,13 @@ public sealed class SourceMaterialConverter
 		if (atlasHasExplicitOpacity || vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null ||
 			vmt.IsEnabled("$basealphaenvmapmask") || vmt.IsEnabled("$basemapalphaphongmask") ||
 			vmt.IsEnabled("$blendtintbybasealpha") || vmt.IsEnabled("$selfillum"))
+			return MaterialAlphaMode.Opaque;
+		// An undeclared cutout needs both sides of a mask. A zero-filled alpha
+		// channel with only a few intermediate texels cannot establish a silhouette.
+		if (measured.Mode == MaterialAlphaMode.Cutout && measured.Opaque == 0)
+			return MaterialAlphaMode.Opaque;
+		if (evidence is { } uv && measured.Total > 0 &&
+			new AlphaStats(uv.Min, uv.Max, 1 - (double)measured.Opaque / measured.Total).IsTransparencyUnavailable)
 			return MaterialAlphaMode.Opaque;
 		return measured.Mode;
 	}
@@ -2632,11 +2640,12 @@ public sealed class SourceMaterialConverter
 		var sourceBaseWidth = vtf.Width;
 		var sourceBaseHeight = vtf.Height;
 		// VVD UVs already match HD2's top-origin write-out convention.
+		(byte Min, byte Max, bool AdjacentOpaque) evidence = default;
 		var alpha = hasSourceOpacity && !vmt.WantsAdditive && alphaVertices is not null && alphaTriangles is not null
-			? MaterialAlpha.Measure(rgba, vtf.Width, vtf.Height, alphaVertices, alphaTriangles[stem], topOriginV: true)
+			? MaterialAlpha.Measure(rgba, vtf.Width, vtf.Height, alphaVertices, alphaTriangles[stem], out evidence, topOriginV: true)
 			: default;
 		var alphaIntent = ResolveAlphaIntent(vmt, alpha,
-			explicitlyMaskedAtlases?.Contains(VmtDocument.NormalizePath(baseTexture)) == true);
+			explicitlyMaskedAtlases?.Contains(VmtDocument.NormalizePath(baseTexture)) == true, evidence);
 
 		// matcap 承载表面 = **tint 高 ∧ 底色没有自己的外观 ∧ alpha 不承担形状**。
 		//
@@ -2775,10 +2784,6 @@ public sealed class SourceMaterialConverter
 		fullyTransparent = alphaVertices is null && !source.HasEmbeddedPrimary && !IsGeometryCut(stem)
 			&& vmt.WantsTranslucency && !vmt.WantsAlphaTest && !vmt.WantsAdditive && baseAlpha.IsEffectivelyTransparent;
 		var declaredAlpha = vmt.IsNekoToon || vmt.Value("$alphatest") is not null || vmt.Value("$translucent") is not null;
-		if (alpha.Total > 0 && (declaredAlpha ? alphaIntent != alpha.Mode : alphaIntent != MaterialAlphaMode.Opaque))
-			notices.Add(declaredAlpha
-				? $"SOURCE_ALPHA_DECLARATION · {stem} / {baseTexture}：VMT={alphaIntent}，UV alpha={alpha}；按材质规则导出。"
-				: $"SOURCE_ALPHA_MODE · {stem} / {baseTexture}：{alpha}");
 
 		var wantsAlphaClip = !fullyTransparent && !IsGeometryCut(stem) && hasSourceOpacity &&
 			(vmt.WantsAdditive
@@ -3136,6 +3141,23 @@ public sealed class SourceMaterialConverter
 		}
 
 		var templateName = ResolveTemplate(useAlphaClip);
+		if (alphaVertices is not null && !vmt.WantsAdditive && !IsGeometryCut(stem) && !vmt.IsEnabled("$no_draw"))
+		{
+			source.TryGetVmtSource(stem, out var package, out _);
+			var origin = $"{Path.GetFileName(package)} / {vmtEntryPath}";
+			if (vmt.IsPatch && vmt.Shader.Equals("patch", StringComparison.OrdinalIgnoreCase))
+				notices.Add($"SOURCE_ALPHA_UNVERIFIED · {origin}：未解析包含的材质 {vmt.IncludePath}。");
+			if (!hasSourceOpacity || alpha.Total == 0)
+				notices.Add($"SOURCE_ALPHA_UNVERIFIED · {origin}：{(!hasSourceOpacity ? "无源贴图透明度" : "未覆盖像素")}，模板 {templateName}。");
+			else if (alphaIntent != alpha.Mode || alphaIntent != MaterialAlphaMode.Opaque)
+			{
+				var sparse = useAlphaClip && !declaredAlpha && !evidence.AdjacentOpaque &&
+					alpha.Opaque < alpha.Total * AlphaStats.MinimumVisibleCoverage && alphaIntent == MaterialAlphaMode.Cutout;
+				var diagnostic = sparse ? "SOURCE_ALPHA_SPARSE · 仅有孤立实心像素，请检查部件是否可见"
+					: declaredAlpha ? "SOURCE_ALPHA_DECLARATION" : "SOURCE_ALPHA_MODE";
+				notices.Add($"{diagnostic} · {origin} / {baseTexture}：{vmt.AlphaDeclarations()}，UV {alpha}，范围 {evidence.Min}–{evidence.Max}，判定 {alphaIntent}，模板 {templateName}。");
+			}
+		}
 		if (!templates.Contains(templateName))
 		{
 			reason = $"材质模板库缺少 {templateName}，无法造材质";

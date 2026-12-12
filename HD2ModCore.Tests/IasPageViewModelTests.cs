@@ -180,6 +180,14 @@ public sealed class IasPageViewModelTests
         Save("appearance-trial", "当前组合已试转成功", additional: ["使用试转成品", "Main · 必选", "配色 1 · 单选"],
             interact: canvas => ((FrameworkElement)canvas.Child).DataContext = new { HasOptionPrompt = true, OptionPrompt = trial });
 
+        var capacity = new IasOptionPromptViewModel(new("示例角色", "预览容量超限，几何记录 2060/1024 条，大小 4984800/16777216 字节",
+            [new("base", "默认外观") { Required = true, ParentKey = "base", GroupTitle = "主体" },
+             new("6", "大衣") { ParentKey = "variants", GroupTitle = "保留的 F4 差分", Notes = "84 条 · 223200 字节" },
+             new("20", "臂甲") { ParentKey = "variants", GroupTitle = "保留的 F4 差分" }],
+            true, ["base", "6", "20"]) { Description = "请取消部分标有用量的 F4 差分，未标用量的选项可保留。" }, 1, 1);
+        Save("preview-capacity", capacity.Title, additional: ["默认外观 · 必选", "保留的 F4 差分 · 可多选", "84 条 · 223200 字节"],
+            interact: canvas => ((FrameworkElement)canvas.Child).DataContext = new { HasOptionPrompt = true, OptionPrompt = capacity });
+
         const string armorCarrierLabel = "头盔并进护甲（只占护甲位，不用穿头盔）";
         const string helmetCarrierLabel = "头盔带全身（需同时穿目标护甲和头盔）";
         var conversionRow = page.Characters.Single(item => item.Id == roles[0].Id);
@@ -1467,10 +1475,16 @@ public sealed class IasPageViewModelTests
             Assert.Equal(ArmorChoice.Primary!.ArchiveId, saved!.Body);
         }
         Assert.Equal(0, dialogs.Confirmations);
-        using var rebuilt = new IasPageViewModel(service, new DialogStub(true), new(), _ => null, _ => { }, queue, saved);
+        using var rebuilt = new IasPageViewModel(service, new DialogStub(true), new(), _ => null, _ => { }, queue, saved, value => saved = value);
         await rebuilt.EnterAsync();
         Assert.Equal(ArmorChoice.Name, rebuilt.VpkArmor.SelectionText);
         Assert.Equal(HelmetChoice.Name, rebuilt.VpkHelmet.SelectionText);
+        Assert.True(rebuilt.HasManualTargets);
+        rebuilt.ResetVpkTargetsCommand.Execute(null);
+        Assert.False(rebuilt.HasManualTargets);
+        Assert.Null(saved!.Body);
+        Assert.Null(saved.Helmet);
+        Assert.Null(rebuilt.VpkTargetWarning);
         await rebuilt.HandleWindowDropAsync([drops.Second]);
         Assert.Equal(BackgroundTaskStatus.Completed, tasks.Tasks.Last().Status);
     }

@@ -37,7 +37,7 @@ internal static class CustomProportionRetarget
 	];
 
 	public static CustomProportionSolution Solve(RetargetInputs inputs, Hd2Rig rig, IReadOnlyCollection<uint> nativeHashes,
-		bool authoredPmxPhysics, IasPmxPhysicsTrial pmxTrial)
+		bool authoredPmxPhysics, IasPmxPhysicsTrial pmxTrial, bool sourceJiggle = false)
 	{
 		var unposedOptions = new RetargetOptions
 		{
@@ -50,7 +50,7 @@ internal static class CustomProportionRetarget
 			AxisDeltas = false,
 			AxisRoundtrip = false,
 			IncludeJiggleBones = true,
-			MatchPhysicsToStance = authoredPmxPhysics,
+			MatchPhysicsToStance = authoredPmxPhysics || sourceJiggle,
 			ImportPmxBodyContacts = pmxTrial != IasPmxPhysicsTrial.Off,
 			MeshShift = Vec3.Zero,
 			GroundLift = 0.0,
@@ -391,7 +391,7 @@ internal static class CustomProportionRetarget
 			}
 			var posedOrigin = pose(extra.WorldOrigin);
 			var axes = extra.SourceAxes;
-			if (authoredPmxPhysics)
+			if (authoredPmxPhysics || sourceJiggle)
 			{
 				Vec3 Axis(Vec3 axis) => (pose(extra.WorldOrigin + axes.Transform(axis) * .001) - posedOrigin).Normalized();
 				axes = Mat3.FromColumns(Axis(new(1, 0, 0)), Axis(new(0, 1, 0)), Axis(new(0, 0, 1)));
@@ -403,7 +403,7 @@ internal static class CustomProportionRetarget
 			inputs.Model,
 			unposed,
 			posedExtras,
-			customWorld, authoredPmxPhysics);
+			customWorld, authoredPmxPhysics, sourceJiggle);
 
 		var updatedMetrics = unposed.Metrics with
 		{
@@ -440,7 +440,7 @@ internal static class CustomProportionRetarget
 		SourceModelDocument model,
 		RetargetResult unposed,
 		IReadOnlyList<RetargetExtraBone> posedExtras,
-		IReadOnlyDictionary<int, Mat4> customWorld, bool authoredPmxPhysics)
+		IReadOnlyDictionary<int, Mat4> customWorld, bool authoredPmxPhysics, bool sourceJiggle)
 	{
 		var scale = unposed.Metrics.Scale;
 		var tips = new Dictionary<int, Vec3>(posedExtras.Count);
@@ -469,6 +469,13 @@ internal static class CustomProportionRetarget
 			var dir = authoredPmxPhysics && sb.PmxMotion is not null
 				? extra.SourceAxes.Transform(sb.WorldAxis)
 				: head - parentPos;
+			if (sourceJiggle && sb.Jiggle is { Length: > 0 } motion &&
+				SourceJiggleFrame.TryCreate(sb.WorldBind, extra.SourceAxes) is { } frame)
+			{
+				// Valve uses local +Z for the tip, independently of the parent offset.
+				dir = frame.Forward;
+				rawLen = motion.Length * RetargetConstants.InchesToMetres * scale;
+			}
 			dir = dir.Length > 1e-4
 				? dir.Normalized()
 				: new Vec3(0, 0, -1);

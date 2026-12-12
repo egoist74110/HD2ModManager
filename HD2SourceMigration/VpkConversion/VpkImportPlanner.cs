@@ -85,6 +85,8 @@ public sealed record VpkImportCandidate(
 	/// </para>
 	/// </summary>
 	public bool HasModelContent { get; init; }
+	public bool IsInfected { get; init; }
+	public bool IsSurvivor { get; init; }
 
 	internal IReadOnlyList<MissingBaseTexture>? EmbeddedMissingBaseTextures { get; init; }
 }
@@ -143,6 +145,8 @@ public sealed record VpkModelGroup(
 	IReadOnlyList<string> MaterialVpkPaths)
 {
 	public IReadOnlyList<MissingBaseTexture> MissingBaseTextures { get; init; } = [];
+	[System.Text.Json.Serialization.JsonIgnore]
+	public IReadOnlyList<string> MatchedProviders { get; init; } = [];
 }
 
 public sealed record MissingBaseTexture(string Material, string Texture)
@@ -302,6 +306,7 @@ public static class VpkImportPlanner
 		var filteredGroups = groups
 			.Select(group => group with
 			{
+				MatchedProviders = group.MaterialVpkPaths,
 				MaterialVpkPaths = group.MaterialVpkPaths
 					.Where(convertiblePaths.Contains)
 					.ToArray(),
@@ -1067,7 +1072,11 @@ public static class VpkImportPlanner
 		if (SourceRigRecognition.Analyze(model, geometry).Problem is { } rigProblem)
 			return new VpkImportCandidate(path, VpkImportKind.Unsupported, null, rigProblem, null, materials, textures);
 
-		return DescribeCharacter(path, model, lod0Vertices, geometry.Triangles.Count, textures);
+		return DescribeCharacter(path, model, lod0Vertices, geometry.Triangles.Count, textures) with
+		{
+			IsInfected = mdl.Path.Replace('\\', '/').StartsWith("models/infected/", StringComparison.OrdinalIgnoreCase),
+			IsSurvivor = mdl.Path.Replace('\\', '/').StartsWith("models/survivors/", StringComparison.OrdinalIgnoreCase),
+		};
 	}
 
 	private static VpkImportCandidate DescribeCharacter(

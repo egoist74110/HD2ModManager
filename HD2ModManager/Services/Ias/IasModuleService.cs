@@ -690,6 +690,13 @@ public sealed class IasModuleService(
     /// </summary>
     internal Func<OfficialPackagingRequest, CancellationToken, Task<IasPackagingResult>>? OfficialPackaging { get; set; }
 
+    // 原包回归使用真实打包器和分配器。只读资源与部署目标分离，观察分配时的占用和同批预留。
+    internal sealed record ArchiveProbe(string GameData, string Sdk,
+        Action<IReadOnlyList<IasInputContents>> Inspected,
+        Action<DropConversion, IasVpkTargets, IReadOnlyList<IasArchiveOwner>, IReadOnlyDictionary<string, string>> Allocated,
+        Action<IasPackagingResult> Packaged);
+    internal ArchiveProbe? Probe { get; init; }
+
     internal sealed record OfficialPackagingRequest(string Input, IasDropItemKind Kind, string Name, IasVpkTargets? Targets,
         IReadOnlyList<string> MaterialVpks, bool RootPatchesOnly)
     {
@@ -714,7 +721,10 @@ public sealed class IasModuleService(
     {
         var officialDirectory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
         using var workspace = new IasDropWorkspace();
+        IasTiming.Diagnostic($"客户端={officialDirectory} " +
+            $"索引={storage.DbPath} 输入={string.Join("、", paths.Select(Path.GetFileName))}");
         var (inputs, origins) = await ReadDropInputsAsync(workspace, paths, progress, ct).ConfigureAwait(false);
+        Probe?.Inspected(inputs);
         var (direct, halfDropHint) = PartitionDirectInputs(inputs);
         if (halfDropHint is not null && direct.Count == inputs.Count)
             return new(false, halfDropHint, []);
@@ -736,12 +746,13 @@ public sealed class IasModuleService(
                     {
                         foreach (var item in direct)
                             await origins[item.OriginalPath].VerifyAsync(token).ConfigureAwait(false);
-                    }, "IAS 原包"), ct).ConfigureAwait(false);
+                    }), ct, "IAS 原包").ConfigureAwait(false);
                 if (warning is not null) warnings.Add(warning);
                 count++;
             }
             catch (Exception error) when (conversions.Count != 0 && error is not OperationCanceledException)
             {
+                IasTiming.ReportFailure(error);
                 warnings.Add($"添加 IAS 主包与配套包失败：{error.Message}");
             }
         }
@@ -751,11 +762,15 @@ public sealed class IasModuleService(
         var result = await AddDropConversionsAsync(conversions, count, warnings, noModels, async (conversion, token) =>
         {
             var name = conversion.Name ?? DropName(conversion.Path);
+            IasVpkTargets? allocated = null;
+            var selection = new PreviewSelection();
             async Task Verify(LibrarySnapshot current, CancellationToken commitToken)
             {
                 if (verifyLibrary is not null) await verifyLibrary(current, commitToken).ConfigureAwait(false);
                 foreach (var origin in conversion.Origins)
                     await origin.VerifyAsync(commitToken).ConfigureAwait(false);
+                if (allocated is not null)
+                    IasVpkAllocation.VerifyAvailable(allocated, service.ReadOfficialArchiveOwners(current, commitToken));
             }
 
             if (conversion.Kind == IasDropItemKind.PatchMod)
@@ -768,13 +783,20 @@ public sealed class IasModuleService(
             sdk = resolvedSdk;
             if (vpkSetupError is not null) throw new InvalidDataException(vpkSetupError.Message, vpkSetupError);
             // 已启用的 2.0 角色占着的底子也要避让；同一批里已分出去的底子由 reserved 记着。
-            var occupancy = service.ReadOfficialArchiveOwners(await service.LoadModsAsync(token).ConfigureAwait(false), token);
-            return await IasVpkAllocation.ConvertAsync((resolvedTargets ?? vpkTargets)!, vpkCatalog!, occupancy, reserved, name, Convert)
+            return await IasVpkAllocation.ConvertAvailableAsync(resolvedTargets!, vpkTargets, vpkCatalog!,
+                async () => service.ReadOfficialArchiveOwners(await service.LoadModsAsync(token).ConfigureAwait(false), token),
+                reserved, name, (targets, occupancy) =>
+            {
+                allocated = targets;
+                IasTiming.Diagnostic($"分配 {name} 身体={targets.Body} 头盔={targets.Helmet} 占用={System.Text.Json.JsonSerializer.Serialize(occupancy)}");
+                Probe?.Allocated(conversion, targets, occupancy, reserved);
+                return Convert(targets);
+            }, token)
                 .ConfigureAwait(false);
 
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
                 PackageRegisterAndEnableAsync(service, storage, officialDirectory, conversion.Path, conversion.Kind, name, targets,
-                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories);
+                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories, selection);
         }, ct, OptionChooser, selectPmxAccessories: true).ConfigureAwait(false);
         return ApplyHalfDropHint(result, halfDropHint);
     }
@@ -808,12 +830,13 @@ public sealed class IasModuleService(
     /// 转换或启用失败时，把这次新登记的库条目清掉，不留半成品。
     /// </summary>
     internal static async Task<string?> RegisterAndEnableOfficialAsync(IasDeploymentService service, string officialDirectory,
-        Func<Task<IasRegisteredRole>> register, CancellationToken ct)
+        Func<Task<IasRegisteredRole>> register, CancellationToken ct, string? origin = null)
     {
-        var registered = await register().ConfigureAwait(false);
+        var registered = await IasTiming.MeasureAsync("登记角色", register).ConfigureAwait(false);
         try
         {
-            var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(registered.ModId, true, officialDirectory, ct).ConfigureAwait(false);
+            var (_, warning) = await IasTiming.MeasureAsync("官方转换与启用", () =>
+                service.SetOfficialRoleEnabledWithDiagnosticAsync(registered.ModId, true, officialDirectory, ct, origin)).ConfigureAwait(false);
             return warning;
         }
         catch
@@ -825,7 +848,11 @@ public sealed class IasModuleService(
 
     private static async Task TryRemoveFromLibraryAsync(IasDeploymentService service, Guid id)
     {
-        try { await service.RemoveLibraryModsAsync([id], CancellationToken.None).ConfigureAwait(false); }
+        try
+        {
+            await service.RemoveLibraryModsAsync([id], CancellationToken.None).ConfigureAwait(false);
+            IasTiming.Record($"已回滚新登记的角色 {id}", TimeSpan.Zero);
+        }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             IasTiming.Record($"清理未完成的 IAS 角色失败：{error.Message}", TimeSpan.Zero);
@@ -934,7 +961,7 @@ public sealed class IasModuleService(
         string officialDirectory, string input, IasDropItemKind kind, string name, IasVpkTargets? targets, string? sdk,
         IReadOnlyList<string> materialVpks, bool rootPatchesOnly, IProgress<IasPageProgress> progress,
         Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct, string? modelStem = null,
-        IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
+        IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null)
     {
         var stage = ConversionStage(storage);
         try
@@ -947,13 +974,23 @@ public sealed class IasModuleService(
             else
             {
                 converted = await PackageAsync(service, storage, stage, officialDirectory, input, kind, progress, ct, name, sdk, targets,
-                    materialVpks, rootPatchesOnly, preflight: false, modelStem, pmxAccessories).ConfigureAwait(false);
+                    materialVpks, rootPatchesOnly, preflight: false, modelStem, pmxAccessories, selection).ConfigureAwait(false);
             }
+            if (!converted.IsSuccess && converted.MissingSlotArchive is { } missing)
+                throw new IasVpkAllocation.MissingSlotException(missing, string.Join("；", converted.Errors));
             if (!converted.IsSuccess) throw new InvalidDataException(string.Join("；", converted.Errors));
+            Probe?.Packaged(converted);
+            IasTiming.Diagnostic($"打包完成 {name} SDK={sdk} 材质={string.Join("、", materialVpks.Select(Path.GetFileName))} " +
+                $"选项={modelStem} 配件={System.Text.Json.JsonSerializer.Serialize(pmxAccessories)}");
             progress.Report(new($"正在用官方转换器转换「{name}」…", null, null, true));
             var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
-                [converted.MainModZip!, converted.CompanionZip!], name, ct, verify, DescribeOrigin(input, kind)), ct).ConfigureAwait(false);
+                [converted.MainModZip!, converted.CompanionZip!], name, ct, verify), ct, DescribeOrigin(input, kind)).ConfigureAwait(false);
             return warning is null ? converted.Warnings : [.. converted.Warnings, warning];
+        }
+        catch (Exception error)
+        {
+            IasTiming.MarkFailure(error, "打包角色");
+            throw;
         }
         finally { IasFileTree.Delete(stage); }
     }
@@ -1092,7 +1129,7 @@ public sealed class IasModuleService(
     }
 
     /// <summary>把需要转换的输入变成转换清单：普通补丁目录、源模型文件、按主体分组的求生 VPK。</summary>
-    private static (List<DropConversion> Conversions, string? NoModels) PlanDropConversions(
+    internal static (List<DropConversion> Conversions, string? NoModels) PlanDropConversions(
         IEnumerable<IasInputContents> rest, IReadOnlyDictionary<string, IasSourceStamp> origins, string? libraryName,
         List<string> warnings, IProgress<IasPageProgress> progress, CancellationToken ct)
     {
@@ -1141,7 +1178,10 @@ public sealed class IasModuleService(
                 // 跨拖入项借用材质时，发布前也要复核材质的原始文件或压缩包。
                 var stamps = group.MaterialVpkPaths.Prepend(group.ModelVpkPath)
                     .Select(path => origins[vpkOrigins[path].OriginalPath]).Distinct().ToArray();
-                conversions.Add(new(group.ModelVpkPath, IasDropItemKind.L4d2Vpk, name, stamps, group.MaterialVpkPaths));
+                conversions.Add(new(group.ModelVpkPath, IasDropItemKind.L4d2Vpk, name, stamps, group.MaterialVpkPaths)
+                {
+                    VariantGroup = sharedNames.Contains(group.DisplayName) ? (item.OriginalPath, group.DisplayName.ToUpperInvariant()) : null
+                });
             }
         }
         return (conversions, noModels);
@@ -1159,10 +1199,11 @@ public sealed class IasModuleService(
         {
             if (vpkTargets?.Error is { } targetError) throw new InvalidDataException(targetError);
             progress.Report(new("正在检查 IAS 底子装备…", null, null, true));
-            sdk = await IasTiming.MeasureAsync("获取 AQ SDK",
+            sdk = Probe?.Sdk ?? await IasTiming.MeasureAsync("获取 AQ SDK",
                 () => IasAqSdk.GetAsync(storage, stage, ct, http)).ConfigureAwait(false);
+            IasTiming.Diagnostic($"SDK={sdk} 游戏数据={Probe?.GameData ?? service.GameData} 手动护甲={vpkTargets?.Body} 手动头盔={vpkTargets?.Helmet}");
             var targets = await IasTiming.MeasureAsync("查找可用 IAS 底子",
-                () => IasPackagingService.GetVpkTargetsAsync(sdk, service.GameData, ct)).ConfigureAwait(false);
+                () => IasPackagingService.GetVpkTargetsAsync(sdk, Probe?.GameData ?? service.GameData, ct)).ConfigureAwait(false);
             var catalog = await IasEquipmentCatalog.ReadAsync(storage, ct).ConfigureAwait(false);
             vpkCatalog = new(catalog.ByArchive(false, targets.BodyArchives), catalog.ByArchive(true, targets.HelmetArchives));
             var preferred = new IasVpkTargets(
@@ -1243,6 +1284,7 @@ public sealed class IasModuleService(
     internal sealed record DropConversion(string Path, IasDropItemKind Kind, string? Name,
         IReadOnlyList<IasSourceStamp> Origins, IReadOnlyList<string> MaterialVpks)
     {
+        public (string Source, string Model)? VariantGroup { get; init; }
         public string? ModelStem { get; init; }
         public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
     }
@@ -1251,13 +1293,32 @@ public sealed class IasModuleService(
         IReadOnlyList<string> paths, List<string> warnings)
     {
         var plan = VpkImportPlanner.Plan(paths);
+        var byPath = plan.Candidates.ToDictionary(c => c.VpkPath, StringComparer.OrdinalIgnoreCase);
+        var groups = new List<VpkModelGroup>();
+        var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in plan.Groups)
+        {
+            var model = byPath[group.ModelVpkPath];
+            if (model.IsInfected && plan.Groups.Any(other =>
+                byPath[other.ModelVpkPath].IsSurvivor &&
+                other.MaterialVpkPaths.Intersect(group.MaterialVpkPaths, StringComparer.OrdinalIgnoreCase).Any() &&
+                model.OwnedMaterialNames.All(name => byPath[other.ModelVpkPath].OwnedMaterialNames.Contains(name, StringComparer.OrdinalIgnoreCase))))
+            {
+                warnings.Add($"已跳过「{group.DisplayName}」的感染者版本，优先使用同套材质的生还者主体。");
+                continue;
+            }
+            var layers = SelectVpkLayers(group, byPath, warnings);
+            selected.UnionWith(layers);
+            groups.Add(group with { MaterialVpkPaths = layers });
+        }
         var unassigned = plan.UnassignedMaterials.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var candidate in plan.Candidates)
         {
+            if (selected.Contains(candidate.VpkPath)) continue;
             var reason = candidate.Kind switch
             {
-                VpkImportKind.ComponentSwitch => "当前 IAS 转换无法生成对应的组件隐藏选项（$no_draw）。",
-                VpkImportKind.MaterialVariant => "普通 VPK 规划器将它识别为仅覆盖渲染参数的变体。",
+                VpkImportKind.ComponentSwitch => "没有匹配主体的组件材质（$no_draw）。",
+                VpkImportKind.MaterialVariant => "贴图或渲染参数覆盖，无法直接作为显隐开关。",
                 _ => candidate.SkipReason
             };
             if (unassigned.Contains(candidate.VpkPath))
@@ -1265,13 +1326,47 @@ public sealed class IasModuleService(
             if (reason is not null)
                 warnings.Add($"已跳过「{DescribeDropVpk(candidate.VpkPath)}」：{reason}");
         }
-        if (plan.Groups.Count != 0)
-            return (plan.Groups, null);
+        if (groups.Count != 0)
+            return (groups, null);
         var onlyMaterials = plan.Candidates.All(candidate => !candidate.HasModelContent
             && candidate.Kind is VpkImportKind.Material or VpkImportKind.ComponentSwitch or VpkImportKind.MaterialVariant);
         return ([], onlyMaterials
             ? "拖入的 VPK 只有材质包，没有角色模型。请将模型 VPK 一并拖入。"
             : "拖入的 VPK 中没有可转换的 IAS 角色模型，请查看详情。");
+    }
+
+    private static string[] SelectVpkLayers(VpkModelGroup group,
+        Dictionary<string, VpkImportCandidate> candidates, List<string> warnings)
+    {
+        var model = candidates[group.ModelVpkPath];
+        var layers = group.MaterialVpkPaths.ToList();
+        // 有基础包和同目录编号组件时才采用组合包约定，单独拖入的覆盖仍走原逻辑。
+        foreach (var folder in group.MatchedProviders.GroupBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase))
+        {
+            var bases = folder.Where(path => layers.Contains(path) &&
+                Path.GetFileNameWithoutExtension(path).Contains("基础材质", StringComparison.Ordinal)).ToArray();
+            if (bases.Length != 1) continue;
+            var components = folder.Where(path => candidates[path].Kind is VpkImportKind.Material or VpkImportKind.MaterialVariant)
+                .Select(path => (Path: path, Match: System.Text.RegularExpressions.Regex.Match(
+                    Path.GetFileNameWithoutExtension(path), @"组件材质\s*([a-zA-Z])([0-9]+)")))
+                .Where(item => item.Match.Success).ToArray();
+            if (components.Length == 0) continue;
+            layers.RemoveAll(path => components.Any(item => item.Path == path) ||
+                (path != bases[0] && Path.GetRelativePath(folder.Key!, path).Split(Path.DirectorySeparatorChar)
+                    .Any(part => part.StartsWith("可选项", StringComparison.Ordinal))));
+            var defaults = new List<string>();
+            foreach (var family in components.GroupBy(item => item.Match.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
+            {
+                var first = family.OrderBy(item => item.Match.Groups[2].Length)
+                    .ThenBy(item => item.Match.Groups[2].Value, StringComparer.Ordinal).First();
+                layers.Add(first.Path);
+                defaults.Add(first.Match.Groups[1].Value + first.Match.Groups[2].Value);
+            }
+            warnings.Add($"「{group.DisplayName}」默认使用基础材质和 {string.Join("、", defaults)}，未叠加可选配色。");
+        }
+        layers.AddRange(group.MatchedProviders.Where(path => candidates[path].Kind == VpkImportKind.ComponentSwitch &&
+            candidates[path].OwnedMaterialNames.Any(name => model.OwnedMaterialNames.Contains(name, StringComparer.OrdinalIgnoreCase))));
+        return layers.ToArray();
     }
 
     private static string DescribeDropVpk(string path) =>
@@ -1288,11 +1383,39 @@ public sealed class IasModuleService(
         string? firstFailure = null;
         var downloadFailed = false;
         var skipped = 0;
+        // Same-named VPKs in sibling folders can be different versions of one model.
+        // Ask once before reserving equipment. Keep independent drops and distinct roles separate.
+        var variants = conversions.Where(item => item.VariantGroup is not null).ToLookup(item => item.VariantGroup);
+        var excluded = new HashSet<DropConversion>();
         foreach (var conversion in conversions)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
+                if (optionChooser is not null && conversion.VariantGroup is { } group)
+                {
+                    var versions = variants[group];
+                    if (ReferenceEquals(versions.First(), conversion) && versions.Count() > 1)
+                    {
+                        var options = versions.Select((item, i) => new IasConversionOption(
+                            i.ToString(CultureInfo.InvariantCulture), item.Name ?? DescribeDropVpk(item.Path))
+                            { ParentKey = "versions", GroupTitle = "模型版本" }).ToArray();
+                        var prompt = new IasOptionPrompt(DropName(group.Source), "选择要安装的模型版本", options, false, [])
+                        {
+                            Description = "通常只需选一个。多选会分别安装角色、占用不同底子，并分别检查 F4 差分容量。"
+                        };
+                        excluded.UnionWith(versions);
+                        var picked = await optionChooser(prompt, ct).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                        foreach (var (item, option) in versions.Zip(options))
+                            if (picked is not null && picked.Contains(option.Key)) excluded.Remove(item);
+                    }
+                    if (excluded.Contains(conversion))
+                    {
+                        skipped++;
+                        continue;
+                    }
+                }
                 var selected = await SelectSourceModelAsync(conversion, optionChooser, ct, selectPmxAccessories).ConfigureAwait(false);
                 if (selected is null)
                 {
@@ -1303,12 +1426,18 @@ public sealed class IasModuleService(
                 warnings.AddRange(await convert(selected, ct).ConfigureAwait(false));
                 count++;
             }
+            catch (PreviewSkippedException)
+            {
+                warnings.Add($"已跳过「{conversion.Name ?? DropName(conversion.Path)}」的预览容量调整。");
+                skipped++;
+            }
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 if (IasDownloadFailure.Is(error)) downloadFailed = true;
                 var source = conversion.Kind == IasDropItemKind.L4d2Vpk ? DescribeDropVpk(conversion.Path)
                     : Directory.Exists(conversion.Path) ? conversion.Name ?? DropName(conversion.Path) : Path.GetFileName(conversion.Path);
                 var failure = $"添加「{source}」失败：{error.Message}";
+                IasTiming.ReportFailure(error);
                 firstFailure ??= failure;
                 warnings.Add(failure);
             }
@@ -1528,12 +1657,12 @@ public sealed class IasModuleService(
     private async Task<IasPackagingResult> PackageAsync(IasDeploymentService service, StoragePaths paths, string stage,
         string generator, string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct,
         string? name, string? sdk, IasVpkTargets? vpkTargets, IReadOnlyList<string>? materialVpks, bool rootPatchesOnly,
-        bool preflight, string? modelStem, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
+        bool preflight, string? modelStem, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null)
     {
         var packaging = new IasPackagingService();
         var vpk = UsesVpkTargets(kind);
         var output = Path.Combine(stage, "output");
-        var options = new IasPackagingOptions(output, service.GameData)
+        var options = new IasPackagingOptions(output, Probe?.GameData ?? service.GameData)
         {
             GeneratorDirectory = generator,
             AqSdkDirectory = sdk ?? await IasAqSdk.GetAsync(paths, stage, ct, http).ConfigureAwait(false),
@@ -1551,7 +1680,9 @@ public sealed class IasModuleService(
         };
         var conversionProgress = new ConversionProgress(progress);
         if (vpk)
-            return await packaging.ConvertSourceAsync(input, options, conversionProgress, ct).ConfigureAwait(false);
+            return await PackageWithPreviewRetryAsync(options.Name, OptionChooser, included =>
+                packaging.ConvertSourceAsync(input, options with { IncludedVisibilityChoices = included }, conversionProgress, ct), ct, selection)
+                .ConfigureAwait(false);
         var patches = FindPatchInputs(input, ct, rootPatchesOnly);
         if (!preflight)
             return await packaging.ConvertPatchModAsync(PreparePatchInput(patches, stage, ct), options, conversionProgress, ct)
@@ -1560,6 +1691,67 @@ public sealed class IasModuleService(
             () => packaging.ConvertPatchModAsync(PreparePatchInput(patches, stage, ct), options, conversionProgress, ct),
             ct).ConfigureAwait(false);
     }
+
+    internal sealed class PreviewSelection
+    {
+        public IReadOnlySet<int>? Included { get; set; }
+    }
+
+    internal static async Task<IasPackagingResult> PackageWithPreviewRetryAsync(string name, IasOptionChooser? choose,
+        Func<IReadOnlySet<int>?, Task<IasPackagingResult>> package, CancellationToken ct, PreviewSelection? selection = null)
+    {
+        const string baseline = "base";
+        var included = selection?.Included;
+        var costs = new Dictionary<string, string>();
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = await package(included).ConfigureAwait(false);
+            if (result.IsSuccess || choose is null || result.AdjustableVisibilityChoices is not { Count: > 0 } choices ||
+                included is { Count: 0 }) return result;
+
+            var keys = choices.Keys.ToDictionary(id => id.ToString(CultureInfo.InvariantCulture));
+            var previous = keys.Where(pair => included is null || included.Contains(pair.Value)).Select(pair => pair.Key).ToArray();
+            var reason = result.Errors.First();
+            if (result.PreviewCapacity is { } capacity)
+            {
+                foreach (var domain in capacity.GetProperty("domains").EnumerateArray())
+                {
+                    if (domain.GetProperty("status").GetString() != "exceeded") continue;
+                    if (domain.TryGetProperty("nodeLimit", out _))
+                    {
+                        costs.Clear();
+                        break;
+                    }
+                    reason = $"预览容量超限，几何记录 {domain.GetProperty("records")}/{domain.GetProperty("recordLimit")} 条，" +
+                        $"大小 {domain.GetProperty("bytes")}/{domain.GetProperty("byteLimit")} 字节";
+                    foreach (var choice in domain.GetProperty("choices").EnumerateArray())
+                        if (choice.GetProperty("id").GetString() is { } id && id.StartsWith("material-", StringComparison.Ordinal))
+                            costs[id[9..]] = $"{choice.GetProperty("records")} 条 · {choice.GetProperty("bytes")} 字节";
+                }
+            }
+            IasTiming.Record(reason, TimeSpan.Zero);
+            var options = keys.Select(pair => new IasConversionOption(pair.Key, choices[pair.Value])
+                { ParentKey = "variants", GroupTitle = "保留的 F4 差分", Notes = costs.GetValueOrDefault(pair.Key) });
+            var prompt = new IasOptionPrompt(name, reason,
+                [new(baseline, "默认外观") { Required = true, ParentKey = baseline, GroupTitle = "主体" }, .. options],
+                true, [baseline, .. previous])
+            {
+                Description = (costs.Count > 0 ? "请优先取消标有用量的 F4 差分。" : "请取消部分 F4 差分。") +
+                    "取消全部差分只会打包默认外观，原包不变。"
+            };
+            var picked = await choose(prompt, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (picked is null) throw new PreviewSkippedException();
+            if (!picked.Contains(baseline) || picked.Any(key => key != baseline && !keys.ContainsKey(key)) ||
+                picked.ToHashSet().SetEquals(prompt.Preselected)) return result;
+            included = picked.Where(key => key != baseline).Select(key => keys[key]).ToHashSet();
+            if (selection is not null) selection.Included = included;
+            IasTiming.Record("重试保留差分=" + string.Join("、", included.Select(id => choices[id])), TimeSpan.Zero);
+        }
+    }
+
+    private sealed class PreviewSkippedException : Exception;
 
     internal static async Task<IasPackagingResult> ConvertPatchWithPreflightAsync(IasDeploymentService service,
         IEnumerable<string> patchFiles, string sdk, Func<Task<IasPackagingResult>> convert, CancellationToken ct)
@@ -1723,10 +1915,13 @@ public sealed class IasModuleService(
         progress.Report(new(title, null, null, true));
         using var timing = IasTiming.Begin(title);
         IasOperationResult result;
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var capture = IasTiming.Observe(diagnostics.Enqueue);
+        StoragePaths? paths = null;
         try
         {
             EnsureGameStopped();
-            var paths = getPaths();
+            paths = getPaths();
             var service = Open(paths);
             await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
             result = await operation(service, paths).ConfigureAwait(false);
@@ -1734,11 +1929,15 @@ public sealed class IasModuleService(
         catch (IasGameRunningException error) { return new(false, error.Message, []); }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            return new(false, keepErrorMessage ? error.Message : $"{title}失败：{error.Message}", [])
+            IasTiming.ReportFailure(error);
+            result = new(false, keepErrorMessage ? error.Message : $"{title}失败：{error.Message}", [])
             {
                 DownloadFailed = IasDownloadFailure.Is(error)
             };
         }
+        if (paths is not null && (!result.Success || result.Warnings.Any(w => w.StartsWith("添加「", StringComparison.Ordinal)
+            || w.StartsWith("添加 IAS 主包与配套包失败", StringComparison.Ordinal))))
+            result = SaveFailureReport(paths, title, result, diagnostics);
         if (result.Success && !result.SkipLibraryReload && refreshLibrary is not null)
         {
             try { await IasTiming.MeasureAsync("刷新管理器模组库", refreshLibrary).ConfigureAwait(false); }
@@ -1746,6 +1945,29 @@ public sealed class IasModuleService(
         }
         return result;
     }, ct);
+
+    internal static IasOperationResult SaveFailureReport(StoragePaths paths, string title, IasOperationResult result,
+        IEnumerable<string> diagnostics)
+    {
+        var lines = diagnostics.ToArray();
+        const string prefix = "失败阶段：";
+        var stage = lines.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..] ?? title;
+        var run = $"{DateTimeOffset.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+        try
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(paths.AppRootDirectory, "logs", "ias")).FullName;
+            var file = Path.Combine(directory, run + ".txt");
+            var assembly = typeof(IasModuleService).Assembly;
+            var build = System.Diagnostics.FileVersionInfo.GetVersionInfo(assembly.Location).ProductVersion;
+            File.WriteAllLines(file, new[] { $"{title} · {run}", $"管理器 {build}", $"阶段 {stage}", result.Message }
+                .Concat(result.Warnings.Distinct()).Concat(lines));
+            return result with { ReportPath = file, FailureStage = stage };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return result with { Warnings = [.. result.Warnings, $"写入本地报告失败：{error.Message}"] };
+        }
+    }
 
     private sealed class ProgressAdapter(IProgress<IasPageProgress> progress) : IProgress<IasProgress>
     {

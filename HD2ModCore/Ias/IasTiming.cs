@@ -7,7 +7,36 @@ public static class IasTiming
 {
 	private static readonly object Gate = new();
 	private static readonly AsyncLocal<string?> Operation = new();
+	private static readonly AsyncLocal<Action<string>?> Observer = new();
+
+	public static IDisposable Observe(Action<string> record)
+	{
+		var previous = Observer.Value;
+		Observer.Value = record;
+		return new Scope(() => Observer.Value = previous);
+	}
+
+	// Private diagnostics may contain local paths. Only include them in the
+	// current operation's report, never in the shared performance log.
+	public static void Diagnostic(string details) => Observer.Value?.Invoke(details);
 	private static string? _path;
+	private const string StageKey = "HD2.Ias.FailureStage";
+
+	public static void MarkFailure(Exception error, string stage)
+	{
+		if (!error.Data.IsReadOnly && !error.Data.Contains(StageKey)) error.Data[StageKey] = stage;
+	}
+
+	public static void ReportFailure(Exception error)
+	{
+		for (Exception? current = error; current is not null; current = current.InnerException)
+			if (current.Data[StageKey] is string stage)
+			{
+				Observer.Value?.Invoke("失败阶段：" + stage);
+				break;
+			}
+		Observer.Value?.Invoke(error.ToString());
+	}
 
 	internal static void Configure(string appRoot) => _path = Path.Combine(appRoot, "logs", "ias-timing.log");
 
@@ -28,6 +57,7 @@ public static class IasTiming
 	{
 		var clock = Stopwatch.StartNew();
 		try { return await run().ConfigureAwait(false); }
+		catch (Exception error) { MarkFailure(error, stage); throw; }
 		finally { Record(stage, clock.Elapsed); }
 	}
 
@@ -35,6 +65,7 @@ public static class IasTiming
 	{
 		var clock = Stopwatch.StartNew();
 		try { await run().ConfigureAwait(false); }
+		catch (Exception error) { MarkFailure(error, stage); throw; }
 		finally { Record(stage, clock.Elapsed); }
 	}
 
@@ -42,6 +73,7 @@ public static class IasTiming
 	{
 		var clock = Stopwatch.StartNew();
 		try { return run(); }
+		catch (Exception error) { MarkFailure(error, stage); throw; }
 		finally { Record(stage, clock.Elapsed); }
 	}
 
@@ -49,6 +81,7 @@ public static class IasTiming
 	{
 		var line = $"{DateTimeOffset.Now:O}\t{Operation.Value ?? "-"}\t{stage}\t{elapsed.TotalMilliseconds:F0}ms";
 		Trace.WriteLine("IAS 计时 " + line);
+		Observer.Value?.Invoke(line);
 		if (_path is not { } path) return;
 		try
 		{

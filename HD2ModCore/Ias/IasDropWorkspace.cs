@@ -153,7 +153,8 @@ public sealed class IasDropWorkspace : IDisposable
 		CancellationToken token, IReadOnlyList<string>? entries = null)
 	{
 		var extractor = new SevenZipArchiveExtractor();
-		if (isZip) ValidateZip(path, token);
+		var useGbk = false;
+		if (isZip) useGbk = ValidateZip(path, token);
 		else
 		{
 			entries ??= await extractor.ListAsync(path, token).ConfigureAwait(false);
@@ -164,14 +165,20 @@ public sealed class IasDropWorkspace : IDisposable
 				ValidateEntryName(entry, seen);
 			}
 		}
-		await extractor.ExtractAsync(path, destination, token).ConfigureAwait(false);
+		await extractor.ExtractAsync(path, destination, token, useGbk: useGbk).ConfigureAwait(false);
 		RejectExtractedLinks(destination, token);
 	}
 
-	private static void ValidateZip(string path, CancellationToken token)
+	private static bool ValidateZip(string path, CancellationToken token)
 	{
 		// 保留 IAS 原有 ZIP 的路径、链接和大小校验，实际解压统一交给 7-Zip。
-		using var archive = ZipFile.OpenRead(path);
+		// 未标 UTF-8 的中文 ZIP 可能把多个不同名字解成同一个含替换符的路径。
+		using var original = ZipFile.OpenRead(path);
+		var useGbk = original.Entries.Any(entry => entry.FullName.Contains('\uFFFD') && IasPackageDetector.IsVpk(entry.FullName));
+		using var legacy = useGbk ? ZipFile.Open(path, ZipArchiveMode.Read,
+			System.Text.CodePagesEncodingProvider.Instance.GetEncoding(936)
+				?? throw new InvalidDataException("无法读取 GBK 压缩包。")) : null;
+		var archive = legacy ?? original;
 		var remaining = 16L * 1024 * 1024 * 1024;
 		var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var entry in archive.Entries)
@@ -184,6 +191,7 @@ public sealed class IasDropWorkspace : IDisposable
 			remaining -= entry.Length;
 			if (remaining < 0) throw new InvalidDataException("IAS ZIP 解压大小超出限制。");
 		}
+		return useGbk;
 	}
 
 	private static void ValidateEntryName(string entry, HashSet<string> seen)

@@ -30,7 +30,8 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
         if (options.Count > 0 && options.All(item => item.ParentKey != null))
             return [.. options.GroupBy(item => item.ParentKey).Select(group =>
                 new IasOptionGroupViewModel((group.First().GroupTitle ?? "独立选项") +
-                    (group.First().Exclusive ? " · 单选" : " · 可多选"), group.First().Exclusive, group.ToArray(), this))];
+                    (group.All(option => option.Required) ? " · 必选" : group.First().Exclusive ? " · 单选" : " · 可多选"),
+                    group.First().Exclusive, group.ToArray(), this))];
         var groups = IasOptionGroups.Split(options);
         var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
         var list = groups.Where(IasOptionGroups.IsExclusive)

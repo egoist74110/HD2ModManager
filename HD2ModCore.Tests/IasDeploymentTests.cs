@@ -156,6 +156,7 @@ public sealed class IasDeploymentTests
 		Assert.Equal(client, Assert.Single(fixture.Worker.Requests, request => request.Command == "convert-official-role").Components);
 		var snapshot = await fixture.Service.LoadModsAsync(default);
 		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.Equal("IAS 原包", fixture.Service.ReadRoleOrigin(role.SourceId));
 		Assert.True(role.Converted);
 		Assert.True(role.Enabled);
 		// 库里有：引导包、登记的 1.x 形角色（带配套包）、转换出的 2.0 包。
@@ -513,6 +514,24 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task OfficialOriginWriteErrorDoesNotUndoOrMisreportEnabledRole()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		Directory.CreateDirectory(Path.Combine(fixture.IasLibrary, "role-origins.json"));
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+
+		Assert.True(result.Success, result.Message);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		var role = Assert.Single(fixture.Service.ReadOfficialRoles(snapshot, default));
+		Assert.True(role.Enabled && role.Converted);
+		Assert.True(snapshot.Nodes.ContainsKey(new(role.SourceId)));
+		Assert.Null(fixture.Service.ReadRoleOrigin(role.SourceId));
+		Assert.Empty(Directory.GetFiles(fixture.IasLibrary, "role-origins.json*.tmp"));
+	}
+
+	[Fact]
 	public async Task OfficialConversionFailureKeepsTheConverterTextAndRemovesTheRegisteredEntry()
 	{
 		using var fixture = await Fixture.CreateAsync();
@@ -528,6 +547,7 @@ public sealed class IasDeploymentTests
 		Assert.Contains("model_profile.py 第 166 行", result.Message);
 		Assert.StartsWith("添加「miku.gma」失败：", result.Message);
 		Assert.Single((await fixture.Service.LoadModsAsync(default)).Nodes);
+		Assert.False(File.Exists(Path.Combine(fixture.IasLibrary, "role-origins.json")));
 	}
 
 	[Fact]
@@ -2019,6 +2039,36 @@ public sealed class IasDeploymentTests
 
 		public ValueTask<ApplyResult> DeactivateAsync(string gameDataDirectory, CancellationToken cancellationToken = default) =>
 			throw new NotSupportedException();
+	}
+
+	[Fact]
+	public async Task RemovingOfficialRoleIncludesNestedSourceChoicesAndTheirPayloads()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		var before = await fixture.Service.LoadModsAsync(default);
+		var folder = Path.Combine(fixture.Root, "nested");
+		foreach (var part in new[] { "base", "fabric", "black", "white" })
+		{
+			var dir = Directory.CreateDirectory(Path.Combine(folder, part)).FullName;
+			File.WriteAllText(Path.Combine(dir, "1234567890abcdef.patch_0"), part);
+		}
+		File.WriteAllText(Path.Combine(folder, "manifest.json"), $$"""
+			{"Version":1,"Guid":"{{Guid.NewGuid()}}","Name":"Example","Options":[
+			  {"Name":"Main","Include":["base","fabric"]},
+			  {"Name":"Color","Include":[],"SubOptions":[
+			    {"Name":"Black","Include":["black"]},{"Name":"White","Include":["white"]}]}]}
+			""");
+		var source = await fixture.Service.ImportLibraryModAsync(folder, "示例", default);
+		fixture.Service.OptionChooser = (prompt, _) => Task.FromResult<string[]?>(prompt.Preselected.ToArray());
+		await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(source.ModId, true, client, default);
+		var added = (await fixture.Service.LoadModsAsync(default)).Nodes.Values.Where(n => !before.Nodes.ContainsKey(n.Id)).ToArray();
+		Assert.Contains(added, n => n.Metadata.Name == "Black");
+		await fixture.Service.RemoveOfficialRoleAsync(source.ModId, default);
+		var after = await fixture.Service.LoadModsAsync(default);
+		Assert.True(before.Nodes.Keys.ToHashSet().SetEquals(after.Nodes.Keys));
+		Assert.All(added, n => Assert.False(Directory.Exists(Path.Combine(fixture.Paths.ModsDirectory, n.RelativePath))));
+		Assert.True(File.Exists(Path.Combine(folder, "manifest.json")));
 	}
 
 	[Fact]

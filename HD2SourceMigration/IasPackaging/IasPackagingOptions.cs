@@ -22,6 +22,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public string? L4d2Directory { get; init; }
 	/// <summary>附加材质来源。按文件名升序叠加，同文件名取列表中的最后一份。</summary>
 	public IReadOnlyList<string> MaterialVpkPaths { get; init; } = [];
+	/// <summary>保留的 F4 差分编号，null 全选，空集合只输出默认外观。</summary>
+	public IReadOnlySet<int>? IncludedVisibilityChoices { get; init; }
 	public string? ModelStem { get; init; }
 	public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
 	public string? BodyArchive { get; init; }
@@ -37,6 +39,9 @@ public sealed record IasPackagingResult(
 {
 	public bool IsSuccess => MainModZip is not null && CompanionZip is not null && Errors.Count == 0;
 	public IasAutoPhysicsResult? AutoPhysics { get; init; }
+	public System.Text.Json.JsonElement? PreviewCapacity { get; init; }
+	public IReadOnlyDictionary<int, string>? AdjustableVisibilityChoices { get; init; }
+	public string? MissingSlotArchive { get; init; }
 }
 
 public sealed record IasAutoPhysicsResult(

@@ -6,6 +6,32 @@ namespace HD2SourceMigration.Tests;
 public sealed class IasMaterialVisibilityTests
 {
 	[Fact]
+	public void ReorderingSwitchSourcesPreservesRetryIdsAndDefaultState()
+	{
+		VpkComponentSwitch[] switches = [new("b.vpk", "袖口", ["sleeve"]), new("a.vpk", "帽子", ["hat"])];
+		static IasMaterialVisibility Plan(VpkComponentSwitch[] inputs) =>
+			new(IasMaterialVisibility.FromSwitches(["hat", "sleeve"], inputs).ToArray());
+		var before = Plan(switches);
+		var after = Plan([.. switches.Reverse()]);
+		Assert.Empty(before.DefaultHidden);
+		Assert.Empty(after.DefaultHidden);
+		Assert.Equal(before.Choices().Select(c => (c.Id, c.Name)), after.Choices().Select(c => (c.Id, c.Name)));
+		Assert.True(after.Choices().Single(c => c.Id == 1).Hidden.SetEquals([1]));
+	}
+
+	[Fact]
+	public void VpkSwitchesHideOnlyMatchingSlotsAndCollapseDuplicates()
+	{
+		var options = IasMaterialVisibility.FromSwitches(["a/ear", "body", @"b\EAR.vmt"],
+			[new("a", "附加材质A 兽耳", ["ear"]), new("b", "重复", ["EAR"]), new("c", "无关", ["tail"])]);
+		var plan = new IasMaterialVisibility(options.ToArray());
+		Assert.Empty(plan.DefaultHidden);
+		var choice = Assert.Single(plan.Choices());
+		Assert.Equal("兽耳（关）", choice.Name);
+		Assert.True(choice.Hidden.SetEquals([0, 2]));
+	}
+
+	[Fact]
 	public void ExclusiveOutfitsAndAccessoryOptionsUseTheSourceDefaults()
 	{
 		var plan = new IasMaterialVisibility([

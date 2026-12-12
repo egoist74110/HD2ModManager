@@ -18,6 +18,11 @@ namespace HD2SourceMigration.IasPackaging;
 
 internal static class VpkExtractor
 {
+	private static readonly JsonSerializerOptions JiggleJson = new(JsonSerializerDefaults.Web);
+	internal sealed class MissingSlotException(string archive, string message) : InvalidOperationException(message)
+	{
+		public string Archive { get; } = archive;
+	}
 	// AQ SDK 的角色格子与求生模型分区对应。同一个胸部只写进一个有原版 Unit 的格子。
 	private static readonly (BodyRegion Region, string[] Slots)[] RegionSlots =
 	[
@@ -33,7 +38,8 @@ internal static class VpkExtractor
 	public static async Task<IReadOnlyList<string>> RunAsync(IReadOnlyDictionary<string, string> opts,
 		IReadOnlyList<string> materialVpks, bool withIasPhysics, string? textureEncodingDevice,
 		PackagingTiming timing, CancellationToken cancellationToken, IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Automatic,
-		bool fitBoneBudget = false, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null)
+		bool fitBoneBudget = false, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null,
+		IReadOnlySet<int>? includedVisibilityChoices = null, Dictionary<int, string>? availableChoices = null)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -75,6 +81,7 @@ internal static class VpkExtractor
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
 
 		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive;
+		var sourceJiggle = withIasPhysics && embedded is null && inputs.Model.JiggleBones.Any();
 		if (pmxTrial == IasPmxPhysicsTrial.Automatic && (!authoredPmxPhysics || inputs.Model.PmxPhysics is null))
 			pmxTrial = IasPmxPhysicsTrial.Off;
 		if (pmxTrial != IasPmxPhysicsTrial.Off && !authoredPmxPhysics)
@@ -85,7 +92,7 @@ internal static class VpkExtractor
 			: PmxSkirtAnalysis.Empty;
 		inputs = PreparePmx(inputs);
 		var customSolution = timing.Measure("几何重定向",
-			() => CustomProportionRetarget.Solve(inputs, rig, stockAvatarTransform.NameHashes, authoredPmxPhysics, pmxTrial));
+			() => CustomProportionRetarget.Solve(inputs, rig, stockAvatarTransform.NameHashes, authoredPmxPhysics, pmxTrial, sourceJiggle));
 		var iasRetarget = customSolution.Retarget;
 		var customAvatarTransform = BuildAvatar(customSolution);
 		var extraBaseCount = customAvatarTransform.Matrices.Count;
@@ -217,12 +224,22 @@ internal static class VpkExtractor
 			nameByHash[extra.NameHash] = extra.Name;
 		}
 
+		var warnings = new List<string>();
 		if (withIasPhysics)
 		{
 			var jiggleFacts = SourceModelInspector.JiggleFacts(inputs.Model);
+			if (embedded is null)
+			{
+				warnings.AddRange(inputs.Model.Diagnostics.Where(d => d.Code.StartsWith("Jiggle", StringComparison.Ordinal))
+					.Select(d => d.Message));
+				var lostBones = jiggleFacts.Select(f => f.BoneIndex).Except(iasRetarget.ExtraBones.Select(b => b.SourceIndex)).ToArray();
+				if (lostBones.Length > 0)
+					warnings.Add($"Source 物理：以下源骨因挂点或骨数限制未独立导出：{string.Join("、", lostBones)}。");
+			}
 			// 导出 IAS .hd2phys 编译所需的摆动骨事实。
 			var exportedJiggleRows = BuildJiggleExportRows(jiggleFacts, iasRetarget, fullTransformBaseCount: extraBaseCount,
-				tipBySourceIndex, authoredPmxPhysics ? inputs.Model.Bones : [], skirtGeometry.BoneIndices);
+				tipBySourceIndex, authoredPmxPhysics ? inputs.Model.Bones : [], skirtGeometry.BoneIndices,
+				sourceJiggle ? inputs.Model.Bones : [], warnings);
 			await File.WriteAllTextAsync(
 				Path.Combine(outDir, "jiggle_facts.json"),
 				JsonSerializer.Serialize(exportedJiggleRows, new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
@@ -236,7 +253,6 @@ internal static class VpkExtractor
 		var templates = Hd2MaterialTemplateLibrary.Locate()
 			?? throw new InvalidOperationException("Could not locate Hd2MaterialTemplateLibrary.");
 		var pak01 = l4d2Root is null ? null : Path.Combine(l4d2Root, "pak01_dir.vpk");
-		var warnings = new List<string>();
 		if (skirtDiagnostic is not null)
 			warnings.Add(skirtDiagnostic);
 		if (fitBoneBudget && collapsedExtras > 0)
@@ -245,11 +261,9 @@ internal static class VpkExtractor
 			warnings.Add("模型超出 IAS 的 256 骨上限，使用必要的物理链末端节点重新打包。");
 		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code == "PMX_TEXTURE_MISSING")
 			.Select(diagnostic => diagnostic.Message));
-		var switchPaths = VpkImportPlanner.FindComponentSwitches(materialVpks)
-			.Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-		foreach (var path in materialVpks.Where(switchPaths.Contains))
-			warnings.Add($"已跳过组件开关包「{Path.GetFileName(path)}」：当前 IAS 转换无法生成对应的隐藏选项。");
-		var materialLayers = materialVpks.Where(path => !switchPaths.Contains(path)
+		var switches = VpkImportPlanner.FindComponentSwitches(materialVpks);
+		var switchPaths = switches.Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var materialLayers = materialVpks.Where(path => !switchPaths.Contains(Path.GetFullPath(path))
 			&& !path.Equals(vpkPath, StringComparison.OrdinalIgnoreCase))
 			.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase).ToArray();
 		foreach (var layer in materialLayers)
@@ -342,7 +356,8 @@ internal static class VpkExtractor
 		bool completePmxChains = authoredPmxPhysics && !fitBoneBudget &&
 			fullCustomTransform.Matrices.Count > IasSourceBoneBudget.SlotLimit;
 
-		var materialVisibility = new IasMaterialVisibility(inputs.Model.VisibilityOptions);
+		var materialVisibility = new IasMaterialVisibility([.. inputs.Model.VisibilityOptions,
+			.. IasMaterialVisibility.FromSwitches(inputs.Model.MaterialPaths, switches)]);
 		var unitsStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		// V 方向：自包含来源（GLB/PMX/FBX/VRM 等）的 UV 与引擎贴图行序相反，写几何时翻 UV（不翻图片）。
 		// 与普通 Mod 路径一致：flipVForUnit = IsEmbeddedCharacterPath。
@@ -362,8 +377,11 @@ internal static class VpkExtractor
 			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
 			completePmxChains: completePmxChains,
+			sourceJiggle: sourceJiggle,
 			fitBoneBudget: fitBoneBudget,
 			materialVisibility: materialVisibility,
+			includedVisibilityChoices: includedVisibilityChoices,
+			availableChoices: availableChoices,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
@@ -389,8 +407,11 @@ internal static class VpkExtractor
 			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
 			completePmxChains: completePmxChains,
+			sourceJiggle: sourceJiggle,
 			fitBoneBudget: fitBoneBudget,
 			materialVisibility: materialVisibility,
+			includedVisibilityChoices: includedVisibilityChoices,
+			availableChoices: availableChoices,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
@@ -401,6 +422,9 @@ internal static class VpkExtractor
 			flipV: flipV,
 			cancellationToken: cancellationToken).ConfigureAwait(false);
 		timing.Record("编写身体与头盔 Unit", System.Diagnostics.Stopwatch.GetElapsedTime(unitsStart));
+		if (includedVisibilityChoices is not null && availableChoices is not null &&
+			!includedVisibilityChoices.IsSubsetOf(availableChoices.Keys))
+			throw new InvalidDataException("部分已选 F4 差分不再存在，请重新选择来源和差分。");
 
 		// 生成 AQSDK 的骨架 profile 编译所需的 authoring_project.json。
 		var authoringProject = BuildAuthoringProject(stockAvatarTransform, fullCustomTransform, nameByHash);
@@ -716,8 +740,11 @@ internal static class VpkExtractor
 		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
 		IReadOnlyDictionary<uint, uint[]>? completeExtraFamilies,
 		bool completePmxChains,
+		bool sourceJiggle,
 		bool fitBoneBudget,
 		IasMaterialVisibility materialVisibility,
+		IReadOnlySet<int>? includedVisibilityChoices,
+		Dictionary<int, string>? availableChoices,
 		IasPmxAccessories accessories,
 		IReadOnlyDictionary<int, ulong> materialIdsBySourceMaterial,
 		GameDataUnitMeshReader unitMeshReader,
@@ -811,6 +838,9 @@ internal static class VpkExtractor
 				if (builtMesh.Sections.Any(section =>
 					defaultHidden.Contains(section.SourceMaterialIndex) != choice.Hidden.Contains(section.SourceMaterialIndex)))
 				{
+					availableChoices?.TryAdd(choice.Id, choice.Name);
+					if (includedVisibilityChoices is not null && !includedVisibilityChoices.Contains(choice.Id))
+						continue;
 					domainChoices.Add(choice.Id);
 					variants.Add((IasMaterialVisibility.Apply(builtMesh, choice.Hidden), choice, false));
 				}
@@ -901,6 +931,7 @@ internal static class VpkExtractor
 						.Where(influence => influence.Weight > 0).Select(influence => influence.BoneHash).Distinct().Count(),
 					extraBones = hiddenSlot ? [] : rigForDonor.ExtraBones,
 					weightedBones = weightedNames,
+					sourceBody = sourceJiggle && !hiddenSlot ? SourceJiggleContacts.Fit(variantMesh, reReadModel.TransformInfo) : null,
 					snapshotNodes,
 					previewModelPath,
 				});
@@ -942,6 +973,7 @@ internal static class VpkExtractor
 			archive = archiveName,
 			stockUnitIdsDecimal = stockUnitIds.OrderBy(x => x).Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray(),
 			visibilityBaseName = materialVisibility.DefaultNameFor(domainChoices.Order()),
+			explicitVisibilitySelection = includedVisibilityChoices is not null,
 			previewStockNodes,
 			authoredUnits = authoredRecords,
 			pointUnits = pointRecords,
@@ -977,7 +1009,7 @@ internal static class VpkExtractor
 			if (matching.Length != 0)
 				return (slot, matching);
 		}
-		throw new InvalidDataException($"IAS 底子归档 {archiveName} 缺少可接收 {region} 几何的格子（{string.Join("、", slots)}）。");
+		throw new MissingSlotException(archiveName, $"IAS 底子归档 {archiveName} 缺少可接收 {region} 几何的格子（{string.Join("、", slots)}）。");
 	}
 
 	private static void VerifyVisualMaterials(UnitMeshModel unit, RetargetedMesh source,
@@ -1136,7 +1168,7 @@ internal static class VpkExtractor
 		int fullTransformBaseCount,
 		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
 		IReadOnlyList<SourceBone> pmxBones,
-		IReadOnlySet<int> skirtBones)
+		IReadOnlySet<int> skirtBones, IReadOnlyList<SourceBone> sourceBones, List<string> warnings)
 	{
 		var factsByIndex = jiggleFacts.ToDictionary(fact => fact.BoneIndex);
 		var rows = new List<object>(retarget.ExtraBones.Count);
@@ -1157,9 +1189,19 @@ internal static class VpkExtractor
 				: Math.PI / 6.0;
 
 			var pmxBone = (uint)extra.SourceIndex < pmxBones.Count ? pmxBones[extra.SourceIndex] : null;
+			var source = (uint)extra.SourceIndex < sourceBones.Count ? sourceBones[extra.SourceIndex] : null;
+			var frame = source is null ? null : SourceJiggleFrame.TryCreate(source.WorldBind, extra.SourceAxes);
+			if (source is not null && frame is null)
+				warnings.Add($"Source 物理：骨 {source.Index} 绑定轴退化，按父骨方向近似。");
+			static double[] Axis(Vec3 value) => [value.X, value.Y, value.Z];
 			rows.Add(new
 			{
 				bone = extra.Name,
+				sourceJiggle = source?.Jiggle is { } spring ? JsonSerializer.SerializeToElement(spring, JiggleJson) : (JsonElement?)null,
+				sourceUnitMeters = RetargetConstants.InchesToMetres * retarget.Metrics.Scale,
+				sourceLeft = frame is { } f ? Axis(f.Left) : null,
+				sourceUp = frame is { } u ? Axis(u.Up) : null,
+				sourceForward = frame is { } z ? Axis(z.Forward) : null,
 				parentInExtra = parentName,
 				tipBone = tipBySourceIndex.GetValueOrDefault(extra.SourceIndex)?.Name,
 				sourceStiffness = rawStiff,

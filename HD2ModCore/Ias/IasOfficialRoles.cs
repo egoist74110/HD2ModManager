@@ -111,9 +111,13 @@ public sealed partial class IasDeploymentService
 				map = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(OriginPath)) ?? [];
 			map[source.ToString("N")] = origin;
 			Directory.CreateDirectory(Path.GetDirectoryName(OriginPath)!);
-			var temporary = OriginPath + ".tmp";
-			File.WriteAllText(temporary, JsonSerializer.Serialize(map));
-			File.Move(temporary, OriginPath, overwrite: true);
+			var temporary = OriginPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+			try
+			{
+				File.WriteAllText(temporary, JsonSerializer.Serialize(map));
+				File.Move(temporary, OriginPath, overwrite: true);
+			}
+			finally { File.Delete(temporary); }
 		}
 		catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
 		{
@@ -224,7 +228,7 @@ public sealed partial class IasDeploymentService
 			if (!exists && converted.Count == 0) throw new InvalidOperationException("找不到要卸载的 IAS 角色，角色可能已卸载。");
 			var removed = converted.Concat(exists ? [sourceId] : []).ToHashSet();
 			var deploy = Active(snapshot)?.Entries.Any(entry => removed.Contains(entry.NodeId)) == true;
-			var next = tx.RemoveMods(snapshot, removed.Select(id => id.Value));
+			var next = tx.RemoveMods(snapshot, removed.Select(id => id.Value), includePackagedOptions: true);
 			foreach (var profile in next.Profiles.ToArray())
 			{
 				var current = next.Profiles.Single(p => p.Id == profile.Id);
@@ -242,7 +246,7 @@ public sealed partial class IasDeploymentService
 
 	/// <summary>启停角色，并回传成功转换时的适配诊断供批量导入界面显示。</summary>
 	public async Task<(string Message, string? Warning)> SetOfficialRoleEnabledWithDiagnosticAsync(Guid source, bool enabled,
-		string? officialDirectory, CancellationToken token)
+		string? officialDirectory, CancellationToken token, string? origin = null)
 	{
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
 		Guid? stamped = null;
@@ -313,6 +317,8 @@ public sealed partial class IasDeploymentService
 		// 转换器版本只在事务成功后记录，回滚时旧成品仍按旧版本处理。
 		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
 		if (chosen is not null) WriteSelection(source, chosen);
+		// 拖入后立即启用时，等事务提交再记录来源，避免失败时遗留来源或覆盖已登记角色。
+		if (enabled && origin is not null) WriteRoleOrigin(source, origin);
 		return (message, conversionWarning);
 	}
 

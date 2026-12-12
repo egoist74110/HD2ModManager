@@ -20,6 +20,60 @@ public sealed class IasEquipmentCatalogTests(ITestOutputHelper output)
         [Choice(Dp8, "DP-8 头盔", true), Choice("helmet-2", "第二顶头盔", true)]);
 
     [Fact]
+    public async Task OccupationAtRegistrationReplansOnlyAutomaticTargets()
+    {
+        var reserved = new Dictionary<string, string>();
+        IasArchiveOwner[] owners = [];
+        var tried = new List<IasVpkTargets>();
+        var warnings = await IasVpkAllocation.ConvertAvailableAsync(Preferred, new("body-1", null), Bases,
+            () => Task.FromResult<IReadOnlyList<IasArchiveOwner>>(owners), reserved, "角色", (targets, _) =>
+            {
+                tried.Add(targets);
+                owners = [new("other", "新角色", true, [Dp8])];
+                IasVpkAllocation.VerifyAvailable(targets, owners);
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            }, default);
+        Assert.Equal([Preferred, new("body-1", "helmet-2")], tried);
+        Assert.DoesNotContain(Dp8, reserved.Keys);
+        Assert.Contains(warnings, w => w.Contains("登记前复核"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => IasVpkAllocation.ConvertAvailableAsync(Preferred, Preferred,
+            Bases, () => Task.FromResult<IReadOnlyList<IasArchiveOwner>>(owners), new(), "角色",
+            (_, _) => throw new InvalidOperationException("手选底子不能自动改装"), default));
+    }
+
+    [Fact]
+    public async Task MissingBodySlotRetriesOnlyThatDomainAndPreservesFirstError()
+    {
+        var tried = new List<IasVpkTargets>();
+        var reserved = new Dictionary<string, string>();
+        var error = await Assert.ThrowsAsync<InvalidDataException>(() => IasVpkAllocation.ConvertAvailableAsync(Preferred,
+            new(null, Dp8), Bases, () => Task.FromResult<IReadOnlyList<IasArchiveOwner>>([]), reserved, "角色", (targets, _) =>
+            {
+                tried.Add(targets);
+                throw new IasVpkAllocation.MissingSlotException(targets.Body!, "缺少左臂槽位");
+            }, default));
+        Assert.Equal([Preferred, new("body-2", Dp8)], tried);
+        Assert.Contains("缺少左臂槽位", error.Message);
+        Assert.Contains("body-1", error.Message);
+        Assert.Empty(reserved);
+    }
+
+    [Fact]
+    public async Task UnknownFailureNeverReservesOrRetries()
+    {
+        var reserved = new Dictionary<string, string>();
+        int calls = 0;
+        await Assert.ThrowsAsync<InvalidDataException>(() => IasVpkAllocation.ConvertAvailableAsync(Preferred, null,
+            Bases, () => Task.FromResult<IReadOnlyList<IasArchiveOwner>>([]), reserved, "角色", (_, _) =>
+            {
+                calls++;
+                throw new InvalidDataException("未知布局");
+            }, default));
+        Assert.Equal(1, calls);
+        Assert.Empty(reserved);
+    }
+
+    [Fact]
     public async Task VpkChangesOnlyTheOccupiedHelmetAndReportsBothNames()
     {
         var reserve = new Dictionary<string, string>();

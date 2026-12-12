@@ -185,13 +185,19 @@ internal sealed class IasModTransaction : IDisposable
 			? mapped.Value.ToString("N") : id;
 	}
 
-	internal LibrarySnapshot RemoveMods(LibrarySnapshot snapshot, IEnumerable<Guid> ids)
+	internal LibrarySnapshot RemoveMods(LibrarySnapshot snapshot, IEnumerable<Guid> ids, bool includePackagedOptions = false)
 	{
 		var removed = ids.Select(id => new ModNodeId(id)).ToHashSet();
 		if (removed.Count == 0) return snapshot;
 		// IAS 转换出的 Mod 带着自己的「启用」选项（只挂在它名下）。删主 Mod 时这些选项一并删，
 		// 否则会被当成"其他 Mod 引用了要卸载的内容"而卸载 / 重新转换失败。
 		var removedHosts = removed.Select(id => id.Value.ToString("N")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		// 普通源包可能有「分组 → 配色 → 资源」多层选项。只扩展原始主体的同包独占节点，
+		// 不把这些后代当成新的卸载主体，以免连带删除外部 Mod 的选项。
+		if (includePackagedOptions)
+			foreach (var id in removed.ToArray())
+				if (snapshot.Nodes.TryGetValue(id, out var root))
+					removed.UnionWith(IasLibraryScan.PackagedOptions(snapshot, root));
 		foreach (var node in snapshot.Nodes.Values)
 		{
 			var hosts = node.Metadata.HostModGuids;

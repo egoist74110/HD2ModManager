@@ -639,8 +639,7 @@ public static class SourceModelReader
 
 		// procindex 是相对"该骨骼结构体自身地址"的字节偏移，不是相对文件头。
 		var procedureIndex = BinaryPrimitives.ReadInt32LittleEndian(mdl.AsSpan(boneEntry + BoneProcIndexOffset));
-		var block = boneEntry + procedureIndex;
-		if (block < 0 || block + JiggleBlockLength > mdl.Length)
+		if (procedureIndex == 0 || procedureIndex < -boneEntry || procedureIndex > mdl.Length - boneEntry - JiggleBlockLength)
 		{
 			diagnostics.Add(new SourceModelDiagnostic(
 				"JiggleParametersOutOfRange",
@@ -648,10 +647,18 @@ public static class SourceModelReader
 			return null;
 		}
 
+		var block = boneEntry + procedureIndex;
 		var flags = BinaryPrimitives.ReadInt32LittleEndian(mdl.AsSpan(block));
 		Span<float> values = stackalloc float[JiggleParameterCount];
 		for (var i = 0; i < JiggleParameterCount; i++)
+		{
 			values[i] = BinaryPrimitives.ReadSingleLittleEndian(mdl.AsSpan(block + 4 + (i * 4)));
+			if (!float.IsFinite(values[i]))
+			{
+				diagnostics.Add(new("JiggleParameterInvalid", $"骨骼 {boneIndex} 的 Jiggle 参数 {i} 非有限值，跳过此骨物理。"));
+				return null;
+			}
+		}
 
 		return new SourceJiggleBone(
 			flags,

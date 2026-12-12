@@ -26,6 +26,8 @@ class IasMaterialChoicesTests(unittest.TestCase):
         retained = fit_material_preview(domain, "BODY", warnings)
         self.assertEqual([None, None, outfit, outfit], [r["visibilityChoice"] for r in retained])
         self.assertIn("披帛（关）", warnings[0])
+        with self.assertRaisesRegex(ValueError, "无法保留已选差分：披帛"):
+            fit_material_preview(dict(domain, explicitVisibilitySelection=True), "BODY", [])
 
         objects = dict(authored_objects({**domain, "authoredUnits": retained}, "BODY"))
         for slot in ("Torso", "LeftArm"):

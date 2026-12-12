@@ -27,6 +27,43 @@ namespace HD2SourceMigration.Tests;
 public sealed class MaterialCutoutDecisionTests
 {
 	[Theory]
+	[InlineData(13, 13, MaterialAlphaMode.Opaque)]
+	[InlineData(12, 14, MaterialAlphaMode.Opaque)]
+	[InlineData(102, 102, MaterialAlphaMode.Translucent)]
+	public void UniformAlphaUsesOnlyCoveredTexels(byte min, byte max, MaterialAlphaMode expected)
+	{
+		byte[] rgba = [0, 0, 0, min, 0, 0, 0, max, 0, 0, 0, 255];
+		SourceVertex[] vertices = [Uv(0, 0), Uv(.5f, 0), Uv(0, 1)];
+		var measured = MaterialAlpha.Measure(rgba, 3, 1, vertices, [new(0, 1, 2, 0)], out var evidence);
+		Assert.Equal((min, max, false), evidence);
+		Assert.Equal(expected, SourceMaterialConverter.ResolveAlphaIntent(
+			VmtDocument.Parse("VertexLitGeneric { }"u8), measured, evidence: evidence));
+		var patch = VmtDocument.Parse("patch { include base.vmt insert { $alphatest 1 } replace { $translucent 1 } }"u8,
+			_ => "VertexLitGeneric { $translucent 0 $selfillum 1 }"u8.ToArray());
+		Assert.Contains("$selfillum=1(base.vmt → VMT)", patch.AlphaDeclarations());
+		Assert.Contains("$alphatest=1(insert)", patch.AlphaDeclarations());
+		Assert.Contains("$translucent=1(replace)", patch.AlphaDeclarations());
+		Assert.Equal(MaterialAlphaMode.Translucent, SourceMaterialConverter.ResolveAlphaIntent(patch, measured, evidence: evidence));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void SparseEvidenceDistinguishesStrandsWithoutDiscardingDetail(bool strand)
+	{
+		var rgba = new byte[4000];
+		for (int i = 0; i < 5; i++) rgba[i * (strand ? 41 : 83) * 4 + 3] = 255;
+		SourceVertex[] vertices = [Uv(0, 0), Uv(1, 0), Uv(1, 1), Uv(0, 1)];
+		var measured = MaterialAlpha.Measure(rgba, 40, 25, vertices, [new(0, 1, 2, 0), new(0, 2, 3, 0)], out var evidence);
+		Assert.Equal(new MaterialAlpha(5, 995, 0), measured);
+		Assert.Equal(strand, evidence.AdjacentOpaque);
+		Assert.Equal(MaterialAlphaMode.Cutout, SourceMaterialConverter.ResolveAlphaIntent(
+			VmtDocument.Parse("VertexLitGeneric { }"u8), measured, evidence: evidence));
+	}
+
+	private static SourceVertex Uv(float u, float v) => new(default, default, u, v, default, default, default);
+
+	[Theory]
 	[InlineData("$alphatest 1", MaterialAlphaMode.Cutout)]
 	[InlineData("$translucent 1", MaterialAlphaMode.Translucent)]
 	[InlineData("$alphatest 0", MaterialAlphaMode.Opaque)]
@@ -55,6 +92,22 @@ public sealed class MaterialCutoutDecisionTests
 		var vmt = VmtDocument.Parse(System.Text.Encoding.UTF8.GetBytes($"\"{shader}\" {{ {declaration} }}"));
 		var alpha = new MaterialAlpha(100 - transparent - intermediate, transparent, intermediate);
 		Assert.Equal(expected, SourceMaterialConverter.ResolveAlphaIntent(vmt, alpha));
+	}
+
+	[Fact]
+	public void UnmarkedCutoutNeedsOpaqueEvidenceInsideTheMeshFootprint()
+	{
+		var plain = VmtDocument.Parse("VertexLitGeneric { }"u8);
+		var empty = new MaterialAlpha(0, 1000, 0);
+		var noise = new MaterialAlpha(0, 995, 5);
+		Assert.Equal(MaterialAlphaMode.Opaque, SourceMaterialConverter.ResolveAlphaIntent(plain, empty));
+		Assert.Equal(MaterialAlphaMode.Opaque, SourceMaterialConverter.ResolveAlphaIntent(plain, noise));
+		Assert.Equal(MaterialAlphaMode.Cutout, SourceMaterialConverter.ResolveAlphaIntent(plain, new(5, 995, 0)));
+		Assert.Equal(MaterialAlphaMode.Translucent, SourceMaterialConverter.ResolveAlphaIntent(plain, new(0, 0, 1000)));
+		Assert.Equal(MaterialAlphaMode.Cutout, SourceMaterialConverter.ResolveAlphaIntent(
+			VmtDocument.Parse("VertexLitGeneric { $alphatest 1 }"u8), empty));
+		Assert.Equal(MaterialAlphaMode.Translucent, SourceMaterialConverter.ResolveAlphaIntent(
+			VmtDocument.Parse("VertexLitGeneric { $translucent 1 }"u8), noise));
 	}
 
 	[Fact]

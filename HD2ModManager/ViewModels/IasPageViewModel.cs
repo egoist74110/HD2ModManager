@@ -34,7 +34,6 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private readonly Action<IasVpkTargets>? _saveVpkTargets;
     private readonly Action? _openSettings;
     private IasVpkTargets? _savedVpkTargets;
-    private IasVpkTargets _currentVpkTargets = new(null, null);
     private IasCharacterRow? _expandedCharacter;
     private CancellationTokenSource? _loadTargets;
     private IasCharacterRow? _armorCharacter;
@@ -95,6 +94,21 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         _saveVpkTargets = saveVpkTargets;
         VpkArmor = new("护甲", choice => SaveVpkTarget(false, choice));
         VpkHelmet = new("头盔", choice => SaveVpkTarget(true, choice));
+        ResetVpkTargetsCommand = new(_ =>
+        {
+            _savedVpkTargets = new(null, null);
+            _saveVpkTargets?.Invoke(_savedVpkTargets);
+            Reset(VpkArmor);
+            Reset(VpkHelmet);
+            OnPropertyChanged(nameof(VpkTargetWarning));
+            OnPropertyChanged(nameof(HasManualTargets));
+
+            static void Reset(IasTargetPickerViewModel picker)
+            {
+                var choices = picker.Choices.SourceCollection.Cast<IasTargetChoice>().ToArray();
+                picker.SetChoices(choices, choices.FirstOrDefault(), choices.Length == 0);
+            }
+        });
         Title = "IAS 综合护甲系统";
         _service.OptionChooser = ChooseOptionsAsync;
 
@@ -171,6 +185,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ApplyArmorCommand { get; }
     public IasTargetPickerViewModel VpkArmor { get; }
     public IasTargetPickerViewModel VpkHelmet { get; }
+    public RelayCommand ResetVpkTargetsCommand { get; }
+    public bool HasManualTargets => _savedVpkTargets?.Body is not null || _savedVpkTargets?.Helmet is not null;
     public string? VpkTargetWarning => _loadVpkTargets is not null && !_vpkTargetsResolved ? "正在读取 IAS 底子装备…"
         : _vpkTargetError ?? (VpkArmor.NeedsSelection || VpkHelmet.NeedsSelection
             ? $"底子{(VpkArmor.NeedsSelection && VpkHelmet.NeedsSelection ? "护甲和头盔" : VpkArmor.NeedsSelection ? "护甲" : "头盔")} 在当前 IAS 或游戏中已失效，请重选。"
@@ -611,8 +627,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var name = string.Join("、", inputs.Select(path => Path.GetFileName(path) is { Length: > 0 } leaf ? leaf : path));
         var service = _service;
-        var targets = _vpkTargetsResolved ? _currentVpkTargets with { Error = VpkTargetWarning }
-            : _savedVpkTargets ?? new IasVpkTargets(null, null);
+        var targets = RequestedTargets();
         return QueueAsync("添加 IAS 角色", name, inputs.Select(path => "file:" + path).ToArray(),
             // 拖入直接排队，不弹确认；有问题由识别/转换/安装结果在消息中心报告。
             null,
@@ -815,30 +830,31 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     {
         _vpkTargetError = null;
         _vpkTargetsResolved = true;
-        var body = Bind(VpkArmor, catalog.Armor, _savedVpkTargets?.Body);
-        var helmet = Bind(VpkHelmet, catalog.Helmet, _savedVpkTargets?.Helmet);
-        _currentVpkTargets = new(body, helmet);
+        Bind(VpkArmor, catalog.Armor, _savedVpkTargets?.Body);
+        Bind(VpkHelmet, catalog.Helmet, _savedVpkTargets?.Helmet);
         if (catalog.Armor.Count == 0 || catalog.Helmet.Count == 0)
             _vpkTargetError = "当前 IAS 绑定目录与游戏护甲目录没有可用的底子护甲或头盔。";
         OnPropertyChanged(nameof(VpkTargetWarning));
 
-        static string? Bind(IasTargetPickerViewModel picker, IReadOnlyList<IasTargetChoice> choices, string? saved)
+        static void Bind(IasTargetPickerViewModel picker, IReadOnlyList<IasTargetChoice> choices, string? saved)
         {
             var selected = saved is null ? choices.FirstOrDefault() : choices.FirstOrDefault(choice =>
                 choice.Members.Any(member => string.Equals(member.ArchiveId, saved, StringComparison.OrdinalIgnoreCase)));
             picker.SetChoices(choices, selected, selected is null);
-            return saved ?? selected?.Primary?.ArchiveId;
         }
     }
+
+    // The first displayed row is an automatic preference until the user actually picks a slot.
+    private IasVpkTargets RequestedTargets() => (_savedVpkTargets ?? new IasVpkTargets(null, null))
+        with { Error = _vpkTargetsResolved ? VpkTargetWarning : null };
 
     private void SaveVpkTarget(bool helmet, IasTargetChoice choice)
     {
         if (choice.Primary is not { } selected) return;
         var saved = _savedVpkTargets ?? new IasVpkTargets(null, null);
         _savedVpkTargets = helmet ? saved with { Helmet = selected.ArchiveId } : saved with { Body = selected.ArchiveId };
-        _currentVpkTargets = helmet ? _currentVpkTargets with { Helmet = selected.ArchiveId }
-            : _currentVpkTargets with { Body = selected.ArchiveId };
         _saveVpkTargets?.Invoke(_savedVpkTargets);
+        OnPropertyChanged(nameof(HasManualTargets));
         OnPropertyChanged(nameof(VpkTargetWarning));
     }
 
@@ -929,8 +945,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
         if (selected is not { Count: > 0 } || !CanQueue || !IsReady) return;
         var service = _service;
-        var targets = _vpkTargetsResolved ? _currentVpkTargets with { Error = VpkTargetWarning }
-            : _savedVpkTargets ?? new IasVpkTargets(null, null);
+        var targets = RequestedTargets();
         await QueueManyAsync(selected.Where(item => item.IsConvertible).DistinctBy(item => item.ModId)
             .Select(item => new QueuedWork("从 Mod 库添加 IAS 角色", item.Name, ["library:" + item.ModId],
                 (progress, ct) => service.AddFromLibraryAsync(item.ModId, progress, ct, targets))).ToArray(),

@@ -99,6 +99,75 @@ internal sealed class IasEquipmentCatalog(
 
 internal sealed record IasVpkAllocation(IasVpkTargets Targets, IReadOnlyList<string> Warnings)
 {
+    internal sealed class OccupiedException(string message) : InvalidOperationException(message);
+    internal sealed class MissingSlotException(string archive, string message) : InvalidOperationException(message)
+    {
+        public string Archive { get; } = archive;
+    }
+
+    internal static void VerifyAvailable(IasVpkTargets targets, IReadOnlyList<IasArchiveOwner> owners)
+    {
+        foreach (var owner in owners.Where(o => o.Enabled))
+            foreach (var archive in owner.Archives)
+                if (archive.Equals(targets.Body, StringComparison.OrdinalIgnoreCase) ||
+                    archive.Equals(targets.Helmet, StringComparison.OrdinalIgnoreCase))
+                    throw new OccupiedException($"底子 {archive} 已被「{owner.Name}」占用。");
+    }
+
+    internal static async Task<IReadOnlyList<string>> ConvertAvailableAsync(IasVpkTargets preferred, IasVpkTargets? specified,
+        IasVpkTargetCatalog catalog, Func<Task<IReadOnlyList<IasArchiveOwner>>> readOwners,
+        Dictionary<string, string> reserved, string role,
+        Func<IasVpkTargets, IReadOnlyList<IasArchiveOwner>, Task<IReadOnlyList<string>>> convert, CancellationToken token)
+    {
+        var history = new List<string>();
+        var tried = new HashSet<IasVpkTargets>();
+        var unavailable = new Dictionary<string, string>(reserved, StringComparer.OrdinalIgnoreCase);
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var owners = await readOwners().ConfigureAwait(false);
+                var allocation = Select(preferred, catalog, owners, unavailable, role);
+                var targets = allocation.Targets;
+                if ((specified?.Body is { } body && !body.Equals(targets.Body, StringComparison.OrdinalIgnoreCase)) ||
+                    (specified?.Helmet is { } helmet && !helmet.Equals(targets.Helmet, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("指定的底子已被占用，请重选底子或停用占用角色。");
+                if (!tried.Add(targets)) throw new InvalidDataException("底子占用反复变化，请刷新后重试。");
+                try
+                {
+                    var warnings = await IasTiming.MeasureAsync($"底子尝试 {tried.Count} {targets.Body}/{targets.Helmet}",
+                        () => convert(targets, owners)).ConfigureAwait(false);
+                    reserved[targets.Body!] = role;
+                    reserved[targets.Helmet!] = role;
+                    return [.. history, .. allocation.Warnings, .. warnings];
+                }
+                catch (OccupiedException conflict) when (tried.Count < 3)
+                {
+                    history.Add($"登记前复核 {targets.Body}/{targets.Helmet} 失败，{conflict.Message}");
+                    IasTiming.Diagnostic(history[^1]);
+                }
+                catch (MissingSlotException missing) when (tried.Count < 3 &&
+                    ((specified?.Body is null && missing.Archive == targets.Body) ||
+                     (specified?.Helmet is null && missing.Archive == targets.Helmet)))
+                {
+                    unavailable.Add(missing.Archive, "缺少部件槽位");
+                    history.Add($"打包 {targets.Body}/{targets.Helmet} 失败，{missing.Message}");
+                    IasTiming.Diagnostic(history[^1]);
+                }
+            }
+            catch (Exception error) when (history.Count > 0 && error is InvalidDataException or OccupiedException or MissingSlotException)
+            {
+                throw new InvalidDataException(string.Join(" ", history) + " " + error.Message, error);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                IasTiming.MarkFailure(error, "分配底子");
+                throw;
+            }
+        }
+    }
+
     internal static async Task<IReadOnlyList<string>> ConvertAsync(IasVpkTargets preferred, IasVpkTargetCatalog catalog,
         IReadOnlyList<IasArchiveOwner> occupancy, Dictionary<string, string> reserved, string role,
         Func<IasVpkTargets, Task<IReadOnlyList<string>>> convert)

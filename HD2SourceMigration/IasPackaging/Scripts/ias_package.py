@@ -79,8 +79,14 @@ def main() -> None:
     if args.check_interface:
         return
 
-    warnings = pack(args.raw, args.out, args.raw.parent / "package", args.id,
-                    args.name, args.rig_gender, args.with_physics)
+    capacity = {}
+    try:
+        warnings = pack(args.raw, args.out, args.raw.parent / "package", args.id,
+                        args.name, args.rig_gender, args.with_physics, capacity)
+    finally:
+        if capacity:
+            (args.raw.parent / "preview-capacity.json").write_text(
+                json.dumps(capacity, ensure_ascii=False), encoding="utf-8")
     args.warnings.write_text(json.dumps(warnings, ensure_ascii=False), encoding="utf-8")
 
 

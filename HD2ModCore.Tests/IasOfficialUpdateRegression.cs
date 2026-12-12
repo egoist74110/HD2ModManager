@@ -26,6 +26,60 @@ public sealed class IasOfficialUpdateRegression(ITestOutputHelper output)
 	private static readonly PatchTocScanner Scanner = new();
 	private static readonly PatchEntryPayloadReader Payloads = new();
 
+	// Set HD2_IAS_PACKAGE_FIXTURES to a semicolon-separated list of packaging output
+	// directories. Include the manager's allocated targets as well as CLI defaults.
+	private sealed class PackagedRoleFactAttribute : FactAttribute
+	{
+		public PackagedRoleFactAttribute()
+		{
+			if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HD2_IAS_PACKAGE_FIXTURES")))
+				Skip = "设置 HD2_IAS_PACKAGE_FIXTURES 后验证实际官方角色转换。";
+		}
+	}
+
+	[PackagedRoleFact]
+	public async Task PackagedRolesCompleteOfficialConversion()
+	{
+		var game = Environment.GetEnvironmentVariable("HD2_IAS_GAME_DATA")!;
+		var client = Environment.GetEnvironmentVariable("HD2_IAS_CLIENT")!;
+		Assert.True(Directory.Exists(game) && Path.GetFileName(Path.TrimEndingDirectorySeparator(game)) == "data");
+		var version = IasDeploymentService.ReadClientVersion(client);
+		Assert.False(string.IsNullOrEmpty(version));
+		var fixtures = Environment.GetEnvironmentVariable("HD2_IAS_PACKAGE_FIXTURES")!
+			.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+		var workerRoot = Environment.GetEnvironmentVariable("HD2_IAS_DEV_ROOT") ?? AppContext.BaseDirectory;
+		var workerSource = IasProcessWorker.Locate(workerRoot);
+		var exe = Path.Combine(workerSource, "HD2IasWorker.exe");
+		Assert.True(File.Exists(exe), exe);
+		output.WriteLine($"Worker {exe} · {System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion}");
+		Assert.NotEmpty(fixtures);
+		foreach (var fixture in fixtures)
+		{
+			var work = Directory.CreateTempSubdirectory("ias-role-regression-");
+			try
+			{
+				var worker = new IasProcessWorker(workerSource, work.FullName)
+					{ Diagnostics = output.WriteLine };
+				var export = Path.Combine(work.FullName, "converted.zip");
+				output.WriteLine($"IAS {version} · {fixture}");
+				var result = await worker.RunAsync(new IasWorkerRequest("convert-official-role",
+					Directory.GetParent(Path.TrimEndingDirectorySeparator(game))!.FullName, client, "",
+					work.FullName, export, "", version)
+				{
+					NativeRole = new(Path.Combine(fixture, "IAS_MainMod.zip"), Path.Combine(fixture, "IAS_Companion.hd2irpack.zip"))
+				}, default);
+				Assert.True(result.Success, result.Error);
+				using var zip = ZipFile.OpenRead(export);
+				Assert.Contains(zip.Entries, entry => entry.Name.Contains(".patch_", StringComparison.Ordinal) && entry.Length > 0);
+				foreach (var entry in zip.Entries)
+					using (var stream = entry.Open()) await stream.CopyToAsync(Stream.Null);
+				await IasPublishedPackage.CheckAsync(Path.Combine(fixture, "IAS_MainMod.zip"),
+					Path.Combine(fixture, "IAS_Companion.hd2irpack.zip"), export, output.WriteLine, default);
+			}
+			finally { work.Delete(recursive: true); }
+		}
+	}
+
 	[LocalIasFact]
 	public async Task CompareInstalledWorkerWithAndWithoutLegacyAdaptation()
 	{

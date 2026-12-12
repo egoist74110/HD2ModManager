@@ -11,7 +11,7 @@ namespace HD2ModManager.Services.Ias;
 public sealed class IasInstallerUpdateService
 {
     private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
-        string? LatestNotes = null);
+        string? LatestNotes = null, string? PendingRegressionVersion = null, DateOnly? VerifiedDay = null);
     private sealed record OfficialInstallation(Version Version, string? Directory, string? Uninstaller);
 
     private readonly NotificationService _notifications;
@@ -26,6 +26,8 @@ public sealed class IasInstallerUpdateService
     private CheckState _state;
     private DispatcherTimer? _timer;
     private Task<IasInstallerRelease?>? _check;
+    private IasRegressionTrigger? _regression;
+    private Task _regressionTask = Task.CompletedTask;
 
     public IasInstallerUpdateService(NotificationService notifications, string cacheRoot, UpdateNetwork network,
         Func<Version?> readInstalled,
@@ -46,6 +48,7 @@ public sealed class IasInstallerUpdateService
     public event Action? Changed;
     public string? LatestVersion => _state.LatestVersion;
     public string? LatestNotes => _state.LatestNotes;
+    public string? PendingRegressionVersion => _state.PendingRegressionVersion;
     public Version? InstalledVersion { get; private set; }
     public string? Error { get; private set; }
     public bool IsChecking { get; private set; }
@@ -55,6 +58,7 @@ public sealed class IasInstallerUpdateService
 
     public void Start()
     {
+        _regression = IasRegressionTrigger.FromEnvironment();
         _timer = new DispatcherTimer(TimeSpan.FromMinutes(15), DispatcherPriority.Background,
             (_, _) => _ = CheckAsync(), Dispatcher.CurrentDispatcher);
         _timer.Start();
@@ -69,6 +73,7 @@ public sealed class IasInstallerUpdateService
         var today = DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
         if (!manual && _state.AutomaticCheckDay == today)
         {
+            if (_state.VerifiedDay == today) CheckRegression();
             Changed?.Invoke();
             return Task.FromResult<IasInstallerRelease?>(null);
         }
@@ -83,7 +88,12 @@ public sealed class IasInstallerUpdateService
         {
             Changed?.Invoke();
             var release = await IasInstallerRelease.GetLatestAsync(_network.Direct, _lifetime.Token);
-            _state = _state with { LatestVersion = release.Version, LatestNotes = release.Notes };
+            _state = _state with
+            {
+                LatestVersion = release.Version, LatestNotes = release.Notes, VerifiedDay = today,
+                PendingRegressionVersion = release.Version != LatestVersion ? release.Version : PendingRegressionVersion
+            };
+            CheckRegression();
             if (HasUpdate && _state.NotifiedVersion != release.Version)
             {
                 _state = _state with { NotifiedVersion = release.Version };
@@ -109,6 +119,26 @@ public sealed class IasInstallerUpdateService
                 Changed?.Invoke();
             }
         }
+    }
+
+    private void CheckRegression()
+    {
+        if (_regression is null || LatestVersion is not { } latest || !_regressionTask.IsCompleted) return;
+        _regressionTask = ObserveRegressionAsync(_regression, latest, _lifetime.Token);
+    }
+
+    private async Task ObserveRegressionAsync(IasRegressionTrigger trigger, string latest, CancellationToken token)
+    {
+        try
+        {
+            var verified = await Task.Run(() => trigger.CheckAsync(latest, token), token);
+            if (token.IsCancellationRequested || latest != LatestVersion || verified is null) return;
+            _state = _state with { PendingRegressionVersion = verified.Value ? null : latest };
+            SaveState();
+            Changed?.Invoke();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error) { LogService.Warn($"IAS 开发回归未完成：{error.Message}"); }
     }
 
     public async Task<IasOperationResult> DownloadAndInstallAsync(IProgress<IasPageProgress> progress, CancellationToken token)
@@ -192,6 +222,7 @@ public sealed class IasInstallerUpdateService
         _timer = null;
         _lifetime.Cancel();
         if (_check is not null) await _check;
+        await _regressionTask;
         _lifetime.Dispose();
     }
 

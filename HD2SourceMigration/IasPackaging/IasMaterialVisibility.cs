@@ -7,6 +7,23 @@ internal sealed record IasMaterialChoice(int Id, string Name, IReadOnlySet<int> 
 
 internal sealed class IasMaterialVisibility(IReadOnlyList<SourceVisibilityOption> options)
 {
+	internal static IEnumerable<SourceVisibilityOption> FromSwitches(
+		IReadOnlyList<string> paths, IReadOnlyList<VpkComponentSwitch> switches)
+	{
+		var stems = paths.Select(path => Path.GetFileNameWithoutExtension(path.Replace('\\', '/'))).ToArray();
+		var seen = new HashSet<string>();
+		// 仅稳定 F4 开关的编号。解压或重试时文件枚举顺序可能变化，材质覆盖顺序保持原样。
+		foreach (var component in switches.OrderBy(item => Path.GetFileName(item.VpkPath), StringComparer.OrdinalIgnoreCase)
+			.ThenBy(item => item.VpkPath, StringComparer.OrdinalIgnoreCase))
+		{
+			var indices = Enumerable.Range(0, stems.Length)
+				.Where(i => component.MaterialStems.Contains(stems[i], StringComparer.OrdinalIgnoreCase)).ToArray();
+			if (indices.Length == 0 || !seen.Add(string.Join(",", indices))) continue;
+			var label = System.Text.RegularExpressions.Regex.Replace(component.DisplayName, @"^.*附加材质\s*[A-Za-z]\s+", "");
+			yield return new(label.Length == 0 ? component.DisplayName : label, indices, null, true);
+		}
+	}
+
 	private readonly string?[] groups = options.Select(option => option.ExclusiveGroup)
 		.Where(group => group is not null).Distinct().ToArray();
 

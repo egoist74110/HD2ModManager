@@ -1,5 +1,7 @@
 using HD2ModCore.Ias;
 using HD2ModManager.Services.Ias;
+using HD2ModManager.ViewModels;
+using HD2SourceMigration.IasPackaging;
 using Xunit;
 using static HD2SourceModel.Tests.SourceFormatFixtures;
 
@@ -7,6 +9,134 @@ namespace HD2ModCore.Tests;
 
 public sealed class IasVpkDropTests : IDisposable
 {
+    [Fact]
+    public void FailureReportSurvivesStagingAndDeduplicatesWarnings()
+    {
+        var storage = new HD2ModCore.Infrastructure.StoragePaths(scratch.FullName);
+        var result = IasModuleService.SaveFailureReport(storage, "角色转换", new(false, "底子占用", ["重复", "重复"]),
+            ["失败阶段：登记", "时间\t操作\t清理\t3ms", "原始错误", "失败阶段：其他角色"]);
+        Assert.Equal("登记", result.FailureStage);
+        Assert.NotNull(result.ReportPath);
+        var lines = File.ReadAllLines(result.ReportPath);
+        Assert.Single(lines, line => line == "重复");
+        Assert.Contains("原始错误", lines);
+    }
+
+    [Fact]
+    public async Task NestedConversionErrorPreservesOriginalStageAfterCleanup()
+    {
+        var lines = new List<string>();
+        using var capture = IasTiming.Observe(lines.Add);
+        var error = await Assert.ThrowsAsync<IOException>(() => IasTiming.MeasureAsync("启用", () =>
+            IasTiming.MeasureAsync("导入成品", () => Task.FromException(new IOException("无效成品")))));
+        IasTiming.Record("清理", TimeSpan.Zero);
+        IasTiming.ReportFailure(new InvalidDataException("重试耗尽", error));
+        Assert.Contains("失败阶段：导入成品", lines);
+    }
+
+    [Fact]
+    public async Task BoneCapacityRetryDoesNotRequireGeometryCounts()
+    {
+        var over = new IasPackagingResult(null, null, null, null, [], ["骨架容量不足"])
+        {
+            AdjustableVisibilityChoices = new Dictionary<int, string> { [1] = "饰品" },
+            PreviewCapacity = System.Text.Json.JsonSerializer.SerializeToElement(new
+                { domains = new[] { new { status = "exceeded", nodeLimit = 256 } } })
+        };
+        var selection = new IasModuleService.PreviewSelection();
+        var result = await IasModuleService.PackageWithPreviewRetryAsync("测试", (prompt, _) =>
+        {
+            Assert.Equal("骨架容量不足", prompt.Reason);
+            return Task.FromResult<string[]?>(["base"]);
+        }, selected => Task.FromResult(selected is null ? over : new("main", "companion", null, null, [], [])),
+            default, selection);
+        Assert.True(result.IsSuccess);
+        Assert.Empty(selection.Included!);
+    }
+
+    [Fact]
+    public async Task PreviewRetryKeepsPreviousChoicesAndAllowsDefaultOnly()
+    {
+        var over = new IasPackagingResult(null, null, null, null, [], ["预览容量超限"])
+            { AdjustableVisibilityChoices = new Dictionary<int, string> { [3] = "饰品", [9] = "饰品" } };
+        var success = new IasPackagingResult("main", "companion", null, null, [], []);
+        var attempts = new List<IReadOnlySet<int>?>();
+        var result = await IasModuleService.PackageWithPreviewRetryAsync("测试", async (prompt, _) =>
+        {
+            var card = new IasOptionPromptViewModel(prompt, 1, 1);
+            Assert.False(card.CanConfirm);
+            var variants = card.Groups.Last().Options;
+            Assert.Equal(attempts.Count == 1, variants[0].IsSelected);
+            Assert.True(variants[1].IsSelected);
+            variants[attempts.Count - 1].ToggleCommand.Execute(null);
+            Assert.True(card.CanConfirm);
+            card.ConfirmCommand.Execute(null);
+            return await card.Result;
+        }, selected =>
+        {
+            attempts.Add(selected);
+            return Task.FromResult(selected is { Count: 0 } ? success : over);
+        }, default);
+        Assert.Same(success, result);
+        Assert.Equal(3, attempts.Count);
+        Assert.Null(attempts[0]);
+        Assert.Equal(9, Assert.Single(attempts[1]!));
+        Assert.Empty(attempts[2]!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LegacyChineseZipValidatesDecodedVpkNames(bool duplicate)
+    {
+        using var workspace = new IasDropWorkspace();
+        var path = Path.Combine(scratch.FullName, "角色.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create,
+            System.Text.CodePagesEncodingProvider.Instance.GetEncoding(936)))
+        {
+            zip.CreateEntry("主体/埃利.vpk");
+            zip.CreateEntry(duplicate ? "主体/埃利.vpk" : "主体/尼克.vpk");
+        }
+        if (duplicate)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => workspace.InspectAsync(path, default));
+            return;
+        }
+        var input = await workspace.InspectAsync(path, default);
+        Assert.Equal(new[] { "埃利.vpk", "尼克.vpk" }, input.Vpks.Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void MatchedSwitchAndFirstNumberedLayersFollowTheModel()
+    {
+        var model = WriteModel("model", 3);
+        var component = WriteVpk("hide", new VpkFileSpec("vmt", "materials/models/fixture", "surface", [],
+            "VertexLitGeneric { $no_draw 1 }"u8.ToArray()));
+        var basis = WriteVpk("基础材质", new VpkFileSpec("vtf", "materials/models/fixture", "surface", [], [1]));
+        string Layer(string name) => WriteVpk(name, new VpkFileSpec("vmt", "materials/models/fixture", "basic", [],
+            "VertexLitGeneric { $basetexture models/fixture/surface }"u8.ToArray()));
+        var first = Layer("组件材质A1");
+        var second = Layer("组件材质A2");
+        var other = Layer("组件材质B1");
+        Directory.CreateDirectory(Path.Combine(scratch.FullName, "可选项丨配色"));
+        var color = WriteVpk(Path.Combine("可选项丨配色", "换色"),
+            new VpkFileSpec("vtf", "materials/models/fixture", "surface", [], [2]));
+        var plan = IasModuleService.PlanDroppedVpks([second, model, component, basis, other, first, color], []);
+        Assert.Equal(new[] { basis, first, other, component }, Assert.Single(plan.Groups).MaterialVpkPaths);
+    }
+
+    [Fact]
+    public void SharedMaterialPrefersSurvivorButStandaloneInfectedStillImports()
+    {
+        var survivor = WriteModel("survivor", 3);
+        var infected = WriteModel("infected", 4, "models/infected");
+        var basis = WriteVpk("textures", new VpkFileSpec("vtf", "materials/models/fixture", "surface", [], [1]));
+        var together = IasModuleService.PlanDroppedVpks([infected, survivor, basis], []);
+        Assert.Equal(survivor, Assert.Single(together.Groups).ModelVpkPath);
+        var alone = IasModuleService.PlanDroppedVpks([infected, basis], []);
+        Assert.Equal(infected, Assert.Single(alone.Groups).ModelVpkPath);
+    }
+
     private readonly DirectoryInfo scratch = Directory.CreateTempSubdirectory("ias-vpk-tests-");
 
     [Fact]
@@ -50,6 +180,36 @@ public sealed class IasVpkDropTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, "other")]
+    [InlineData("0", "first,other")]
+    [InlineData("1", "second,other")]
+    [InlineData("0,1", "first,second,other")]
+    public async Task SameArchiveVersionSelectionDoesNotAffectSeparateDrop(string? selection, string expected)
+    {
+        IasModuleService.DropConversion Version(string name, string archive) =>
+            new(Path.Combine(name, "player.vpk"), IasDropItemKind.L4d2Vpk, name, [], [])
+            { VariantGroup = (archive, "PLAYER") };
+        var seen = new List<string>();
+        int prompts = 0;
+        var result = await IasModuleService.AddDropConversionsAsync(
+            [Version("first", "one.zip"), Version("second", "one.zip"), Version("other", "two.zip")],
+            0, [], null, (model, _) =>
+            {
+                seen.Add(model.Name!);
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            }, default, (prompt, _) =>
+            {
+                prompts++;
+                Assert.Equal(new[] { "first", "second" }, prompt.Options.Select(o => o.Name));
+                Assert.Empty(prompt.Preselected);
+                return Task.FromResult(selection?.Split(','));
+            });
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, prompts);
+        Assert.Equal(expected.Split(','), seen);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task FailedFirstModelDoesNotStopTheNextGroup(bool secondSucceeds)
@@ -83,7 +243,7 @@ public sealed class IasVpkDropTests : IDisposable
         }
     }
 
-    private string WriteModel(string name, int vertexCount)
+    private string WriteModel(string name, int vertexCount, string folder = "models/survivors")
     {
         var bones = new List<BoneSpec>();
         int Add(string part, int parent, float x, float z)
@@ -117,8 +277,8 @@ public sealed class IasVpkDropTests : IDisposable
             ["models/fixture/surface"]);
         var vvd = BuildVvd(vertices);
         var vtx = BuildVtx(7, 25, [BodyPart(SingleMesh(Group(indices, indices)))]);
-        return WriteVpk(name, new("mdl", "models/survivors", name, [], mdl), new("vvd", "models/survivors", name, [], vvd),
-            new("vtx", "models/survivors", name + ".dx90", [], vtx));
+        return WriteVpk(name, new("mdl", folder, name, [], mdl), new("vvd", folder, name, [], vvd),
+            new("vtx", folder, name + ".dx90", [], vtx));
     }
 
     private string WriteVpk(string name, params VpkFileSpec[] files)

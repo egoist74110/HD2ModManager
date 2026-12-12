@@ -16,8 +16,14 @@ public sealed class IasSourceStamp
 		_entries = entries;
 	}
 
-	public static async Task<IasSourceStamp> CaptureAsync(string path, string description, CancellationToken token) =>
-		new(path, description, await ReadAsync(path, description, token).ConfigureAwait(false));
+	public static async Task<IasSourceStamp> CaptureAsync(string path, string description, CancellationToken token)
+	{
+		var entries = await ReadAsync(path, description, token).ConfigureAwait(false);
+		var digest = entries.GetValueOrDefault(".") ?? Convert.ToHexString(SHA256.HashData(
+			System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(entries)));
+		IasTiming.Diagnostic($"{description} SHA-256={digest} 条目={entries.Count}");
+		return new(path, description, entries);
+	}
 
 	public async Task VerifyAsync(CancellationToken token)
 	{

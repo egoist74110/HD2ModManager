@@ -35,6 +35,25 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 		var effective = entries.Values.ToArray();
 		var units = effective.Where(entry => entry.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId).ToArray();
 		if (units.Length == 0) throw new InvalidDataException("Overwrite 生效 patch 没有 Unit。");
+		var previewUnits = new HashSet<ulong>();
+		var layoutPath = Path.Combine(directory, "low-pollution-layout.json");
+		using var layout = JsonDocument.Parse(requireLayout || File.Exists(layoutPath) ? File.ReadAllText(layoutPath) : "{}");
+		if (layout.RootElement.TryGetProperty("units", out var unitList))
+		{
+			var roles = unitList.EnumerateArray().ToLookup(unit => unit.GetProperty("role").GetString());
+			var preview = roles["body-arms"].ToArray();
+			foreach (var unit in roles["head"].Concat(preview.Length > 0 ? preview : roles["body"].Concat(roles["arms"])))
+				if (ulong.TryParse(unit.GetProperty("unit").GetString(), System.Globalization.NumberStyles.HexNumber, null, out var id))
+					previewUnits.Add(id);
+		}
+		// An explicit IAS selection describes one active variant. Evaluate the same Units
+		// that will be replayed, excluding dormant variants and unrelated runtime assets.
+		if (!requireLayout && File.Exists(layoutPath))
+		{
+			units = units.Where(unit => previewUnits.Contains(unit.AssetKey.FileId)).ToArray();
+			if (units.Length == 0 || units.Length != previewUnits.Count)
+				throw new InvalidDataException($"IAS 选定的 Unit 不完整，找到 {units.Length}/{previewUnits.Count}。");
+		}
 		var materials = new HashSet<ulong>();
 		var vertices = new List<FinalVertex>();
 		var surfaces = new List<RegressionSurface>();
@@ -119,17 +138,6 @@ internal sealed record RegressionPatch(int Units, IReadOnlyDictionary<AssetKey, 
 		foreach (var spring in springs)
 			if (finalHashes.Contains((uint)(StingrayHash.Murmur64A(spring.Name) >> 32)))
 				finalBones.Add(spring.Name);
-		var previewUnits = new HashSet<ulong>();
-		var layoutPath = Path.Combine(directory, "low-pollution-layout.json");
-		using var layout = JsonDocument.Parse(requireLayout || File.Exists(layoutPath) ? File.ReadAllText(layoutPath) : "{}");
-		if (layout.RootElement.TryGetProperty("units", out var unitList))
-		{
-			var roles = unitList.EnumerateArray().ToLookup(unit => unit.GetProperty("role").GetString());
-			var preview = roles["body-arms"].ToArray();
-			foreach (var unit in roles["head"].Concat(preview.Length > 0 ? preview : roles["body"].Concat(roles["arms"])))
-				if (ulong.TryParse(unit.GetProperty("unit").GetString(), System.Globalization.NumberStyles.HexNumber, null, out var id))
-					previewUnits.Add(id);
-		}
 		return new(units.Length, entries, materials, vertices, surfaces, springs, finalBones, previewUnits);
 	}
 

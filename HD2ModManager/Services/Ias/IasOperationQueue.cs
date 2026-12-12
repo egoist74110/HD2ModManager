@@ -107,6 +107,12 @@ public sealed class IasOperationQueue(BackgroundTaskService tasks, IIasModuleSer
                 token.ThrowIfCancellationRequested();
                 if (item.RequiresClosedGame && service.IsGameRunning()) throw new IasGameRunningException();
                 result = await item.Execute(progress, token);
+                if (result.ReportPath is { } report)
+                {
+                    task.SetOutputArtifacts(null, report);
+                    if (result.FailureStage is { } stage)
+                        task.SetSuggestedAction($"失败阶段：{stage}。打开本地报告查看错误和底子分配记录，调整后重试。");
+                }
                 if (result.Success) task.MarkCompleted(result.Message);
                 else task.MarkFailed(result.Message);
             }

@@ -24,7 +24,8 @@ public sealed class SevenZipArchiveExtractor
 		string archiveFilePath,
 		string destinationDirectory,
 		CancellationToken cancellationToken = default,
-		bool flatten = false)
+		bool flatten = false,
+		bool useGbk = false)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(archiveFilePath);
 		ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
@@ -33,7 +34,8 @@ public sealed class SevenZipArchiveExtractor
 
 		Directory.CreateDirectory(destinationDirectory);
 		var (exitCode, output, error) = await RunAsync(
-			[flatten ? "e" : "x", "-y", "-bd", $"-o{Path.GetFullPath(destinationDirectory)}", archive],
+			[flatten ? "e" : "x", "-y", "-bd", .. useGbk ? new[] { "-mcp=936" } : Array.Empty<string>(),
+				$"-o{Path.GetFullPath(destinationDirectory)}", archive],
 			cancellationToken).ConfigureAwait(false);
 		if (exitCode != 0)
 		{

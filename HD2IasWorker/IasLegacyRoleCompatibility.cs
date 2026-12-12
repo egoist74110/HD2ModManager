@@ -184,7 +184,7 @@ internal static class IasLegacyRoleCompatibility
 		var host = Read(MenuHost);
 		var allocator = Read(Allocate);
 		var active = Unique(host, "def active_nodes(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None):");
-		Apply("扩展顶点预览", host, active && Unique(host, """
+		var rejectsExtended = active && Unique(host, """
 			    src=positions(d,u(d,92))[u(d,m+60)]
 			    off=0;fields={}
 			    sizes={0:4,1:8,2:12,3:16,4:4,30:4,28:4,35:8,33:4}
@@ -192,7 +192,14 @@ internal static class IasLegacyRoleCompatibility
 			        ty,fmt,idx=st.unpack_from('<3I',d,src+8+j*20)
 			        if fmt not in sizes or (ty in (6,7) and (idx or ty in fields)):
 			            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
-			"""), ExtendedPreview);
+			""");
+		Apply("扩展顶点预览", host, rejectsExtended, ExtendedPreview);
+		// Single-index streams with packed weights fail at a separate format check.
+		Apply("压缩权重预览", host, rejectsExtended && Unique(host, """
+			        fields[ty]=fmt,off;off+=sizes[fmt]
+			    if fields.get(6,(None,))[0]!=28 or fields.get(7,(None,))[0] not in (0,35):
+			        raise ValueError(f'网格 {target} 无法识别骨骼索引与权重格式 {fields.get(6)} / {fields.get(7)}')
+			"""), PackedPreview);
 		Apply("空 LOD ", allocator, Unique(host, "        self.key=key;self.d=d;self.gpu=bytearray(gpu)") &&
 			Unique(host, """
 			        lod=d[u(d,48):tf];gs=positions(lod,0);newmeshes=list(range(self.oldmesh,len(self.meshes)))
@@ -202,6 +209,25 @@ internal static class IasLegacyRoleCompatibility
 			""") && Unique(host, "            assert draw_groups==1") &&
 			Unique(allocator, "                    try:preview(h,targets);cache[key]=True\n" + RejectEmptyLod.Marker),
 			CheckLod, RejectEmptyLod);
+		// The candidate allocator must also know how to reject this host.
+		// The exclusive host fast path runs before allocate. Only route to the
+		// fallback when the official exporter still catches this exception.
+		var direct = Read(DirectHost);
+		var exporter = Read("converter/export_appearance.py");
+		Apply("独占宿主空 LOD ", direct,
+			scripts.TryGetValue(Allocate, out var edited) && edited.Contains(CheckLod.Replacement, StringComparison.Ordinal) &&
+			edited.Contains(RejectEmptyLod.Replacement, StringComparison.Ordinal) &&
+			Unique(direct, "class PreviewHostsUnavailable(ValueError):") &&
+			Unique(direct, "                unit, gpu, info = host.finish()") &&
+			Unique(exporter, """
+			        try:
+			            out,native=build_hosts(job['namespace'],model,routes,archives,stock_catalog,original,donor)
+			        except (PreviewHostsUnavailable,PreviewCapacityError):
+			""") &&
+			Unique(exporter, """
+			            from allocate import allocate
+			            out,native=allocate(job['namespace'],model,routes,archives,stock_catalog,original,donor,verify_shared)
+			"""), CheckDirectLod);
 		if (!repairSkin) return;
 		Apply("重复骨骼索引权重", host, active &&
 			Unique(Read("ordinary.py"), "        gpu = bytearray(gpu)\n        units[uid] = main,stream,gpu") &&
@@ -246,6 +272,20 @@ internal static class IasLegacyRoleCompatibility
 	// Reject only this candidate. The official allocator retries other hosts and
 	// restores stock equipment if the complete preview cannot be assigned.
 	private const string Allocate = "converter/allocate.py";
+	private const string DirectHost = "converter/rc64_model.py";
+	private static readonly Edit CheckDirectLod = new(DirectHost, """
+			                host = Host(namespace, host_id, *read_stock(archive,host_id))
+			                for target in sorted(variants[key]):
+			""", """
+			                host = Host(namespace, host_id, *read_stock(archive,host_id))
+			                from native_menu_host import u as read_u32
+			                stock=host.d
+			                start=read_u32(stock,48)
+			                if 0 < start and start+4 <= read_u32(stock,52) and read_u32(stock,start)==0:
+			                    print(f'IAS 预览宿主 {archive}/{host_id} 的 LOD 为空，改用候选分配。',flush=True)
+			                    raise PreviewHostsUnavailable('empty preview LOD')
+			                for target in sorted(variants[key]):
+			""");
 	private static readonly Edit CheckLod = new(Allocate, """
 			            def preview(h,targets):
 			                host=Host(namespace,h,*read_stock(arc,h),draw_cache=draw_cache)
@@ -266,12 +306,33 @@ internal static class IasLegacyRoleCompatibility
 			""");
 	// Menu and first-person node collection can retain the entire palette. Never
 	// use it as evidence of positive weights or skip the official weight editor.
+	// Only preview node collection may conservatively keep the entire draw palette.
+	// Stock UVs use 4 bytes with a 24-byte index tail. Rebuilt float2 UVs
+	// use 8 bytes with a 12-byte tail. Never treat either as ordinary skin data.
 	private static readonly Edit ExtendedPreview = new(MenuHost, "    off=0;fields={}", """
-			    if edit_weights is None and positive_nodes is None and u(d,src+328) in (8,9):
+			    if edit_weights is None and positive_nodes is None and 7 <= u(d,src+328) <= 11:
 			        layout=[st.unpack_from('<3I',d,src+8+j*20) for j in range(u(d,src+328))]
-			        prefix=[(0,2,0),(1,30,0),(4,33,0),(4,33,1)]
-			        suffix=[(7,35,0),(6,28,0),(6,28,1),(6,24,2)]
-			        if (u(d,src+356),layout) in ((56,prefix+suffix),(60,prefix+[(4,33,2)]+suffix)):
+			        color=layout[:1] if layout[0]==(5,4,0) else []
+			        uv_count=len(layout)-len(color)-6
+			        weight=layout[-4]
+			        weight_bytes={(7,0,0):4,(7,29,0):4,(7,33,0):4,(7,35,0):8}.get(weight)
+			        if 1 <= uv_count <= 4 and weight_bytes is not None:
+			            uv_fmt,uv_bytes,last_fmt,tail_bytes= (1,8,28,12) if layout[-1]==(6,28,2) else (33,4,24,24)
+			            prefix=color+[(0,2,0),(1,30,0)]+[(4,uv_fmt,i) for i in range(uv_count)]
+			            if (layout==prefix+[weight,(6,28,0),(6,28,1),(6,last_fmt,2)]
+			                    and u(d,src+356)==16+4*len(color)+uv_bytes*uv_count+weight_bytes+tail_bytes):
+			                return set(pal)
+			    off=0;fields={}
+			""");
+	private static readonly Edit PackedPreview = new(MenuHost, "    off=0;fields={}", """
+			    if edit_weights is None and positive_nodes is None and 5 <= u(d,src+328) <= 9:
+			        layout=[st.unpack_from('<3I',d,src+8+j*20) for j in range(u(d,src+328))]
+			        color=layout[:1] if layout[0]==(5,4,0) else []
+			        uv_count=len(layout)-len(color)-4
+			        prefix=color+[(0,2,0),(1,30,0)]+[(4,33,i) for i in range(uv_count)]
+			        if (1 <= uv_count <= 4 and layout[-2] in ((7,29,0),(7,33,0))
+			                and layout==prefix+[layout[-2],(6,28,0)]
+			                and u(d,src+356)==24+4*(len(color)+uv_count)):
 			            return set(pal)
 			    off=0;fields={}
 			""");

@@ -25,18 +25,41 @@ public readonly record struct MaterialAlpha(int Opaque, int Transparent, int Int
 
 	public static MaterialAlpha Measure(ReadOnlySpan<byte> rgba, int width, int height,
 		IReadOnlyList<SourceVertex> vertices, IEnumerable<SourceTriangle> triangles, bool topOriginV = false)
+		=> Measure(rgba, width, height, vertices, triangles, out _, topOriginV);
+
+	public static MaterialAlpha Measure(ReadOnlySpan<byte> rgba, int width, int height,
+		IReadOnlyList<SourceVertex> vertices, IEnumerable<SourceTriangle> triangles,
+		out (byte Min, byte Max, bool AdjacentOpaque) evidence, bool topOriginV = false)
 	{
+		evidence = default;
 		var coverage = Cover(width, height, vertices, triangles, topOriginV);
 		if (coverage is null) return default;
+		byte min = 255, max = 0;
+		bool adjacent = false;
 		int opaque = 0, transparent = 0, intermediate = 0;
 		for (int i = 0; i < coverage.Length; i++)
 		{
 			if (!coverage[i]) continue;
 			var alpha = rgba[4 * i + 3];
-			if (alpha >= OpaqueMin) opaque++;
+			min = Math.Min(min, alpha);
+			max = Math.Max(max, alpha);
+			if (alpha >= OpaqueMin)
+			{
+				opaque++;
+				// Keep diagonal, one-texel strands distinct from scattered single pixels.
+				if (!adjacent && opaque > 1)
+				{
+					int x = i % width;
+					adjacent = x > 0 && coverage[i - 1] && rgba[4 * (i - 1) + 3] >= OpaqueMin;
+					if (i >= width)
+						for (int j = i - width - Math.Min(x, 1); !adjacent && j <= i - width + Math.Min(width - 1 - x, 1); j++)
+							adjacent = coverage[j] && rgba[4 * j + 3] >= OpaqueMin;
+				}
+			}
 			else if (alpha <= TransparentMax) transparent++;
 			else intermediate++;
 		}
+		if (min <= max) evidence = (min, max, adjacent);
 		return new(opaque, transparent, intermediate);
 	}
 

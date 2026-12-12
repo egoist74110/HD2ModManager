@@ -412,7 +412,7 @@
 
                     <StackPanel Margin="0,8,0,0">
                         <TextBlock Text="求生模型装到哪套装备上" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                        <TextBlock Text="拖入求生 VPK 时，模型会装进这套护甲和头盔的位置；进游戏后仍可按 F4 换到其它护甲。选一次一直用。"
+                        <TextBlock Text="默认从下列装备开始自动避开占用。手动选定的护甲或头盔会固定使用，遇到占用时请重选或恢复自动分配。"
                                    Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,6"/>
                         <WrapPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
@@ -423,6 +423,9 @@
                                 <TextBlock Text="头盔" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                 <ContentControl Content="{Binding VpkHelmet}"/>
                             </StackPanel>
+                            <Button Content="恢复自动分配" Style="{StaticResource AppSecondaryButton}"
+                                    Margin="12,0,0,6" Command="{Binding ResetVpkTargetsCommand}"
+                                    Visibility="{Binding HasManualTargets, Converter={StaticResource BoolToVis}}"/>
                         </WrapPanel>
                         <TextBlock Text="{Binding VpkTargetWarning}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap"/>
                     </StackPanel>

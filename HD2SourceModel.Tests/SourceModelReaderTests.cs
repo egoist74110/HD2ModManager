@@ -127,6 +127,20 @@ public sealed class SourceModelReaderTests
 	}
 
 	[Fact]
+	public void NonFiniteJiggleDoesNotPoisonTheOtherBones()
+	{
+		var invalid = JiggleValues();
+		invalid[5] = float.NaN;
+		var mdl = BuildMdl("x", 48, [
+			new BoneSpec("bad", -1, JiggleFlags: 1, JiggleValues: invalid),
+			new BoneSpec("ok", -1, JiggleFlags: 1, JiggleValues: JiggleValues())
+		], OneBodyPart());
+		var document = SourceModelReader.Read(mdl);
+		Assert.Equal(1, Assert.Single(document.JiggleBones).Index);
+		Assert.Contains(document.Diagnostics, item => item.Code == "JiggleParameterInvalid");
+	}
+
+	[Fact]
 	public void Read_ReadsEveryJiggleParameterOfAJiggleBone()
 	{
 		// 这是整条迁移链路里唯一"不需要猜"的输入：源模型自己写好的弹簧参数。

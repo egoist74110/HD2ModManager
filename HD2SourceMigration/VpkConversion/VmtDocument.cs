@@ -34,17 +34,19 @@ public sealed class VmtDocument
 	private const int MaxIncludeDepth = 8;
 
 	private readonly Dictionary<string, string> values;
+	private readonly Dictionary<string, string>? origins;
 
 	private VmtDocument(
 		string shader,
 		Dictionary<string, string> values,
 		bool isPatch = false,
-		string? includePath = null)
+		string? includePath = null, Dictionary<string, string>? origins = null)
 	{
 		Shader = shader;
 		this.values = values;
 		IsPatch = isPatch;
 		IncludePath = includePath;
+		this.origins = origins;
 	}
 
 	/// <summary>着色器名（第一个 token），例如 <c>VertexLitGeneric</c>。patch 材质是展开后继承到的那个。</summary>
@@ -60,6 +62,16 @@ public sealed class VmtDocument
 
 	/// <summary>展开后的键值表（patch 已合并 include 目标 + insert + replace）。</summary>
 	public IReadOnlyDictionary<string, string> Values => values;
+
+	internal string? OriginOf(string key) => !values.ContainsKey(key) ? null : origins?.GetValueOrDefault(key) ?? "VMT";
+
+	internal string AlphaDeclarations()
+	{
+		string[] keys = ["$alphatest", "$translucent", "$allowalphatocoverage", "$alpha", "$alpha2",
+			"$basealphaenvmapmask", "$basemapalphaphongmask", "$blendtintbybasealpha", "$selfillum"];
+		return string.Join(" ", keys.Where(values.ContainsKey)
+			.Select(key => $"{key}={values[key]}({OriginOf(key)})").Prepend(Shader));
+	}
 
 	/// <summary><c>$basetexture</c>，路径一律规范成小写正斜杠。没有（或是占位值）则为 <c>null</c>。</summary>
 	public string? BaseTexture => Value("$basetexture");
@@ -261,6 +273,7 @@ public sealed class VmtDocument
 
 		var includePath = root.Values.GetValueOrDefault("include");
 		var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+		var origins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		var resolvedShader = string.Empty;
 
 		if (includeReader is not null
@@ -277,7 +290,10 @@ public sealed class VmtDocument
 				{
 					var included = ParseCore(includedBytes, includeReader, depth + 1, visited);
 					foreach (var pair in included.values)
+					{
 						merged[pair.Key] = pair.Value;
+						origins[pair.Key] = $"{key} → {included.OriginOf(pair.Key)}";
+					}
 					resolvedShader = included.Shader;
 				}
 			}
@@ -292,20 +308,26 @@ public sealed class VmtDocument
 		if (root.Children.TryGetValue("insert", out var insert))
 		{
 			foreach (var pair in insert.Values)
+			{
 				merged[pair.Key] = pair.Value;
+				origins[pair.Key] = "insert";
+			}
 		}
 
 		if (root.Children.TryGetValue("replace", out var replace))
 		{
 			foreach (var pair in replace.Values)
+			{
 				merged[pair.Key] = pair.Value;
+				origins[pair.Key] = "replace";
+			}
 		}
 
 		return new VmtDocument(
 			string.IsNullOrEmpty(resolvedShader) ? shader : resolvedShader,
 			Normalize(merged),
 			isPatch: true,
-			includePath: includePath);
+			includePath: includePath, origins: origins);
 	}
 
 	private sealed class Block
