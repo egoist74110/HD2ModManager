@@ -564,6 +564,7 @@
     <Geometry x:Key="RowIcon.OpenFolder">M1.5,5 L6.5,5 L8,3 L14.5,3 L14.5,13 L1.5,13 Z</Geometry>
     <Geometry x:Key="RowIcon.MoveUp">M8,13 L8,3 M3.5,7.5 L8,3 L12.5,7.5</Geometry>
     <Geometry x:Key="RowIcon.MoveDown">M8,3 L8,13 M3.5,8.5 L8,13 L12.5,8.5</Geometry>
+    <Geometry x:Key="RowIcon.Priority">M3,7 H13 V14 H3 Z M5,7 V5 A3,3 0 0 1 11,5 V7 M8,10 V11</Geometry>
     <Geometry x:Key="RowIcon.RemoveFromProfile">M3,8 L13,8</Geometry>
     <Geometry x:Key="RowIcon.DeleteFromLibrary">M3,5 L13,5 M6,5 L6,3 L10,3 L10,5 M4.5,5 L5,14 L11,14 L11.5,5 M7,7.5 L7,11.5 M9,7.5 L9,11.5</Geometry>
 

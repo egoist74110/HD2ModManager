@@ -28,6 +28,7 @@ internal static class ModListRowActionCatalog
         new(ModListRowAction.OpenFolder, "RowIcon.OpenFolder", "打开文件夹", 1.4),
         new(ModListRowAction.MoveUp, "RowIcon.MoveUp", "上移", 1.6),
         new(ModListRowAction.MoveDown, "RowIcon.MoveDown", "下移", 1.6),
+        new(ModListRowAction.ToggleHighestPriority, "RowIcon.Priority", "锁定或取消最高优先级（支持多选，组内越靠下越优先）"),
         new(ModListRowAction.RemoveFromProfile, "RowIcon.RemoveFromProfile", "从配置移除", 1.8, IsDestructive: true),
         new(ModListRowAction.DeleteFromLibrary, "RowIcon.DeleteFromLibrary", "从模组库彻底删除", 1.4, IsDestructive: true),
     ];

@@ -53,7 +53,7 @@ public static class IasFileTree
 		}
 	}
 
-	private static bool SameContents(string source, string target)
+	internal static bool SameContents(string source, string target)
 	{
 		if (new FileInfo(source).Length != new FileInfo(target).Length) return false;
 		using var expected = File.OpenRead(source);

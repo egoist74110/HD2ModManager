@@ -81,27 +81,7 @@ public static class IasPackageDetector
 	}
 
 	/// <summary>源文件的格式名：求生 VPK / GMod / PMX / GLB / FBX / VRM / Unity 包 / VRChat。</summary>
-	public static string DescribeSourceFormat(string path)
-	{
-		var name = path.ToLowerInvariant();
-		if (name.EndsWith(".vpk", StringComparison.Ordinal)) return "求生 VPK";
-		if (name.EndsWith(".gma", StringComparison.Ordinal)) return "GMod";
-		if (name.EndsWith(".pmx.zip", StringComparison.Ordinal)) return "PMX";
-		if (name.EndsWith(".glb", StringComparison.Ordinal)) return "GLB";
-		if (name.EndsWith(".fbx", StringComparison.Ordinal)) return "FBX";
-		if (name.EndsWith(".vrm", StringComparison.Ordinal)) return "VRM";
-		if (name.EndsWith(".unitypackage", StringComparison.Ordinal)) return "Unity 包";
-		if (name.EndsWith(".zip", StringComparison.Ordinal) && File.Exists(path))
-		{
-			try
-			{
-				using var zip = ZipFile.OpenRead(path);
-				return zip.Entries.Any(entry => entry.FullName.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) ? "PMX" : "VRChat";
-			}
-			catch (Exception error) when (error is IOException or InvalidDataException) { }
-		}
-		return "源模型";
-	}
+	public static string DescribeSourceFormat(string path) => SourceAssetArchive.DescribeSourceFormat(path);
 
 	/// <summary>源模型的默认显示名：文件名去掉扩展名；.pmx.zip 一并去掉 .pmx。</summary>
 	public static string SourceDisplayName(string path)

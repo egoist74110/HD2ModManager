@@ -28,6 +28,7 @@ public sealed class SourceRigRecognitionTests
 	[InlineData("L_Foot", "R_Foot")]
 	[InlineData("FootL", "FootR")]
 	[InlineData("footl", "FOOTR")]
+	[InlineData("opaque_11", "opaque_22")]
 	public void RecognizesWeightedFootAliasesParallelToUnweightedValveFeet(string leftName, string rightName)
 	{
 		var (model, geometry) = ValveRig();
@@ -54,6 +55,33 @@ public sealed class SourceRigRecognitionTests
 			Assert.Equal(foot.Name, part.SelectedBone.SourceName);
 			Assert.Equal(foot.Index, Assert.Single(mapped.Bones, b => b.Name == part.ValveName).Index);
 		}
+	}
+
+	[Fact]
+	public void OnlyUniqueParallelAnklesWithSoleSkinCanReplaceEmptyFeet()
+	{
+		var (model, geometry) = ValveRig();
+		var bind = Mat4.FromBoneDirection(new(1, 0, .3), new(0, 0, 1));
+		var ankle = new SourceBone(17, "unknown", 8, bind.Inverse(), bind, null);
+		var other = ankle with { Index = 18, Name = "accessory" };
+		model = model with { Bones = [.. model.Bones, ankle, other] };
+		var vertices = geometry.Vertices.ToArray();
+		var sole = vertices[9] with { Weight0 = new(17, 1) };
+		vertices[9] = sole;
+		var extra = sole with { Weight0 = new(18, 1) };
+		var report = SourceRigRecognition.Analyze(model, geometry with
+		{
+			Vertices = [.. vertices, extra with { Position = new(1, 0, 2) }]
+		});
+		AssertHigh(report);
+		Assert.Equal(17, report.Parts.Single(p => p.Part == "L_Foot").SelectedBone!.Index);
+		Assert.False(SourceRigRecognition.Analyze(model, geometry with { Vertices = [.. vertices, extra] }).HighConfidence);
+		var toeRig = model with { Bones = [.. model.Bones.Take(18), other with { ParentIndex = 9 }] };
+		var toeReport = SourceRigRecognition.Analyze(toeRig, geometry with { Vertices = [.. vertices, extra] });
+		AssertHigh(toeReport);
+		Assert.Equal(9, toeReport.Parts.Single(p => p.Part == "L_Foot").SelectedBone!.Index);
+		vertices[9] = sole with { Position = new(-1, 0, 0) };
+		Assert.False(SourceRigRecognition.Analyze(model, geometry with { Vertices = vertices }).HighConfidence);
 	}
 
 	[Fact]

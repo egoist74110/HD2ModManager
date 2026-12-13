@@ -1,10 +1,82 @@
 using HD2SourceMigration.IasPackaging;
+using HD2SourceMigration.Segmentation;
 using HD2SourceMigration.VpkConversion;
 
 namespace HD2SourceMigration.Tests;
 
 public sealed class IasMaterialVisibilityTests
 {
+	[Fact]
+	public void CentralOrnamentCanSpanClaviclesButPairedCuffsStaySeparate()
+	{
+		var geometry = new HD2SourceModel.SourceGeometry([], [new(0, 1, 2, 0), new(2, 3, 0, 0), new(4, 5, 6, 1)], []);
+		BodyRegion[] slots = [BodyRegion.Chest, BodyRegion.LeftArm, BodyRegion.Chest, BodyRegion.RightArm,
+			BodyRegion.LeftArm, BodyRegion.RightArm, BodyRegion.RightArm];
+		PmxAccessoryRegions.Refine(geometry, [new("饰品", [0, 1], null, true) { InferredPart = true }], slots);
+		Assert.All(slots.Take(4), region => Assert.Equal(BodyRegion.Chest, region));
+		Assert.Equal(BodyRegion.LeftArm, slots[4]);
+	}
+
+	[Theory]
+	[InlineData(true, false, BodyRegion.Chest)]
+	[InlineData(false, false, BodyRegion.LeftArm)]
+	[InlineData(true, true, BodyRegion.LeftArm)]
+	public void DetachedInferredAccessoryFollowsItsMajoritySlot(bool inferred, bool connected, BodyRegion expected)
+	{
+		var geometry = new HD2SourceModel.SourceGeometry([], [new(0, 1, 2, 0), new(connected ? 2 : 3, 4, 5, 1)], []);
+		BodyRegion[] slots = [BodyRegion.Chest, BodyRegion.Chest, BodyRegion.LeftArm,
+			BodyRegion.Head, BodyRegion.Head, BodyRegion.Head];
+		PmxAccessoryRegions.Refine(geometry, [new("配件", [0], null, true) { InferredPart = inferred }], slots);
+		Assert.Equal(expected, slots[2]);
+	}
+
+	[Fact]
+	public void InferredHiddenAndVisibleAccessoriesDoNotInvertEachOther()
+	{
+		var plan = new IasMaterialVisibility([
+			new("眼镜", [0], null, true) { InferredPart = true },
+			new("镜片", [1], null, true) { InferredPart = true },
+			new("吊坠", [2], null, false) { InferredPart = true }
+		]);
+		var choices = plan.SlotChoices(BodyRegion.Head, new HashSet<int> { 0, 1, 2 }).ToArray();
+		Assert.True(plan.DefaultHidden.SetEquals([2]));
+		Assert.Equal(2, choices.Length);
+		Assert.True(choices[0].Hidden.SetEquals([0, 1, 2]));
+		Assert.Empty(choices[1].Hidden);
+	}
+
+	[Fact]
+	public void OneHeadChoiceSwapsMixedDefaultsAndPreservesExclusiveOutfits()
+	{
+		var plan = new IasMaterialVisibility([
+			new("发带", [0], null, true), new("耳饰", [1], null, false),
+			new("蝴蝶结", [2], null, true), new("白帽", [3], "帽子", true),
+			new("黑帽", [4], "帽子", false)
+		]);
+		Assert.True(plan.DefaultHidden.SetEquals([1, 4]));
+		var choices = plan.SlotChoices(BodyRegion.Head, new HashSet<int> { 0, 1, 2, 3, 4 }).ToArray();
+		Assert.Equal(["头部（切换）", "黑帽"], choices.Select(c => c.Name));
+		Assert.True(choices[0].Hidden.SetEquals([0, 2, 4]));
+		Assert.True(choices[1].Hidden.SetEquals([1, 3]));
+		Assert.Equal(4, choices[1].Id);
+	}
+
+	[Fact]
+	public void SharedMaterialsProduceOneIndependentChoicePerSlot()
+	{
+		var plan = new IasMaterialVisibility([
+			new("左", [0], null, true), new("右", [1], null, true),
+			new("两侧", [2, 3], null, true), new("未使用", [9], null, true)
+		]);
+		var left = Assert.Single(plan.SlotChoices(BodyRegion.LeftLeg, new HashSet<int> { 0, 2 }));
+		var right = Assert.Single(plan.SlotChoices(BodyRegion.RightLeg, new HashSet<int> { 1, 2 }));
+		Assert.NotEqual(left.Id, right.Id);
+		Assert.True(left.Hidden.SetEquals([0, 2, 3]));
+		Assert.True(right.Hidden.SetEquals([1, 2, 3]));
+		Assert.Empty(plan.DefaultHidden);
+		Assert.Empty(plan.SlotChoices(BodyRegion.Head, new HashSet<int> { 4 }));
+	}
+
 	[Fact]
 	public void ReorderingSwitchSourcesPreservesRetryIdsAndDefaultState()
 	{

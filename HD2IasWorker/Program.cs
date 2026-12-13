@@ -73,17 +73,11 @@ static class OfficialRoleConverter
 			if (method is null) throw new InvalidOperationException("已安装的 IAS 客户端未提供 2.0 模型转换入口。");
 			var staged = request.DisableLegacyRoleAdaptation ? null
 				: IasLegacyRoleCompatibility.Stage(AppContext.BaseDirectory, inputs.Companion, request.Backup, warn,
-					inputs.RepairRepeatedSkinIndex && inputs.Companion is null);
-			var chosen = staged?.Role switch
-			{
-				null or IasLegacyRoleCompatibility.Adaptation.None => await ReadSelectionAsync(client, inputs),
-				IasLegacyRoleCompatibility.Adaptation.AiriColorChoice => await ReadSelectionAsync(client, inputs, airiColors: true),
-				_ => null,
-			};
+					inputs.RepairRepeatedSkinIndex && inputs.Companion is null,
+					inputs.Companion is null ? inputs.OrdinaryVariants : null);
+			var chosen = await ReadSelectionAsync(client, inputs, !request.DisableLegacyRoleAdaptation && inputs.Companion is not null);
 			if (staged is not null)
 			{
-				if (staged.Role != IasLegacyRoleCompatibility.Adaptation.None)
-					Console.Error.WriteLine($"IAS 旧角色适配：{staged.Role}");
 				AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", staged.Directory + Path.DirectorySeparatorChar);
 			}
 			var conversion = chosen is null
@@ -93,6 +87,8 @@ static class OfficialRoleConverter
 				]) as Task ?? throw new InvalidOperationException("IAS 2.0 转换器未返回任务。")
 				: ConvertSelectedAsync(client, request, inputs, chosen);
 			await conversion;
+			if (chosen?.Colors is { } palette)
+				IasLegacyRoleCompatibility.RestorePalette(inputs.Model, request.Export, palette, inputs.Branches![0], warn);
 			return 0;
 		}).ConfigureAwait(false);
 	}
@@ -110,13 +106,13 @@ static class OfficialRoleConverter
 		return type is null || read is null ? null : (type, read);
 	}
 
-	private sealed record ChosenOptions(string Manifest, string[] Branches);
+	private sealed record ChosenOptions(string Manifest, string[] Branches, IasLegacyRoleCompatibility.Palette? Colors);
 
 	/// <summary>
 	/// 官方检查器认为这个模型包要选外观（4K/8K、Patch 版本、配色等）时：没有选择就回传选项请用户选；
 	/// 有选择就核对后返回给转换用。不需要选择或检查器不可用时返回 null，仍走原来的直接转换。
 	/// </summary>
-	private static async Task<ChosenOptions?> ReadSelectionAsync(Assembly client, IasNativeRoleInputs inputs, bool airiColors = false)
+	private static async Task<ChosenOptions?> ReadSelectionAsync(Assembly client, IasNativeRoleInputs inputs, bool paired)
 	{
 		if (FindInspector(client) is not var (type, read) || read.GetParameters().Length != 4) return null;
 		var inspector = Activator.CreateInstance(type, nonPublic: true)!;
@@ -131,18 +127,16 @@ static class OfficialRoleConverter
 				?? throw new InvalidDataException("IAS 官方检查器没有返回选项清单指纹。");
 			var options = ReadOptions(item);
 			var reason = item.GetType().GetProperty("Detail")!.GetValue(item) as string ?? "这个 Mod 有多种外观，请选择要转换的。";
-			if (airiColors)
+			var palette = paired ? IasLegacyRoleCompatibility.ProbePalette(AppContext.BaseDirectory, inputs.Model, options, Console.Error.WriteLine) : null;
+			if (palette is not null)
 			{
-				// The compatible converter always includes the model and the required material. The
-				// official inspector puts the default material and the seven overlays in one conflict group.
-				options = [.. options.Where(option => option.Conflicts is { Length: > 0 })
-					.Select(option => option with { Name = option.Name.Replace("（必选）", "", StringComparison.Ordinal) })];
-				reason = "请选择 Airi 的配色。模型和基础材质会一并转换。";
+				options = [.. options.Where(option => option.Key != palette.Model).OrderByDescending(option => option.Key == palette.Base.Key)];
+				reason = "请选择配色。模型和基础材质会一并转换。";
 			}
 			if (inputs.Branches is not { Length: > 0 } branches) throw new OptionsRequiredException(reason, options);
-			if ((airiColors && branches.Length != 1) || branches.Any(branch => options.All(option => option.Key != branch)))
+			if ((palette is not null && branches.Length != 1) || branches.Any(branch => options.All(option => option.Key != branch)))
 				throw new OptionsRequiredException("所选选项已不在这个 Mod 里，请重新选择。", options);
-			return new(manifest, branches);
+			return new(manifest, palette is null ? branches : [palette.Model, palette.Base.Key], palette);
 		}
 		finally { (inspector as IDisposable)?.Dispose(); }
 	}
@@ -205,14 +199,19 @@ static class OfficialRoleConverter
 						(string)itemType.GetProperty("Kind")!.GetValue(item)!, itemType.GetProperty("Detail")!.GetValue(item) as string);
 					if (input.Kind == "options")
 						input = input with { Manifest = itemType.GetProperty("Manifest")!.GetValue(item) as string, Options = ReadOptions(item) };
-					if (input.Kind == "options" && arguments.Length == 4 &&
-						IasLegacyRoleCompatibility.ReadManifestValue(input.Path, "manifest.json", IasLegacyRoleCompatibility.ManifestKey)
-							== IasLegacyRoleCompatibility.AiriGroup &&
-						itemType.GetProperty("Manifest")?.GetValue(item) is string fingerprint)
+					if (input.Kind == "options" && arguments.Length == 4 && input.Manifest is string fingerprint &&
+						input.Options is { Length: > 0 } options)
 					{
-						var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, new[] { "0" });
-						var selected = (await ReadAsync([new[] { input.Path }, arguments[1], arguments[2], selection])).Cast<object>().Single();
-						if (itemType.GetProperty("Kind")!.GetValue(selected) is "ready") input = input with { Kind = "ready", Detail = null };
+						async Task<bool> Ready(string[] keys)
+						{
+							var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, keys);
+							var selected = (await ReadAsync([new[] { input.Path }, arguments[1], arguments[2], selection])).Cast<object>().ToArray();
+							var kind = selected.Length == 1 ? itemType.GetProperty("Kind")!.GetValue(selected[0]) as string : null;
+							Console.Error.WriteLine($"IAS 选项检查 {string.Join(",", keys)}: {kind}");
+							return kind == "ready";
+						}
+						if (await IasLegacyRoleCompatibility.IsReadySelectionAsync(input.Path, options, Ready, Console.Error.WriteLine))
+							input = input with { Kind = "ready", Detail = null };
 					}
 					result.Add(input);
 				}

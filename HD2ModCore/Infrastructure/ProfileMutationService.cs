@@ -502,9 +502,7 @@ public sealed class ProfileMutationService : IProfileMutationService
 			.ToArray();
 
 	private static IReadOnlyList<ProfileEntry> NormalizeEntries(IReadOnlyList<ProfileEntry> entries)
-		=> entries
-			.Select((entry, index) => entry with { LoadOrder = index })
-			.ToArray();
+		=> ProfileEntry.NormalizeOrder(entries);
 
 	private static LibrarySnapshot ReplaceProfile(LibrarySnapshot snapshot, int index, Profile profile, DateTimeOffset now)
 	{

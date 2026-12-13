@@ -1,38 +1,18 @@
 using System.IO.Compression;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using HD2ModCore.Ias;
 
 internal static class IasLegacyRoleCompatibility
 {
-	// Known hashes keep their verified profiles. For unknown hashes, probe all anchors for the
-	// selected profile before staging. Airi defaults to color selection without the legacy preview edits.
-	private const string Worker200Hash = "09FAC486139D24B81B2916EBD3A33A073F4A4785EDD4D0D68B8654B3EF2C5752";
-	private const string Worker202Hash = "77181BC27AEEEF05B301ADB85FA8ECE3D8FAFF36DDEE32ED96F0D534B1BFF126";
 	private const string Module = "hd2mm_legacy_roles";
-	internal const string ManifestKey = "Hd2mmIasLegacyRole";
-	internal const string AiriGroup = "e15613694193441e88898aba85ec4bef";
-
-	internal enum Adaptation { None, Wendy, Milfy, AiriLegacy, AiriColorChoice }
-
-	internal static Adaptation FindAdaptation(string? group, string? workerHash) =>
-		group switch
-		{
-			"f24765287b544ae3bac28f3c302251f1" => Adaptation.Wendy,
-			AiriGroup when workerHash == Worker200Hash => Adaptation.AiriLegacy,
-			AiriGroup when workerHash == Worker202Hash => Adaptation.AiriColorChoice,
-			AiriGroup => Adaptation.AiriColorChoice,
-			"deca3070d87752dc9f291677f680b2c7" when workerHash == Worker200Hash => Adaptation.Milfy,
-			_ => Adaptation.None,
-		};
-
-	internal sealed record StagedWorker(string Directory, Adaptation Role);
+	internal sealed record StagedWorker(string Directory);
 
 	internal static StagedWorker? Stage(string appDirectory, string? companion, string workspace, Action<string> warn,
-		bool repairSkin = false)
+		bool repairSkin = false, string? ordinaryVariants = null)
 	{
-		var group = ReadManifestValue(companion, "mod_group.json", "id");
-
 		var assets = Path.Combine("Assets", "Patch");
 		var workerPath = Path.Combine(appDirectory, assets, "Worker.zip");
 		FileStream original;
@@ -43,19 +23,26 @@ internal static class IasLegacyRoleCompatibility
 			return null;
 		}
 		using var worker = original;
-		// Only the historical Airi/Milfy overrides distinguish specific old releases.
-		var hash = group is AiriGroup or "deca3070d87752dc9f291677f680b2c7"
-			? Convert.ToHexString(SHA256.HashData(worker)) : null;
-		var role = FindAdaptation(group, hash);
-		worker.Position = 0;
 		using var source = new ZipArchive(worker, ZipArchiveMode.Read, leaveOpen: true);
-		var scripts = ProbeRole(source, role, warn);
-		if (scripts is null)
+		var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
+		if (ordinaryVariants is not null && companion is null)
 		{
-			role = Adaptation.None;
-			scripts = new(StringComparer.Ordinal);
+			var patched = ExtendOrdinary(ReadScript(source, "ordinary.py"), ordinaryVariants);
+			if (patched is null || source.GetEntry("hd2mm_ordinary.py") is not null)
+				warn("IAS 跳过普通护甲差分：官方转换逻辑变化或无法唯一匹配，仅转换所选默认外观。");
+			else
+			{
+				using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream("hd2mm_ordinary.py")
+					?? throw new InvalidOperationException("缺少普通护甲差分模块。");
+				using var reader = new StreamReader(code);
+				scripts["hd2mm_ordinary.py"] = reader.ReadToEnd();
+				scripts["ordinary.py"] = patched;
+			}
 		}
+		var layers = companion is not null && ProbeLayers(source, scripts, Console.Error.WriteLine);
 		ApplySharedEdits(source, scripts, repairSkin, Console.Error.WriteLine);
+		if (companion is not null)
+			StageGait(source, scripts, Path.Combine(appDirectory, assets, "Game.zip"), Console.Error.WriteLine);
 		if (scripts.Count == 0) return null;
 
 		var root = Path.Combine(workspace, "legacy-role");
@@ -76,7 +63,12 @@ internal static class IasLegacyRoleCompatibility
 					input.CopyTo(output);
 				}
 			}
-			if (role != Adaptation.None)
+			if (scripts.TryGetValue("hd2mm_ordinary.py", out var ordinary))
+			{
+				using var writer = new StreamWriter(adapted.CreateEntry("hd2mm_ordinary.py").Open());
+				writer.Write(ordinary);
+			}
+			if (layers)
 			{
 				using var code = Assembly.GetExecutingAssembly().GetManifestResourceStream(Module + ".py")
 					?? throw new InvalidOperationException("IAS 旧角色适配脚本缺失。");
@@ -84,86 +76,171 @@ internal static class IasLegacyRoleCompatibility
 				code.CopyTo(module);
 			}
 		}
-		return new(root, role);
+		return new(root);
 	}
 
-	private static Dictionary<string, string>? ProbeRole(ZipArchive archive, Adaptation role, Action<string> warn)
+	internal static string? ExtendOrdinary(string source, string spec)
 	{
-		var scripts = new Dictionary<string, string>(StringComparer.Ordinal);
-		var problems = new List<string>();
-		var edits = Edits(role);
-		if (edits.Length == 0) return scripts;
-		foreach (var file in edits.GroupBy(edit => edit.Path))
-		{
-			var entries = archive.Entries.Where(entry => entry.FullName == file.Key).ToArray();
-			if (entries.Length != 1)
-			{
-				foreach (var edit in file)
-					problems.Add($"{file.Key} 的锚点「{edit.Marker.Trim()}」（文件匹配 {entries.Length} 次）");
-				continue;
-			}
-
-			using var reader = new StreamReader(entries[0].Open());
-			var source = reader.ReadToEnd().ReplaceLineEndings("\n");
-			var updated = source;
-			foreach (var edit in file)
-			{
-				var offset = source.IndexOf(edit.Marker, StringComparison.Ordinal);
-				if (offset < 0 || source.IndexOf(edit.Marker, offset + 1, StringComparison.Ordinal) >= 0)
-					problems.Add($"{file.Key} 的锚点「{edit.Marker.Trim()}」（{(offset < 0 ? "缺失" : "重复")}）");
-				else
-					updated = updated.Replace(edit.Marker, edit.Replacement, StringComparison.Ordinal);
-			}
-			scripts.Add(file.Key, updated);
-		}
-		if (archive.GetEntry(Module + ".py") is not null) problems.Add($"压缩包已包含 {Module}.py");
-		if (problems.Count == 0) return scripts;
-		warn($"IAS 旧角色适配已跳过（{role}）：{string.Join("；", problems)}。");
-		return null;
-	}
-
-	internal static string? ReadManifestValue(string? path, string member, string property)
-	{
-		if (path is null || !File.Exists(path)) return null;
-		try
-		{
-			using var archive = ZipFile.OpenRead(path);
-			var manifest = archive.GetEntry(member);
-			if (manifest is null || manifest.Length > 1024 * 1024) return null;
-			using var stream = manifest.Open();
-			using var document = JsonDocument.Parse(stream);
-			return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty(property, out var value)
-				&& value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-		}
-		catch (Exception exception) when (exception is InvalidDataException or JsonException)
-		{
-			// Leave invalid source inputs to the official validation and its diagnostic.
+		const string identity = "    guid = uuid.uuid5(uuid.NAMESPACE_URL,'hd2/ordinary/'+archive.selected_identity(identity))";
+		const string route = "                routes[k] = [private[k],domain]";
+		const string write = "    manifest = dict(Version=1,Guid=str(guid),Name=patch_title(name),Author=author,";
+		if (source.Contains("hd2mm_ordinary", StringComparison.Ordinal) ||
+			source.Contains("model['domains'][domain].append", StringComparison.Ordinal) ||
+			!Unique(source, "            dependencies[arc].update(((UNIT,alias),(BONES,bid)))") ||
+			!Unique(source, "            put(records,(BONES,bid),(make_bones(main,known,[],uid),b'',b''))") ||
+			!Unique(source, "            model['replacementCells'][domain] = outfit['slots']") ||
+			!Unique(source, identity) || !Unique(source, route) || !Unique(source, write) ||
+			!Unique(source, "            model['domains'][domain] = []") ||
+			!Unique(source, "        corrected += normalize_half_weights(buffer, used, weights)") ||
+			!Unique(source, "        deps = supplied | dependencies[arc]") ||
+			!Unique(source, "        operations, op_ids, profiles, routes = [], {}, {}, {}") ||
+			!Unique(source, "        mesh_cache[key], attachment_nodes[key] = skin_nodes(key, main, gpu, hashes, parents,\n                                                            helpers, correct_draw)") ||
+			!Unique(source, "                profiles[private[k]] = profile(units[int(k,16)][0], reference(arc,k), known, operations, op_ids,\n                                               alternatives, earlier_references(arc, [k, *alts]), extension)") ||
+			!Unique(source, "                              operations=operations,profiles=profiles,native_menu={'hosts':{},'owner':{}}).encode()"))
 			return null;
+		return source.Replace(identity, "    import hd2mm_ordinary\n    hd2mm_groups, hd2mm_hash = hd2mm_ordinary.load(" +
+			JsonSerializer.Serialize(Path.GetFullPath(spec)) + ")\n" + identity + "\n    guid = uuid.uuid5(guid, hd2mm_hash)", StringComparison.Ordinal)
+			.Replace(route, route + "\n" + """
+				        hd2mm_ordinary.append(hd2mm_groups, model, routes, parts, operations, op_ids, profiles,
+				                              namespace, records, dependencies, known, helpers, attachment_rest,
+				                              supplied, index, reference, earlier_references, extensions, correct_draw)
+				""", StringComparison.Ordinal)
+			.Replace(write, "    if not all(g.get('used') for g in hd2mm_groups):\n        raise ValueError('存在未匹配到原生护甲的差分分组')\n" + write, StringComparison.Ordinal);
+	}
+
+	private static bool ProbeLayers(ZipArchive archive, Dictionary<string, string> scripts, Action<string> log)
+	{
+		const string path = "converter/material_layers.py";
+		const string check = "                if priority(previous) >= priority(stem) or not is_material_overlay(units[key], data, materials):";
+		var source = ReadScript(archive, path);
+		if (archive.GetEntry(Module + ".py") is not null ||
+			!Unique(source, """
+				def armor_groups(model, stems, armor, read_group):
+				    assigned = getattr(model, 'assigned_slots', {})
+				    ordered = bool(stems) and stems[0] in assigned
+				    if not armor or len(stems) == 1 or (not ordered and len({PurePosixPath(s).parent for s in stems}) != 1):
+				""") ||
+			!Unique(source, """
+				    priority = assigned.__getitem__ if ordered else slot
+				    for stem in sorted(stems, key=priority):
+				        resources = read_group(model, stem)
+				        materials = {uid for kind, uid in resources if kind == MATERIAL}
+				        for key in list(resources):
+				            if key[0] != UNIT:
+				                continue
+				            data = resources.pop(key)
+				            if key in units and units[key] != data:
+				                previous = owners[key]
+				                if priority(previous) >= priority(stem) or not is_material_overlay(units[key], data, materials):
+				                    raise ValueError(f'模型部件 {key[1]:016x} 在 {previous} 和 {stem} 中有不同版本，请分别选择所需模型。')
+				            owners[key] = stem
+				            units[key] = data
+				        yield resources
+				    yield units
+				""") || !Unique(source, check))
+		{
+			log($"IAS 跳过有序 Unit 叠层适配：{path} 冲突分支变化、重复或模块冲突。");
+			return false;
 		}
+		scripts[path] = source.Replace(check, """
+			                from hd2mm_legacy_roles import ordered_override
+			                if priority(previous) >= priority(stem) or not (is_material_overlay(units[key], data, materials)
+			                        or ordered_override(stems, assigned, previous, stem)):
+			""", StringComparison.Ordinal);
+		return true;
 	}
 
 	private sealed record Edit(string Path, string Marker, string Replacement);
+
+	private static void StageGait(ZipArchive worker, Dictionary<string, string> scripts, string gamePath, Action<string> log)
+	{
+		const string path = "converter/rc64_model.py";
+		try
+		{
+			using var game = ZipFile.OpenRead(gamePath);
+			// Only root patches are deployed by the official bootstrap. MDL is a separate package.
+			var runtime = string.Join("\n", game.Entries
+				.Where(entry => entry.Name == entry.FullName && Regex.IsMatch(entry.Name, @"\.patch_\d+$"))
+				.Select(entry => ReadScript(game, entry.FullName)));
+			if (GuardGait(ReadScript(worker, path), runtime) is { } patched)
+				scripts[path] = patched;
+			else
+				log("IAS 跳过步态适配：未唯一匹配已知的骨盆坐标系求解和标准关节回退逻辑。");
+		}
+		catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+		{
+			log($"IAS 跳过步态适配：{e.Message}");
+		}
+	}
+
+	internal static string? GuardGait(string source, string runtime)
+	{
+		const string marker = """
+			    if gait and not {'hips','r_thigh','l_thigh','r_knee','l_knee','r_foot','l_foot'} <= set(gait):
+			        raise ValueError('incomplete authored gait rig')
+			    descriptor = dict(schema=1, rig='legacy' if pose_rest is None else 'pose164',
+			                      model=model, routes=routes, operations=operations, profiles=profiles,
+			                      nativeMenu=native_menu, GAIT_RIG=gait or {}, authorGrips=author_grips or {})
+			""";
+		if (!Unique(source, marker) || source.Contains("needs_parent_mapping", StringComparison.Ordinal) ||
+			!Unique(runtime, "        if not binding or not rest.right then return {} end") ||
+			!Unique(runtime, "    if #p.links>0 and calibratedGait.hips then") ||
+			!Unique(runtime, "            out[thigh]=toQ(mul(inv(hip),qt));out[knee]=toQ(mul(inv(qt),qk));out[foot]=toQ(mul(inv(qk),qf))") ||
+			!Unique(runtime, "        local q=gait[b.name] or cache.relative[key]") ||
+			!Unique(runtime, "        U.set_local_rotation(u,b.node,q)")) return null;
+
+		// gaitPose writes hip-relative rotations straight to local nodes. For
+		// nonstandard parents the ordinary per-link mapping already has the right basis.
+		const string guard = """
+			    if gait and isinstance(pose_rest,dict) and pose_rest.get('right') and not unit_pose:
+			        expected={s+bone:parent for s in ('l_','r_') for bone,parent in (
+			            ('thigh','hips'),('knee',s+'thigh'),('foot',s+'knee'))}
+			        def needs_parent_mapping():
+			            links={}
+			            for chain in profiles.values():
+			                for row in chain:
+			                    name=row[1]
+			                    if name not in expected: continue
+			                    index=row[2]
+			                    if not isinstance(index,int) or not 1 <= index <= len(operations): return None
+			                    parent=operations[index-1][0]
+			                    ref=pose_rest.get(name)
+			                    if not isinstance(ref,(list,tuple)) or len(ref)!=7 or ref[6]!=parent: return None
+			                    links[name]=parent
+			            if links.keys()!=expected.keys(): return None
+			            return links!=expected
+			        mismatch=needs_parent_mapping()
+			        if mismatch:
+			            print('IAS: using authored parent rotations for nonstandard leg hierarchy')
+			            gait={}
+			        elif mismatch is None:
+			            print('IAS: ambiguous leg hierarchy, keeping official gait')
+			""";
+		return source.Replace(marker, guard + "\n" + marker, StringComparison.Ordinal);
+	}
+
+	private static string ReadScript(ZipArchive archive, string path)
+	{
+		var entries = archive.Entries.Where(e => e.FullName == path).Take(2).ToArray();
+		if (entries.Length != 1) return "";
+		using var reader = new StreamReader(entries[0].Open());
+		return reader.ReadToEnd().ReplaceLineEndings("\n");
+	}
+
+	private static bool Unique(string text, string block)
+	{
+		var needle = "\n" + block + "\n";
+		var lines = "\n" + text + "\n";
+		var start = lines.IndexOf(needle, StringComparison.Ordinal);
+		return start >= 0 && lines.IndexOf(needle, start + 1, StringComparison.Ordinal) < 0;
+	}
 
 	// Match the failing branches in the original scripts. Apply each fix atomically
 	// to the staged text so two independent edits can share native_menu_host.py.
 	internal static void ApplySharedEdits(ZipArchive archive, Dictionary<string, string> scripts,
 		bool repairSkin, Action<string> log)
 	{
-		string Read(string path)
-		{
-			var entries = archive.Entries.Where(e => e.FullName == path).Take(2).ToArray();
-			if (entries.Length != 1) return "";
-			using var reader = new StreamReader(entries[0].Open());
-			return reader.ReadToEnd().ReplaceLineEndings("\n");
-		}
-
-		static bool Unique(string text, string block)
-		{
-			var needle = "\n" + block + "\n";
-			var lines = "\n" + text + "\n";
-			var start = lines.IndexOf(needle, StringComparison.Ordinal);
-			return start >= 0 && lines.IndexOf(needle, start + 1, StringComparison.Ordinal) < 0;
-		}
+		string Read(string path) => ReadScript(archive, path);
 
 		void Apply(string name, string original, bool matches, params Edit[] edits)
 		{
@@ -256,16 +333,6 @@ internal static class IasLegacyRoleCompatibility
 			"""), RepeatedSkinIndex);
 	}
 
-	private static readonly Edit AiriColors = new("convert.py", "if __name__=='__main__':\n", """
-				if __name__=='__main__':
-				    from hd2mm_legacy_roles import configure_airi
-				    configure_airi(globals())
-
-				""");
-	private static readonly Edit WendyLayers = new("converter/material_layers.py", "if slot(previous) >= slot(stem) or not is_material_overlay(units[key], data, materials):", """
-				from hd2mm_legacy_roles import is_wendy_patch_override
-				                if slot(previous) >= slot(stem) or not (is_material_overlay(units[key], data, materials) or is_wendy_patch_override(previous, stem)):
-				""");
 	private const string MenuHost = "converter/native_menu_host.py";
 	// Only on an explicit retry, in ordinary.py's private writable GPU copy.
 	// The fourth slot is unused padding. Never infer a joint from conflicting indices.
@@ -368,30 +435,215 @@ internal static class IasLegacyRoleCompatibility
 			            return set(pal)
 			    off=0;fields={}
 			""");
-	private static readonly Edit MilfyPreview = new(MenuHost, "        donor_count=u(d,u(d,52))", """
-				        from hd2mm_legacy_roles import milfy_preview_nodes
-				        nodes=milfy_preview_nodes(self,target,d,m,palette,pal,nodes)
-				        donor_count=u(d,u(d,52))
-				""");
-	private static readonly Edit AiriPreviewBase = new(MenuHost, "        base=self.oldnodes+len(self.newnodes)", """
-			        from hd2mm_legacy_roles import airi_preview_base
-			        base=airi_preview_base(self,target)
-			""");
-	private static readonly Edit AiriPreviewNames = new(MenuHost, """
-			        assert not self.used.intersection(names) and len(names)==len(set(names))
-			        self.used.update(names);self.newnodes.extend(names)
-			""", """
-			        new_names=names[max(0,self.oldnodes+len(self.newnodes)-base):]
-			        assert not self.used.intersection(new_names) and len(new_names)==len(set(new_names))
-			        self.used.update(new_names);self.newnodes.extend(new_names)
-			""");
 
-	private static Edit[] Edits(Adaptation role) => role switch
+	private const ulong Unit = 0xe0a48d0be9a7453f;
+	private const ulong Material = 0xeac0b497876adedf;
+	private const ulong Texture = 0xcd4238c6a0c69e32;
+	private const string OverlayKey = "Hd2mmTextureOptions";
+	private static readonly Regex Patch = new(@"^([0-9a-fA-F]{16})\.patch_([0-9]{1,4})$");
+
+	internal sealed record Color(string Key, string Name, string Stem);
+	internal sealed record Palette(string Model, Color Base, Color[] Overlays);
+
+	// The inspector must still report exactly one conflict group and one independent
+	// branch. Confirm that the conflicting alternatives are replacements of textures
+	// supplied by one material patch, never independent models or arbitrary options.
+	internal static Palette? ProbePalette(string appDirectory, string model, IasConversionOption[] options, Action<string> log)
 	{
-		Adaptation.Wendy => [WendyLayers],
-		Adaptation.Milfy => [MilfyPreview],
-		Adaptation.AiriLegacy => [AiriColors, AiriPreviewBase, AiriPreviewNames],
-		Adaptation.AiriColorChoice => [AiriColors],
-		_ => [],
-	};
+		if (options.Length < 3 || !options.Any(o => o.Conflicts is { Length: > 0 })) return null;
+		try
+		{
+			using var worker = ZipFile.OpenRead(Path.Combine(appDirectory, "Assets", "Patch", "Worker.zip"));
+			var exporter = ReadScript(worker, "converter/export_appearance.py");
+			if (!Unique(exporter, """
+				def update_manifest(manifest,job):
+				    if 'paired_model_stem' in job:
+				        from archives import patch_title
+				        manifest.clear()
+				""") ||
+				!Unique(exporter, "                        Options=[dict(Name='启用', Include=['Addon'])], Author=job['author'],") ||
+				!Unique(exporter, """
+				        update_manifest(manifest,job)
+				        changes[manifest_path]=json.dumps(manifest,ensure_ascii=False).encode()
+				"""))
+			{
+				log("IAS 跳过配色适配：无法确认官方导出仍会清除作者选项，保留官方选择。");
+				return null;
+			}
+			using var zip = ZipFile.OpenRead(model);
+			var plan = InspectPalette(zip, options);
+			if (plan is null) log("IAS 跳过配色适配：选项冲突组或资源覆盖关系不明确，保留官方选择。");
+			return plan;
+		}
+		catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or InvalidOperationException or FormatException)
+		{
+			log($"IAS 跳过配色适配，保留官方选择：{ex.Message}");
+			return null;
+		}
+	}
+
+	private static Palette? InspectPalette(ZipArchive zip, IasConversionOption[] options)
+	{
+		var root = ReadManifest(zip);
+		if (root?["Options"] is not JsonArray branches || branches.Count != options.Length ||
+			root["Exclude"] is not null || root["Include"] is not null) return null;
+		var patches = zip.Entries.Where(e => Patch.IsMatch(e.Name)).ToArray();
+		var unclaimed = patches.ToHashSet();
+		string? model = null, archive = null;
+		Color? basis = null;
+		var overlays = new List<Color>();
+		var baseTextures = new HashSet<ulong>();
+		var replacements = new HashSet<ulong>();
+		var conflicts = options.Where(o => o.Conflicts is { Length: > 0 }).Select(o => o.Key).ToHashSet();
+		for (var i = 0; i < branches.Count; i++)
+		{
+			var key = i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+			var option = options.SingleOrDefault(o => o.Key == key);
+			if (option is null || branches[i] is not JsonObject branch || branch["Include"] is not JsonArray paths ||
+				branch["SubOptions"] is JsonArray { Count: > 0 } || branch["Exclude"] is not null) return null;
+			var prefixes = paths.Select(p => (p?.GetValue<string>() ?? throw new InvalidDataException("选项路径为空")).TrimEnd('/') + "/").ToArray();
+			var members = patches.Where(e => prefixes.Any(p => e.FullName.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToArray();
+			if (members.Length == 0 || !members.All(unclaimed.Remove)) return null;
+			if (!conflicts.Contains(key))
+			{
+				if (model is not null || !members.Any(e => Resources(e).Any(r => r.Type == Unit))) return null;
+				model = key;
+				continue;
+			}
+			if (members.Length != 1 || !conflicts.SetEquals(option.Conflicts!.Append(key))) return null;
+			var entry = members[0];
+			archive ??= entry.Name;
+			if (!archive.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)) return null;
+			var rows = Resources(entry).ToArray();
+			if (rows.Length == 0 || rows.Any(r => r.Type is not (Material or Texture))) return null;
+			var color = new Color(key, option.Name, entry.FullName);
+			if (rows.Any(r => r.Type == Material))
+			{
+				if (basis is not null) return null;
+				basis = color;
+				baseTextures.UnionWith(rows.Where(r => r.Type == Texture).Select(r => r.Id));
+			}
+			else
+			{
+				overlays.Add(color);
+				replacements.UnionWith(rows.Select(r => r.Id));
+			}
+		}
+		return model is not null && basis is not null && overlays.Count > 0 && unclaimed.Count == 0 &&
+			replacements.IsSubsetOf(baseTextures) ? new(model, basis, [.. overlays]) : null;
+	}
+
+	private static IEnumerable<(ulong Id, ulong Type)> Resources(ZipArchiveEntry entry)
+	{
+		using var reader = new BinaryReader(entry.Open());
+		if (reader.ReadUInt32() != 0xf0000011) throw new InvalidDataException("Patch 标识错误");
+		var types = reader.ReadUInt32();
+		var rows = reader.ReadUInt32();
+		var start = 72L + types * 32L;
+		if (start + 80L * rows > entry.Length || start > 1024 * 1024 || rows > 100000)
+			throw new InvalidDataException("Patch 目录超出范围");
+		var buffer = new byte[80];
+		reader.BaseStream.ReadExactly(new byte[(int)start - 12]);
+		for (var i = 0; i < rows; i++)
+		{
+			reader.BaseStream.ReadExactly(buffer);
+			yield return (BitConverter.ToUInt64(buffer, 0), BitConverter.ToUInt64(buffer, 8));
+		}
+	}
+
+	private static JsonObject? ReadManifest(ZipArchive zip)
+	{
+		var entry = zip.Entries.SingleOrDefault(e => e.FullName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase));
+		if (entry is null || entry.Length > 1024 * 1024) return null;
+		using var input = entry.Open();
+		return JsonNode.Parse(input) as JsonObject;
+	}
+
+	// A finished role may contain a separate material option. Preserve the
+	// original manifest only if IAS accepts both the default and the full set.
+	internal static async Task<bool> IsReadySelectionAsync(string path, IasConversionOption[] options,
+		Func<string[], Task<bool>> ready, Action<string> log)
+	{
+		if (options.Length == 0 || options.Any(o => string.IsNullOrWhiteSpace(o.Key)) ||
+			options.Select(o => o.Key).Distinct().Count() != options.Length) return false;
+		try
+		{
+			if (IsPaletteOutput(path)) return await ready([options[0].Key]);
+			if (options.Length < 2 || options.Any(o => o.Conflicts is not { Length: 0 })) return false;
+			return await ready([options[0].Key]) && await ready(options.Select(o => o.Key).ToArray());
+		}
+		catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
+		{
+			log($"IAS 跳过成品选项复核，保留官方分类：{ex.GetBaseException().Message}");
+			return false;
+		}
+	}
+
+	internal static bool IsPaletteOutput(string path)
+	{
+		try
+		{
+			JsonObject? root;
+			if (Directory.Exists(path))
+			{
+				var file = new FileInfo(Path.Combine(path, "manifest.json"));
+				if (!file.Exists || file.Length > 1024 * 1024) return false;
+				using var stream = file.OpenRead();
+				root = JsonNode.Parse(stream) as JsonObject;
+			}
+			else
+			{
+				using var zip = ZipFile.OpenRead(path);
+				root = ReadManifest(zip);
+			}
+			return root?[OverlayKey]?.GetValue<bool>() == true && root["Options"] is JsonArray { Count: 1 } options &&
+				options[0]?["SubOptions"] is JsonArray { Count: > 1 };
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or JsonException)
+		{
+			return false;
+		}
+	}
+
+	// The official batch writer owns all model and base material data. Only add
+	// alternatives to its single, flat activation option if it still discards them.
+	internal static void RestorePalette(string model, string output, Palette plan, string selected, Action<string> warn)
+	{
+		using var source = ZipFile.OpenRead(model);
+		using var target = ZipFile.Open(output, ZipArchiveMode.Update);
+		var manifest = ReadManifest(target);
+		var archive = Path.GetFileName(plan.Base.Stem)[..16];
+		var slots = target.Entries.Select(e => Patch.Match(e.Name))
+			.Where(m => m.Success && archive.Equals(m.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+			.Select(m => int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+		if (manifest?["Options"] is not JsonArray { Count: 1 } options || options[0] is not JsonObject host ||
+			host["SubOptions"] is not null || host["Include"] is not JsonArray { Count: 1 } include ||
+			include[0]?.GetValue<string>() != "Addon" || target.Entries.Any(e => e.FullName.StartsWith("Colors/", StringComparison.OrdinalIgnoreCase)) ||
+			slots.Length == 0 || slots.Max() >= 4095)
+		{
+			warn("IAS 配色输出结构已变化，保留官方成品，未写入配色子选项。");
+			return;
+		}
+		var choices = new JsonArray(new JsonObject { ["Name"] = plan.Base.Name, ["Include"] = new JsonArray() });
+		for (var i = 0; i < plan.Overlays.Length; i++)
+		{
+			var color = plan.Overlays[i];
+			var folder = $"Colors/{i + 1:00}";
+			foreach (var suffix in new[] { "", ".stream", ".gpu_resources" })
+			{
+				var entry = source.Entries.SingleOrDefault(e => e.FullName.Equals(color.Stem + suffix, StringComparison.OrdinalIgnoreCase));
+				if (entry is null && suffix.Length != 0) continue;
+				using var input = (entry ?? throw new InvalidDataException("配色源补丁已变化。")).Open();
+				using var destination = target.CreateEntry($"{folder}/{archive}.patch_{slots.Max() + 1}{suffix}").Open();
+				input.CopyTo(destination);
+			}
+			var option = new JsonObject { ["Name"] = color.Name, ["Include"] = new JsonArray(folder) };
+			choices.Insert(selected == color.Key ? 0 : choices.Count, option);
+		}
+		manifest[OverlayKey] = true;
+		host["SubOptions"] = choices;
+		using var stream = target.Entries.Single(e => e.FullName.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)).Open();
+		stream.SetLength(0);
+		JsonSerializer.Serialize(stream, manifest);
+	}
 }

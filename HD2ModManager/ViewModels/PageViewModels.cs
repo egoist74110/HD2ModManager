@@ -799,6 +799,7 @@ namespace HD2ModManager.ViewModels
         public RelayCommand DeleteModFromLibraryCommand { get; }
         public RelayCommand MoveUpCommand { get; }
         public RelayCommand MoveDownCommand { get; }
+        public RelayCommand ToggleHighestPriorityCommand { get; }
         public RelayCommand ToggleSelectionCommand { get; }
 
         public ProfilePageViewModel(ProfileService profiles, ModLibraryService library, DerivedStateCoordinator derivedState, SelectionCoordinator? selection = null, BottomBarCoordinator? bottomBar = null)
@@ -839,6 +840,11 @@ namespace HD2ModManager.ViewModels
             DeleteModFromLibraryCommand = new RelayCommand(async parameter => await DeleteModFromLibraryAsync(parameter));
             MoveUpCommand = new RelayCommand(async parameter => await MoveModAsync(parameter, -1));
             MoveDownCommand = new RelayCommand(async parameter => await MoveModAsync(parameter, 1));
+            ToggleHighestPriorityCommand = new RelayCommand(async parameter =>
+            {
+                if (parameter is string guid)
+                    await _profiles.ToggleHighestPriorityAsync(guid, IsSelected(guid) ? _selectedGuids.ToArray() : [guid]);
+            });
             ToggleSelectionCommand = new RelayCommand(ToggleSelection);
             PageActions.Add(new PageActionViewModel(PageActionKind.CreateProfile, "新建配置", CreateProfileCommand, tone: PageActionTone.Primary, order: 10));
             PageActions.Add(new PageActionViewModel(PageActionKind.SwitchProfile, "切换当前配置", new RelayCommand(_ => _bottomBar?.BeginSwitchProfile()), order: 12));
@@ -1047,7 +1053,7 @@ namespace HD2ModManager.ViewModels
             {
                 if (!Category.Matches(guid)) continue;
                 _userStatuses.TryGetValue(guid, out var status);
-                states.Add(CreateListState(guid, mod, derived, entry.LoadOrder, entry.AddedUtc, status));
+                states.Add(CreateListState(guid, mod, derived, entry, status));
             }
             _list.Submit(
                 states,
@@ -1358,7 +1364,7 @@ namespace HD2ModManager.ViewModels
             if (ShowOnlyMapped && !MappedArmorIndex.IsMapped(assetSummary)) return null;
             if (!Category.Matches(guid)) return null;
             _userStatuses.TryGetValue(guid, out var status);
-            return CreateListState(guid, mod, derived, entry.LoadOrder, entry.AddedUtc, status);
+            return CreateListState(guid, mod, derived, entry, status);
         }
 
         private void QueueThumbnailWarmup()
@@ -1410,10 +1416,11 @@ namespace HD2ModManager.ViewModels
             string guid,
             HD2ModManager.Models.ModEntity? mod,
             DerivedModNodeData? derived,
-            int loadOrder,
-            DateTimeOffset addedUtc,
+            ProfileEntry entry,
             ModUserStatus? userStatus)
         {
+            var loadOrder = entry.LoadOrder;
+            var addedUtc = entry.AddedUtc;
             var name = mod?.Name ?? guid;
             var description = mod?.Description;
             _thumbnailSources.TryGetValue(guid, out var thumbnailSource);
@@ -1436,6 +1443,7 @@ namespace HD2ModManager.ViewModels
                 derived?.UnitCompatibility,
                 userStatus,
                 _thumbnailRevisions.GetValueOrDefault(guid));
+            if (entry.HighestPriority) contentVersion += "|priority";
             return new ProfileModListState(
                 guid,
                 name,
@@ -1453,7 +1461,8 @@ namespace HD2ModManager.ViewModels
                 contentVersion,
                 ProfileModListState.BuildPresentationVersion(
                     contentVersion,
-                    selected));
+                    selected),
+                entry.HighestPriority);
         }
 
         private void RefreshDirectOptionCounts()
@@ -1516,7 +1525,8 @@ namespace HD2ModManager.ViewModels
         ModUserStatus? UserStatus,
         int ThumbnailRevision,
         string ContentVersion,
-        string PresentationVersion)
+        string PresentationVersion,
+        bool HighestPriority)
     {
         public static string BuildContentVersion(
             string guid,
@@ -1657,7 +1667,7 @@ namespace HD2ModManager.ViewModels
         private bool _isSelected;
         public bool IsSelected { get => _isSelected; set => SetField(ref _isSelected, value); }
 
-        public ProfileListItemViewModel(string guid, string name, string? description, string? imagePath, string assetSummary, int loadOrder, int displayOrder, DateTimeOffset addedUtc, bool isSelected = false, ModUnitCompatibilityReport? unitCompatibility = null, ModUserStatus? userStatus = null)
+        public ProfileListItemViewModel(string guid, string name, string? description, string? imagePath, string assetSummary, int loadOrder, int displayOrder, DateTimeOffset addedUtc, bool isSelected = false, ModUnitCompatibilityReport? unitCompatibility = null, ModUserStatus? userStatus = null, bool highestPriority = false)
         {
             Guid = guid;
             _name = name;
@@ -1671,7 +1681,7 @@ namespace HD2ModManager.ViewModels
             _isSelected = isSelected;
 			_unitCompatibility = unitCompatibility;
             _userStatus = userStatus;
-            _rowPresentation = BuildRowPresentation(_description, _assetSummary, _unitCompatibility, _userStatus, _displayOrder);
+            _rowPresentation = BuildRowPresentation(_description, _assetSummary, _unitCompatibility, _userStatus, _displayOrder, highestPriority);
         }
 
         internal ProfileListItemViewModel(ProfileModListState state)
@@ -1686,7 +1696,8 @@ namespace HD2ModManager.ViewModels
                 state.AddedUtc,
                 state.IsSelected,
                 state.UnitCompatibility,
-                state.UserStatus)
+                state.UserStatus,
+                state.HighestPriority)
         {
             _thumbnailRevision = state.ThumbnailRevision;
             _contentVersion = state.ContentVersion;
@@ -1721,7 +1732,7 @@ namespace HD2ModManager.ViewModels
             _addedUtc = state.AddedUtc;
             _unitCompatibility = state.UnitCompatibility;
             _userStatus = state.UserStatus;
-            _rowPresentation = BuildRowPresentation(_description, _assetSummary, _unitCompatibility, _userStatus, _displayOrder);
+            _rowPresentation = BuildRowPresentation(_description, _assetSummary, _unitCompatibility, _userStatus, _displayOrder, state.HighestPriority);
             if (nameChanged) OnPropertyChanged(nameof(Name));
             if (descriptionChanged) OnPropertyChanged(nameof(Description));
             if (imageChanged) OnPropertyChanged(nameof(ImagePath));
@@ -1752,7 +1763,8 @@ namespace HD2ModManager.ViewModels
             string? assetSummary,
             ModUnitCompatibilityReport? unitCompatibility,
             ModUserStatus? userStatus,
-            int displayOrder)
+            int displayOrder,
+            bool highestPriority)
         {
             var summary = assetSummary ?? string.Empty;
             var activationLabel = userStatus?.IsInActiveProfile == true ? "已启用" : "当前配置成员";
@@ -1780,7 +1792,7 @@ namespace HD2ModManager.ViewModels
                 WarningLabel: warnings.Count == 0 ? null : string.Join(" · ", warnings),
                 WarningTone: warningTone,
                 Summary: summary,
-                OrderLabel: $"配置顺序 {displayOrder + 1}",
+                OrderLabel: highestPriority ? $"最高优先级 · 配置顺序 {displayOrder + 1}" : $"配置顺序 {displayOrder + 1}",
                 OrderTone: ModListRowTone.Accent,
                 Note: description);
         }

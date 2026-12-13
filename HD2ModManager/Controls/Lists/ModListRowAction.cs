@@ -28,6 +28,7 @@ public enum ModListRowAction
     ExportMod = 1 << 15,
     // 设置这一行（或选中的这几行）属于哪个分类。只在面板拿到 CategoryFilter 且分类已启用时才出现。
     Category = 1 << 17,
+    ToggleHighestPriority = 1 << 18,
 }
 
 // 面板自己知道某些动作"此刻不可用"（比如分类被关掉）时，通过它告诉行动作生成器。

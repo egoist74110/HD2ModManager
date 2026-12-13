@@ -12,6 +12,133 @@ namespace HD2ModCore.Tests;
 public sealed class IasDeploymentTests
 {
 #if WINDOWS
+	[Fact]
+	public void SnapshotMoveRetriesTransientLocksButNeverReplacesAnExistingSnapshot()
+	{
+		var root = Directory.CreateTempSubdirectory();
+		try
+		{
+			var source = root.CreateSubdirectory("pending").FullName;
+			var target = Path.Combine(root.FullName, "previous");
+			var attempts = 0;
+			IasModTransaction.PublishSnapshot(source, target, (from, to) =>
+			{
+				if (++attempts == 1) throw new UnauthorizedAccessException();
+				Directory.Move(from, to);
+			});
+			Assert.Equal(2, attempts);
+			Directory.CreateDirectory(source);
+			Assert.Throws<UnauthorizedAccessException>(() => IasModTransaction.PublishSnapshot(source, target,
+				(_, _) => { attempts++; throw new UnauthorizedAccessException(); }));
+			Assert.Equal(3, attempts);
+			Assert.True(Directory.Exists(target));
+		}
+		finally { root.Delete(true); }
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task ReadyPartsFromOneFolderCommitTogether(bool broken)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		fixture.Worker.Inspect = _ => new("", "ready");
+		var folder = Directory.CreateDirectory(Path.Combine(fixture.Root, "parts")).FullName;
+		var id = Guid.NewGuid();
+		foreach (var part in new[] { "head", "body" })
+		{
+			using var zip = ZipFile.Open(Path.Combine(folder, part + ".zip"), ZipArchiveMode.Create);
+			Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = broken ? id : Guid.NewGuid(), Name = part }));
+			Write(zip, "a7c4c9d700000000.patch_0", part);
+		}
+		var before = fixture.DeployCalls;
+		var result = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, [folder],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.Equal(!broken, result.Success);
+		Assert.Equal(before + (broken ? 0 : 1), fixture.DeployCalls);
+		var roles = fixture.Service.ReadOfficialRoles(await fixture.Service.LoadModsAsync(default), default);
+		Assert.Equal(broken ? 0 : 2, roles.Count);
+		Assert.All(roles, role => Assert.True(role.Enabled));
+	}
+
+	[Fact]
+	public async Task MaterialPairingRequiresAnExternalUnitBindingAndOnlyMaterialAssets()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var template = Path.Combine(fixture.Root, "123456789abcdef0.patch_0");
+		var header = new byte[72];
+		BitConverter.GetBytes(0xF0000011u).CopyTo(header, 0);
+		File.WriteAllBytes(template, header);
+		var unit = new byte[144];
+		BitConverter.GetBytes(128).CopyTo(unit, 112);
+		BitConverter.GetBytes(1).CopyTo(unit, 128);
+		BitConverter.GetBytes(4711UL).CopyTo(unit, 136);
+		var model = await Package("model", 0xe0a48d0be9a7453f, 6, unit);
+		var match = await Package("provider", 0xeac0b497876adedf, 4711, [1]);
+		var unrelated = await Package("unrelated", 0xeac0b497876adedf, 4712, [1]);
+		var other = await Package("other", 0xe0a48d0be9a7453f, 4711, unit);
+		Assert.True(await IasReadyMaterials.MatchesAsync(model, match, default));
+		Assert.False(await IasReadyMaterials.MatchesAsync(model, unrelated, default));
+		Assert.False(await IasReadyMaterials.MatchesAsync(model, other, default));
+
+		async Task<string> Package(string name, ulong type, ulong id, byte[] data)
+		{
+			var path = Directory.CreateDirectory(Path.Combine(fixture.Root, name)).FullName;
+			File.WriteAllText(Path.Combine(path, "manifest.json"), """{"Options":[{"Include":["Data"]}]}""");
+			await new HD2ModAdaptation.PatchReconstruction.PatchArchiveWriter().WriteAsync(template,
+				Path.Combine(path, "Data"), [], [new(new(type, id), data, [], [])]);
+			return path;
+		}
+	}
+
+	[Fact]
+	public async Task LocalSplitReadyPackages()
+	{
+		if (Environment.GetEnvironmentVariable("HD2_SPLIT_READY_ROOT") is not { } root) return;
+		using var fixture = await Fixture.CreateAsync();
+		var bootstrap = WriteBootstrap(fixture.Root);
+		using (var zip = ZipFile.Open(bootstrap, ZipArchiveMode.Update))
+		{
+			zip.GetEntry("9ba626afa44a3aa3.patch_0")!.Delete();
+			WriteEmptyPatch(zip, "9ba626afa44a3aa3.patch_0");
+		}
+		await fixture.Service.DeployOfficialBootstrapAsync(bootstrap, (_, _, _) => Task.FromResult(false), default);
+		var client = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HD2 IAS");
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http,
+			getOfficialDirectory: () => client);
+		var worker = new IasProcessWorker(Environment.GetEnvironmentVariable("HD2_SPLIT_WORKER")!, fixture.Root);
+		var service = new IasDeploymentService(fixture.Paths, fixture.Game, fixture.Http, worker, () => false);
+		var airi = Path.Combine(root, "Airi初代战斗员");
+		var parts = Path.Combine(root, "ramune幽灵换b08");
+		foreach (var path in new[] { Directory.GetFiles(airi, "*IAS*.zip").Single(), airi, airi,
+			Directory.GetFiles(parts, "*头盔*.zip").Single(), parts, parts })
+		{
+			var result = await module.AddInOfficialModeAsync(service, fixture.Paths, [path],
+				new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+			Assert.True(result.Success && result.Warnings.Count == 0, path + result.Message + string.Join(";", result.Warnings));
+		}
+		var roles = service.ReadOfficialRoles(await service.LoadModsAsync(default), default);
+		Assert.Equal(3, roles.Count);
+		Assert.All(roles, role => Assert.True(role.Enabled));
+		foreach (var zipPath in Directory.GetFiles(airi).Concat(Directory.GetFiles(parts)))
+		{
+			using var zip = ZipFile.OpenRead(zipPath);
+			foreach (var file in zip.Entries.Where(entry => entry.Length > 0 && IasPackageDetector.IsPatch(entry.Name)))
+			{
+				using var stream = file.Open();
+				var hash = SHA256.HashData(stream);
+				Assert.True(Directory.EnumerateFiles(Path.Combine(fixture.Game, "data"), "*", SearchOption.AllDirectories)
+					.Any(candidate => new FileInfo(candidate).Length == file.Length && Hash(candidate).SequenceEqual(hash)), file.FullName);
+			}
+		}
+		static byte[] Hash(string path)
+		{
+			using var input = File.OpenRead(path);
+			return SHA256.HashData(input);
+		}
+	}
+
 	[Theory]
 	[InlineData(0, IasPackageDetector.MissingCompanionHint)]
 	[InlineData(1, IasPackageDetector.MissingMainHint)]

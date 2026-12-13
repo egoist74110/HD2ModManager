@@ -26,6 +26,13 @@ jobs:
           # Fetch the tag ref itself so an annotated tag keeps its message.
           ref: ${{ github.ref }}
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check IAS evidence against this tag and latest stable IAS
+        run: python -B tools/ias_verify.py check
+
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:

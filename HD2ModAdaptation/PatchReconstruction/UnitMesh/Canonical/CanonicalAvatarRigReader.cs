@@ -9,6 +9,19 @@ public sealed class CanonicalAvatarRigReader
 	private readonly IGameDataPackageResolver resolver;
 	private readonly IPatchTocScanner tocScanner;
 
+	public async Task<UnitBoneNames> ReadBoneNamesAsync(CancellationToken cancellationToken)
+	{
+		var toc = await resolver.GetPackageTocAsync(AvatarArchiveName, cancellationToken).ConfigureAwait(false);
+		if (toc is null) return UnitBoneNames.Empty;
+		var key = new AssetKey(PatchUnitMeshReader.BoneTypeId, AvatarUnitFileId);
+		var entry = tocScanner.ScanEntries(toc.Data, AvatarArchiveName, toc.UsesSlimEntryOffset)
+			.FirstOrDefault(e => e.AssetKey == key);
+		if (entry is null) return UnitBoneNames.Empty;
+		var data = await resolver.GetPackageResourceAsync(AvatarArchiveName, entry.TocDataOffset, entry.TocDataSize,
+			cancellationToken).ConfigureAwait(false);
+		return data is null ? UnitBoneNames.Empty : new UnitBoneNamesReader().Read(data);
+	}
+
 	public CanonicalAvatarRigReader(IGameDataPackageResolver resolver, IPatchTocScanner? tocScanner = null)
 	{
 		this.resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));

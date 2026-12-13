@@ -31,6 +31,7 @@ internal sealed class IasModTransaction : IDisposable
 		var operation = Path.GetFileName(Work);
 		Backup = IasFileTree.Under(root, "backup/" + operation);
 		Export = IasFileTree.Under(root, "export/" + operation);
+		var published = false;
 		try
 		{
 			// 先写好空清单，再让恢复入口可见。中断时不会留下一个无法识别的空快照。
@@ -38,7 +39,8 @@ internal sealed class IasModTransaction : IDisposable
 			Directory.CreateDirectory(preparing);
 			new IasSnapshot(preparing, root, paths, game).Save(_manifest);
 			Directory.CreateDirectory(Path.GetDirectoryName(_previous)!);
-			Directory.Move(preparing, _previous);
+			PublishSnapshot(preparing, _previous);
+			published = true;
 			if (captureRuntime) EnsureRuntimeCaptured();
 			if (captureComponents) Capture("components");
 			Directory.CreateDirectory(Backup);
@@ -49,8 +51,23 @@ internal sealed class IasModTransaction : IDisposable
 			IasFileTree.Delete(Work);
 			IasFileTree.Delete(Backup);
 			IasFileTree.Delete(Export);
-			IasFileTree.Delete(_previous);
+			if (published) IasFileTree.Delete(_previous);
 			throw;
+		}
+	}
+
+	// Windows 上索引器等短暂持有目录句柄时，重命名可能返回拒绝访问或共享冲突。
+	internal static void PublishSnapshot(string source, string destination, Action<string, string>? move = null)
+	{
+		move ??= Directory.Move;
+		for (var attempt = 0; ; attempt++)
+		{
+			try { move(source, destination); return; }
+			catch (Exception error) when (attempt < 5 && error is IOException or UnauthorizedAccessException &&
+				(error.HResult & 0xffff) is 5 or 32 or 33 && Directory.Exists(source) && !Path.Exists(destination))
+			{
+				Thread.Sleep(25 << attempt);
+			}
 		}
 	}
 
@@ -228,6 +245,19 @@ internal sealed class IasModTransaction : IDisposable
 			current = result.Snapshot;
 		}
 		return current with { Nodes = nodes };
+	}
+
+	internal void VerifyPreservedPatches(ModNode node, CancellationToken token)
+	{
+		var existing = ModPath(node.RelativePath);
+		var staged = _writes[existing] ?? throw new InvalidDataException("补入材质时缺少暂存目录。");
+		foreach (var file in IasLibraryScan.ReadFiles(existing, token).Where(IasPackageDetector.IsPatch))
+		{
+			token.ThrowIfCancellationRequested();
+			var replacement = IasFileTree.Under(staged, Path.GetRelativePath(existing, file));
+			if (!File.Exists(replacement) || !IasFileTree.SameContents(file, replacement))
+				throw new InvalidDataException($"已有补丁与拖入包不同，未覆盖「{node.Metadata.Name}」。");
+		}
 	}
 
 	internal string Revision(LibrarySnapshot snapshot, IEnumerable<ModNodeId> ids, CancellationToken token) =>

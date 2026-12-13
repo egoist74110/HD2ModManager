@@ -9,6 +9,8 @@ public sealed record IasInputContents(
 	IReadOnlyList<string> Vpks, bool HasNamedMain)
 {
 	public bool HasExplicitMain { get; init; }
+	internal IReadOnlyList<string> RigDirectories { get; init; } = [];
+	internal IReadOnlyDictionary<string, string> PatchOrigins { get; init; } = new Dictionary<string, string>();
 
 	/// <summary>角色源文件或已解包的 GMod 插件根目录；不含 .vpk。</summary>
 	public IReadOnlyList<string> Sources { get; init; } = [];
@@ -21,6 +23,38 @@ public sealed class IasDropWorkspace : IDisposable
 	private const int MaxArchiveDepth = 3;
 	private readonly string _root;
 	private int _nextArchive;
+
+	private static bool IsRedundantPatchZip(string path, CancellationToken token)
+	{
+		if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) return false;
+		try
+		{
+			using var zip = ZipFile.OpenRead(path);
+			if (!zip.Entries.Any(e => IasPackageDetector.IsPatchPayload(e.FullName))) return false;
+			foreach (var entry in zip.Entries)
+			{
+				token.ThrowIfCancellationRequested();
+				if (entry.FullName != entry.Name || !IasPackageDetector.IsPatch(entry.Name)) return false;
+				var file = new FileInfo(Path.Combine(Path.GetDirectoryName(path)!, entry.Name));
+				if (!file.Exists && entry.Length == 0 && !IasPackageDetector.IsPatchPayload(entry.Name)) continue;
+				if (!file.Exists || file.Length != entry.Length || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+				using var original = file.OpenRead();
+				using var compressed = entry.Open();
+				var buffer = new byte[65536];
+				var compare = new byte[buffer.Length];
+				while (original.Read(buffer) is > 0 and var count)
+				{
+					token.ThrowIfCancellationRequested();
+					compressed.ReadExactly(compare, 0, count);
+					if (!buffer.AsSpan(0, count).SequenceEqual(compare.AsSpan(0, count))) return false;
+				}
+				if (compressed.ReadByte() != -1) return false;
+			}
+			return true;
+		}
+		catch (InvalidDataException) { return false; }
+		catch (IOException) { return false; }
+	}
 
 	public IasDropWorkspace()
 	{
@@ -43,16 +77,26 @@ public sealed class IasDropWorkspace : IDisposable
 		return stage;
 	}
 
+	public bool CombineRigMembers(List<IasInputContents> inputs, CancellationToken token)
+	{
+		if (!inputs.Any(i => i.RigDirectories.Count > 0)) return false;
+		IasSplitRig.Combine(inputs, Path.Combine(_root, $"members{++_nextArchive:x}"), token);
+		return true;
+	}
+
 	public async Task<IasInputContents> InspectAsync(string input, CancellationToken token)
 	{
 		var main = new List<string>();
 		var companions = new List<string>();
+		var rigs = new List<string>();
+		var patchOrigins = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		var vpks = new List<string>();
 		var sources = new List<string>();
 		var namedMain = false;
 		var explicitMain = false;
 		await ScanAsync(Path.GetFullPath(input), 0).ConfigureAwait(false);
-		return new(input, main, companions, vpks, namedMain) { HasExplicitMain = explicitMain, Sources = sources };
+		return new(input, main, companions, vpks, namedMain)
+			{ HasExplicitMain = explicitMain, Sources = sources, RigDirectories = rigs, PatchOrigins = patchOrigins };
 
 		async Task ScanAsync(string path, int depth)
 		{
@@ -95,11 +139,31 @@ public sealed class IasDropWorkspace : IDisposable
 			var markers = files.Where(IasPackageDetector.IsMarker).ToArray();
 			if (markers.Length == 0)
 			{
+				foreach (var folder in files.Where(f => f.EndsWith(".isolation.ini", StringComparison.OrdinalIgnoreCase))
+					.Select(f => Path.GetDirectoryName(f)!).Distinct(StringComparer.OrdinalIgnoreCase))
+					if (Path.GetFileName(folder).Equals("HD2IndependentRig", StringComparison.OrdinalIgnoreCase))
+						rigs.Add(folder);
 				if (files.Any(IasPackageDetector.IsPatchPayload))
 				{
-					main.Add(directory);
+					// An author manifest owns its option directories, including any
+					// nested source archives left beside the compiled patches.
+					var roots = files.Where(f => Path.GetFileName(f).Equals("manifest.json", StringComparison.OrdinalIgnoreCase))
+						.Select(f => Path.GetDirectoryName(f)!)
+						.Where(root => StandardModManifest.TryLoad(root)?.Options.Any(o => o?.SubOptions?.Count > 1) == true)
+						.ToArray();
+					var wrapped = roots.Length == 1 && files.Where(IasPackageDetector.IsPatchPayload)
+						.All(f => f.StartsWith(roots[0] + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+					main.Add(wrapped ? roots[0] : directory);
+					patchOrigins[main[^1]] = originalName;
 					namedMain |= IasPackageDetector.IsNamedMain(originalName);
 					explicitMain |= IasPackageDetector.HasExplicitMainName(originalName);
+					if (wrapped || files.Count(IasPackageDetector.IsPatchPayload) > 1)
+					{
+						var patchDirs = files.Where(IasPackageDetector.IsPatchPayload).Select(Path.GetDirectoryName)
+							.ToHashSet(StringComparer.OrdinalIgnoreCase);
+						files = files.Where(f => !patchDirs.Contains(Path.GetDirectoryName(f)) ||
+							!IsRedundantPatchZip(f, token)).ToArray();
+					}
 				}
 				var models = PmxSourcePackage.FindLooseModels(files.Select(file => Path.GetRelativePath(directory, file)));
 				if (models.Length != 0)

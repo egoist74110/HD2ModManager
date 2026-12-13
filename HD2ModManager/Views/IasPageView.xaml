@@ -421,14 +421,14 @@
                         </Grid>
                         <StackPanel VerticalAlignment="Center" Margin="16">
                             <TextBlock Text="{Binding DropText}" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
-                            <TextBlock Text="IAS Mod 直接安装；另外两种先转成 IAS 再安装" Style="{StaticResource AppSupportingText}"
+                            <TextBlock Text="IAS Mod 直接安装，普通护甲 Mod 和源模型先转成 IAS 再安装" Style="{StaticResource AppSupportingText}"
                                        TextAlignment="Center" TextWrapping="Wrap" Margin="0,3,0,0"
                                        Visibility="{Binding IsReady, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </Grid>
 
                     <StackPanel Margin="0,8,0,0">
-                        <TextBlock Text="求生模型装到哪套装备上" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="源模型装到哪套装备上" FontWeight="SemiBold" TextWrapping="Wrap"/>
                         <TextBlock Text="默认从下列装备开始自动避开占用。手动选定的护甲或头盔会固定使用，遇到占用时请重选或恢复自动分配。"
                                    Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,6"/>
                         <WrapPanel>

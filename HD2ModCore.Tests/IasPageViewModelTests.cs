@@ -175,7 +175,8 @@ public sealed class IasPageViewModelTests
                 var picker = Assert.Single(VisibleElements(canvas).OfType<ComboBox>(), box =>
                     box.DisplayMemberPath == "Version");
                 Assert.Same(app.Resources["AppComboBox"], picker.Style);
-                Assert.Equal(2, picker.Items.Count);
+                Assert.Equal(3, picker.Items.Count);
+                Assert.Equal("2.0.9", officialPage.SelectedRelease?.Version);
                 Assert.Equal(officialPage.SelectedRelease, picker.SelectedItem);
             });
         }
@@ -1990,12 +1991,13 @@ public sealed class IasPageViewModelTests
     [InlineData(false)]
     public async Task OfficialVersionSwitchUsesChosenReleaseOnlyAfterConfirmation(bool confirm)
     {
-        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 8) };
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 9) };
         using var page = CreatePage(new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true },
             new DialogStub(confirm ? false : null), installerUpdates: fixture.Updates);
         await page.EnterAsync();
         await page.ToggleVersionsAsync();
-        Assert.Equal(new[] { "2.0.8", "2.0.0" }, page.Releases.Select(r => r.Version));
+        Assert.Equal(new[] { "2.0.10", "2.0.9", "2.0.0" }, page.Releases.Select(r => r.Version));
+        Assert.Equal("2.0.9", page.SelectedRelease?.Version);
         Assert.Contains(IasInstallerUpdateService.ReferenceVersion, page.VersionSummary);
         Assert.False(page.SwitchVersionCommand.CanExecute(null));
         page.SelectedRelease = page.Releases.Last();
@@ -2004,7 +2006,7 @@ public sealed class IasPageViewModelTests
         Assert.Equal(confirm ? 1 : 0, fixture.InstallerRuns);
         Assert.Equal(confirm ? 1 : 0, fixture.DeployCalls);
         Assert.Equal(1, fixture.ReleaseRequests);
-        Assert.Equal(confirm ? "2.0.0" : "2.0.8", fixture.Updates.InstalledVersion?.ToString());
+        Assert.Equal(confirm ? "2.0.0" : "2.0.9", fixture.Updates.InstalledVersion?.ToString());
     }
 
     [Fact]
@@ -2068,10 +2070,11 @@ public sealed class IasPageViewModelTests
             });
             if (url.EndsWith("/releases?per_page=100", StringComparison.Ordinal))
             {
-                var stable = release.Replace("2.0.0", "2.0.8");
-                var preview = release.Replace("2.0.0", "2.0.9").Replace("false", "true");
+                var stable = release.Replace("2.0.0", "2.0.9");
+                var newer = release.Replace("2.0.0", "2.0.10");
+                var preview = release.Replace("2.0.0", "2.0.11").Replace("false", "true");
                 var invalid = release.Replace("2.0.0", "2.0.7").Replace("github.com", "example.org");
-                release = $"[{release},{preview},{invalid},{stable},{stable},{release.Replace("2.0.0", "1.6.5")}]";
+                release = $"[{release},{preview},{invalid},{stable},{stable},{newer},{release.Replace("2.0.0", "1.6.5")}]";
             }
             else
             {

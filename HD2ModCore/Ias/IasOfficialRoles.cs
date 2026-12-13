@@ -574,43 +574,82 @@ public sealed partial class IasDeploymentService
 			return (imported.Snapshot, false, new IasRegisteredRole(imported.Roots[0].Value, true));
 		}, token, captureRuntime: false, validate: verifyOrigin);
 
+	public async Task<string?> ConvertOrdinaryVariantsAsync(string client, string model, string? variants,
+		string workspace, string output, CancellationToken token) =>
+		await RunWorkerAsync(new IasWorkerRequest("convert-official-role", _game, client, "", workspace, output, "", "2.0")
+			{ NativeRole = new(model, null) { OrdinaryVariants = variants } }, token).ConfigureAwait(false);
+
+	public async Task ImportOrdinaryResultAsync(string input, string name, string client, CancellationToken token,
+		Func<LibrarySnapshot, CancellationToken, Task> verifyOrigin)
+	{
+		await ImportOfficialReadyBatchAsync([new(input, name)], token, verifyOrigin, client).ConfigureAwait(false);
+	}
+
 	/// <summary>
 	/// 导入已经是 IAS 2.0 的成品包并在当前配置启用。库里记 <c>[IAS 2.0 角色 &lt;自己的编号&gt;]</c>，
 	/// 这样它直接被当作已转换的角色，不会再被转换。库里已有同编号的 2.0 角色时只启用。
 	/// </summary>
+
 	public async Task<(Guid Id, string Name)> ImportOfficialReadyAsync(string input, string? name, CancellationToken token,
 		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin = null)
 	{
-		var ready = await ImportOfficialReadyCoreAsync(input, name, token, verifyOrigin).ConfigureAwait(false);
-		WriteRoleOrigin(ready.Id, "IAS 2.0 成品");
-		return ready;
+		return (await ImportOfficialReadyBatchAsync([new(input, name)], token, verifyOrigin).ConfigureAwait(false)).Single();
 	}
 
-	private Task<(Guid Id, string Name)> ImportOfficialReadyCoreAsync(string input, string? name, CancellationToken token,
-		Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin) =>
-		ChangeAsync<(Guid Id, string Name)>(async (tx, snapshot) =>
+	public async Task<IReadOnlyList<(Guid Id, string Name)>> ImportOfficialReadyBatchAsync(
+		IReadOnlyList<IasReadyInput> inputs, CancellationToken token, Func<LibrarySnapshot, CancellationToken, Task>? verifyOrigin,
+		string? ordinaryClient = null)
+	{
+		var importedIds = new HashSet<Guid>();
+		var version = ordinaryClient is null ? null : ReadClientVersion(ordinaryClient);
+		var result = await ChangeAsync<List<(Guid Id, string Name)>>(async (tx, snapshot) =>
 		{
 			var bootstrap = FindOfficialBootstrap(snapshot) ?? throw new InvalidOperationException("请先部署 IAS 2.0 引导包。");
 			var profile = RequireActive(snapshot);
 			if (!profile.Entries.Any(entry => entry.NodeId == bootstrap)) throw new InvalidOperationException("请先在当前配置启用 IAS。");
 			var next = snapshot;
-			ModNode node;
-			var manifestId = ReadManifestId(input);
-			var existing = manifestId is null ? null : snapshot.Nodes.Values.FirstOrDefault(item =>
-				ReadOfficialRoleSource(item) == item.Id.Value &&
-				Guid.TryParse(item.Metadata.SourcePackageGuid, out var packageId) && packageId == manifestId);
-			if (existing is not null) node = existing;
-			else
+			var added = new List<(Guid Id, string Name)>();
+			foreach (var package in inputs)
 			{
-				var imported = await tx.ImportAsync(snapshot, input, name, OfficialRoleTag.TrimEnd(), null, token,
-					labelWithId: true).ConfigureAwait(false);
-				if (imported.Roots.Length != 1) throw new InvalidDataException("IAS 2.0 包含有多个主体，请分别拖入。");
-				next = imported.Snapshot;
-				node = next.Nodes[imported.Roots[0]];
+				var manifestId = ReadManifestId(package.Path);
+				var node = manifestId is null ? null : next.Nodes.Values.FirstOrDefault(item =>
+					ReadOfficialRoleSource(item) == item.Id.Value &&
+					Guid.TryParse(item.Metadata.SourcePackageGuid, out var packageId) && packageId == manifestId);
+				if (node is not null && added.Any(item => item.Id == node.Id.Value))
+					throw new InvalidDataException("同一批 IAS 成品包含重复的包编号，请分别拖入。");
+				if (node is null || package.Materials is not null)
+				{
+					var input = package.Materials is null ? package.Path :
+						IasReadyMaterials.Combine(package.Path, package.Materials, tx.Work, token);
+					var previous = node is null ? null : new IasRole(node.Id.Value.ToString("N"), node.Metadata.Name,
+						IasRoleSource.IasPackage, node.Metadata.CreatedUtc, [node.Id.Value],
+						[node.Id.Value, .. IasLibraryScan.PackagedOptions(next, node).Select(id => id.Value)]);
+					var imported = await tx.ImportAsync(next, input, package.Name, OfficialRoleTag.TrimEnd(), null, token,
+						roleReplacement: previous, labelWithId: true).ConfigureAwait(false);
+					if (imported.Roots.Length != 1) throw new InvalidDataException("IAS 2.0 包含有多个主体，请分别拖入。");
+					if (previous?.OwnedModIds is { } owned)
+					{
+						if (!owned.ToHashSet().SetEquals(imported.All.Select(id => id.Value)))
+							throw new InvalidDataException("已有角色与新包选项不同，无法安全补入材质。");
+						foreach (var id in imported.All) tx.VerifyPreservedPatches(next.Nodes[id], token);
+					}
+					next = imported.Snapshot;
+					node = next.Nodes[imported.Roots[0]];
+					importedIds.Add(node.Id.Value);
+				}
+				var current = RequireActive(next);
+				next = SetEntries(next, current, current.Entries.Select(entry => entry.NodeId).Where(id => id != node.Id).Append(node.Id));
+				added.Add((node.Id.Value, node.Metadata.Name));
 			}
-			var entries = RequireActive(next).Entries.Select(entry => entry.NodeId).Where(id => id != node.Id).Append(node.Id);
-			return (SetEntries(next, RequireActive(next), entries), true, (node.Id.Value, node.Metadata.Name));
-		}, token, captureRuntime: false, validate: verifyOrigin);
+			return (next, true, added);
+		}, token, captureRuntime: false, validate: verifyOrigin).ConfigureAwait(false);
+		foreach (var id in importedIds)
+		{
+			WriteRoleOrigin(id, ordinaryClient is null ? ReadyOrigin : OrdinaryOrigin);
+			if (version is not null) WriteConverterStamp(id, version);
+		}
+		return result;
+	}
 
 	/// <summary>从库里移除这些 Mod（转换失败后清理刚登记的临时条目）。</summary>
 	public Task RemoveLibraryModsAsync(IEnumerable<Guid> ids, CancellationToken token)

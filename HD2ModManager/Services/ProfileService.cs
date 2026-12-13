@@ -438,6 +438,33 @@ namespace HD2ModManager.Services
             finally { _writeGate.Release(); }
         }
 
+        public async Task ToggleHighestPriorityAsync(string clicked, IReadOnlyCollection<string> targets)
+        {
+            if (SelectedProfileId is not ProfileId profileId || !TryParseNodeId(clicked, out var id)) return;
+            await _writeGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var profile = _snapshot.Profiles.FirstOrDefault(p => p.Id == profileId);
+                var anchor = profile?.Entries.FirstOrDefault(e => e.NodeId == id);
+                if (profile is null || anchor is null) return;
+                var selected = targets.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var entries = ProfileEntry.NormalizeOrder(GetSortedEntries(profile).Select(entry =>
+                    selected.Contains(entry.NodeId.Value.ToString("N"))
+                        ? entry with { HighestPriority = !anchor.HighestPriority }
+                        : entry));
+                _snapshot = await _manager.UpsertProfileAsync(profile with
+                {
+                    Entries = entries,
+                    Revision = checked(profile.Revision + 1)
+                }).ConfigureAwait(false);
+                Interlocked.Increment(ref _stateVersion);
+                RebuildIndex();
+                NotifyIfActive(profileId);
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+            finally { _writeGate.Release(); }
+        }
+
         // Purpose: Apply a complete ordered Profile membership atomically.
         public bool ReplaceSelectedEntries(IReadOnlyList<string> nodeGuids)
         {

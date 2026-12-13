@@ -8,6 +8,30 @@ public sealed class IasPackagingServiceTests : IDisposable
 	private readonly string root = Directory.CreateTempSubdirectory("ias-pack-tests-").FullName;
 
 	[Theory]
+	[InlineData("avatar.PMX.ZIP", "PMX")]
+	[InlineData("avatar.vpk", "求生 VPK")]
+	[InlineData("avatar.gma", "GMod")]
+	[InlineData("avatar.glb", "GLB")]
+	[InlineData("avatar.fbx", "FBX")]
+	[InlineData("avatar.vrm", "VRM")]
+	[InlineData("avatar.unitypackage", "Unity 包")]
+	public void ProgressNamesSourceFormat(string path, string format)
+	{
+		Assert.Contains($"{format} 模型", IasPackagingService.SourceProgressMessage(path));
+	}
+
+	[Theory]
+	[InlineData("folder/model.PMX", "PMX")]
+	[InlineData("folder/model.fbx", "VRChat")]
+	public void ProgressIdentifiesSourceInsideZip(string entry, string format)
+	{
+		var path = Path.Combine(root, "avatar.zip");
+		using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create))
+			zip.CreateEntry(entry);
+		Assert.Contains($"{format} 模型", IasPackagingService.SourceProgressMessage(path));
+	}
+
+	[Theory]
 	[InlineData("extension", "受支持角色源文件")]
 	[InlineData("name", "模型名称")]
 	[InlineData("id", "全零")]

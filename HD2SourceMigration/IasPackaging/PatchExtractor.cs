@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -15,7 +16,7 @@ namespace HD2SourceMigration.IasPackaging;
 /// <summary>
 /// 提取 IAS 所需的护甲网格与蒙皮权重，按 Unit ID 匹配护甲和头盔，空余槽位用单顶点 Unit 占位。
 /// </summary>
-internal static class PatchExtractor
+internal static partial class PatchExtractor
 {
 	private const ulong UnitTypeId = 0xe0a48d0be9a7453fUL;
 	private const ulong PackageTypeId = 0xad9c6d9ed1e5e77aUL;
@@ -23,18 +24,87 @@ internal static class PatchExtractor
 		@"^[0-9a-f]{16}\.patch_([0-9]+)$",
 		RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-	private sealed record RawPatchEntry(ulong TypeId, ulong FileId, string Archive, byte[] TocData, byte[] GpuData, byte[] StreamData);
+	internal sealed record RawPatchEntry(ulong TypeId, ulong FileId, string Archive, byte[] TocData, byte[] GpuData, byte[] StreamData);
+	internal sealed record Look(int Id, string Group, string Name, Dictionary<ulong, RawPatchEntry> Units, bool Inferred);
+
+	internal static Dictionary<AssetKey, RawPatchEntry> ReadOptions(IasPatchManifest plan, PatchTocScanner scanner,
+		HashSet<ulong> owned, List<Look> looks, List<string> warnings, CancellationToken ct)
+	{
+		var result = new Dictionary<AssetKey, RawPatchEntry>();
+		var alternatives = new Dictionary<AssetKey, (RawPatchEntry Entry, string Group, string Choice)>();
+		var controlled = new HashSet<ulong>();
+		if (plan.Inferred)
+			warnings.Add("未找到可用选项清单，已按补丁覆盖的模型识别款式，各组默认使用目录排序首项。");
+		foreach (var family in plan.Families)
+		{
+			var first = ReadModPatchEntries(family.Choices[0].Files, scanner, ct);
+			var ids = first.Keys.Where(k => k.TypeId == UnitTypeId).Select(k => k.FileId).ToHashSet();
+			if (ids.Count != 0 && !ids.Overlaps(owned))
+			{
+				warnings.Add($"跳过非护甲选项：{family.Name}。");
+				continue;
+			}
+			foreach (var pair in first) result[pair.Key] = pair.Value;
+			if (family.Choices.Length == 1) continue;
+			if (ids.Count == 0)
+			{
+				warnings.Add($"材质「{family.Name}」固定为首项「{family.Choices[0].Name}」。");
+				continue;
+			}
+			if (controlled.Overlaps(ids))
+				throw new InvalidDataException($"选项「{family.Name}」与其他分组覆盖同一 Unit，不能独立切换。");
+			controlled.UnionWith(ids);
+			looks.Add(new(looks.Count, family.Name, family.Choices[0].Name,
+				first.Values.Where(e => e.TypeId == UnitTypeId).ToDictionary(e => e.FileId), plan.Inferred));
+			foreach (var choice in family.Choices.Skip(1))
+			{
+				var entries = ReadModPatchEntries(choice.Files, scanner, ct);
+				var units = entries.Values.Where(e => e.TypeId == UnitTypeId).ToDictionary(e => e.FileId);
+				if (!ids.SetEquals(units.Keys) || entries.Any(pair => pair.Key.TypeId != UnitTypeId &&
+					first.TryGetValue(pair.Key, out var other) && !SamePayload(pair.Value, other)))
+				{
+					warnings.Add($"未导出「{family.Name} / {choice.Name}」：Unit 集合不同或同 ID 材质内容冲突。");
+					continue;
+				}
+				foreach (var pair in entries.Where(p => p.Key.TypeId != UnitTypeId))
+				{
+					if (alternatives.TryGetValue(pair.Key, out var previous) && !SamePayload(pair.Value, previous.Entry))
+						throw new InvalidDataException($"「{family.Name} / {choice.Name}」引用的同 ID 资源不一致。");
+					alternatives[pair.Key] = (pair.Value, family.Name, choice.Name);
+				}
+				looks.Add(new(looks.Count, family.Name, choice.Name, units, plan.Inferred));
+			}
+		}
+		// 默认项按清单顺序覆盖完毕后，再核对所有可切换款式共用的资源。
+		foreach (var (key, alternative) in alternatives)
+		{
+			if (result.TryGetValue(key, out var current) && !SamePayload(current, alternative.Entry))
+				throw new InvalidDataException($"「{alternative.Group} / {alternative.Choice}」引用的同 ID 资源与默认项不一致：{key}。");
+			result.TryAdd(key, alternative.Entry);
+		}
+		return result;
+	}
+
+	private static bool SamePayload(RawPatchEntry a, RawPatchEntry b) => a.TocData.AsSpan().SequenceEqual(b.TocData)
+			&& a.GpuData.AsSpan().SequenceEqual(b.GpuData) && a.StreamData.AsSpan().SequenceEqual(b.StreamData);
 
 	public static async Task ExtractAsync(string modDir, string gameDataDir, string boneHashPath,
 		string partCatalogPath, string bindingCatalogPath, string outDir, SearchOption searchOption,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken, List<string> warnings, string sdkDirectory, bool fitRuntime = false,
+		int? looksPerSlot = null)
 	{
+		if (looksPerSlot is < 1) throw new ArgumentOutOfRangeException(nameof(looksPerSlot));
 		cancellationToken.ThrowIfCancellationRequested();
 		Directory.CreateDirectory(outDir);
 
 		var tocScanner = new PatchTocScanner();
 		// 同一 AssetKey 出现在多个 patch 时，以序号靠后的 patch 为准。
-		var modEntries = ReadModPatchEntries(modDir, tocScanner, searchOption, cancellationToken);
+		var manifest = IasPatchManifest.Read(modDir, cancellationToken);
+		var looks = new List<Look>();
+		var modEntries = manifest is null
+			? ReadModPatchEntries(Directory.EnumerateFiles(modDir, "*.patch_*", searchOption), tocScanner, cancellationToken)
+			: ReadOptions(manifest, tocScanner, ReadBindingTargets(bindingCatalogPath).Values.SelectMany(t => t.OwnedUnits).ToHashSet(),
+				looks, warnings, cancellationToken);
 		var modUnits = modEntries.Values.Where(e => e.TypeId == UnitTypeId).ToDictionary(e => e.FileId, e => e);
 		var modNonUnits = modEntries.Values
 			.Where(e => e.TypeId != UnitTypeId && e.TypeId != PackageTypeId)
@@ -49,7 +119,16 @@ internal static class PatchExtractor
 		var unitMeshReader = new GameDataUnitMeshReader(resolver, tocScanner);
 		var avatarReader = new CanonicalAvatarRigReader(resolver, tocScanner);
 		var stockAvatarTransform = await avatarReader.ReadTransformInfoAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-		var nameByHash = BuildHashLookup(SourceRetargetPipeline.ReadBoneHash(boneHashPath));
+		var boneNames = SourceRetargetPipeline.ReadBoneHash(boneHashPath);
+		var nameByHash = BuildHashLookup(boneNames);
+		var stockNames = await avatarReader.ReadBoneNamesAsync(cancellationToken).ConfigureAwait(false);
+		AddVerifiedNames(nameByHash, stockNames);
+		foreach (var entry in modNonUnits.Where(e => e.TypeId == PatchUnitMeshReader.BoneTypeId))
+			AddVerifiedNames(nameByHash, new UnitBoneNamesReader().Read(entry.TocData));
+		var symbols = Path.Combine(sdkDirectory, "hashlists", "shadervariables.txt");
+		if (File.Exists(symbols))
+			AddMissingAvatarNames(nameByHash, stockAvatarTransform.NameHashes, File.ReadLines(symbols));
+		boneNames = new UnitBoneNames(nameByHash.Keys.ToArray(), nameByHash.Values.ToArray());
 
 		// 自动识别护甲和头盔的原版归档。
 		var partSlots = ReadPartCatalog(partCatalogPath);
@@ -57,10 +136,8 @@ internal static class PatchExtractor
 			modUnits.ToDictionary(pair => pair.Key, pair => pair.Value.Archive));
 		if (bodyTarget is null && helmetTarget is null)
 			throw new InvalidOperationException("Could not match mod Unit IDs to any supported IAS equipment archive.");
-
-		// 3. 将材质和贴图交给 package_model.py 做资源隔离。
-		var rawMatDir = Path.Combine(outDir, "raw_materials");
-		await DumpRawEntriesAsync(modNonUnits, rawMatDir, cancellationToken).ConfigureAwait(false);
+		if (looks.Count > 0 && bodyTarget is not null)
+			BindAttachments(looks, partSlots, bodyTarget.OwnedUnits, stockAvatarTransform, boneNames, warnings, cancellationToken);
 
 		var authoredUnitsDir = Path.Combine(outDir, "units_authored");
 		var pointUnitsDir = Path.Combine(outDir, "units_point");
@@ -78,6 +155,10 @@ internal static class PatchExtractor
 			var stockBodyManifest = await DumpStockArchiveAsync(resolver, tocScanner, bodyTarget.Archive, stockBodyDir, cancellationToken).ConfigureAwait(false);
 			bodyMeta = await ProcessDomainAsync(
 				domain: "BODY",
+				looksPerSlot: looksPerSlot,
+				fitRuntime: fitRuntime,
+				warnings: warnings,
+				looks: looks,
 				target: bodyTarget,
 				stockUnitIds: stockBodyManifest.UnitIds,
 				partSlots: partSlots,
@@ -99,6 +180,10 @@ internal static class PatchExtractor
 			var stockHelmetManifest = await DumpStockArchiveAsync(resolver, tocScanner, helmetTarget.Archive, stockHelmetDir, cancellationToken).ConfigureAwait(false);
 			helmetMeta = await ProcessDomainAsync(
 				domain: "HELMET",
+				looksPerSlot: looksPerSlot,
+				fitRuntime: fitRuntime,
+				warnings: warnings,
+				looks: looks,
 				target: helmetTarget,
 				stockUnitIds: stockHelmetManifest.UnitIds,
 				partSlots: partSlots,
@@ -111,6 +196,16 @@ internal static class PatchExtractor
 				pointDir: pointUnitsDir,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 		}
+
+		// Use only exported units as evidence. Optional unrelated equipment can have its own palette.
+		var materialIds = new HashSet<ulong>();
+		var references = new UnitMaterialReferenceReader();
+		foreach (var file in Directory.EnumerateFiles(authoredUnitsDir, "*.toc"))
+			foreach (var binding in references.ReadBindings(await File.ReadAllBytesAsync(file, cancellationToken).ConfigureAwait(false)))
+				materialIds.Add(binding.MaterialId);
+		var rawMatDir = Path.Combine(outDir, "raw_materials");
+		await CheckPatchTexturesAsync(modNonUnits, materialIds, resolver, warnings, cancellationToken).ConfigureAwait(false);
+		await DumpRawEntriesAsync(modNonUnits, rawMatDir, cancellationToken).ConfigureAwait(false);
 
 		// 将原版 Avatar 骨骼和 Mod 的自定义骨写入骨架编译输入。
 		var authoringProject = BuildAuthoringProject(stockAvatarTransform, nameByHash, extraSharedBones);
@@ -137,6 +232,10 @@ internal static class PatchExtractor
 
 	private static async Task<object> ProcessDomainAsync(
 		string domain,
+		int? looksPerSlot,
+		bool fitRuntime,
+		List<string> warnings,
+		List<Look> looks,
 		BindingTargetInfo target,
 		HashSet<ulong> stockUnitIds,
 		IReadOnlyDictionary<string, HashSet<ulong>> partSlots,
@@ -164,12 +263,35 @@ internal static class PatchExtractor
 			if (matchingNatives.Length == 0)
 				continue;
 
+			var options = looks.Where(l => matchingNatives.Any(l.Units.ContainsKey)).ToArray();
+			if (options.Select(l => l.Group).Distinct().Count() > 1)
+				throw new InvalidDataException($"多个分组写入同一个 IAS 部位 {slotName}，无法安全合并。");
+			var distinct = new List<Look>();
+			foreach (var candidate in options)
+			{
+				if (distinct.Any(previous => matchingNatives.All(id =>
+					candidate.Units.TryGetValue(id, out var unit)
+						? previous.Units.TryGetValue(id, out var prior) && SamePayload(unit, prior)
+						: !previous.Units.ContainsKey(id)))) continue;
+				distinct.Add(candidate);
+			}
+			options = distinct.ToArray();
+			if (options.Length < 2)
+				await WriteOptionAsync(slotName, matchingNatives, modUnits, null, true);
+			else
+				foreach (var look in options.Take(looksPerSlot ?? options.Length))
+					await WriteOptionAsync(slotName, matchingNatives, look.Units, look, look == options[0]);
+		}
+
+		async Task WriteOptionAsync(string slotName, ulong[] matchingNatives,
+			IReadOnlyDictionary<ulong, RawPatchEntry> selected, Look? look, bool baseline)
+		{
 			// 筛出含有效三角面的 Unit，排除折叠的隐藏占位。
 			var realModUnits = new Dictionary<ulong, (byte[] FixedToc, byte[] Gpu, UnitMeshModel Model)>();
 			foreach (var nativeId in matchingNatives)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
-				if (!modUnits.TryGetValue(nativeId, out var rawUnit))
+				if (!selected.TryGetValue(nativeId, out var rawUnit))
 					continue;
 				var fixedToc = FixSelfParentedTransformEntries(rawUnit.TocData);
 				var parsed = new UnitMeshReader().Read(fixedToc, rawUnit.GpuData);
@@ -179,11 +301,11 @@ internal static class PatchExtractor
 				}
 			}
 
-			if (realModUnits.Count == 0)
-				continue;
+			if (realModUnits.Count == 0 && look is null)
+				return;
 
 			// AQSDK 会展开槽位的所有变体。Mod 若只提供一种体型，补齐缺失变体并沿用各自的原版定制数据。
-			var fallbackVariant = realModUnits.OrderBy(kv => kv.Key).First();
+			var fallbackVariant = realModUnits.OrderBy(kv => kv.Key).FirstOrDefault();
 			foreach (var nativeId in matchingNatives)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
@@ -204,7 +326,12 @@ internal static class PatchExtractor
 						dependencyArchiveNames: null,
 						allowGlobalDependencySearch: true,
 						cancellationToken: cancellationToken).ConfigureAwait(false);
-					(finalToc, finalGpu, finalModel) = hasExact
+					if (realModUnits.Count == 0)
+					{
+						(finalToc, finalGpu) = BuildIasPointUnit(stockDonor.Model, stockDonor.Payload.TocData);
+						finalModel = new UnitMeshReader().Read(finalToc, finalGpu);
+					}
+					else (finalToc, finalGpu, finalModel) = hasExact
 						? (exact.FixedToc!, exact.Gpu!, exact.Model!)
 						: CloneVariantWithDonorCustomization(fallbackVariant.Value.Model, fallbackVariant.Value.FixedToc, stockDonor.Model.CustomizationInfo);
 					if (finalModel.CustomizationInfoOffset == 0)
@@ -216,12 +343,31 @@ internal static class PatchExtractor
 
 				RegisterUnitBones(finalModel.TransformInfo, stockHashes, nameByHash, extraSharedBones);
 				var (weightedNames, extraNames) = ExtractWeightedAndExtraBones(finalModel, stockHashes, nameByHash);
+				if (fitRuntime && finalModel.TransformInfo.NameHashes.Count > IasRigLimits.RuntimeBones)
+				{
+					try
+					{
+						var active = RequiredPatchBones(finalModel, stockHashes);
+						weightedNames = active.Weighted.Select(h => nameByHash[h]).Order(StringComparer.Ordinal).ToArray();
+						extraNames = active.Required.Select(h => nameByHash[h]).Order(StringComparer.Ordinal).ToArray();
+						warnings.Add($"IAS {slotName} 按实际顶点权重与附属骨父链重新编译，原始模型不变。");
+					}
+					catch (InvalidDataException error)
+					{
+						warnings.Add($"IAS {slotName} 无法确认完整权重，保留原骨骼引用。{error.Message}");
+					}
+				}
 				var snapshotNodes = BuildSnapshotNodes(finalModel.TransformInfo, nameByHash);
 
 				var decId = nativeId.ToString(CultureInfo.InvariantCulture);
-				var tocFile = Path.Combine(authoredDir, $"{decId}.toc");
-				var gpuFile = Path.Combine(authoredDir, $"{decId}.gpu");
-				await File.WriteAllBytesAsync(tocFile, finalToc, cancellationToken).ConfigureAwait(false);
+				var stem = baseline ? decId : $"{decId}.option-{look!.Id}";
+				var tocFile = Path.Combine(authoredDir, $"{stem}.toc");
+				var gpuFile = Path.Combine(authoredDir, $"{stem}.gpu");
+				var authoredToc = BindCustomBoneNames(finalToc, finalModel.TransformInfoOffset,
+					finalModel.TransformInfo.NameHashes, nameByHash, stockHashes);
+				authoredToc = BindEmptyMaterialSlots(authoredToc, finalModel.Meshes,
+					finalModel.Materials.Select(m => m.SectionId).ToHashSet());
+				await File.WriteAllBytesAsync(tocFile, authoredToc, cancellationToken).ConfigureAwait(false);
 				await File.WriteAllBytesAsync(gpuFile, finalGpu, cancellationToken).ConfigureAwait(false);
 
 				coveredNativeIds.Add(nativeId);
@@ -231,6 +377,12 @@ internal static class PatchExtractor
 				authoredRecords.Add(new
 				{
 					partSlot = slotName,
+					patchGroup = look?.Group,
+					inferredPart = look?.Inferred,
+					patchName = look?.Name,
+					visibilityChoice = baseline ? null : new { id = look!.Id, name = look.Name, exclusive = false },
+					previewNodes = look is null || realModUnits.Count == 0 ? 0 :
+						2 + (ActiveBones(finalModel)?.Count ?? weightedNames.Length),
 					nativeUnitIdDecimal = decId,
 					nativeUnitIdHex = nativeId.ToString("x16", CultureInfo.InvariantCulture),
 					sourceUnitIdHex = (hasExact ? nativeId : fallbackVariant.Key).ToString("x16", CultureInfo.InvariantCulture),
@@ -280,6 +432,7 @@ internal static class PatchExtractor
 		return new
 		{
 			archive = target.Archive,
+			previewStockNodes = stockAvatar.NameHashes.Count,
 			stockUnitIdsDecimal = stockUnitIds.OrderBy(x => x).Select(x => x.ToString(CultureInfo.InvariantCulture)).ToArray(),
 			authoredUnits = authoredRecords,
 			pointUnits = pointRecords,
@@ -346,6 +499,81 @@ internal static class PatchExtractor
 			throw new InvalidOperationException($"Failed to prepare IAS Unit geometry: {string.Join("; ", rebuilt.Diagnostics.Select(d => d.Message))}");
 		var fixedToc = FixSelfParentedTransformEntries(rebuilt.Output.TocData);
 		return (fixedToc, rebuilt.Output.GpuData, new UnitMeshReader().Read(fixedToc, rebuilt.Output.GpuData));
+	}
+
+	// IAS preview resolves every material slot, including disabled draws with zero indices.
+	// Reuse a bound slot on that mesh only when no indexed draw reads the missing slot.
+	internal static byte[] BindEmptyMaterialSlots(byte[] toc, IReadOnlyList<UnitMeshInfo> meshes, HashSet<uint> bound)
+	{
+		byte[]? output = null;
+		foreach (var mesh in meshes)
+		{
+			var slots = mesh.MaterialSlotIds;
+			var active = mesh.Sections.Where(s => s.NumIndices > 0).Select(s => s.MaterialIndex).ToHashSet();
+			var donor = active.FirstOrDefault(i => i < slots.Count && bound.Contains(slots[(int)i]), uint.MaxValue);
+			if (donor == uint.MaxValue) continue;
+			for (var i = 0; i < slots.Count; i++)
+			{
+				if (active.Contains((uint)i) || bound.Contains(slots[i])) continue;
+				var offset = checked((int)(mesh.Offset + mesh.MaterialOffset) + i * 4);
+				if (offset > toc.Length - 4 || BinaryPrimitives.ReadUInt32LittleEndian(toc.AsSpan(offset)) != slots[i])
+					throw new InvalidDataException($"IAS 网格 {mesh.Index} 材质槽 {i} 偏移不一致。");
+				output ??= (byte[])toc.Clone();
+				BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(offset), slots[(int)donor]);
+			}
+		}
+		return output ?? toc;
+	}
+
+	// SDK symbol labels may use PascalCase even when the actual game name is snake_case.
+	internal static void AddMissingAvatarNames(Dictionary<uint, string> names, IEnumerable<uint> avatar,
+		IEnumerable<string> symbols)
+	{
+		var missing = avatar.Except(names.Keys).ToHashSet();
+		if (missing.Count == 0) return;
+		foreach (var line in symbols)
+		{
+			var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+			if (parts.Length != 2 || !parts[1].StartsWith("0x", StringComparison.OrdinalIgnoreCase) ||
+				!uint.TryParse(parts[1].AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hash) ||
+				!missing.Contains(hash)) continue;
+			var candidate = Hd2NameHash.Of(parts[0]) == hash ? parts[0] : JsonNamingPolicy.SnakeCaseLower.ConvertName(parts[0]);
+			if (Hd2NameHash.Of(candidate) == hash)
+				names.TryAdd(hash, candidate);
+		}
+	}
+
+	internal static void AddVerifiedNames(Dictionary<uint, string> names, UnitBoneNames table)
+	{
+		foreach (var (hash, name) in table.Hashes.Zip(table.Names))
+			if (name.Length > 0 && Hd2NameHash.Of(name) == hash)
+				names.TryAdd(hash, name);
+	}
+
+	// The official converter hashes each rig name and checks the same Unit slot.
+	// Keep source identities for weight and parent lookup, changing only the exported copy.
+	internal static byte[] BindCustomBoneNames(byte[] toc, uint transformOffset, IReadOnlyList<uint> hashes,
+		IReadOnlyDictionary<uint, string> names, HashSet<uint> stock)
+	{
+		byte[]? output = null;
+		var occupied = hashes.ToHashSet();
+		for (var i = 0; i < hashes.Count; i++)
+		{
+			var source = hashes[i];
+			if (stock.Contains(source) || names[source] != $"custom_0x{source:x8}") continue;
+			var target = Hd2NameHash.Of(names[source]);
+			if (target == source) continue;
+			if (stock.Contains(target) || !occupied.Add(target))
+				throw new InvalidDataException($"IAS 自定义骨 {names[source]} 的导出哈希冲突。");
+			var start = checked((int)transformOffset);
+			var slot = checked(start + 16 + hashes.Count * 132 + i * 4);
+			if (slot > toc.Length - 4 || BinaryPrimitives.ReadUInt32LittleEndian(toc.AsSpan(start)) != hashes.Count ||
+				BinaryPrimitives.ReadUInt32LittleEndian(toc.AsSpan(slot)) != source)
+				throw new InvalidDataException($"IAS 自定义骨 {names[source]} 与模型槽位 {i} 不一致。");
+			output ??= (byte[])toc.Clone();
+			BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(slot), target);
+		}
+		return output ?? toc;
 	}
 
 	private static void RegisterUnitBones(
@@ -430,7 +658,7 @@ internal static class PatchExtractor
 			extras.OrderBy(s => s, StringComparer.Ordinal).ToArray());
 	}
 
-	private static IEnumerable<string> OrderedPatchFiles(IEnumerable<string> paths, bool flatten = false) =>
+	internal static IEnumerable<string> OrderedPatchFiles(IEnumerable<string> paths, bool flatten = false) =>
 		paths.Select(path => (Path: path, Match: PatchFileName.Match(Path.GetFileName(path))))
 			.Where(file => file.Match.Success)
 			.OrderBy(file => int.Parse(file.Match.Groups[1].Value, CultureInfo.InvariantCulture))
@@ -454,16 +682,19 @@ internal static class PatchExtractor
 		return new[] { body, helmet }.OfType<BindingTargetInfo>().Select(target => target.Archive).ToArray();
 	}
 
-	private static Dictionary<AssetKey, RawPatchEntry> ReadModPatchEntries(string modDir, PatchTocScanner scanner,
-		SearchOption searchOption, CancellationToken cancellationToken)
+	private static Dictionary<AssetKey, RawPatchEntry> ReadModPatchEntries(IEnumerable<string> files, PatchTocScanner scanner,
+		CancellationToken cancellationToken)
 	{
 		var dict = new Dictionary<AssetKey, RawPatchEntry>();
-		foreach (var tocPath in OrderedPatchFiles(Directory.EnumerateFiles(modDir, "*.patch_*", searchOption)))
+		foreach (var tocPath in OrderedPatchFiles(files))
 		{
 			cancellationToken.ThrowIfCancellationRequested();
 			var tocBytes = File.ReadAllBytes(tocPath);
 			var gpuPath = tocPath + ".gpu_resources";
 			var stmPath = tocPath + ".stream";
+			foreach (var sidecar in new[] { gpuPath, stmPath })
+				if (File.Exists(sidecar) && File.GetAttributes(sidecar).HasFlag(FileAttributes.ReparsePoint))
+					throw new InvalidDataException($"补丁侧车不能是链接：{sidecar}");
 			var gpuBytes = File.Exists(gpuPath) ? File.ReadAllBytes(gpuPath) : [];
 			var stmBytes = File.Exists(stmPath) ? File.ReadAllBytes(stmPath) : [];
 

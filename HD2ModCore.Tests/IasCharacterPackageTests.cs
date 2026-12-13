@@ -75,6 +75,31 @@ public sealed class IasCharacterPackageTests : IDisposable
 	}
 
 	[Fact]
+	public async Task WrappedOptionsKeepManifestAndIgnoreNestedSourceArchiveBesidePatch()
+	{
+		var archive = MakeZip("options.zip",
+			("mod/manifest.json", """{"options":[{"subOptions":[{"include":["A"]},{"include":["B"]}]}]}"""),
+			($"mod/A/{Patch}", "a"), ($"mod/B/{Patch}", "b"));
+		using (var zip = ZipFile.Open(archive, ZipArchiveMode.Update))
+			zip.CreateEntryFromFile(MakeZip("copy.zip", (Patch, "b")), "mod/B/source.zip");
+		using var workspace = new IasDropWorkspace();
+		var main = Assert.Single((await workspace.InspectAsync(archive, default)).Main);
+		Assert.True(File.Exists(Path.Combine(main, "manifest.json")));
+	}
+
+	[Fact]
+	public async Task LooseVariantsIgnoreOnlyIdenticalNestedPatch()
+	{
+		var source = Directory.CreateDirectory(Path.Combine(_root, "source")).FullName;
+		foreach (var part in new[] { "A", "B" })
+			File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(source, part)).FullName, Patch), part);
+		MakeZip("source/A/copy.zip", (Patch, "A"));
+		MakeZip("source/B/different.zip", (Patch, "C"));
+		using var workspace = new IasDropWorkspace();
+		Assert.Equal(2, (await workspace.InspectAsync(source, default)).Main.Count);
+	}
+
+	[Fact]
 	public async Task OnlyMainReportsMissingCompanion()
 	{
 		var main = MakeZip("IAS_MainMod.zip", (Patch, "patch"));

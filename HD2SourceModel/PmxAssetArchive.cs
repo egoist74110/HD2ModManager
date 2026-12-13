@@ -103,7 +103,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		}
 	}
 
-	public static PmxAssetArchive Open(string path, string? entryPath = null)
+	public static PmxAssetArchive Open(string path, string? entryPath = null, bool iasVariants = false)
 	{
 		using var archive = ZipFile.OpenRead(path);
 		var (gbk, shiftJis) = ReadZipItems(path, archive);
@@ -135,6 +135,18 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		var data = ReadBytes((selected ?? alternateSelected!).Entry);
 		using var reader = new BinaryReader(new MemoryStream(data, writable: false));
 		var pmx = new PmxReader(reader).Read();
+		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+		hash.AppendData(data);
+		int authored = pmx.VisibilityOptions.Count;
+		if (iasVariants)
+		{
+			var selectedItem = selected ?? alternateSelected!;
+			var items = selected is null ? shiftJis : gbk;
+			pmx = MergeSiblings(pmx, selectedItem, items, default, hash) ?? pmx;
+			pmx = InferAccessories(pmx);
+			pmx = pmx with { VisibilityOptions = pmx.VisibilityOptions.Select((o, i) =>
+				i < authored ? o : o with { InferredPart = true }).ToArray() };
+		}
 		var referenced = pmx.Materials.Where(m => m.Texture >= 0).GroupBy(m => m.Texture).OrderBy(g => g.Key).ToArray();
 		var contents = selected is not null && IsModel(selected.Path) ? new ZipContents(gbk, selected) : null;
 		var alternateContents = alternateSelected is not null && IsModel(alternateSelected.Path) ? new ZipContents(shiftJis, alternateSelected) : null;
@@ -147,8 +159,12 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			diagnostics.Add(new("PMX_ZIP_ENCODING", "未标记为 UTF-8 的条目按 Shift-JIS 解码。"));
 		if (pmx.RepairedFootWeights > 0)
 			diagnostics.Add(new("PMX_FOOT_WEIGHT_REPAIRED", $"按同材质重合顶点还原了 {pmx.RepairedFootWeights} 个远离脚部的蒙皮权重。"));
-		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-		hash.AppendData(data);
+		if (pmx.VisibilityOptions.Count > authored)
+		{
+			diagnostics.Add(new("PMX_IAS_VARIANTS", $"IAS 根据模型结构补充了 {pmx.VisibilityOptions.Count - authored} 个材质选项。"));
+			foreach (var option in pmx.VisibilityOptions.Skip(authored))
+				hash.AppendData(System.Text.Encoding.UTF8.GetBytes(option.Name));
+		}
 		var plans = new Dictionary<int, TexturePlan>();
 		foreach (var group in referenced)
 		{

@@ -56,8 +56,14 @@ public sealed class IasConversionTests
 		Assert.False(IasNativeMesh.MatchesPublishedLodFamily(published with { UnreversedLodGroupListData = [1, 1, 0, 0] }, published));
 	}
 
-	[Fact]
-	public void RigReaderFoldsCustomChainIntoMappedNativeAncestorAndChecksCrc()
+	[Theory]
+	[InlineData(3, 2, 3, true)]
+	[InlineData(308, 306, 3, true)]
+	[InlineData(4096, 4095, 3, true)]
+	[InlineData(4097, 2, 3, false)]
+	[InlineData(308, 308, 3, false)]
+	[InlineData(308, 306, 257, false)]
+	public void RigReaderFoldsCustomChainIntoMappedNativeAncestorAndChecksCrc(int palette, int lastSlot, int targets, bool valid)
 	{
 		using var payload = new MemoryStream();
 		using var body = new BinaryWriter(payload, Encoding.UTF8, leaveOpen: true);
@@ -66,14 +72,14 @@ public sealed class IasConversionTests
 		body.Write(0u);
 		WriteMatrix(body, 1);
 		body.Write(42ul);
-		body.Write(3);
+		body.Write(targets);
 		body.Write(0);
 		body.Write(0);
-		body.Write(3);
+		body.Write(palette);
 		body.Write(8u);
 		WriteTarget("head", -1, 0, 0, 1);
 		WriteTarget("hair", 0, 1, 256, 0.1f);
-		WriteTarget("hair_tip", 1, 2, 256, 0.2f);
+		WriteTarget("hair_tip", 1, lastSlot, 256, 0.2f);
 
 		var bytes = payload.ToArray();
 		using var rig = new MemoryStream();
@@ -87,7 +93,14 @@ public sealed class IasConversionTests
 		header.Write(2u);
 		header.Write(bytes);
 		rig.Position = 0;
+		if (!valid)
+		{
+			Assert.Throws<InvalidDataException>(() => IasRigReader.Read(rig));
+			return;
+		}
 		var profile = IasRigReader.Read(rig)[42];
+		Assert.Equal(palette, profile.PaletteSlots);
+		Assert.Equal(lastSlot, profile.Nodes[2].Slot);
 		Assert.Equal(0, profile.ResolveSemanticNode(2));
 		Assert.Equal(1.3, profile.Nodes[2].World.Origin.Z, 6);
 		rig.Position = rig.Length - 1;

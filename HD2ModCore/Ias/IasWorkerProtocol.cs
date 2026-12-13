@@ -5,6 +5,7 @@ public sealed record IasNativeRoleInputs(string Model, string? Companion)
 	/// <summary>用户在官方转换器 options 列表里选定的分支键；为 null 表示没选过。</summary>
 	public string[]? Branches { get; init; }
 	public bool RepairRepeatedSkinIndex { get; init; }
+	public string? OrdinaryVariants { get; init; }
 }
 
 /// <summary>官方转换器 options 列表里的一项。<see cref="Conflicts"/> 是与它互斥的其它项的键。</summary>

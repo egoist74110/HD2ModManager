@@ -31,7 +31,7 @@ internal static class IasRigReader
 		using var input = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
 		if (!input.ReadBytes(8).AsSpan().SequenceEqual("HD2IRG1\0"u8) || input.ReadUInt32() != 1 || input.ReadUInt32() != 32)
 			throw new InvalidDataException("Expected an HD2IRG1 v1 rig.");
-		var sourceCount = ReadCount(input, 256);
+		var sourceCount = ReadCount(input, IasRigLimits.RuntimeBones);
 		var profileCount = ReadCount(input, 4096);
 		var checksum = input.ReadUInt32();
 		var extensions = input.ReadUInt32();
@@ -55,10 +55,10 @@ internal static class IasRigReader
 		for (var profileIndex = 0; profileIndex < profileCount; profileIndex++)
 		{
 			var unit = payload.ReadUInt64();
-			var count = ReadCount(payload, 256);
+			var count = ReadCount(payload, IasRigLimits.RuntimeBones);
 			var needleLength = ReadCount(payload, checked((int)data.Length));
 			_ = payload.ReadInt32();
-			var slots = ReadCount(payload, 256);
+			var slots = ReadCount(payload, IasRigLimits.PaletteSlots);
 			var profileFlags = payload.ReadUInt32();
 			var nodes = new IasRigNode[count];
 			var nodeStart = checked((int)data.Position);

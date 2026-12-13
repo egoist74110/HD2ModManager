@@ -502,7 +502,7 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		return mapped;
 	}
 
-	private static PatchUnitMeshEditResult AppendParts(PatchUnitMesh body, IReadOnlyList<(ulong Source, PatchUnitMesh Mesh)> attachments,
+	internal static PatchUnitMeshEditResult AppendParts(PatchUnitMesh body, IReadOnlyList<(ulong Source, PatchUnitMesh Mesh)> attachments,
 		UnitTransformInfo avatar, IReadOnlySet<uint> requiredPhysicsNodes, CanonicalCullingBoundsMode boundsMode = CanonicalCullingBoundsMode.Preserve)
 	{
 		var anchor = UnitLodFamilySource.ResolveAnchor(body.Model)

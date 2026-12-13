@@ -13,7 +13,7 @@
                         HeaderSummary="{Binding HeaderSummary}"
                         EmptyState="{Binding EmptyState}"
                         SearchText="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
-                        RowActions="Details, Category, ExportMod, MoveUp, MoveDown, RemoveFromProfile, DeleteFromLibrary"
+                        RowActions="Details, Category, ExportMod, MoveUp, MoveDown, ToggleHighestPriority, RemoveFromProfile, DeleteFromLibrary"
                          RowActionInvoked="OnRowActionInvoked"
                          SelectionPolicy="Multiple"
                          RelationshipDragOperation="SetAsOption"

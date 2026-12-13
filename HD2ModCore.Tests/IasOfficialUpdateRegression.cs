@@ -53,31 +53,33 @@ public sealed class IasOfficialUpdateRegression(ITestOutputHelper output)
 		Assert.True(File.Exists(exe), exe);
 		output.WriteLine($"Worker {exe} · {System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion}");
 		Assert.NotEmpty(fixtures);
+		var root = Environment.GetEnvironmentVariable("HD2_IAS_DIFFERENTIAL_OUTPUT")
+			?? Directory.CreateTempSubdirectory("ias-differential-").FullName;
+		Assert.Empty(Directory.CreateDirectory(root).EnumerateFileSystemInfos());
+		output.WriteLine($"IAS reports {root}");
+		var failures = new List<string>();
+		var number = 0;
 		foreach (var fixture in fixtures)
 		{
+			var dir = Directory.CreateDirectory(Path.Combine(root, (++number).ToString("D4"))).FullName;
 			var work = Directory.CreateTempSubdirectory("ias-role-regression-");
 			try
 			{
 				var worker = new IasProcessWorker(workerSource, work.FullName)
 					{ Diagnostics = output.WriteLine };
-				var export = Path.Combine(work.FullName, "converted.zip");
+				var export = Path.Combine(dir, "official.zip");
 				output.WriteLine($"IAS {version} · {fixture}");
-				var result = await worker.RunAsync(new IasWorkerRequest("convert-official-role",
+				var result = await IasDifferential.CompareAsync(worker, new IasWorkerRequest("convert-official-role",
 					Directory.GetParent(Path.TrimEndingDirectorySeparator(game))!.FullName, client, "",
 					work.FullName, export, "", version)
 				{
 					NativeRole = new(Path.Combine(fixture, "IAS_MainMod.zip"), Path.Combine(fixture, "IAS_Companion.hd2irpack.zip"))
-				}, default);
-				Assert.True(result.Success, result.Error);
-				using var zip = ZipFile.OpenRead(export);
-				Assert.Contains(zip.Entries, entry => entry.Name.Contains(".patch_", StringComparison.Ordinal) && entry.Length > 0);
-				foreach (var entry in zip.Entries)
-					using (var stream = entry.Open()) await stream.CopyToAsync(Stream.Null);
-				await IasPublishedPackage.CheckAsync(Path.Combine(fixture, "IAS_MainMod.zip"),
-					Path.Combine(fixture, "IAS_Companion.hd2irpack.zip"), export, output.WriteLine, default);
+				}, dir, dir, output.WriteLine, default);
+				if (!result.Success) failures.Add($"{fixture} {result.Error}");
 			}
 			finally { work.Delete(recursive: true); }
 		}
+		Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
 	}
 
 	[LocalIasFact]

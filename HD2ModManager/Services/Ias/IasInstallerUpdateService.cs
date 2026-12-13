@@ -10,8 +10,8 @@ namespace HD2ModManager.Services.Ias;
 
 public sealed class IasInstallerUpdateService
 {
-    // Display only. Update after real conversion regression, never gate compatibility on it.
-    public const string ReferenceVersion = "2.0.8";
+    // Display and version picker default. Never gate compatibility on this value.
+    public const string ReferenceVersion = "2.0.9";
 
     private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
         string? LatestNotes = null, string? PendingRegressionVersion = null, DateOnly? VerifiedDay = null);

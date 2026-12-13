@@ -94,6 +94,7 @@ public enum IasCharacterSource { IasPackage, PatchMod, L4d2Vpk }
 
 public sealed record IasCharacterInfo(string Id, string Name, string? IconPath, IasCharacterSource Source, DateTimeOffset AddedAt, bool? Enabled)
 {
+    public string? SourceBadge { get; init; }
     public string? LibraryModId { get; init; }
     public string? RegisteredModId { get; init; }
     public string? LibraryOrigin { get; init; }

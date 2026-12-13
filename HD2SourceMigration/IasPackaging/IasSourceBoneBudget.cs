@@ -4,13 +4,24 @@ using HD2SourceModel;
 
 namespace HD2SourceMigration.IasPackaging;
 
-internal sealed class IasUnitRigBudgetException(string message) : InvalidOperationException(message);
+internal sealed class IasUnitRigBudgetException(string message, bool runtimeOverflow = false) : InvalidOperationException(message)
+{
+	internal bool RuntimeOverflow { get; } = runtimeOverflow;
+}
 
-internal sealed record IasBoneBudgetPart(IReadOnlyList<int> Vertices, bool IsHead, int DonorOnlyBones = 0);
+internal enum IasBudgetPass { Original, Runtime, Conservative }
+
+internal sealed record IasBoneBudgetPart(IReadOnlyList<int> Vertices, bool IsHead, int DonorOnlyBones = 0,
+	int? RuntimeNativeBones = null)
+{
+	internal int ExtraCapacity(int nativeCount) => Math.Min(
+		IasRigLimits.PaletteSlots - nativeCount - DonorOnlyBones,
+		IasRigLimits.RuntimeBones - (RuntimeNativeBones ?? (nativeCount + DonorOnlyBones)));
+}
 
 internal static class IasSourceBoneBudget
 {
-	internal const int SlotLimit = 256;
+	internal const int SlotLimit = IasRigLimits.RuntimeBones;
 
 	internal static RetargetResult Fit(RetargetResult retarget, SourceGeometry geometry,
 		IReadOnlyList<IasBoneBudgetPart> parts, int nativeCount, bool withPhysics, CancellationToken ct,
@@ -19,8 +30,8 @@ internal static class IasSourceBoneBudget
 		var extras = retarget.ExtraBones;
 		if (extras.Count == 0)
 			return retarget;
-		if (nativeCount > SlotLimit)
-			throw new InvalidDataException($"IAS 的原生骨架已有 {nativeCount} 骨，无法通过合并附属骨降到 256 骨。");
+		if (nativeCount > IasRigLimits.PaletteSlots)
+			throw new InvalidDataException($"IAS 的原生骨架已有 {nativeCount} 个节点，超过骨骼表容量。");
 
 		// ExtraBoneSubset selects the same ancestry closure when the mesh is written.
 		var parents = extras.Select(extra => extra.ParentIndex - nativeCount).ToArray();
@@ -79,9 +90,9 @@ internal static class IasSourceBoneBudget
 		for (int part = 0; part < parts.Count; part++)
 		{
 			ct.ThrowIfCancellationRequested();
-			int extraSlots = SlotLimit - nativeCount - parts[part].DonorOnlyBones;
+			int extraSlots = parts[part].ExtraCapacity(nativeCount);
 			if (extraSlots < 0)
-				throw new InvalidDataException("IAS 部件的原生骨架与原版附挂骨已超过 256 骨。");
+				throw new InvalidDataException("IAS 部件的基础骨骼已超过运行时或骨骼表容量。");
 			var active = FindUsed(direct[part]);
 			if (withPhysics)
 			{
@@ -90,7 +101,7 @@ internal static class IasSourceBoneBudget
 				foreach (int root in requested)
 					active.UnionWith(families[root].Where(i => kept[i]));
 			}
-			// A Unit fitting here also fits its byte-indexed local palettes.
+			// The mesh writer checks byte-sized section indices independently.
 			scopes.Add((active, extraSlots, false));
 		}
 		if (withPhysics && tipSeeds[0].Count > 0)

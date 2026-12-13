@@ -62,21 +62,45 @@ public sealed class IasPatchVisibility(ITestOutputHelper output)
 			.ToLookup(pair => pair[0], pair => pair[1].Split(',', StringSplitOptions.TrimEntries));
 		static ulong Id(string value) => Convert.ToUInt64(value, 16);
 		var defaults = rows["unit"].Select(row => Id(row[1])).ToArray();
-		var on = rows["body_base_group"].Single()[0];
-		Assert.Contains(rows["body_base_group_display_name"], r => r[0] == on && r[1] == "夹克（开）");
-		var off = rows["body_group_display_name"].Single(r => r[1] == "夹克（关）")[0];
-		var switches = rows["body_group_member"].Where(r => r[0] == off)
-			.Select(r => rows["body_option"].Single(o => o[0] == r[1] && o[1] == r[2]))
-			.ToDictionary(o => Id(o[2]), o => Id(o[3]));
+		Dictionary<ulong, ulong> switches;
+		var grouped = rows["body_base_group"].Any();
+		if (grouped)
+		{
+			var on = rows["body_base_group"].Single()[0];
+			Assert.Contains(rows["body_base_group_display_name"], r => r[0] == on && r[1] == "夹克（开）");
+			var off = rows["body_group_display_name"].Single(r => r[1] == "夹克（关）")[0];
+			switches = rows["body_group_member"].Where(r => r[0] == off)
+				.Select(r => rows["body_option"].Single(o => o[0] == r[1] && o[1] == r[2]))
+				.ToDictionary(o => Id(o[2]), o => Id(o[3]));
+		}
+		else
+		{
+			var arm = Assert.Single(rows["free_part"], r => r[1] == "LeftArm");
+			var off = Assert.Single(rows["free_option_display_name"], r => r[0] == arm[0] && r[2] == "关");
+			Assert.NotEqual(arm[2], off[1]);
+			switches = rows["free_route"].Where(r => r[0] == arm[0] && r[1] == off[1])
+				.ToDictionary(r => Id(r[3]), r => Id(r[4]));
+		}
 		Assert.Equal(2, switches.Count);
 		Assert.All(switches.Keys, id => Assert.Contains(id, defaults));
 		var native = rows["unit"].ToDictionary(row => Id(row[1]), row => Id(row[0]));
 		foreach (var (original, alternate) in switches) native.Add(alternate, native[original]);
-		// One head part has five mutually exclusive options, not four independent toggles.
+		// Both generations route all head alternatives through a single part.
 		var head = Assert.Single(rows["free_part"], p => p[1] == "Head");
 		var labels = rows["free_option_display_name"].Where(p => p[0] == head[0]).ToDictionary(p => p[1], p => p[2]);
-		Assert.Equal("基础组", labels[head[2]]);
-		Assert.Equal(new[] { "基础组", "兽耳（关）", "发带右（关）", "发带左（关）", "鱼发夹（关）" }.Order(), labels.Values.Order());
+		if (grouped)
+		{
+			Assert.Equal("基础组", labels[head[2]]);
+			Assert.Equal(new[] { "基础组", "兽耳（关）", "发带右（关）", "发带左（关）", "鱼发夹（关）" }.Order(), labels.Values.Order());
+		}
+		else
+		{
+			Assert.Equal("默认", labels[head[2]]);
+			Assert.Equal(7, labels.Count);
+			for (int i = 1; i <= 4; i++) Assert.Contains($"faceeffect · fe{i}", labels.Values);
+			Assert.Contains("头部（关）", labels.Values);
+			Assert.Contains(labels.Values, value => value.Contains("兽耳") && value.Contains("鱼发夹"));
+		}
 		var routes = rows["free_route"].Where(p => p[0] == head[0]).ToDictionary(p => p[1]);
 		Assert.Equal(labels.Keys.Order(), routes.Keys.Order());
 		var baseHead = Id(routes[head[2]][4]);

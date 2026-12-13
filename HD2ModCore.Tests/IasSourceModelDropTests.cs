@@ -2,6 +2,7 @@ using System.IO.Compression;
 using HD2ModCore.Ias;
 using HD2ModManager.Services.Ias;
 using HD2ModManager.ViewModels;
+using HD2SourceMigration.IasPackaging;
 using Xunit;
 
 namespace HD2ModCore.Tests;
@@ -192,6 +193,23 @@ public sealed class IasSourceModelDropTests : IDisposable
         Assert.Contains(shown, item => item.Name == "泳装");
         Assert.Equal("GMod", shown.Single(item => item.Name == "米库").SourceText);
         Assert.Contains("Content=\"源模型\"", File.ReadAllText(FindRepoFile("HD2ModManager/Views/IasLibraryPickerDialog.xaml")));
+    }
+
+    [Theory]
+    [InlineData(IasDropItemKind.L4d2Vpk, "model.VPK", true)]
+    [InlineData(IasDropItemKind.SourceModel, "model.pmx", false)]
+    [InlineData(IasDropItemKind.SourceModel, "addon.gma", false)]
+    [InlineData(IasDropItemKind.L4d2Vpk, "addon.zip", false)]
+    public void SourcePackagingKeepsSlotAllocationAcrossPreviewRetries(IasDropItemKind kind, string input, bool reuse)
+    {
+        var options = new IasPackagingOptions("out", "data") { MaterialVpkPaths = ["textures.vpk"] };
+        var initial = IasModuleService.SourceOptions(options, kind, input, null);
+        var selected = new HashSet<int> { 12, 19 };
+        var retry = IasModuleService.SourceOptions(options, kind, input, selected);
+        Assert.Equal(reuse, initial.UseSpareEyeSlot);
+        Assert.Equal(reuse, initial.UseSpareWingSlot);
+        Assert.Equal(initial with { IncludedVisibilityChoices = selected }, retry);
+        Assert.Same(options.MaterialVpkPaths, retry.MaterialVpkPaths);
     }
 
     [Fact]

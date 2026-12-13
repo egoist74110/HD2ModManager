@@ -418,6 +418,12 @@ public static class CliArgumentParser
 				case "--no-ias-phys":
 					iasPack = (iasPack ?? new()) with { WithPhysics = false };
 					break;
+				case "--ias-wing-slot":
+					iasPack = (iasPack ?? new()) with { WingSlot = true };
+					break;
+				case "--ias-eye-slot":
+					iasPack = (iasPack ?? new()) with { EyeSlot = true };
+					break;
 				case "--auto-ias-physics":
 					iasPack = (iasPack ?? new()) with { AutoPhysics = true };
 					break;

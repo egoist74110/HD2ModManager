@@ -27,6 +27,8 @@ public enum BodyRegion
 	LeftArm,
 	RightArm,
 	Head,
+	// IAS 导出专用，不参与身体七分区和普通潜兵槽位映射。
+	TorsoArmor,
 }
 
 public static class BodyRegions

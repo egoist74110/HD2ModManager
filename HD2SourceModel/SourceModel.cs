@@ -285,7 +285,10 @@ public sealed record SourceMaterialRef(string Name, string Folder, int Priority)
 /// <summary>
 /// MDL 文件的解析结果（骨架 + bodypart 结构 + 材质路径），还不含顶点数据。
 /// </summary>
-public sealed record SourceVisibilityOption(string Name, int[] Materials, string? ExclusiveGroup, bool DefaultEnabled);
+public sealed record SourceVisibilityOption(string Name, int[] Materials, string? ExclusiveGroup, bool DefaultEnabled)
+{
+	public bool InferredPart { get; init; }
+}
 
 public sealed record SourceModelDocument(
 	int Version,

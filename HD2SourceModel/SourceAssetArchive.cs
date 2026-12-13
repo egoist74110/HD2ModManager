@@ -21,6 +21,28 @@ public interface ISourceAssetArchive : IDisposable
 
 public static class SourceAssetArchive
 {
+	public static string DescribeSourceFormat(string path)
+	{
+		var name = path.ToLowerInvariant();
+		if (name.EndsWith(".vpk", StringComparison.Ordinal)) return "求生 VPK";
+		if (name.EndsWith(".gma", StringComparison.Ordinal)) return "GMod";
+		if (name.EndsWith(".pmx.zip", StringComparison.Ordinal)) return "PMX";
+		if (name.EndsWith(".glb", StringComparison.Ordinal)) return "GLB";
+		if (name.EndsWith(".fbx", StringComparison.Ordinal)) return "FBX";
+		if (name.EndsWith(".vrm", StringComparison.Ordinal)) return "VRM";
+		if (name.EndsWith(".unitypackage", StringComparison.Ordinal)) return "Unity 包";
+		if (name.EndsWith(".zip", StringComparison.Ordinal) && File.Exists(path))
+		{
+			try
+			{
+				using var zip = System.IO.Compression.ZipFile.OpenRead(path);
+				return zip.Entries.Any(entry => entry.FullName.EndsWith(".pmx", StringComparison.OrdinalIgnoreCase)) ? "PMX" : "VRChat";
+			}
+			catch (Exception error) when (error is IOException or InvalidDataException) { }
+		}
+		return "源模型";
+	}
+
 	/// <summary>Find the add-on root indicated by a relative autorun script path.</summary>
 	public static string? GetLooseGmodRoot(string relativePath) => GmodAddonArchive.GetRoot(relativePath);
 
@@ -45,9 +67,9 @@ public static class SourceAssetArchive
 		AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
-	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null) =>
+	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null, bool iasVariants = false) =>
 		IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
-			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path, modelStem);
+			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path, modelStem, iasVariants);
 
 	public static IReadOnlyList<string> ListPmxModels(string path) =>
 		AvatarPackage.Contains(path) ? [] : PmxAssetArchive.ListModels(path);

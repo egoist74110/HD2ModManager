@@ -16,6 +16,10 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
 	public bool AutoIasPhysics { get; init; }
+	/// <summary>实验：仅在配套护甲和头盔一起使用时，将刚性眼饰移至空闲胸甲。</summary>
+	public bool UseSpareEyeSlot { get; init; }
+	/// <summary>实验：为光翼复用没有差分的右臂，每个选项都保留右臂基础网格。</summary>
+	public bool UseSpareWingSlot { get; init; }
 	public IasPmxPhysicsTrial PmxPhysicsTrial { get; init; } = IasPmxPhysicsTrial.Automatic;
 	public Guid? ModelId { get; init; }
 	public string? BoneHashPath { get; init; }
@@ -24,6 +28,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IReadOnlyList<string> MaterialVpkPaths { get; init; } = [];
 	/// <summary>保留的 F4 差分编号，null 全选，空集合只输出默认外观。</summary>
 	public IReadOnlySet<int>? IncludedVisibilityChoices { get; init; }
+	// Diagnostic control only. Keep attachment assembly and the first look identical.
+	internal int? PatchLooksPerSlot { get; init; }
 	public string? ModelStem { get; init; }
 	public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
 	public string? BodyArchive { get; init; }

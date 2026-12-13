@@ -55,7 +55,7 @@ public static class SourceRigRecognition
 	{
 		var report = Analyze(model.Bones, geometry.Vertices.SelectMany((vertex, index) =>
 			vertex.Influences().Select(weight => (Vertex: index, weight))), bone =>
-			bone.Name is { } name ? FootAliases.GetValueOrDefault(name, name) : null);
+			bone.Name is { } name ? FootAliases.GetValueOrDefault(name, name) : null, geometry);
 		var parts = report.Parts.ToArray();
 		foreach (var side in Sides)
 		{
@@ -73,7 +73,8 @@ public static class SourceRigRecognition
 
 	// Format adapters may supply alternate names and original influences before reducing them.
 	internal static SourceRigReport Analyze(IReadOnlyList<SourceBone> bones,
-		IEnumerable<(int Vertex, SourceVertexWeight Weight)> influences, Func<SourceBone, string?> candidateName)
+		IEnumerable<(int Vertex, SourceVertexWeight Weight)> influences, Func<SourceBone, string?> candidateName,
+		SourceGeometry? geometry = null)
 	{
 		var hits = new Dictionary<int, HashSet<int>>();
 		foreach (var (vertex, weight) in influences)
@@ -86,6 +87,40 @@ public static class SourceRigRecognition
 
 		var candidates = bones.Select(bone => PartIndex(candidateName(bone))).ToArray();
 		var children = bones.ToLookup(bone => bone.ParentIndex);
+		// Some rigs place an empty Valve foot at the sole and a separately named
+		// deform ankle above it. Resolve before aggregating weights into the calf.
+		var inferred = new HashSet<int>();
+		foreach (var side in Sides)
+		{
+			if (geometry is null) break;
+			int foot = PartIndices[Prefix + side + "Foot"];
+			var named = bones.Where(b => candidates[b.Index] == foot).ToArray();
+			if (named.Length != 1 || hits.ContainsKey(named[0].Index)) continue;
+			var reference = named[0];
+			if (hits.Keys.Any(i => Ancestors(i).Contains(reference.Index))) continue;
+			int parent = reference.ParentIndex;
+			if ((uint)parent >= bones.Count || candidates[parent] != foot - 2) continue;
+			var knee = bones[parent].WorldOrigin;
+			var sole = reference.WorldOrigin;
+			double length = knee.Z - sole.Z;
+			if (!(length > JointEpsilon)) continue;
+			var matches = children[parent].Where(b =>
+			{
+				if (candidates[b.Index] >= 0 || !hits.TryGetValue(b.Index, out var skin)) return false;
+				var ankle = b.WorldOrigin;
+				if (!(Math.Abs(ankle.Z - sole.Z) <= length * .4 &&
+					Math.Abs(ankle.X - sole.X) <= length * .1 && Math.Abs(ankle.Y - sole.Y) <= length * .1)) return false;
+				return skin.Any(i =>
+				{
+					var vertex = geometry.Vertices[i];
+					return vertex.Position.Z <= ankle.Z && Vec3.Distance(vertex.Position, sole) <= length * .35 &&
+						vertex.Influences().Any(w => w.BoneIndex == b.Index && w.Weight >= .5);
+				});
+			}).Take(2).ToArray();
+			if (matches.Length != 1) continue;
+			candidates[matches[0].Index] = foot;
+			inferred.Add(matches[0].Index);
+		}
 		var groups = Enumerable.Range(0, Parts.Length).Select(_ => new List<Candidate>()).ToArray();
 		foreach (var bone in bones)
 		{
@@ -130,6 +165,8 @@ public static class SourceRigRecognition
 				reasons[part].Add($"缺少候选骨 {Prefix + Parts[part].Name}");
 				continue;
 			}
+			if (inferred.Contains(candidate.Bone.Index))
+				evidence[part].Add("按同侧小腿下的唯一踝部位置和足底蒙皮识别带权脚骨");
 			Check(part, candidate.WeightedVertices > 0,
 				$"骨及非必需子骨共 {candidate.WeightedVertices} 个带权顶点",
 				$"候选骨「{candidate.BoneEvidence.SourceName}」及其非必需子骨没有顶点权重，未找到可通过验证的蒙皮链");

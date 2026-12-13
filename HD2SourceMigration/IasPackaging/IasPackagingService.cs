@@ -50,6 +50,13 @@ public sealed class IasPackagingService
 		IProgress<string>? progress = null, CancellationToken ct = default) =>
 		ConvertAsync(sourcePath, options, isVpk: true, progress, ct);
 
+	internal static string SourceProgressMessage(string input)
+	{
+		var format = Directory.Exists(input) ? "GMod 散装" : SourceAssetArchive.DescribeSourceFormat(input);
+		var model = format == "源模型" ? format : $"{format} 模型";
+		return $"正在提取{model}、重定向骨架并转换材质。";
+	}
+
 	internal const string SourceInputRequirement =
 		"输入必须是散装 GMod 插件目录或受支持角色源文件（.vpk、.gma、.glb、.fbx、.vrm、.unitypackage、PMX / VRChat .zip）。";
 
@@ -80,6 +87,9 @@ public sealed class IasPackagingService
 				throw new ArgumentException(isVpk ? SourceInputRequirement : "输入必须是存在的 patch 目录。");
 			// 自包含来源（GLB / FBX / VRM / Unity 包 / PMX zip / VRChat zip）自带材质；求生 VPK 与 GMod 才需要材质 VPK / L4D2 目录。
 			var embedded = isVpk && SourceAssetArchive.IsEmbeddedCharacterPath(input);
+			if ((options.UseSpareEyeSlot || options.UseSpareWingSlot) &&
+				(!isVpk || !Path.GetExtension(input).Equals(".vpk", StringComparison.OrdinalIgnoreCase)))
+				throw new ArgumentException("独立眼饰和光翼实验仅支持 VPK。");
 			if (options.PmxAccessories.Count > 0 && (!embedded || options.AutoIasPhysics))
 				throw new ArgumentException("PMX 配件需要同包的 PMX 角色，不能与自动补 IAS 物理同时使用。");
 			if (embedded && (options.L4d2Directory is not null || options.MaterialVpkPaths.Count != 0))
@@ -147,13 +157,13 @@ public sealed class IasPackagingService
 			staging = Directory.CreateDirectory(Path.Combine(parent, ".ias-pack-" + Guid.NewGuid().ToString("N"))).FullName;
 			var raw = Path.Combine(staging, "raw");
 			var packaged = Path.Combine(staging, "output");
-			Func<string, bool, Task<IReadOnlyList<string>>>? extractSource = null;
+			Func<string, IasBudgetPass, Task<IReadOnlyList<string>>> extractSource;
 			int sourceWarningStart = warnings.Count;
 			if (isVpk)
 			{
 				var targets = await timing.MeasureAsync("核对 IAS 底子",
 					() => GetVpkTargetsAsync(tools.AqSdkDirectory, gameData, ct)).ConfigureAwait(false);
-				progress?.Report("正在提取求生模型、重定向骨架并转换材质。");
+				progress?.Report(SourceProgressMessage(input));
 				var extraction = new Dictionary<string, string>
 				{
 					["--vpk"] = input,
@@ -166,56 +176,67 @@ public sealed class IasPackagingService
 					["--helmet-archive"] = RequireTarget(options.HelmetArchive, targets.HelmetArchives, "helmet", "头盔"),
 					["--texconv"] = tools.TexconvPath ?? throw new InvalidOperationException("依赖定位结果缺少 texconv.exe。"),
 				};
+				if (options.UseSpareEyeSlot)
+					extraction.Add("--ias-eye-slot", "true");
+				if (options.UseSpareWingSlot)
+					extraction.Add("--ias-wing-slot", "true");
 				if (l4d2Directory is not null)
 					extraction.Add("--l4d2-root", l4d2Directory);
 				if (options.ModelStem is not null)
 					extraction.Add("--model-stem", options.ModelStem);
 				var pmxPhysics = options.AutoIasPhysics ? IasPmxPhysicsTrial.Off : options.PmxPhysicsTrial;
-				extractSource = (target, fitBoneBudget) =>
+				extractSource = (target, budgetPass) =>
 				{
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
-						timing, ct, pmxPhysics, fitBoneBudget, options.PmxAccessories,
+						timing, ct, pmxPhysics, budgetPass, options.PmxAccessories,
 						options.IncludedVisibilityChoices, availableChoices);
 				};
 			}
 			else
 			{
 				progress?.Report("正在提取护甲与头盔资源。");
-				using var extractTiming = timing.Start("提取普通 Mod 补丁");
-				await PatchExtractor.ExtractAsync(input, gameData, boneHash, tools.PartCatalog, tools.BindingCatalog,
-					raw, SearchOption.TopDirectoryOnly, ct).ConfigureAwait(false);
+				extractSource = async (target, budgetPass) =>
+				{
+					using var extractTiming = timing.Start("提取普通 Mod 补丁");
+					var diagnostics = new List<string>();
+					await PatchExtractor.ExtractAsync(input, gameData, boneHash, tools.PartCatalog, tools.BindingCatalog,
+						target, SearchOption.TopDirectoryOnly, ct, diagnostics, tools.AqSdkDirectory,
+						budgetPass == IasBudgetPass.Runtime, options.PatchLooksPerSlot).ConfigureAwait(false);
+					return diagnostics;
+				};
 			}
 
 			id = options.ModelId ?? Guid.NewGuid();
-			try
+			var pass = IasBudgetPass.Original;
+			var attemptDirectory = staging;
+			while (true)
 			{
-				if (extractSource is not null)
-					warnings.AddRange(await extractSource(raw, false).ConfigureAwait(false));
-				if (options.AutoIasPhysics)
-					autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
-						() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
-
-				progress?.Report("正在生成 IAS 主包与配套包。");
-				warnings.AddRange(await timing.MeasureAsync("Python 打包",
-					() => PackageAsync(tools, script, staging, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
-					.ConfigureAwait(false));
-			}
-			catch (IasUnitRigBudgetException) when (extractSource is not null)
-			{
-				progress?.Report("模型超过 IAS 的 256 骨上限，正在调整附属骨后重新打包。");
-				var retry = Directory.CreateDirectory(Path.Combine(staging, "bone-budget-retry")).FullName;
-				raw = Path.Combine(retry, "raw");
-				packaged = Path.Combine(retry, "output");
-				var fitted = await extractSource(raw, true).ConfigureAwait(false);
-				warnings.RemoveRange(sourceWarningStart, warnings.Count - sourceWarningStart);
-				warnings.AddRange(fitted);
-				if (options.AutoIasPhysics)
-					autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
-						() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
-				warnings.AddRange(await timing.MeasureAsync("Python 打包（限制附属骨）",
-					() => PackageAsync(tools, script, retry, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
-					.ConfigureAwait(false));
+				try
+				{
+					warnings.AddRange(await extractSource(raw, pass).ConfigureAwait(false));
+					if (options.AutoIasPhysics)
+						autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
+							() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
+					progress?.Report("正在生成 IAS 主包与配套包。");
+					warnings.AddRange(await timing.MeasureAsync("Python 打包",
+						() => PackageAsync(tools, script, attemptDirectory, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
+						.ConfigureAwait(false));
+					break;
+				}
+				catch (IasUnitRigBudgetException error) when (pass != IasBudgetPass.Conservative &&
+					(isVpk || pass == IasBudgetPass.Original && error.RuntimeOverflow))
+				{
+					pass = pass == IasBudgetPass.Original && error.RuntimeOverflow
+						? IasBudgetPass.Runtime : IasBudgetPass.Conservative;
+					progress?.Report(pass == IasBudgetPass.Runtime ? "正在按各部位的运行时骨骼需求重新打包。" : "正在按保守骨骼预算重新打包。");
+					attemptDirectory = Directory.CreateDirectory(Path.Combine(staging, $"bone-budget-{pass}")).FullName;
+					raw = Path.Combine(attemptDirectory, "raw");
+					packaged = Path.Combine(attemptDirectory, "output");
+					warnings.RemoveRange(sourceWarningStart, warnings.Count - sourceWarningStart);
+					availableChoices.Clear();
+					previewCapacity = null;
+				}
 			}
 			if (!File.Exists(Path.Combine(packaged, MainFileName)) || !File.Exists(Path.Combine(packaged, CompanionFileName)))
 				throw new InvalidDataException("IAS 打包未生成完整的两份 ZIP。");
@@ -338,7 +359,7 @@ public sealed class IasPackagingService
 			var message = $"IAS 打包失败（退出码 {process.ExitCode}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}";
 			if (logs[1].Contains("UnitRigProfileError: Unit Rig Profile 骨骼超过运行时上限 256", StringComparison.Ordinal)
 				|| logs[1].Contains("SharedPhysicsError: 共享规范骨架超过本轮 256 骨上限", StringComparison.Ordinal))
-				throw new IasUnitRigBudgetException(message);
+				throw new IasUnitRigBudgetException(message, runtimeOverflow: true);
 			throw new InvalidOperationException(message);
 		}
 		return JsonSerializer.Deserialize<string[]>(await File.ReadAllTextAsync(warningsPath, ct).ConfigureAwait(false))

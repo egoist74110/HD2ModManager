@@ -16,4 +16,13 @@ public sealed record ProfileEntry(
 	}
 
 	public int Order => LoadOrder;
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool HighestPriority { get; init; }
+
+	// Stable partition keeps manual drag order within each priority group.
+	public static ProfileEntry[] NormalizeOrder(IEnumerable<ProfileEntry> entries)
+		=> entries.OrderBy(entry => entry.HighestPriority)
+			.Select((entry, index) => entry with { LoadOrder = index })
+			.ToArray();
 }

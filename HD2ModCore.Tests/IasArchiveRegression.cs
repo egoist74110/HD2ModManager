@@ -33,6 +33,225 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 		bool InjectFailure = false);
 	private sealed record Scenario(string Name, string[][] Drops, bool Inject = false, IasVpkTargets? Targets = null);
 	private sealed class SkippedInputException(string message) : Exception(message);
+	private sealed class ReadyFactAttribute : FactAttribute
+	{
+		public ReadyFactAttribute()
+		{
+			if (Environment.GetEnvironmentVariable(Variable) is null || Environment.GetEnvironmentVariable("HD2_IAS_READY_FIXTURE") is null)
+				Skip = "设置原包配置及 HD2_IAS_READY_FIXTURE 验证带独立材质的成品。";
+		}
+	}
+
+	private sealed class OrdinaryFactAttribute : FactAttribute
+	{
+		public OrdinaryFactAttribute()
+		{
+			if (Environment.GetEnvironmentVariable(Variable) is null || Environment.GetEnvironmentVariable("HD2_IAS_ORDINARY_SOURCE") is null)
+				Skip = "设置原包配置及 HD2_IAS_ORDINARY_SOURCE 验证混合外观。";
+		}
+	}
+
+	[Fact]
+	public async Task StaticChoicesUseOnePromptWithOneDefaultPerGroup()
+	{
+		IasStaticChoice[] groups = [new(2, "material", ["a", "b"]), new(6, "skin", ["c", "d"])];
+		Assert.Equal(new[] { 0, 0 }, await IasModuleService.SelectStaticChoicesAsync("fixture", groups, null, default));
+		int prompts = 0;
+		var result = await IasModuleService.SelectStaticChoicesAsync("fixture", groups, (prompt, _) =>
+		{
+			prompts++;
+			var vm = new HD2ModManager.ViewModels.IasOptionPromptViewModel(prompt, 1, 1);
+			Assert.True(vm.CanConfirm);
+			Assert.Equal(new[] { "2.0", "6.0" }, vm.SelectedKeys);
+			Assert.All(vm.Groups, group => Assert.True(group.IsExclusive));
+			return Task.FromResult<string[]?>(["6.0", "2.1"]);
+		}, default);
+		Assert.Equal(1, prompts);
+		Assert.Equal(new[] { 1, 0 }, result);
+		await Assert.ThrowsAsync<InvalidDataException>(() => IasModuleService.SelectStaticChoicesAsync("fixture",
+			groups, (_, _) => Task.FromResult<string[]?>(["2.0", "2.1"]), default));
+		await Assert.ThrowsAsync<OperationCanceledException>(() => IasModuleService.SelectStaticChoicesAsync("fixture",
+			groups, (_, _) => Task.FromResult<string[]?>(null), default));
+	}
+
+	private sealed class SplitRigFactAttribute : FactAttribute
+	{
+		public SplitRigFactAttribute()
+		{
+			if (Environment.GetEnvironmentVariable(Variable) is null || Environment.GetEnvironmentVariable("HD2_IAS_SPLIT_SOURCE") is null)
+				Skip = "设置原包配置及 HD2_IAS_SPLIT_SOURCE 验证独立骨架分包。";
+		}
+	}
+
+	[SplitRigFact]
+	public async Task SplitRigImportsFromOriginalArchive()
+	{
+		var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(Environment.GetEnvironmentVariable(Variable)!), JsonSerializerOptions.Web)!;
+		Assert.Equal(config.Version, IasDeploymentService.ReadClientVersion(config.Client));
+		var source = Environment.GetEnvironmentVariable("HD2_IAS_SPLIT_SOURCE")!;
+		var root = Directory.CreateDirectory(Path.Combine(config.Output, "split-" + Guid.NewGuid().ToString("N"))).FullName;
+		output.WriteLine(root);
+		var work = Directory.CreateTempSubdirectory("ias-split-");
+		try
+		{
+			var storage = new StoragePaths(Path.Combine(work.FullName, "manager"));
+			var profile = new Profile(ProfileId.New(), "split", DateTimeOffset.UtcNow, null, []);
+			await new JsonModLibraryStore(storage, allowLegacyMigration: false).SaveAsync(
+				new(1, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode>(), [profile], profile.Id));
+			var game = Path.Combine(work.FullName, "game");
+			Directory.CreateDirectory(Path.Combine(game, "data"));
+			using var http = new HttpClient();
+			var real = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory), Path.Combine(work.FullName, "worker")) { Diagnostics = output.WriteLine };
+			var worker = new SplitRigWorker(real, Directory.GetParent(config.GameData)!.FullName, root, output.WriteLine);
+			var service = new IasDeploymentService(storage, game, http, worker, () => false);
+			await service.DeployOfficialBootstrapAsync(config.Bootstrap, (_, _, _) => Task.FromResult(false), default);
+			var module = new IasModuleService(() => storage, () => game, http, getOfficialDirectory: () => config.Client)
+			{
+				Probe = new(config.GameData, config.Sdk, _ => { }, (_, _, _, _) => { }, _ => { })
+			};
+			var result = await module.AddInOfficialModeAsync(service, storage, [source], new Progress(output.WriteLine), default, null);
+			Assert.True(result.Success, result.Message);
+			output.WriteLine(string.Join(", ", result.Warnings));
+			Assert.True(File.Exists(Path.Combine(root, "official.zip")));
+			var snapshot = await service.LoadModsAsync(default);
+			Assert.True(Assert.Single(service.ReadOfficialRoles(snapshot, default)).Enabled);
+		}
+		finally { Cleanup(work); }
+	}
+
+	private sealed class SplitRigWorker(IIasWorker worker, string game, string root, Action<string> log) : IIasWorker
+	{
+		public async Task<IasWorkerResponse> RunAsync(IasWorkerRequest request, CancellationToken token)
+		{
+			if (request.Command != "convert-official-role") return await worker.RunAsync(request, token);
+			Assert.NotNull(request.NativeRole!.Companion);
+			File.Copy(request.NativeRole.Companion, Path.Combine(root, "companion.zip"));
+			File.Copy(request.NativeRole.Model, Path.Combine(root, "model.zip"));
+			var result = await IasDifferential.CompareAsync(worker, request with { GameRoot = game }, root, root, log, token, checkLegParents: true);
+			Assert.True(result.Success, result.Error);
+			File.Copy(request.Export, Path.Combine(root, "official.zip"));
+			return result;
+		}
+	}
+
+	[OrdinaryFact]
+	public async Task NativeOrdinaryVariants()
+	{
+		var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(Environment.GetEnvironmentVariable(Variable)!), JsonSerializerOptions.Web)!;
+		Assert.Equal(config.Version, IasDeploymentService.ReadClientVersion(config.Client));
+		var source = Environment.GetEnvironmentVariable("HD2_IAS_ORDINARY_SOURCE")!;
+		var root = Directory.CreateDirectory(Path.Combine(config.Output, "ordinary-" + Guid.NewGuid().ToString("N"))).FullName;
+		output.WriteLine(root);
+		var work = Directory.CreateTempSubdirectory("ias-ordinary-");
+		try
+		{
+			var storage = new StoragePaths(Path.Combine(work.FullName, "manager"));
+			var profile = new Profile(ProfileId.New(), "ordinary", DateTimeOffset.UtcNow, null, []);
+			await new JsonModLibraryStore(storage, allowLegacyMigration: false).SaveAsync(
+				new(1, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode>(), [profile], profile.Id));
+			var game = Path.Combine(work.FullName, "game");
+			Directory.CreateDirectory(Path.Combine(game, "data"));
+			using var http = new HttpClient();
+			var real = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory), Path.Combine(work.FullName, "worker")) { Diagnostics = output.WriteLine };
+			var worker = new OrdinaryWorker(real, Directory.GetParent(config.GameData)!.FullName, root);
+			var service = new IasDeploymentService(storage, game, http, worker, () => false);
+			await service.DeployOfficialBootstrapAsync(config.Bootstrap, (_, _, _) => Task.FromResult(false), default);
+			int prompts = 0;
+			var module = new IasModuleService(() => storage, () => game, http, getOfficialDirectory: () => config.Client)
+			{
+				Probe = new(config.GameData, config.Sdk, _ => { }, (_, _, _, _) => { }, _ => { }),
+				OptionChooser = (prompt, _) =>
+				{
+					prompts++;
+					output.WriteLine(string.Join(", ", prompt.Options.Select(o => o.GroupTitle).Distinct()));
+					Assert.Equal(prompt.Options.Select(o => o.ParentKey).Distinct().Count(), prompt.Preselected.Count);
+					return Task.FromResult<string[]?>(prompt.Preselected.ToArray());
+				}
+			};
+			var result = await module.AddInOfficialModeAsync(service, storage, [source], new Progress(output.WriteLine), default, null);
+			Assert.True(result.Success, result.Message);
+			Assert.InRange(prompts, 0, 1);
+			Assert.True(File.Exists(Path.Combine(root, "official.zip")));
+			var snapshot = await service.LoadModsAsync(default);
+			Assert.True(Assert.Single(service.ReadOfficialRoles(snapshot, default)).Enabled);
+			var script = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../tools/ias_verify_ordinary.py"));
+			var info = new ProcessStartInfo("python")
+			{
+				WorkingDirectory = root, UseShellExecute = false, RedirectStandardOutput = true,
+				ArgumentList = { "-B", "-X", "utf8", script, "baseline.zip", "official.zip", "--groups", "groups.json" }
+			};
+			using var verifier = Process.Start(info)!;
+			var report = await verifier.StandardOutput.ReadToEndAsync();
+			await verifier.WaitForExitAsync();
+			Assert.Equal(0, verifier.ExitCode);
+			File.WriteAllText(Path.Combine(root, "comparison.json"), report);
+			output.WriteLine(report);
+		}
+		finally { Cleanup(work); }
+	}
+
+	private sealed class OrdinaryWorker(IIasWorker worker, string game, string root) : IIasWorker
+	{
+		public async Task<IasWorkerResponse> RunAsync(IasWorkerRequest request, CancellationToken token)
+		{
+			if (request.Command != "convert-official-role") return await worker.RunAsync(request, token);
+			Assert.Null(request.NativeRole!.Companion);
+			Assert.NotNull(request.NativeRole.OrdinaryVariants);
+			File.Copy(request.NativeRole.OrdinaryVariants, Path.Combine(root, "groups.json"));
+			var baseline = await worker.RunAsync(request with
+			{
+				GameRoot = game, DisableLegacyRoleAdaptation = true, NativeRole = new(request.NativeRole.Model, null),
+				Export = Path.Combine(root, "baseline.zip"), Backup = Path.Combine(root, "baseline")
+			}, token);
+			Assert.True(baseline.Success, baseline.Error);
+			var result = await worker.RunAsync(request with { GameRoot = game }, token);
+			Assert.True(result.Success, result.Error);
+			Assert.True(string.IsNullOrEmpty(result.Value), result.Value);
+			File.Copy(request.Export, Path.Combine(root, "official.zip"));
+			return result;
+		}
+	}
+
+	[ReadyFact]
+	public async Task ReadyWithMaterialsImportsWithoutConversion()
+	{
+		var config = JsonSerializer.Deserialize<Config>(File.ReadAllText(Environment.GetEnvironmentVariable(Variable)!), JsonSerializerOptions.Web)!;
+		Assert.Equal(config.Version, IasDeploymentService.ReadClientVersion(config.Client));
+		var path = Environment.GetEnvironmentVariable("HD2_IAS_READY_FIXTURE")!;
+		var work = Directory.CreateTempSubdirectory("ias-ready-");
+		try
+		{
+			var storage = new StoragePaths(Path.Combine(work.FullName, "manager"));
+			var profile = new Profile(ProfileId.New(), "ready", DateTimeOffset.UtcNow, null, []);
+			await new JsonModLibraryStore(storage, allowLegacyMigration: false).SaveAsync(
+				new(1, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode>(), [profile], profile.Id));
+			var game = Path.Combine(work.FullName, "game");
+			var data = Directory.CreateDirectory(Path.Combine(game, "data")).FullName;
+			using var http = new HttpClient();
+			var worker = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory), Path.Combine(work.FullName, "worker"));
+			var service = new IasDeploymentService(storage, game, http, worker, () => false);
+			await service.DeployOfficialBootstrapAsync(config.Bootstrap, (_, _, _) => Task.FromResult(false), default);
+			var module = new IasModuleService(() => storage, () => game, http, getOfficialDirectory: () => config.Client);
+			var result = await module.AddInOfficialModeAsync(service, storage, [path], new Progress(output.WriteLine), default, null);
+			Assert.True(result.Success, result.Message);
+			var snapshot = await service.LoadModsAsync(default);
+			var role = Assert.Single(service.ReadOfficialRoles(snapshot, default));
+			Assert.True(role.Converted && role.Enabled);
+			Assert.Equal(role.Mod.Id.Value, role.SourceId);
+			Assert.Equal("IAS 2.0 成品", service.ReadRoleOrigin(role.SourceId));
+			using var archive = ZipFile.OpenRead(path);
+			foreach (var entry in archive.Entries.Where(e => e.Name.Contains(".patch_") && e.Length > 0))
+			{
+				using var source = entry.Open();
+				var hash = Convert.ToHexString(SHA256.HashData(source));
+				var matches = Directory.GetFiles(data, entry.Name.Split('.')[0] + ".patch_*")
+					.Where(file => new FileInfo(file).Length == entry.Length && Hash(file) == hash).ToArray();
+				output.WriteLine($"{entry.FullName} -> {string.Join(", ", matches)}");
+				Assert.NotEmpty(matches);
+			}
+		}
+		finally { Cleanup(work); }
+	}
 	private static readonly Scenario[] Cases =
 	[
 		new("forward", [["repi"], ["springfield"]]),
@@ -49,7 +268,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 		return Convert.ToHexString(SHA256.HashData(stream));
 	}
 
-	private static object Provenance()
+	internal static object Provenance()
 	{
 		var assemblies = new[] { typeof(IasArchiveRegression), typeof(IasModuleService), typeof(IasDeploymentService),
 			typeof(IasPackagingService) }.Select(t => t.Assembly).Select(a => new
@@ -81,13 +300,17 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 
 	internal sealed class Outcome
 	{
-		private bool _degraded, _retried;
+		private bool _retried;
+		private readonly System.Collections.Concurrent.ConcurrentQueue<string> _degradations = new();
+		public string[] Degradations => _degradations.ToArray();
 		public void Observe(string message)
 		{
 			if (message.Contains("合并权重后重试") || message.Contains("按骨骼预算由") ||
-				message.Contains("重试保留差分=") || message.Contains("降级") ||
+				message.Contains("重试保留差分=") || message.Contains("降级") || message.Contains("缺少 MaterialLut") ||
+				message.Contains("未导出") || message.Contains("固定为首项") || message.Contains("未合并「") ||
+				message.Contains("另一组使用首项") ||
 				message.StartsWith("已跳过「", StringComparison.Ordinal) && !message.Contains("感染者版本"))
-				_degraded = true;
+				_degradations.Enqueue(message);
 			if (message.Contains("重新打包") || message.Contains("重试") || message.StartsWith("登记前复核 ", StringComparison.Ordinal))
 				_retried = true;
 		}
@@ -97,7 +320,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 			"BLOCKED" => "阻塞",
 			"SKIPPED" => "未运行",
 			"PASS" when expectedRejection => "预期拒绝",
-			"PASS" when _degraded => "带降级完成",
+			"PASS" when !_degradations.IsEmpty => "带降级完成",
 			"PASS" when _retried => "恢复后成功",
 			"PASS" => "首次成功",
 			_ => "意外失败"
@@ -206,7 +429,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 				try
 				{
 					await RunAsync(config, scenario, scenario.Name == "forward" ? dir : work.FullName,
-						game, work.FullName, rows, verified, outcome, Log, timeout.Token);
+						dir, game, work.FullName, rows, verified, outcome, Log, timeout.Token);
 				}
 				catch (Exception error) when (matrix)
 				{
@@ -238,6 +461,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 			}
 			if (scenario.Inject && status == "PASS") detail = "injected-official-failure: rollback verified";
 			var result = outcome.Result(status, scenario.Inject);
+			File.WriteAllText(Path.Combine(dir, "degradations.json"), JsonSerializer.Serialize(outcome.Degradations));
 			Log($"{status} {result}");
 			File.AppendAllText(summary, $"{scenario.Name}\t{status}\t{string.Join(" ", rows)}\t{string.Join(" ", verified)}\t{detail}\t{result}\n");
 			if (matrix && blocked == null)
@@ -350,7 +574,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 	}
 
 	private sealed record Allocation(string Role, string Body, string Helmet);
-	private sealed class Worker(IIasWorker real, string game, string dir, Action<string> log) : IIasWorker
+	private sealed class Worker(IIasWorker real, string game, string dir, string reports, Action<string> log) : IIasWorker
 	{
 		public List<Allocation> Planned { get; } = [];
 		public List<string> Completed { get; } = [];
@@ -369,7 +593,8 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 				Injected = true;
 				return new(false, Error: "injected-official-failure");
 			}
-			var result = await real.RunAsync(request with { GameRoot = game }, token);
+			var result = await IasDifferential.CompareAsync(real, request with { GameRoot = game },
+				target, Path.Combine(reports, role), log, token);
 			if (result.Success)
 			{
 				File.Copy(request.Export, Path.Combine(target, "official.zip"));
@@ -380,7 +605,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 		}
 	}
 
-	private static async Task RunAsync(Config config, Scenario scenario, string dir, string game, string work, List<string> rows,
+	private static async Task RunAsync(Config config, Scenario scenario, string dir, string reports, string game, string work, List<string> rows,
 		List<string> verified, Outcome outcome, Action<string> log, CancellationToken token)
 	{
 		var storage = new StoragePaths(Path.Combine(work, "manager"));
@@ -398,7 +623,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 		var data = Directory.CreateDirectory(Path.Combine(isolated, "data")).FullName;
 		using var http = new HttpClient();
 		var worker = new Worker(new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory),
-			Path.Combine(work, "worker")) { Diagnostics = log }, game, dir, log);
+			Path.Combine(work, "worker")) { Diagnostics = log }, game, dir, reports, log);
 		var service = new IasDeploymentService(storage, isolated, http, worker, () => false);
 		await service.DeployOfficialBootstrapAsync(config.Bootstrap, (_, _, _) => Task.FromResult(false), token);
 		var module = new IasModuleService(() => storage, () => isolated, http, getOfficialDirectory: () => config.Client)
@@ -437,6 +662,7 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 				var target = Directory.CreateDirectory(Path.Combine(dir, worker.Planned.Last().Role)).FullName;
 				File.Copy(package.MainModZip!, Path.Combine(target, "IAS_MainMod.zip"));
 				File.Copy(package.CompanionZip!, Path.Combine(target, "IAS_Companion.hd2irpack.zip"));
+				foreach (var warning in package.Warnings) outcome.Observe(warning);
 				log(JsonSerializer.Serialize(new { package.ModelId, package.AutoPhysics, package.Warnings }));
 			})
 		};
@@ -502,8 +728,6 @@ public sealed class IasArchiveRegression(ITestOutputHelper output)
 			foreach (var entry in zip.Entries)
 				using (var stream = entry.Open()) await stream.CopyToAsync(Stream.Null, token);
 			verified.Add(role);
-			await IasPublishedPackage.CheckAsync(Path.Combine(dir, role, "IAS_MainMod.zip"),
-				Path.Combine(dir, role, "IAS_Companion.hd2irpack.zip"), official, log, token);
 			if (role == "repi")
 				await IasPatchVisibility.CheckRepiAsync(official, Path.Combine(dir, role, "IAS_Companion.hd2irpack.zip"), log, token, config.Sdk);
 		}

@@ -50,7 +50,7 @@ public sealed class IasDirectoryDependencyLocator : IasDependencyLocator
 		{
 			texconv = null;
 			if (requiresTexconv)
-				errors.Add($"求生 VPK 转换需要 texconv.exe。可以使用 AQSDK 附带的 deps/texconv.exe，或从 {TexconvDownload} 下载并指定路径。");
+				errors.Add($"源模型转换需要 texconv.exe。可以使用 AQSDK 附带的 deps/texconv.exe，或从 {TexconvDownload} 下载并指定路径。");
 		}
 
 		return new(errors.Count == 0 ? new(generator!, sdk!, texconv)

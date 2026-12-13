@@ -102,6 +102,58 @@ public sealed class IasMaterialDefaultsTests
 		Assert.Equal(new ulong[] { 101, 900 }, References.ReadTextureIds(output));
 	}
 
+	[Theory]
+	[InlineData(10u, true, true)]
+	[InlineData(10u, false, false)]
+	[InlineData(0x4c567810u, true, false)]
+	public async Task SplitRigOnlyRestoresAvailableDefaults(uint slot, bool available, bool safe)
+	{
+		var dir = Directory.CreateTempSubdirectory("ias-split-material-");
+		try
+		{
+			const string archive = "0000000000000001";
+			var source = Path.Combine(dir.FullName, archive + ".patch_0");
+			var header = new byte[72];
+			BinaryPrimitives.WriteUInt32LittleEndian(header, 4026531857u);
+			File.WriteAllBytes(source, header);
+			var mod = Path.Combine(dir.FullName, "main");
+			var game = Path.Combine(dir.FullName, "game");
+			var writer = new PatchArchiveWriter();
+			await writer.WriteAsync(source, mod, [], [
+				new(new(MaterialDependencyResolver.MaterialTypeId, 9), Material(Parent, (slot, 900), (11, 800)), [], []),
+				new(new(MaterialDependencyResolver.TextureTypeId, 800), [1], [], [])]);
+			await writer.WriteAsync(source, game, [], [
+				new(new(MaterialDependencyResolver.MaterialTypeId, Parent), Material(0, (11, 700), (slot, 500)), [], []),
+				new(new(MaterialDependencyResolver.TextureTypeId, available ? 500UL : 501UL), [1], [], [])]);
+			var resolver = new SplitGame(File.ReadAllBytes(Path.Combine(game, Path.GetFileName(source))));
+			var file = Path.Combine(mod, Path.GetFileName(source));
+			var before = File.ReadAllBytes(file);
+			if (!safe)
+			{
+				await Assert.ThrowsAsync<InvalidDataException>(() => IasSplitMaterialMigration.RepairStagedAsync(mod, resolver, default));
+				Assert.Equal(before, File.ReadAllBytes(file));
+				return;
+			}
+			Assert.Equal(1, await IasSplitMaterialMigration.RepairStagedAsync(mod, resolver, default));
+			Assert.Equal(0, await IasSplitMaterialMigration.RepairStagedAsync(mod, resolver, default));
+			var material = (await new PatchTocScanner().ScanEntriesAsync(file)).Single(e => e.AssetKey.FileId == 9);
+			var payload = await new PatchEntryPayloadReader().ReadPayloadAsync(material, default);
+			Assert.Equal(new ulong[] { 500, 800 }, References.ReadTextureIds(payload.TocData));
+		}
+		finally { dir.Delete(true); }
+	}
+
+	private sealed class SplitGame(byte[] data) : IGameDataPackageResolver
+	{
+		public ValueTask<IReadOnlyList<string>> GetPackageNamesAsync(CancellationToken cancellationToken = default) =>
+			ValueTask.FromResult<IReadOnlyList<string>>(["0000000000000001"]);
+		public ValueTask<GameDataPackageToc?> GetPackageTocAsync(string packageName, CancellationToken cancellationToken = default) =>
+			ValueTask.FromResult<GameDataPackageToc?>(new(data, false));
+		public ValueTask<byte[]?> GetPackageResourceAsync(string packageName, ulong resourceOffset, uint resourceSize,
+			CancellationToken cancellationToken = default) =>
+			ValueTask.FromResult<byte[]?>(data.AsSpan((int)resourceOffset, (int)resourceSize).ToArray());
+	}
+
 	private static byte[] Material(ulong parent, params (uint Slot, ulong Texture)[] slots)
 	{
 		const int keysOffset = 136;

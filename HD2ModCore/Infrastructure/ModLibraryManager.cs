@@ -164,6 +164,9 @@ public sealed class ModLibraryManager : IModLibraryManager
 		var index = profiles.FindIndex(p => p.Id == profile.Id);
 		var normalized = profile with
 		{
+			Entries = profile.Entries.Any(e => e.HighestPriority)
+				? ProfileEntry.NormalizeOrder(profile.Entries.OrderBy(e => e.LoadOrder).ThenBy(e => e.AddedUtc))
+				: profile.Entries,
 			ModifiedUtc = DateTimeOffset.UtcNow,
 		};
 
@@ -399,9 +402,7 @@ public sealed class ModLibraryManager : IModLibraryManager
 
 	private static IReadOnlyList<ProfileEntry> NormalizeEntryOrder(IReadOnlyList<ProfileEntry> entries)
 	{
-		return entries
-			.Select((entry, index) => entry with { LoadOrder = index })
-			.ToList();
+		return ProfileEntry.NormalizeOrder(entries);
 	}
 
 	private bool TryResolveExistingManagedDirectory(string relativePath, out string directory)

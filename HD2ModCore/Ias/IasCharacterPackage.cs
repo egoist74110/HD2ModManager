@@ -46,6 +46,7 @@ internal sealed record IasCharacterPackage(string Name, string Main, string Comp
 		var contents = new List<IasInputContents>();
 		foreach (var path in input)
 			contents.Add(await archives.InspectAsync(path, token).ConfigureAwait(false));
+		archives.CombineRigMembers(contents, token);
 		return ReadPrepared(contents, work, token);
 	}
 

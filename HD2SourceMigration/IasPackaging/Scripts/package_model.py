@@ -318,8 +318,11 @@ def fit_material_preview(domain_meta, domain_kind, warnings, capacity=None):
     omitted = []
     # Preserve outfit replacements before optional hide/show switches. A
     # cross-slot choice is admitted all at once so it never swaps half an outfit.
-    for choice_id, members in sorted(choices.items(), key=lambda item: (
-            not item[1][0]["visibilityChoice"]["exclusive"], item[0])):
+    def priority(item):
+        choice = item[1][0]["visibilityChoice"]
+        return (0 if choice["exclusive"] else choice.get("bodygroupPriority") or 2, item[0])
+
+    for choice_id, members in sorted(choices.items(), key=priority):
         required = {row["nativeUnitIdDecimal"]: row["previewNodes"] for row in members}
         if any(stock + used.get(native, 0) + nodes >= IAS_PREVIEW_NODE_LIMIT
                for native, nodes in required.items() if nodes):
@@ -342,15 +345,28 @@ def fit_material_preview(domain_meta, domain_kind, warnings, capacity=None):
 
 def authored_objects(domain_meta, domain_kind):
     units = domain_meta["authoredUnits"]
-    use_groups = any(row.get("visibilityChoice") is not None for row in units)
-    use_free_parts = not use_groups and any(row.get("accessory") is not None for row in units)
+    # FREE lists are keyed by semantic slot. Only an authored outfit spanning
+    # slots needs atomic GROUP routing (the SDK forbids mixing both modes).
+    by_slot = {}
+    outfits = {}
+    for row in units:
+        if (choice := row.get("visibilityChoice")) is not None:
+            slot = row["partSlot"]
+            by_slot.setdefault(slot, {})[choice["id"]] = choice
+            if choice["exclusive"]:
+                outfits.setdefault(choice["id"], set()).add(slot)
+    use_groups = any(len(slots) > 1 for slots in outfits.values())
+    accessory_slots = {row["partSlot"] for row in units if row.get("accessory") is not None}
+    use_free_parts = not use_groups and bool(by_slot or accessory_slots)
     base_name = _difference_name(domain_meta.get("visibilityBaseName"), "基础组") if use_groups else "基础组"
-    used_labels = {base_name.casefold()}
+    used_labels = {base_name.casefold(), "默认"}
     labels = {}
     seen_objects = set()
     objects = []
 
-    def group_name(key, value):
+    patch_labels = {}
+
+    def group_name(key, value, used_labels=used_labels):
         if key not in labels:
             proposed = _difference_name(value, "材质差分")
             suffix = 1
@@ -375,7 +391,43 @@ def authored_objects(domain_meta, domain_kind):
         accessory = row.get("accessory")
         if use_free_parts:
             properties["HD2BT_DifferenceLogic"] = "FREE"
-            if accessory is not None:
+            if slot in by_slot:
+                choices = by_slot[slot]
+                choice = row.get("visibilityChoice")
+                name = {"LeftArm": "左臂", "RightArm": "右臂", "LeftLeg": "左腿", "RightLeg": "右腿",
+                        "Torso": "上身", "Torso_Armor": "胸甲", "Hips": "腰胯", "Head": "头部"}.get(slot, slot)
+                if slot not in accessory_slots and all(c.get("bodygroupPriority") for c in choices.values()):
+                    name = _difference_name(row.get("bodygroupLabel"), name)
+                first = next(iter(choices.values()))
+                if choice:
+                    order = list(choices).index(choice["id"]) + 1
+                    identity = f"material_{choice['id']}"
+                    label = choice["name"]
+                elif row.get("accessoryEnabled"):
+                    order, identity, label = len(choices) + 1, "accessory", f"{accessory}（开）"
+                else:
+                    order, identity, label = 0, "default", "默认"
+                if row.get("patchGroup"):
+                    side = {"LeftArm": "左臂", "RightArm": "右臂", "LeftLeg": "左腿", "RightLeg": "右腿"}.get(slot)
+                    title = f'{side} · {row["patchGroup"]}' if side else row["patchGroup"]
+                    if not row.get("inferredPart"):
+                        name = _difference_name(title, name)
+                    label = group_name((slot, identity), row["patchName"], patch_labels.setdefault(slot, set()))
+                elif any(c.get("baseStyle") for c in choices.values()):
+                    bases = {c["baseStyle"] for c in choices.values() if c.get("baseStyle")}
+                    if not order and len(bases) == 1:
+                        label = next(iter(bases))
+                    label = group_name((slot, identity), label, patch_labels.setdefault(slot, set()))
+                elif (len(choices) == 1 and not first["exclusive"] and not first.get("bodygroupPriority")
+                        and slot not in accessory_slots):
+                    state = first.get("state") or "切换"
+                    label = state if choice else {"开": "关", "关": "开", "切换": "默认"}[state]
+                elif order:
+                    label = group_name((slot, identity), label)
+                properties.update(HD2BT_VariantKind="FREE_PART", HD2BT_DifferenceGroup=name,
+                                  HD2BT_DifferenceName=label, HD2BT_DifferenceId=f"{slot}_{identity}",
+                                  HD2BT_DifferenceOrder=order)
+            elif accessory is not None:
                 enabled = row["accessoryEnabled"]
                 properties.update(HD2BT_VariantKind="FREE_PART",
                                   HD2BT_DifferenceGroup=_difference_name(accessory, slot),
@@ -499,6 +551,47 @@ def compile_helmet_jobs(plan, jobs, rig_document):
     return result
 
 
+def build_fitted_domain(*, domain_meta, domain_kind, warnings, capacity, **kwargs):
+    rows = fit_material_preview(domain_meta, domain_kind, warnings, capacity)
+    while True:
+        attempt_warnings = []
+        try:
+            member = build_domain_package(domain_meta=dict(domain_meta, authoredUnits=rows),
+                                          domain_kind=domain_kind, warnings=attempt_warnings,
+                                          capacity=capacity, **kwargs)
+            warnings.extend(attempt_warnings)
+            return member
+        except ValueError:
+            # Only retry a measured SDK rejection. Rebuild the entire domain so
+            # routes, isolation, rig profiles and physics refer to the same Units.
+            if (domain_meta.get("explicitVisibilitySelection") or capacity.get("status") != "exceeded"
+                    or not capacity.get("adjustable") or not capacity.get("choices")):
+                raise
+            choices = {c["id"]: c for row in rows if (c := row.get("visibilityChoice"))}
+            if not any(c.get("bodygroupPriority") for c in choices.values()):
+                raise
+            costs = {c["id"]: c for c in capacity["choices"]}
+            records, size = capacity["records"], capacity["bytes"]
+            omitted = []
+            for key, choice in sorted(choices.items(), key=lambda pair: (
+                    0 if pair[1]["exclusive"] else pair[1].get("bodygroupPriority") or 2, pair[0]), reverse=True):
+                cost = costs.get(f"material-{key}")
+                if not cost or not cost["records"]:
+                    continue
+                omitted.append(key)
+                records -= cost["records"]
+                size -= cost["bytes"]
+                if records <= capacity["recordLimit"] and size <= capacity["byteLimit"]:
+                    break
+            if not omitted:
+                raise
+            rows = [r for r in rows if not r.get("visibilityChoice") or r["visibilityChoice"]["id"] not in omitted]
+            warnings.append("IAS 预览容量不足，未导出：" + "、".join(choices[i]["name"] for i in omitted))
+            domain, archive = capacity["domain"], capacity["archive"]
+            capacity.clear()
+            capacity.update(domain=domain, archive=archive, status="pending")
+
+
 def build_domain_package(
     *,
     project_id: str,
@@ -517,7 +610,7 @@ def build_domain_package(
 ) -> tuple[str, bool]:
     archive_hex = str(domain_meta["archive"]).lower()
     active_unit_ids = [int(x) for x in domain_meta["stockUnitIdsDecimal"]]
-    authored_units = fit_material_preview(domain_meta, domain_kind, warnings, capacity)
+    authored_units = domain_meta["authoredUnits"]
     point_units_by_native = {int(row["nativeUnitIdDecimal"]): row for row in domain_meta["pointUnits"]}
 
     objects = authored_objects({**domain_meta, "authoredUnits": authored_units}, domain_kind)
@@ -838,7 +931,7 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
         domain = authored_manifest.get(key)
         if domain and domain["authoredUnits"]:
             current = next(item for item in capacity["domains"] if item["domain"] == key.upper())
-            member, has_physics = build_domain_package(
+            member, has_physics = build_fitted_domain(
                 project_id=project_id,
                 domain_meta=domain,
                 authoring_project=authoring_project,

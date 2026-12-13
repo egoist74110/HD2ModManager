@@ -940,7 +940,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             else
             {
                 ShowVpkTargets(new([], []));
-                _vpkTargetError = "安装 IAS 后可选择求生 VPK 底子。";
+                _vpkTargetError = "安装 IAS 后可为源模型选择装备。";
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -1500,7 +1500,8 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         }
     }
     public bool IsArmorOpen => ArmorPanel is not null;
-    public bool CanRetarget => IsRegistered && character.Source == IasCharacterSource.IasPackage && character.CanRetarget;
+    public bool CanRetarget => IsRegistered && character.CanRetarget &&
+        (character.Source == IasCharacterSource.IasPackage || Id.StartsWith("official:", StringComparison.Ordinal));
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public string Id => character.Id;
@@ -1557,11 +1558,11 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         PropertyChanged?.Invoke(this, new(string.Empty));
     }
 
-    public string SourceText => character.Source switch
+    public string SourceText => character.SourceBadge ?? character.Source switch
     {
         IasCharacterSource.IasPackage => "IAS Mod",
         IasCharacterSource.PatchMod => "由普通 Mod 转",
-        IasCharacterSource.L4d2Vpk => "由求生 VPK 转",
+        IasCharacterSource.L4d2Vpk => "由源模型转",
         _ => string.Empty,
     };
 }

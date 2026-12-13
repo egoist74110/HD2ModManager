@@ -8,6 +8,41 @@ namespace HD2ModCore.Tests;
 public sealed class ModLibraryManagerTests
 {
 	[Fact]
+	public async Task MultiplePriorityEntries_StayLastAcrossReloadAddMoveAndDrag()
+	{
+		var root = Directory.CreateTempSubdirectory();
+		try
+		{
+			var paths = new StoragePaths(root.FullName);
+			var store = new JsonModLibraryStore(paths);
+			var manager = new ModLibraryManager(paths, store);
+			var a = ModNodeId.New();
+			var b = ModNodeId.New();
+			var c = ModNodeId.New();
+			var id = ProfileId.New();
+			var profile = new Profile(id, "p", DateTimeOffset.UtcNow, null,
+				[new ProfileEntry(a, 0) { HighestPriority = true }, new ProfileEntry(b, 1) { HighestPriority = true }]);
+			await store.SaveAsync(new LibrarySnapshot(2, DateTimeOffset.UtcNow,
+				new[] { a, b, c }.ToDictionary(key => key, key => CreateNode(key, key.Value.ToString())), [profile]));
+
+			var added = await manager.AddProfileEntryAsync(id, c);
+			Assert.Equal(new[] { c, a, b }, added.Profiles.Single().Entries.Select(e => e.NodeId));
+			var moved = await manager.MoveProfileEntryAsync(id, b, -1);
+			var current = moved.Profiles.Single();
+			Assert.Equal(new[] { c, b, a }, current.Entries.Select(e => e.NodeId));
+			var dragged = await manager.UpsertProfileAsync(current with
+			{
+				Entries = current.Entries.Reverse().Select((e, i) => e with { LoadOrder = i }).ToArray()
+			});
+			var entries = dragged.Profiles.Single().Entries;
+			Assert.Equal(new[] { c, a, b }, entries.Select(e => e.NodeId));
+			Assert.Equal(new[] { 0, 1, 2 }, entries.Select(e => e.LoadOrder));
+			Assert.Equal(new[] { false, true, true }, entries.Select(e => e.HighestPriority));
+		}
+		finally { root.Delete(true); }
+	}
+
+	[Fact]
 	public async Task ProfileEntryOperations_AddMoveRemove_NormalizeOrder()
 	{
 		var root = Path.Combine(Path.GetTempPath(), "hd2coretests", Guid.NewGuid().ToString("N"));

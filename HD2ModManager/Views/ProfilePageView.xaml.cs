@@ -68,6 +68,11 @@ public partial class ProfilePageView : UserControl
     private void OnRowActionInvoked(object? sender, ModListRowActionEventArgs e)
     {
         if (DataContext is not ProfilePageViewModel vm || e.Item is not ProfileListItemViewModel item) return;
+        if (e.Action == ModListRowAction.ToggleHighestPriority)
+        {
+            vm.ToggleHighestPriorityCommand.Execute(item.Guid);
+            return;
+        }
         ClearTransientSelection();
         var shell = (Application.Current?.MainWindow as MainWindow)?.DataContext as ShellViewModel;
         switch (e.Action)

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using HD2ModCore.Ias;
 using Xunit;
 using static IasLegacyRoleCompatibility;
 
@@ -7,14 +8,66 @@ namespace HD2ModCore.Tests;
 
 public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 {
-	private const string Worker200 = "09FAC486139D24B81B2916EBD3A33A073F4A4785EDD4D0D68B8654B3EF2C5752";
-	private const string Worker202 = "77181BC27AEEEF05B301ADB85FA8ECE3D8FAFF36DDEE32ED96F0D534B1BFF126";
-	private const string Wendy = "f24765287b544ae3bac28f3c302251f1";
-	private const string Milfy = "deca3070d87752dc9f291677f680b2c7";
-	private const string ConvertAnchor = "if __name__=='__main__':\n";
-	private const string LayersAnchor = "if slot(previous) >= slot(stem) or not is_material_overlay(units[key], data, materials):";
 	private readonly string _root = Directory.CreateTempSubdirectory("ias-anchors-").FullName;
 	private string WorkerPath => Path.Combine(_root, "Assets", "Patch", "Worker.zip");
+
+	[Fact]
+	public void GaitGuardRequiresUniqueHipRelativeWriteAndFallback()
+	{
+		const string source = """
+			    if gait and not {'hips','r_thigh','l_thigh','r_knee','l_knee','r_foot','l_foot'} <= set(gait):
+			        raise ValueError('incomplete authored gait rig')
+			    descriptor = dict(schema=1, rig='legacy' if pose_rest is None else 'pose164',
+			                      model=model, routes=routes, operations=operations, profiles=profiles,
+			                      nativeMenu=native_menu, GAIT_RIG=gait or {}, authorGrips=author_grips or {})
+			""";
+		const string runtime = """
+			        if not binding or not rest.right then return {} end
+			    if #p.links>0 and calibratedGait.hips then
+			            out[thigh]=toQ(mul(inv(hip),qt));out[knee]=toQ(mul(inv(qt),qk));out[foot]=toQ(mul(inv(qk),qf))
+			        local q=gait[b.name] or cache.relative[key]
+			        U.set_local_rotation(u,b.node,q)
+			""";
+		var result = GuardGait("# unrelated\n" + source, runtime + "\n-- unrelated");
+		Assert.NotNull(result);
+		Assert.Contains("needs_parent_mapping", result);
+		Assert.Null(GuardGait(result, runtime));
+		Assert.Null(GuardGait(source, runtime.Replace("inv(hip)", "inv(parent)")));
+		Assert.Null(GuardGait(source, runtime.Replace("calibratedGait.hips", "true")));
+		Assert.Null(GuardGait(source, runtime + "\n" + runtime));
+		Assert.Null(GuardGait(source + "\n" + source, runtime));
+	}
+
+	[Theory]
+	[InlineData("model", "overlay", true, true, true)]
+	[InlineData("1", "2", true, true, true)]
+	[InlineData("0", "1", false, true, false)]
+	[InlineData("0", "1", true, false, false)]
+	[InlineData("0", "0", true, true, false)]
+	public async Task ReadyOptionsRequireOfficialConfirmation(string first, string second, bool host, bool combined, bool expected)
+	{
+		File.WriteAllText(Path.Combine(_root, "manifest.json"), """{"Options":[{},{}],"other":1}""");
+		IasConversionOption[] options = [new(first, "A", []), new(second, "B", [])];
+		var calls = new List<string[]>();
+		Assert.Equal(expected, await IsReadySelectionAsync(_root, options, keys =>
+		{
+			calls.Add(keys);
+			return Task.FromResult(keys.Length == 1 ? host : combined);
+		}, Assert.Fail));
+		Assert.Equal(first == second ? 0 : host ? 2 : 1, calls.Count);
+		if (calls.Count == 2) Assert.Equal(new[] { first, second }, calls[1]);
+	}
+
+	[Fact]
+	public async Task ProbePreservesConflictsAndInspectorFailures()
+	{
+		IasConversionOption[] options = [new("0", "A", []), new("1", "B", [])];
+		var warnings = new List<string>();
+		Assert.False(await IsReadySelectionAsync(_root, options, _ => throw new MissingMethodException(), warnings.Add));
+		Assert.Single(warnings);
+		options[1] = new("1", "B", ["0"]);
+		Assert.False(await IsReadySelectionAsync(_root, options, _ => throw new InvalidOperationException(), Assert.Fail));
+	}
 
 	private const string HostPath = "converter/native_menu_host.py";
 	private const string BankReader = """
@@ -127,6 +180,38 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		                    try:preview(h,targets);cache[key]=True
 		                    except PreviewCapacityError as exc:
 		""";
+	[Fact]
+	public void OrdinaryVariantsRequireUniqueNativeBindingAndRouteLogic()
+	{
+		var source = """
+			    guid = uuid.uuid5(uuid.NAMESPACE_URL,'hd2/ordinary/'+archive.selected_identity(identity))
+			        corrected += normalize_half_weights(buffer, used, weights)
+			        mesh_cache[key], attachment_nodes[key] = skin_nodes(key, main, gpu, hashes, parents,
+			                                                            helpers, correct_draw)
+			            put(records,(BONES,bid),(make_bones(main,known,[],uid),b'',b''))
+			            dependencies[arc].update(((UNIT,alias),(BONES,bid)))
+			        operations, op_ids, profiles, routes = [], {}, {}, {}
+			            model['domains'][domain] = []
+			            model['replacementCells'][domain] = outfit['slots']
+			                profiles[private[k]] = profile(units[int(k,16)][0], reference(arc,k), known, operations, op_ids,
+			                                               alternatives, earlier_references(arc, [k, *alts]), extension)
+			                routes[k] = [private[k],domain]
+			                              operations=operations,profiles=profiles,native_menu={'hosts':{},'owner':{}}).encode()
+			        deps = supplied | dependencies[arc]
+			    manifest = dict(Version=1,Guid=str(guid),Name=patch_title(name),Author=author,
+			""".ReplaceLineEndings("\n");
+		var spec = Path.Combine(_root, "groups.json");
+		var modified = ExtendOrdinary("# other changes\n" + source, spec);
+		Assert.NotNull(modified);
+		Assert.Contains("hd2mm_ordinary.append(", modified);
+		Assert.Null(ExtendOrdinary(modified, spec));
+		Assert.Null(ExtendOrdinary(source + "\n                routes[k] = [private[k],domain]", spec));
+		Assert.Null(ExtendOrdinary(source.Replace("normalize_half_weights", "new_weights"), spec));
+		Assert.Null(ExtendOrdinary(source.Replace("profile(", "profile_v2("), spec));
+		Assert.Null(ExtendOrdinary(source + "\n            model['domains'][domain].append(part)", spec));
+		Assert.Null(ExtendOrdinary(Ordinary, spec));
+	}
+
 	private const string Ordinary = "        gpu = bytearray(gpu)\n        units[uid] = main,stream,gpu";
 
 	private const string FastPath = """
@@ -237,7 +322,6 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 			("ordinary.py", Update(Ordinary)), ("unrelated.txt", Guid.NewGuid().ToString()));
 		var original = File.ReadAllBytes(WorkerPath);
 		var staged = Assert.IsType<StagedWorker>(Stage(_root, null, _root, Assert.Fail, repairSkin: true));
-		Assert.Equal(Adaptation.None, staged.Role);
 		using var zip = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
 		using var menu = new StreamReader(zip.GetEntry(HostPath)!.Open());
 		using var allocation = new StreamReader(zip.GetEntry(AllocatorPath)!.Open());
@@ -351,65 +435,182 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		Assert.All(messages, message => Assert.Contains("跳过", message));
 	}
 
-	[Theory]
-	[InlineData(Worker200, Adaptation.AiriLegacy, Adaptation.Milfy)]
-	[InlineData(Worker202, Adaptation.AiriColorChoice, Adaptation.None)]
-	[InlineData("unknown", Adaptation.AiriColorChoice, Adaptation.None)]
-	public void SelectsProfileFromCompanionAndKnownHashes(string hash, object airi, object milfy)
-	{
-		Assert.Equal(airi, FindAdaptation(AiriGroup, hash));
-		Assert.Equal(milfy, FindAdaptation(Milfy, hash));
-		Assert.Equal(Adaptation.Wendy, FindAdaptation(Wendy, hash));
-		Assert.Equal(Adaptation.None, FindAdaptation("another role", hash));
-	}
+	private const string LayerPath = "converter/material_layers.py";
+	private const string Layers = """
+		def armor_groups(model, stems, armor, read_group):
+		    assigned = getattr(model, 'assigned_slots', {})
+		    ordered = bool(stems) and stems[0] in assigned
+		    if not armor or len(stems) == 1 or (not ordered and len({PurePosixPath(s).parent for s in stems}) != 1):
+		        for stem in sorted(stems):
+		            yield read_group(model, stem)
+		        return
+		    units = {}
+		    owners = {}
+		    priority = assigned.__getitem__ if ordered else slot
+		    for stem in sorted(stems, key=priority):
+		        resources = read_group(model, stem)
+		        materials = {uid for kind, uid in resources if kind == MATERIAL}
+		        for key in list(resources):
+		            if key[0] != UNIT:
+		                continue
+		            data = resources.pop(key)
+		            if key in units and units[key] != data:
+		                previous = owners[key]
+		                if priority(previous) >= priority(stem) or not is_material_overlay(units[key], data, materials):
+		                    raise ValueError(f'模型部件 {key[1]:016x} 在 {previous} 和 {stem} 中有不同版本，请分别选择所需模型。')
+		            owners[key] = stem
+		            units[key] = data
+		        yield resources
+		    yield units
+		""";
 
 	[Theory]
-	[InlineData(AiriGroup, "convert.py", ConvertAnchor, "configure_airi")]
-	[InlineData(Wendy, "converter/material_layers.py", LayersAnchor, "is_wendy_patch_override")]
-	public void UnknownWorkerWithUniqueAnchorStagesOnlyRequiredScript(string group, string file, string anchor, string hook)
+	[InlineData("unrelated", true)]
+	[InlineData("duplicate", false)]
+	[InlineData("priority(previous)", false)]
+	[InlineData("owners[key] = stem", false)]
+	[InlineData("upstream-fixed", false)]
+	public void OrderedLayersRequireIntactConflictBranchOnly(string change, bool matches)
 	{
-		const string menu = "        base=self.oldnodes+len(self.newnodes)\r\n" +
-			"        assert not self.used.intersection(names) and len(names)==len(set(names))\r\n" +
-			"        self.used.update(names);self.newnodes.extend(names)\r\n";
-		WriteZip(WorkerPath, (file, anchor.ReplaceLineEndings("\r\n")), ("converter/native_menu_host.py", menu));
+		var source = change switch
+		{
+			"duplicate" => Layers + "\n" + Layers,
+			"upstream-fixed" => Layers.Replace("                if priority", "                if ordered: continue\n                if priority"),
+			_ => Layers.Replace(change, "changed")
+		};
+		WriteZip(WorkerPath, (LayerPath, (source + "\n# unrelated change").ReplaceLineEndings("\r\n")), (HostPath, Host));
 		var original = File.ReadAllBytes(WorkerPath);
-		var staged = Assert.IsType<StagedWorker>(Stage(_root, Companion(group), _root, message => Assert.Fail(message)));
-		Assert.Equal(group == AiriGroup ? Adaptation.AiriColorChoice : Adaptation.Wendy, staged.Role);
+		var staged = Assert.IsType<StagedWorker>(Stage(_root, Companion(Guid.NewGuid().ToString()), _root, Assert.Fail));
 		using var worker = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
-		using var script = new StreamReader(worker.GetEntry(file)!.Open());
-		using var menuScript = new StreamReader(worker.GetEntry("converter/native_menu_host.py")!.Open());
-		Assert.Contains(hook, script.ReadToEnd());
-		Assert.Equal(menu, menuScript.ReadToEnd());
-		Assert.NotNull(worker.GetEntry("hd2mm_legacy_roles.py"));
+		using var script = new StreamReader(worker.GetEntry(LayerPath)!.Open());
+		using var host = new StreamReader(worker.GetEntry(HostPath)!.Open());
+		Assert.Equal(matches, script.ReadToEnd().Contains("ordered_override"));
+		Assert.Equal(matches, worker.GetEntry("hd2mm_legacy_roles.py") is not null);
+		Assert.Contains("return set(pal)", host.ReadToEnd());
 		Assert.Equal(original, File.ReadAllBytes(WorkerPath));
 	}
 
-	[Theory]
-	[InlineData(AiriGroup, "convert.py", ConvertAnchor, 0)]
-	[InlineData(AiriGroup, "convert.py", ConvertAnchor, 2)]
-	[InlineData(Wendy, "converter/material_layers.py", LayersAnchor, 0)]
-	[InlineData(Wendy, "converter/material_layers.py", LayersAnchor, 2)]
-	[InlineData(Wendy, "converter/material_layers.py", LayersAnchor, -1)]
-	public void MissingOrDuplicateAnchorLeavesTheOfficialConverterUntouched(string group, string file, string anchor, int count)
+	[PythonFact]
+	public async Task PhysicalUnitOverridesRequireContiguousUnassignedSlotsInOneDirectory()
 	{
-		if (count < 0) WriteZip(WorkerPath, ("other.py", anchor));
-		else WriteZip(WorkerPath, (file, string.Concat(Enumerable.Repeat(anchor + "\n", count))));
-		var original = File.ReadAllBytes(WorkerPath);
-		var warnings = new List<string>();
-		Assert.Null(Stage(_root, Companion(group), _root, warnings.Add));
-		var warning = Assert.Single(warnings);
-		Assert.Contains(file, warning);
-		Assert.Contains(anchor.Trim(), warning);
-		Assert.Contains(count < 0 ? "文件匹配 0 次" : count == 0 ? "缺失" : "重复", warning);
-		Assert.False(Directory.Exists(Path.Combine(_root, "legacy-role")));
-		Assert.Equal(original, File.ReadAllBytes(WorkerPath));
+		WriteZip(WorkerPath, (LayerPath, Layers));
+		var staged = Assert.IsType<StagedWorker>(Stage(_root, Companion("other"), _root, Assert.Fail));
+		using var worker = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
+		using var script = new StreamReader(worker.GetEntry(LayerPath)!.Open());
+		using var module = new StreamReader(worker.GetEntry("hd2mm_legacy_roles.py")!.Open());
+		var file = Path.Combine(_root, "layers.py");
+		File.WriteAllText(file, module.ReadToEnd() + "\n" + script.ReadToEnd() + "\n" + """
+			import sys
+			sys.modules['hd2mm_legacy_roles'] = sys.modules[__name__]
+			MATERIAL, UNIT = 1, 2
+			def is_material_overlay(*args): return False
+			def slot(stem): return int(stem.rsplit('_',1)[1])
+			def read_group(model,stem): return {(UNIT,7):stem, (MATERIAL,slot(stem)):stem}
+			class Model: pass
+			for name in ('abc1234567890def','a9876543210fedcb'):
+			    a,b,c = ['root/'+name+'.patch_'+str(i) for i in range(3)]
+			    result = list(armor_groups(Model(),[b,c,a],True,read_group))
+			    assert result == [{(MATERIAL,0):a},{(MATERIAL,1):b},{(MATERIAL,2):c},{(UNIT,7):c}]
+			    assert len(list(armor_groups(Model(),[a,b],False,read_group)))==2
+			    assert not ordered_override([a,'other/'+b],{},a,'other/'+b)
+			    assert not ordered_override([a,b],{a:0,b:1},a,b)
+			    assert not ordered_override([a,b+'0'],{},a,b+'0')
+			    assert not ordered_override([a,b],{},b,a)
+			    try: list(armor_groups(Model(),[a,c],True,read_group))
+			    except ValueError: pass
+			    else: raise AssertionError('ambiguous gap accepted')
+			""");
+		using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Python!)
+		{
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, ArgumentList = { "-I", file }
+		})!;
+		var errors = await process.StandardError.ReadToEndAsync();
+		await process.WaitForExitAsync();
+		Assert.True(process.ExitCode == 0, errors);
+	}
+
+	[Theory]
+	[InlineData("abc1234567890def", "original", true)]
+	[InlineData("1234567890abcdef", "renamed", true)]
+	[InlineData("1234567890abcdef", "new-texture", false)]
+	[InlineData("1234567890abcdef", "independent", false)]
+	[InlineData("1234567890abcdef", "other-model", false)]
+	[InlineData("1234567890abcdef", "preserved", false)]
+	[InlineData("1234567890abcdef", "duplicate", false)]
+	public void PaletteRequiresConflictingReplacementsOfExistingTextures(string archive, string change, bool expected)
+	{
+		const string exporter = """
+			def update_manifest(manifest,job):
+			    if 'paired_model_stem' in job:
+			        from archives import patch_title
+			        manifest.clear()
+			        manifest.update(Version=1,
+			                        Options=[dict(Name='启用', Include=['Addon'])], Author=job['author'],
+			                        Description='any')
+			def build():
+			    if True:
+			        update_manifest(manifest,job)
+			        changes[manifest_path]=json.dumps(manifest,ensure_ascii=False).encode()
+			""";
+		WriteZip(WorkerPath, ("converter/export_appearance.py", change switch
+		{
+			"preserved" => exporter.Replace("manifest.clear()", "preserve_options(manifest)"),
+			"duplicate" => exporter + "\n" + exporter,
+			_ => exporter + "\n# " + change
+		}));
+		const ulong unit = 0xe0a48d0be9a7453f, material = 0xeac0b497876adedf, texture = 0xcd4238c6a0c69e32;
+		var model = Path.Combine(_root, "source.zip");
+		var names = new[] { "body", "base", "color" };
+		var manifest = JsonSerializer.Serialize(new { Guid = Guid.NewGuid(), Name = change,
+			Options = names.Select(name => new { Name = name, Include = new[] { name } }) });
+		WriteZip(model, ("manifest.json", manifest), ($"color/{archive}.patch_0.stream", "sidecar"));
+		using (var zip = ZipFile.Open(model, ZipArchiveMode.Update))
+		{
+			void Add(string name, params (ulong Id, ulong Type)[] rows)
+			{
+				using var writer = new BinaryWriter(zip.CreateEntry(name).Open());
+				writer.Write(0xf0000011u);
+				writer.Write(rows.Length);
+				writer.Write(rows.Length);
+				writer.Write(new byte[60 + rows.Length * 32]);
+				foreach (var row in rows)
+				{
+					writer.Write(row.Id);
+					writer.Write(row.Type);
+					writer.Write(new byte[64]);
+				}
+			}
+			Add("body/1111111111111111.patch_0", (7, unit));
+			Add($"base/{archive}.patch_0", (1, material), (2, texture));
+			Add($"color/{archive}.patch_0", (change == "new-texture" ? 3UL : 2UL, change == "other-model" ? unit : texture));
+		}
+		IasConversionOption[] options = [new("0", "body"), new("1", "base", ["2"]),
+			new("2", "color", change == "independent" ? null : ["1"])];
+		var palette = ProbePalette(_root, model, options, _ => { });
+		Assert.Equal(expected, palette is not null);
+		if (palette is null) return;
+		Assert.Equal("0", palette.Model);
+		Assert.Equal("1", palette.Base.Key);
+		var output = Path.Combine(_root, "official.zip");
+		WriteZip(output, ("manifest.json", """{"Options":[{"Name":"host","Include":["Addon"]}]}"""),
+			($"Addon/{archive}.patch_3", "base"));
+		RestorePalette(model, output, palette, "2", Assert.Fail);
+		Assert.True(IsPaletteOutput(output));
+		var unpacked = Path.Combine(_root, "unpacked");
+		ZipFile.ExtractToDirectory(output, unpacked);
+		Assert.True(IsPaletteOutput(unpacked));
+		using var result = ZipFile.OpenRead(output);
+		using var content = new StreamReader(result.GetEntry($"Colors/01/{archive}.patch_4.stream")!.Open());
+		Assert.Equal("sidecar", content.ReadToEnd());
+		using var doc = JsonDocument.Parse(result.GetEntry("manifest.json")!.Open());
+		Assert.Equal("color", doc.RootElement.GetProperty("Options")[0].GetProperty("SubOptions")[0].GetProperty("Name").GetString());
 	}
 
 	[Fact]
 	public void MissingWorkerReturnsDiagnosticWithoutStaging()
 	{
 		var warnings = new List<string>();
-		Assert.Null(Stage(_root, Companion(AiriGroup), _root, warnings.Add));
+		Assert.Null(Stage(_root, Companion("another"), _root, warnings.Add));
 		Assert.Contains("Assets/Patch/Worker.zip", Assert.Single(warnings));
 		Assert.False(Directory.Exists(Path.Combine(_root, "legacy-role")));
 	}
