@@ -17,6 +17,80 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 	private string WorkerPath => Path.Combine(_root, "Assets", "Patch", "Worker.zip");
 
 	private const string HostPath = "converter/native_menu_host.py";
+	private const string BankReader = """
+		def read_skin(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None, helper=False):
+		    src=0
+		    off=0;indices={};weights=None;position=None
+		    sizes={24:16,28:4,35:8}
+		    for j in range(u(d,src+328)):
+		        ty,fmt,idx=st.unpack_from('<3I',d,src+8+j*20)
+		        if (fmt not in sizes or
+		                (ty==6 and (idx in indices or fmt!={0:28,1:28,2:24}.get(idx))) or
+		                (ty==7 and (weights is not None or idx or fmt not in (0,29,33,35)))):
+		            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+		        if ty==6:indices[idx]=off
+		        if ty==7:weights=fmt,off
+		        off+=sizes[fmt]
+		    return indices
+		    if True:
+		        banks=[np.ndarray((nv,4),dtype='u1',buffer=gpu,offset=v+indices[i],strides=(stride,1))
+		               for i in (0,1) if i in indices]
+		""";
+
+	[Theory]
+	[InlineData("unrelated", true)]
+	[InlineData("2:24", false)]
+	[InlineData("for i in (0,1)", false)]
+	[InlineData("duplicate", false)]
+	public void BankReaderRequiresUniqueRejectionAndUnchangedConsumer(string change, bool expected)
+	{
+		var source = change == "duplicate" ? BankReader + "\n" + BankReader : BankReader.Replace(change, "changed");
+		WriteZip(WorkerPath, (HostPath, source), ("unrelated", "new content"));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		ApplySharedEdits(archive, scripts, false, _ => { });
+		Assert.Equal(expected, scripts.ContainsKey(HostPath));
+	}
+
+	[PythonFact]
+	public async Task OnlyExactCopiesOfSecondBankAreAccepted()
+	{
+		WriteZip(WorkerPath, (HostPath, BankReader));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		ApplySharedEdits(archive, scripts, false, _ => { });
+		var file = Path.Combine(_root, "banks.py");
+		File.WriteAllText(file, scripts[HostPath] + "\n" + """
+			import struct as st
+			def u(d,p):return st.unpack_from('<I',d,p)[0]
+			class np:
+			    def array_equal(a,b):return a==b
+			    class ndarray:
+			        def __init__(self,shape,dtype,buffer,offset,strides):
+			            self.rows=[st.unpack_from('<3I',buffer,offset+i*strides[0]) for i in range(shape[0])]
+			        def __getitem__(self,key):return [row[key[1]] for row in self.rows[key[0]]]
+			def check(last,fmt=28,step=20):
+			    d=bytearray(448)
+			    for i,f in enumerate([(7,35,0),(6,28,0),(6,28,1),(6,fmt,2)]):
+			        st.pack_into('<3I',d,8+20*i,*f)
+			    st.pack_into('<I',d,328,4)
+			    st.pack_into('<2I',d,352,2,step)
+			    st.pack_into('<2I',d,416,0,40)
+			    gpu=st.pack('<10I',0,0,1,2,2,0,0,3,4,last)
+			    try:return read_skin('test',d,gpu,None,None,None,None)
+			    except ValueError:return None
+			assert check(4)=={0:8,1:12,2:16}
+			assert check(5) is None and check(4,step=21) is None
+			assert check(5,fmt=24)=={0:8,1:12,2:16}
+			""");
+		using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Python!)
+		{
+			UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, ArgumentList = { "-I", file }
+		})!;
+		var errors = await process.StandardError.ReadToEndAsync();
+		await process.WaitForExitAsync();
+		Assert.True(process.ExitCode == 0, errors);
+	}
 	private const string AllocatorPath = "converter/allocate.py";
 	private const string Host = """
 		def active_nodes(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None):
@@ -273,7 +347,7 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		var messages = new List<string>();
 		ApplySharedEdits(archive, scripts, false, messages.Add);
 		Assert.Empty(scripts);
-		Assert.Equal(4, messages.Count);
+		Assert.Equal(5, messages.Count);
 		Assert.All(messages, message => Assert.Contains("跳过", message));
 	}
 

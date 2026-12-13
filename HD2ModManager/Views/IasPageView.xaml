@@ -240,6 +240,23 @@
                                     Visibility="{Binding ShowUninstallIas, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </Grid>
+                    <WrapPanel Margin="20,2,0,0">
+                        <TextBlock Text="{Binding VersionSummary}" Style="{StaticResource AppSupportingText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        <Button Content="{Binding VersionButtonText}" Style="{StaticResource AppQuietButton}"
+                                Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleVersionsCommand}" Margin="6,0,0,0"/>
+                    </WrapPanel>
+                    <StackPanel Margin="20,6,0,6" Visibility="{Binding VersionsOpen, Converter={StaticResource BoolToVis}}">
+                        <WrapPanel Visibility="{Binding HasReleases, Converter={StaticResource BoolToVis}}">
+                            <TextBlock VerticalAlignment="Center" Text="官方版本" Margin="0,0,8,0"/>
+                            <ComboBox ItemsSource="{Binding Releases}" SelectedItem="{Binding SelectedRelease, Mode=TwoWay}"
+                                      DisplayMemberPath="Version" Width="144" Style="{StaticResource AppComboBox}"
+                                      AutomationProperties.Name="目标 IAS 官方版本"/>
+                            <Button Content="安装并部署" Command="{Binding SwitchVersionCommand}"
+                                    Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"/>
+                        </WrapPanel>
+                        <TextBlock Text="{Binding VersionMessage}" Margin="0,6,0,0" TextWrapping="Wrap" Style="{StaticResource AppSupportingText}"/>
+                    </StackPanel>
                     <TextBlock Text="{Binding InstallerStatusDetail}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding HasInstallerStatusDetail, Converter={StaticResource BoolToVis}}"/>
 

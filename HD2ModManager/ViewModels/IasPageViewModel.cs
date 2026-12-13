@@ -141,6 +141,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (value is IasQueuedOperation { Task.Status: BackgroundTaskStatus.Queued } item) item.Task.Cancel();
         });
         DownloadInstallerCommand = new(_ => DownloadInstallerAsync(), _ => CanDownloadInstaller);
+        ToggleVersionsCommand = new(_ => ToggleVersionsAsync(), _ => CanChooseVersion && !_loadingVersions);
+        SwitchVersionCommand = new(_ => SwitchVersionAsync(), _ => CanSwitchVersion);
         CheckInstallerUpdateCommand = new(async _ =>
         {
             if (_installerUpdates is not null) await _installerUpdates.CheckAsync(manual: true);
@@ -195,6 +197,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand CancelCommand { get; }
     public RelayCommand CancelWaitingCommand { get; }
     public AsyncRelayCommand DownloadInstallerCommand { get; }
+    public AsyncRelayCommand ToggleVersionsCommand { get; }
+    public AsyncRelayCommand SwitchVersionCommand { get; }
     public AsyncRelayCommand CheckInstallerUpdateCommand { get; }
     public AsyncRelayCommand OpenOfficialPageCommand { get; }
     public RelayCommand OpenCreatedModCommand { get; }
@@ -471,10 +475,71 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public string? InstallerStatusDetail => ShowProgress ? null : _installerUpdates switch
     {
         { Error: { } error } => $"检查更新失败：{error}",
-        { LatestVersion: { } version, HasUpdate: false } => $"官方最新版本 {version}",
         _ => null
     };
     public bool HasInstallerStatusDetail => InstallerStatusDetail is not null;
+
+    private bool _loadingVersions;
+    private IasInstallerRelease? _selectedRelease;
+    public string VersionSummary =>
+        (_installerUpdates?.InstalledVersion is { } installed ? $"当前版本 {installed}" : "未检测到官方客户端") +
+        (_installerUpdates?.LatestVersion is { } latest ? $"    ·    官方最新 {latest}" : "") +
+        $"    ·    管理器适配版本 {IasInstallerUpdateService.ReferenceVersion}";
+    public bool VersionsOpen { get; private set; }
+    public string VersionButtonText => VersionsOpen ? "收起" : "切换版本";
+    public string? VersionMessage { get; private set; }
+    public IasInstallerRelease[] Releases { get; private set; } = [];
+    public bool HasReleases => Releases.Length > 0;
+    public IasInstallerRelease? SelectedRelease
+    {
+        get => _selectedRelease;
+        set
+        {
+            if (_selectedRelease == value) return;
+            _selectedRelease = value;
+            OnPropertyChanged(nameof(SelectedRelease));
+            SwitchVersionCommand.RaiseCanExecuteChanged();
+        }
+    }
+    private bool CanChooseVersion => !_disposed && !_queue.IsStopping && _installerUpdates is not null &&
+        !_queue.Contains([InstallerDownloadKey]);
+    private bool CanSwitchVersion => CanChooseVersion && VersionsOpen && !_loadingVersions && !GameRunning &&
+        SelectedRelease is { } release && Releases.Contains(release) && !_installerUpdates!.IsInstalled(release.Version);
+
+    internal async Task ToggleVersionsAsync()
+    {
+        if (!CanChooseVersion || _loadingVersions) return;
+        VersionsOpen = !VersionsOpen;
+        Releases = [];
+        SelectedRelease = null;
+        if (!VersionsOpen) { NotifyState(); return; }
+        _loadingVersions = true;
+        VersionMessage = "正在读取 IAS 官方稳定版…";
+        NotifyState();
+        try
+        {
+            Releases = await _installerUpdates!.ListVersionsAsync();
+            SelectedRelease = Releases.FirstOrDefault(r => r.Version == IasInstallerUpdateService.ReferenceVersion)
+                ?? Releases.First();
+            VersionMessage = "切换前请退出游戏和 IAS 客户端。";
+        }
+        catch (Exception e) { VersionMessage = $"获取版本失败，收起后可重试。{e.Message}"; }
+        finally { _loadingVersions = false; if (!_disposed) NotifyState(); }
+    }
+
+    internal async Task SwitchVersionAsync()
+    {
+        if (!CanSwitchVersion || SelectedRelease is not { } release) return;
+        var warning = release.Version == IasInstallerUpdateService.ReferenceVersion ? "" :
+            $"管理器按 IAS {IasInstallerUpdateService.ReferenceVersion} 适配，所选版本的角色转换和游戏内表现可能有差异。";
+        if (!_dialogs.Confirm(new($"切换至 IAS {release.Version}？",
+            $"将安装官方客户端并替换当前配置的引导包。其他配置也共用此客户端。{warning}", "安装并部署")).HasValue ||
+            !CanSwitchVersion || SelectedRelease != release) return;
+        VersionsOpen = false;
+        NotifyState();
+        await _queue.Enqueue("切换 IAS 版本", release.Version, [InstallerDownloadKey],
+            (progress, token) => _installerUpdates!.InstallReleaseAsync(release, progress, token));
+    }
 
     internal Task DownloadInstallerAsync() => CanDownloadInstaller
         ? _queue.EnqueueInstallerDownload(InstallerDownloadKey,
@@ -1325,6 +1390,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         DownloadInstallerCommand.RaiseCanExecuteChanged();
+        ToggleVersionsCommand.RaiseCanExecuteChanged();
+        SwitchVersionCommand.RaiseCanExecuteChanged();
         CheckInstallerUpdateCommand.RaiseCanExecuteChanged();
         OpenCreatedModCommand.RaiseCanExecuteChanged();
         ToggleReShadeCommand.RaiseCanExecuteChanged();

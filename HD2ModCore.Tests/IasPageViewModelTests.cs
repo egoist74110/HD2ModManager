@@ -169,6 +169,15 @@ public sealed class IasPageViewModelTests
                 Assert.DoesNotContain(buttons, button => Equals(button.Content, "下载 IAS"));
                 Assert.DoesNotContain(buttons, button => Equals(button.Content, "部署 IAS"));
             });
+            officialPage.ToggleVersionsAsync().GetAwaiter().GetResult();
+            Save("official-versions", "安装并部署", officialPage, interact: canvas =>
+            {
+                var picker = Assert.Single(VisibleElements(canvas).OfType<ComboBox>(), box =>
+                    box.DisplayMemberPath == "Version");
+                Assert.Same(app.Resources["AppComboBox"], picker.Style);
+                Assert.Equal(2, picker.Items.Count);
+                Assert.Equal(officialPage.SelectedRelease, picker.SelectedItem);
+            });
         }
 
         var trial = new IasOptionPromptViewModel(new("示例护甲", "当前组合已试转成功",
@@ -821,6 +830,8 @@ public sealed class IasPageViewModelTests
         Assert.True(page.UpdateWindowDrop([drops.Second]));
         var second = page.HandleWindowDropAsync([drops.Second]);
         var secondMessage = Assert.Single(messages.ActiveTasks, item => item.Title == "添加 IAS 角色：Second.zip");
+        Assert.Empty(messages.ActiveTaskToasts);
+        Assert.False(messages.HasActiveTaskToasts);
         Assert.Equal(BackgroundTaskStatus.Queued, secondMessage.Task!.Status);
         var secondStatuses = new List<BackgroundTaskStatus>();
         secondMessage.Task.PropertyChanged += (_, e) =>
@@ -1974,6 +1985,38 @@ public sealed class IasPageViewModelTests
         Assert.Equal(1, fixture.InstallerRuns);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OfficialVersionSwitchUsesChosenReleaseOnlyAfterConfirmation(bool confirm)
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 8) };
+        using var page = CreatePage(new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true },
+            new DialogStub(confirm ? false : null), installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+        await page.ToggleVersionsAsync();
+        Assert.Equal(new[] { "2.0.8", "2.0.0" }, page.Releases.Select(r => r.Version));
+        Assert.Contains(IasInstallerUpdateService.ReferenceVersion, page.VersionSummary);
+        Assert.False(page.SwitchVersionCommand.CanExecute(null));
+        page.SelectedRelease = page.Releases.Last();
+        Assert.True(page.SwitchVersionCommand.CanExecute(null));
+        await page.SwitchVersionAsync();
+        Assert.Equal(confirm ? 1 : 0, fixture.InstallerRuns);
+        Assert.Equal(confirm ? 1 : 0, fixture.DeployCalls);
+        Assert.Equal(1, fixture.ReleaseRequests);
+        Assert.Equal(confirm ? "2.0.0" : "2.0.8", fixture.Updates.InstalledVersion?.ToString());
+    }
+
+    [Fact]
+    public async Task WrongInstalledVersionStopsBeforeDeployment()
+    {
+        using var fixture = new InstallerFixture { IgnoreInstall = true };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Updates.DownloadAndInstallAsync(new Progress<IasPageProgress>(), default));
+        Assert.Contains("未部署", error.Message);
+        Assert.Equal(0, fixture.DeployCalls);
+    }
+
     private sealed class InstallerFixture : IDisposable
     {
         private const string Name = "HD2-IAS_2.0.0_Setup_x64.exe";
@@ -1994,6 +2037,7 @@ public sealed class IasPageViewModelTests
         public bool GameRunning { get; set; }
         public TaskCompletionSource Installed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool WrongDigest { get; init; }
+        public bool IgnoreInstall { get; init; }
         public Action? OnAssetRequest { get; set; }
 
         public void RestartUpdater()
@@ -2016,14 +2060,24 @@ public sealed class IasPageViewModelTests
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Content) });
             }
-            Assert.EndsWith("/releases/latest", url);
-            ReleaseRequests++;
             var digest = WrongDigest ? new string('0', 64) : Convert.ToHexString(SHA256.HashData(Content));
             var release = JsonSerializer.Serialize(new
             {
                 tag_name = "V2.0.0", draft = false, prerelease = false,
                 assets = new[] { new { name = Name, browser_download_url = Url, size = Content.Length, digest = $"sha256:{digest}" } }
             });
+            if (url.EndsWith("/releases?per_page=100", StringComparison.Ordinal))
+            {
+                var stable = release.Replace("2.0.0", "2.0.8");
+                var preview = release.Replace("2.0.0", "2.0.9").Replace("false", "true");
+                var invalid = release.Replace("2.0.0", "2.0.7").Replace("github.com", "example.org");
+                release = $"[{release},{preview},{invalid},{stable},{stable},{release.Replace("2.0.0", "1.6.5")}]";
+            }
+            else
+            {
+                Assert.EndsWith("/releases/latest", url);
+                ReleaseRequests++;
+            }
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(release) });
         }
 
@@ -2032,7 +2086,7 @@ public sealed class IasPageViewModelTests
             Assert.Equal(Name, Path.GetFileName(path));
             Assert.Equal(Content, File.ReadAllBytes(path));
             InstallerRuns++;
-            InstalledVersion = new Version(2, 0, 0);
+            if (!IgnoreInstall) InstalledVersion = new Version(2, 0, 0);
             Installed.TrySetResult();
             return Task.FromResult("Game.zip");
         }

@@ -152,7 +152,7 @@ namespace HD2ModManager.Services
         private readonly Dispatcher? _dispatcher;
         private readonly DispatcherTimer? _transientToastTimer;
         private MessageCenterItem? _currentTransientToast;
-        private readonly HashSet<string> _activeTaskToastIds = new(StringComparer.Ordinal);
+        private readonly ObservableCollection<MessageCenterItem> _activeTaskToasts = new();
         private int _refreshQueued;
         private readonly Dictionary<string, MessageCenterItem> _itemCache = new(StringComparer.Ordinal);
 
@@ -162,7 +162,7 @@ namespace HD2ModManager.Services
         public ReadOnlyObservableCollection<MessageCenterItem> Messages { get; }
         public MessageCenterItem? CurrentTransientToast => _currentTransientToast;
         public ReadOnlyObservableCollection<MessageCenterItem> ActiveTaskToasts { get; }
-        public bool HasActiveTaskToasts => _activeTasks.Count > 0;
+        public bool HasActiveTaskToasts => _activeTaskToasts.Count > 0;
         public bool HasTransientToast => _currentTransientToast is not null;
         public int RunningTaskCount => _activeTasks.Count;
         public int AttentionCount => _tasks.Tasks.Count(task => task.Status == BackgroundTaskStatus.Failed && !task.IsAcknowledged && !task.IsInformationCenter)
@@ -183,7 +183,7 @@ namespace HD2ModManager.Services
             AttentionItems = new ReadOnlyObservableCollection<MessageCenterItem>(_attentionItems);
             RecentNotifications = new ReadOnlyObservableCollection<MessageCenterItem>(_recentNotifications);
             Messages = new ReadOnlyObservableCollection<MessageCenterItem>(_messages);
-            ActiveTaskToasts = new ReadOnlyObservableCollection<MessageCenterItem>(_activeTasks);
+            ActiveTaskToasts = new ReadOnlyObservableCollection<MessageCenterItem>(_activeTaskToasts);
             _notifications.Changed += (_, _) => Refresh();
             _notifications.Published += (_, item) => EnqueueTransientToast(item);
             _tasks.Changed += (_, args) => { if (args.RequiresProjectionRefresh) Refresh(); };
@@ -266,11 +266,9 @@ namespace HD2ModManager.Services
                 _itemCache.Remove(stale);
             }
 
-            var activeTaskIds = _tasks.Tasks.Where(task => task.IsActive && task.IsForeground && !task.IsInformationCenter)
-                .Select(task => task.Id).ToHashSet(StringComparer.Ordinal);
-            _activeTaskToastIds.Clear();
-            foreach (var id in activeTaskIds) _activeTaskToastIds.Add(id);
-            Replace(_activeTasks, _tasks.Tasks.Where(task => activeTaskIds.Contains(task.Id)).Select(GetItem));
+            // IAS 页面已显示进度和排队状态，消息中心仍保留这些任务。
+            Replace(_activeTaskToasts, _activeTasks.Where(item =>
+                item.Task is { IsForeground: true, Kind: not BackgroundTaskKind.IasOperation }));
             if (_currentTransientToast is not null && !_messages.Contains(_currentTransientToast)) AdvanceTransientToast();
             Changed?.Invoke(this, EventArgs.Empty);
         }

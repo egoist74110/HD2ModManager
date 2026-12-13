@@ -183,6 +183,16 @@ internal static class IasLegacyRoleCompatibility
 
 		var host = Read(MenuHost);
 		var allocator = Read(Allocate);
+		Apply("重复索引流", host, Unique(host, """
+			def read_skin(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None, helper=False):
+			""") && Unique(host, """
+			        if ty==6:indices[idx]=off
+			        if ty==7:weights=fmt,off
+			        off+=sizes[fmt]
+			""") && Unique(host, """
+			        banks=[np.ndarray((nv,4),dtype='u1',buffer=gpu,offset=v+indices[i],strides=(stride,1))
+			               for i in (0,1) if i in indices]
+			"""), DuplicateIndexBanks);
 		var active = Unique(host, "def active_nodes(target,d,gpu,m,groups,pal,palette, *, positive_nodes=None, edit_weights=None):");
 		var rejectsExtended = active && Unique(host, """
 			    src=positions(d,u(d,92))[u(d,m+60)]
@@ -259,6 +269,28 @@ internal static class IasLegacyRoleCompatibility
 	private const string MenuHost = "converter/native_menu_host.py";
 	// Only on an explicit retry, in ordinary.py's private writable GPU copy.
 	// The fourth slot is unused padding. Never infer a joint from conflicting indices.
+	// Rebuilt streams may repeat the second byte4 bank as the third. The first
+	// can differ. Keep both official banks and verify the entire redundant copy.
+	private static readonly Edit DuplicateIndexBanks = new(MenuHost, """
+			        if (fmt not in sizes or
+			                (ty==6 and (idx in indices or fmt!={0:28,1:28,2:24}.get(idx))) or
+			                (ty==7 and (weights is not None or idx or fmt not in (0,29,33,35)))):
+			            raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+			""", """
+			        if (fmt not in sizes or
+			                (ty==6 and (idx in indices or fmt!={0:28,1:28,2:24}.get(idx))) or
+			                (ty==7 and (weights is not None or idx or fmt not in (0,29,33,35)))):
+			            duplicate=False
+			            if ((ty,fmt,idx)==(6,28,2) and j+1==u(d,src+328) and sizes.get(28)==4
+			                    and indices=={0:off-8,1:off-4} and weights is not None):
+			                start,size=st.unpack_from('<2I',d,src+416)
+			                count,step=u(d,src+352),u(d,src+356)
+			                if count and step==off+4 and count*step<=size and start+size<=len(gpu):
+			                    triple=np.ndarray((count,3),dtype='<u4',buffer=gpu,offset=start+off-8,strides=(step,4))
+			                    duplicate=np.array_equal(triple[:,1],triple[:,2])
+			            if not duplicate:
+			                raise ValueError(f'网格 {target} 不支持的顶点字段 {ty}/{fmt}/{idx}')
+			""");
 	private static readonly Edit RepeatedSkinIndex = new(MenuHost, "        w=wt[used]", """
 			        w=wt[used]
 			        if edit_weights is not None and stride==56 and fields.get(7)==(35,44) and fields.get(6)==(28,52):

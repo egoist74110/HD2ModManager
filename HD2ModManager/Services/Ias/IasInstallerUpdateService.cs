@@ -10,6 +10,9 @@ namespace HD2ModManager.Services.Ias;
 
 public sealed class IasInstallerUpdateService
 {
+    // Display only. Update after real conversion regression, never gate compatibility on it.
+    public const string ReferenceVersion = "2.0.8";
+
     private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
         string? LatestNotes = null, string? PendingRegressionVersion = null, DateOnly? VerifiedDay = null);
     private sealed record OfficialInstallation(Version Version, string? Directory, string? Uninstaller);
@@ -146,6 +149,15 @@ public sealed class IasInstallerUpdateService
         progress.Report(new("正在查找 IAS 安装器…", null, null, true));
         var release = await CheckAsync(manual: true).WaitAsync(token)
             ?? throw new InvalidOperationException(Error ?? "无法获取 IAS 官方安装器。");
+        return await InstallReleaseAsync(release, progress, token);
+    }
+
+    internal Task<IasInstallerRelease[]> ListVersionsAsync() =>
+        IasInstallerRelease.GetStableAsync(_network.Direct, _lifetime.Token);
+
+    internal async Task<IasOperationResult> InstallReleaseAsync(IasInstallerRelease release,
+        IProgress<IasPageProgress> progress, CancellationToken token)
+    {
         var asset = release.Installer;
         var folder = Path.Combine(_cacheRoot, "installers");
         Directory.CreateDirectory(folder);
@@ -169,11 +181,16 @@ public sealed class IasInstallerUpdateService
         token.ThrowIfCancellationRequested();
         progress.Report(new($"正在自动安装 IAS {release.Version}", null, null, false));
         var package = await _runInstaller(installer, token);
+        InstalledVersion = null;
         ReadInstalled();
         Changed?.Invoke();
+        if (!IsInstalled(release.Version))
+            throw new InvalidOperationException($"安装后检测到 IAS {InstalledVersion?.ToString() ?? "版本未知"}，与目标 {release.Version} 不符，未部署引导包。");
         var result = await DeployWhenReadyAsync(package, progress, token);
         return result.Success ? result with { Message = $"IAS {release.Version} 已安装并部署到当前配置。" } : result;
     }
+
+    internal bool IsInstalled(string version) => InstalledVersion is { } current && Compare(current, Version.Parse(version)) == 0;
 
     public Task<IasOperationResult> DeployInstalledAsync(IProgress<IasPageProgress> progress, CancellationToken token) =>
         DeployWhenReadyAsync(FindGamePackage(ReadOfficialDirectory() ??
@@ -204,7 +221,13 @@ public sealed class IasInstallerUpdateService
         if (process.ExitCode != 0)
             throw new InvalidOperationException($"IAS 安装器未完成安装（退出码 {process.ExitCode}）。");
 
-        return FindGamePackage(directory);
+        var package = FindGamePackage(directory);
+        var client = Path.Combine(Path.GetDirectoryName(package)!, "..", "..", "HD2综合护甲系统.exe");
+        var product = FileVersionInfo.GetVersionInfo(Path.GetFullPath(client)).ProductVersion?.Split('+')[0];
+        if (!Version.TryParse(product, out var actual) || FindOfficialInstallation() is not { } installed ||
+            Compare(installed.Version, actual) != 0)
+            throw new InvalidOperationException("IAS 客户端与安装登记版本不一致，未部署引导包。请关闭 IAS 客户端后重试。");
+        return package;
     }
 
     private static string FindGamePackage(string directory)
