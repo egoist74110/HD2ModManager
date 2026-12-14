@@ -1238,7 +1238,7 @@ public sealed class IasPageViewModelTests
 
         Assert.Equal(1, dialogs.LibraryDialogs);
         Assert.Equal(1, dialogs.Confirmations);
-        Assert.Equal("把 2 个 Mod 加入队列，转换为 IAS 角色并安装？", dialogs.LastConfirmation!.Message);
+        Assert.Equal("把 2 个 Mod 加入队列，转换为 IAS 角色并安装？\n甲 · 使用普通 Mod 补丁\n乙 · 使用 VPK 原件转换", dialogs.LastConfirmation!.Message);
         Assert.Equal("甲", page.CurrentQueueItem?.Name);
         Assert.Equal(["乙"], page.WaitingQueue.Select(item => item.Name));
         Assert.Equal(2, messages.ActiveTasks.Count(item => item.Title.StartsWith("从 Mod 库添加 IAS 角色：")));
@@ -1265,7 +1265,7 @@ public sealed class IasPageViewModelTests
 
         page.ChooseLibraryModCommand.Execute(null);
 
-        Assert.Equal("把「甲」加入队列，转换为 IAS 角色并安装？", dialogs.LastConfirmation!.Message);
+        Assert.Equal("把「甲」加入队列，转换为 IAS 角色并安装？\n使用普通 Mod 补丁", dialogs.LastConfirmation!.Message);
     }
 
     [Fact]
@@ -2350,10 +2350,10 @@ public sealed class IasPageViewModelTests
             AddCalls++;
             return Add?.Invoke(paths, progress, ct) ?? Task.FromResult(AddWithTargets?.Invoke(vpkTargets) ?? new IasOperationResult(true, "已添加", []));
         }
-        public Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,
+        public Task<IasOperationResult> AddFromLibraryAsync(IasLibraryCandidate selected, IProgress<IasPageProgress> progress, CancellationToken ct,
             IasVpkTargets? vpkTargets = null) =>
-            AddFromLibraryAsync2 is { } gated ? gated(modId, vpkTargets)
-                : Task.FromResult((AddFromLibrary ?? throw new NotSupportedException())(modId));
+            AddFromLibraryAsync2 is { } gated ? gated(selected.ModId, vpkTargets)
+                : Task.FromResult((AddFromLibrary ?? throw new NotSupportedException())(selected.ModId));
         public async Task<IasOperationResult> RemoveCharacterAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct)
         {
             RemoveCalls.Add(characterId);

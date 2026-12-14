@@ -48,18 +48,21 @@ public sealed class IasLibraryPickerTests : IDisposable
     [Fact]
     public async Task VpkImportedModIsRecognisedFromSourceVpkAndMaterialOptions()
     {
-        var dir = Mod("vpk-mod", ("model.vpk", "x"), ("vpk2patch.json", "{}"),
+        var dir = Mod("vpk-mod", ("vpk2patch.json", "{}"),
             ("sectional/custom-model.json", CustomModelJson), ("sectional/patches.json", PatchesJson),
             ("wardrobe.json", """{"targetItemId":4242}"""));
 
+        using var fixture = new IasVpkDropTests();
+        File.Copy(fixture.WriteModel("bill", 3), Path.Combine(dir, "a.vpk"));
         var facts = await IasLibraryCandidateReader.InspectAsync(dir, CancellationToken.None);
 
         Assert.Equal(IasLibrarySource.L4d2Vpk, facts.Source);
-        Assert.Equal([Path.Combine(dir, "model.vpk")], facts.SourceVpks);
+        Assert.Equal([Path.Combine(dir, "a.vpk")], facts.SourceVpks);
         Assert.True(facts.HasConversionReport);
         // 「模型内置材质」不算材质包。
         Assert.Equal(2, facts.MaterialPackCount);
         Assert.Equal(4242u, facts.WardrobeTargetItemId);
+        Assert.False(facts.IsBody);
         Assert.Null(IasLibraryCandidateReader.UnavailableReason(facts));
     }
 
@@ -72,9 +75,9 @@ public sealed class IasLibraryPickerTests : IDisposable
 
         Assert.Equal(IasLibrarySource.CustomModel, facts.Source);
         Assert.Empty(facts.SourceVpks);
-        Assert.False(facts.HasConversionReport);
+        Assert.True(facts.HasConversionReport);
         Assert.False(facts.HasRootPatches);
-        Assert.Equal(IasLibraryCandidateReader.CustomModelReason, IasLibraryCandidateReader.UnavailableReason(facts));
+        Assert.Equal(IasLibraryCandidateReader.MissingVpkReason, IasLibraryCandidateReader.UnavailableReason(facts));
     }
 
     [Fact]
@@ -136,6 +139,67 @@ public sealed class IasLibraryPickerTests : IDisposable
     public void NumberComesFromTheLibraryFolderNotTheDisplayName(string folder, string? expected) =>
         Assert.Equal(expected, IasLibraryCandidateReader.NumberOf(folder));
 
+    [Fact]
+    public async Task MissingOriginalWarnsAndRejectsAnySwitchToOrFromOriginal()
+    {
+        var dir = Mod("missing", ("vpk2patch.json", """{"patches":[{"kind":"model","name":"model.pmx"}]}"""),
+            ("0123456789abcdef.patch_0", "base"), ("backup/other.gma", "other"), ("option/a.pmx", "other"));
+        var fallback = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.Null(fallback.Error);
+        Assert.True(fallback.Input.MissingOriginal);
+        Assert.Equal([Path.Combine(dir, "0123456789abcdef.patch_0")], fallback.Files);
+        var card = new IasLibraryCandidate("id", "名字", null, "") { Input = fallback.Input };
+        Assert.Contains("未找到原件", card.ConfirmationText);
+        Assert.Contains("0123456789abcdef.patch_0", card.ConfirmationText);
+        var source = Path.Combine(dir, "model.pmx");
+        File.WriteAllText(source, "pmx");
+        var restored = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.Equal("PMX", restored.SourceFormat);
+        Assert.Equal([source], restored.Files);
+        Assert.Null(restored.Error);
+        Assert.Throws<InvalidOperationException>(() => fallback.Input.Verify(restored));
+        File.Delete(source);
+        var current = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.Equal(IasLibraryInput.Changed, Assert.Throws<InvalidOperationException>(() => restored.Input.Verify(current)).Message);
+    }
+
+    [Theory]
+    [InlineData("invalid.zip", "bad zip")]
+    [InlineData("vpk2patch.json", "{broken")]
+    [InlineData("bad.gma", "")]
+    public async Task ReadFailureDoesNotEnablePatchFallback(string path, string value)
+    {
+        var dir = Mod("bad", (path, value), ("0123456789abcdef.patch_0", "base"));
+        var facts = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.NotNull(facts.Error);
+    }
+
+    [Fact]
+    public async Task MixedSourcesConflictWhileAnUnrelatedNestedPackageIsIgnored()
+    {
+        var dir = Mod("mixed", ("model.gma", "gma"), ("sectional/custom-model.json", CustomModelJson),
+            ("other/avatar.glb", "other"), ("0123456789abcdef.patch_0", "base"));
+        var facts = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.Null(facts.Error);
+        Assert.True(facts.IsBody);
+        var picker = new IasLibraryPickerViewModel();
+        picker.SetCandidates([new("id", "角色", null, "") { Input = facts.Input, Source = facts.Source, SourceFormat = facts.SourceFormat }]);
+        var card = Assert.Single(picker.OtherItems);
+        Assert.Contains("model.gma", card.ToolTipText);
+        Assert.Equal("使用 GMod 原件转换", card.ActionText);
+        picker.Toggle(card);
+        picker.Filter = IasLibraryFilter.Standard;
+        Assert.Empty(picker.OtherItems);
+        picker.Filter = IasLibraryFilter.Body;
+        Assert.Same(card, Assert.Single(picker.OtherItems));
+        picker.Filter = IasLibraryFilter.Vpk;
+        Assert.True(Assert.Single(picker.OtherItems).IsSelected);
+        File.WriteAllText(Path.Combine(dir, "model.glb"), "another");
+        var changed = await IasLibraryCandidateReader.InspectAsync(dir, default);
+        Assert.NotNull(changed.Error);
+        Assert.Throws<InvalidOperationException>(() => facts.Input.Verify(changed));
+    }
+
     // ---- 选择器逻辑 ----
 
     private static IasLibraryCandidate[] Sample() =>
@@ -180,7 +244,7 @@ public sealed class IasLibraryPickerTests : IDisposable
     [Theory]
     [InlineData(IasLibraryFilter.All, 6)]
     [InlineData(IasLibraryFilter.Current, 3)]
-    [InlineData(IasLibraryFilter.Standard, 3)]
+    [InlineData(IasLibraryFilter.Standard, 5)]
     [InlineData(IasLibraryFilter.Vpk, 2)]
     [InlineData(IasLibraryFilter.Body, 1)]
     public void SegmentFilterNarrowsBothGroups(IasLibraryFilter filter, int expected)
@@ -244,7 +308,7 @@ public sealed class IasLibraryPickerTests : IDisposable
         model.Filter = IasLibraryFilter.Vpk;
         Assert.Equal(["可露凯婚纱"], Names(model.CurrentItems.Concat(model.OtherItems)));
         model.Filter = IasLibraryFilter.Standard;
-        Assert.True(model.IsEmpty);
+        Assert.Single(model.CurrentItems);
     }
 
     [Fact]

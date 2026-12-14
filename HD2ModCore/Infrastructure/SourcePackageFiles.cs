@@ -32,7 +32,7 @@ public static class SourcePackageFiles
 		}
 	}
 
-	private static bool IsVolume(string path)
+	public static bool IsVolume(string path)
 	{
 		var stem = Path.GetFileNameWithoutExtension(path);
 		return IsVpk(path) && stem.Length > 4

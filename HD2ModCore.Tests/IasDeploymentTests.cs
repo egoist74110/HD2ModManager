@@ -712,6 +712,71 @@ public sealed class IasDeploymentTests
 		Assert.Equal(prompts[0].Options.Select(item => item.Key), prompts[1].Preselected);
 	}
 
+	[Theory]
+	[InlineData(true, "avatar.zip")]
+	[InlineData(true, "addon.gma")]
+	[InlineData(true, "model.vpk")]
+	[InlineData(false, "avatar.zip")]
+	[InlineData(false, "addon.gma")]
+	[InlineData(false, "model.vpk")]
+	public async Task LibrarySourceDispatchUsesOriginalAlongsideOrdinaryPatches(bool official, string filename)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var inspected = new List<IasInputContents>();
+		var module = official ? (await OfficialAsync(fixture)).Module :
+			new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http)
+			{
+				Probe = new(fixture.Game, fixture.Root, items => inspected.AddRange(items), (_, _, _, _) => { }, _ => { })
+			};
+		var folder = Path.Combine(fixture.Root, "plain");
+		ZipFile.ExtractToDirectory(fixture.Pair[0], folder);
+		var imported = await fixture.Service.ImportLibraryModAsync(folder, "库里的护甲", default);
+		var node = (await fixture.Service.LoadModsAsync(default)).Nodes[new(imported.ModId)];
+		var dir = Path.Combine(fixture.Paths.ModsDirectory, node.RelativePath);
+		var original = Path.Combine(dir, filename);
+		if (filename.EndsWith(".zip", StringComparison.Ordinal))
+		{
+			using var zip = ZipFile.Open(original, ZipArchiveMode.Create);
+			Write(zip, "avatar/model.pmx", "mock");
+		}
+		else if (filename.EndsWith(".gma", StringComparison.Ordinal)) WriteEmptyGma(original);
+		else
+		{
+			using var vpk = new IasVpkDropTests();
+			File.Copy(vpk.WriteModel("bill", 3), original);
+		}
+		File.WriteAllText(Path.Combine(dir, "vpk2patch.json"), JsonSerializer.Serialize(new
+			{ patches = new[] { new { name = filename, kind = "model" } } }));
+		var facts = await HD2ModManager.Services.Ias.IasLibraryCandidateReader.InspectAsync(dir, default);
+		Assert.Null(facts.Error);
+		Assert.True(facts.HasRootPatches);
+		Assert.Equal([original], facts.Files);
+		var selected = Assert.Single(await module.GetConvertibleLibraryModsAsync(default),
+			item => item.ModId == imported.ModId.ToString("D"));
+		Assert.Null(selected.UnavailableReason);
+		Assert.Contains(filename, selected.ConfirmationText);
+		selected.Input!.Verify(facts);
+		var result = await module.AddLibraryModAsync(fixture.Service, fixture.Paths, official, node, facts, dir,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default,
+			new(null, null) { Error = "测试在分配装备前停止" }, (_, _) => Task.CompletedTask);
+		if (official)
+		{
+			Assert.True(result.Success, result.Message);
+			var request = Assert.Single(fixture.Packaged);
+			Assert.Equal(original, request.Input);
+			Assert.Equal(filename.EndsWith(".vpk", StringComparison.Ordinal) ? "L4d2Vpk" : "SourceModel", request.Kind.ToString());
+		}
+		else
+		{
+			Assert.False(result.Success);
+			Assert.Contains("测试在分配装备前停止", result.Message);
+			var item = Assert.Single(inspected);
+			Assert.Empty(item.Main);
+			Assert.Equal(original, Assert.Single(item.Sources.Concat(item.Vpks)));
+		}
+		Assert.True(File.Exists(original));
+	}
+
 	[Fact]
 	public async Task OfficialAddFromTheLibraryConvertsTheLibraryEntryItselfAndFallsBackToPackaging()
 	{
@@ -726,7 +791,7 @@ public sealed class IasDeploymentTests
 		var facts = await HD2ModManager.Services.Ias.IasLibraryCandidateReader.InspectAsync(dir, default);
 		fixture.Worker.ConvertFailure = inputs => inputs.Companion is null ? "使用私有部件编号的模型请选择配套 IAS 骨骼包" : null;
 
-		var result = await module.AddLibraryModInOfficialModeAsync(fixture.Service, fixture.Paths, node, facts, dir,
+		var result = await module.AddLibraryModAsync(fixture.Service, fixture.Paths, true, node, facts, dir,
 			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null, (_, _) => Task.CompletedTask);
 
 		Assert.True(result.Success, result.Message);

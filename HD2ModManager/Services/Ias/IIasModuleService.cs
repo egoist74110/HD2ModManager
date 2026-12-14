@@ -56,7 +56,7 @@ public interface IIasModuleService
     Task<IasOperationResult> TurnOffManagerFeaturesAsync(bool physics, bool builtInLua, CancellationToken ct);
     Task<IasOperationResult> AddAsync(IReadOnlyList<string> paths, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null);
-    Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,
+    Task<IasOperationResult> AddFromLibraryAsync(IasLibraryCandidate selected, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null);
     Task<IasOperationResult> RemoveCharacterAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct);
     Task<IasOperationResult> ConvertToStandardModAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct,
@@ -131,7 +131,16 @@ public sealed record IasLibraryCandidate(string ModId, string Name, string? Thum
     /// <summary>不为 null 表示不能转换；文字就是给用户看的原因。</summary>
     public string? UnavailableReason { get; init; }
 
+    internal IasLibraryInput? Input { get; init; }
     public bool IsConvertible => UnavailableReason is null;
+    public bool IsBody => Input?.IsBody ?? Source == IasLibrarySource.CustomModel;
+    public bool HasOriginal => Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel;
+    public bool MissingOriginal => Input?.MissingOriginal == true;
+    public string ActionText => UnavailableReason ?? (MissingOriginal ? "未找到原件，使用补丁" :
+        HasOriginal ? $"使用 {(Source == IasLibrarySource.L4d2Vpk ? "VPK" : SourceText)} 原件转换" : "使用普通 Mod 补丁");
+
+    public string ConfirmationText => Input is not { Files.Count: > 0 } ? ActionText :
+        $"{ActionText}\n{string.Join("、", Input.Files.Select(System.IO.Path.GetFileName))}";
 
     public string SourceText => Source switch
     {

@@ -6,6 +6,7 @@ using System.Text;
 using HD2GameItemAssets;
 using HD2ModAdaptation.Analysis;
 using HD2ModAdaptation.PatchReconstruction.Lua;
+using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Ias;
 using HD2ModCore.Infrastructure;
@@ -417,6 +418,19 @@ public sealed class IasModuleService(
                 IasDeploymentService.DescribeConflicts(IasDeploymentService.ConflictsFor(id, archives, scan.Occupants), equipment)?.Hint;
         }, ct);
 
+    private static async Task<string?> ReadArmorAsync(ModNode node, StoragePaths paths, IModInformationCenter center,
+        ModAssetSummaryProjector projector, CancellationToken ct)
+    {
+        var assets = await center.RequestAssetInventoryAsync(node, paths.ModsDirectory,
+            new(ModInformationKind.AssetInventory, "IAS"), ct).ConfigureAwait(false);
+        if (assets.Data is null) return null;
+        var summary = await projector.ProjectAsync(node, assets.Data, ct).ConfigureAwait(false);
+        var names = summary.TargetGroups.Where(group => group.Category.Equals("Armor", StringComparison.OrdinalIgnoreCase) ||
+            group.Category.Equals("护甲", StringComparison.Ordinal)).SelectMany(group => group.Items)
+            .Select(item => item.DisplayName).Distinct(StringComparer.Ordinal).ToArray();
+        return names.Length switch { 0 => null, 1 => names[0] ?? "护甲", _ => $"{names[0]} 等 {names.Length} 件" };
+    }
+
     public async Task<IReadOnlyList<IasLibraryCandidate>> GetConvertibleLibraryModsAsync(CancellationToken ct)
     {
         var paths = getPaths();
@@ -426,7 +440,7 @@ public sealed class IasModuleService(
         var official = service.FindOfficialBootstrap(snapshot) is not null;
         if (official)
         {
-            foreach (var role in service.ReadOfficialRoles(snapshot, ct).Where(role => role.Converted))
+            foreach (var role in service.ReadOfficialRoles(snapshot, ct))
             {
                 roleMods.Add(role.SourceId);
                 roleMods.Add(role.Mod.Id.Value);
@@ -445,30 +459,35 @@ public sealed class IasModuleService(
         foreach (var node in snapshot.Nodes.Values.Where(node => node.Metadata.Kind == ModNodeKind.Standard))
         {
             ct.ThrowIfCancellationRequested();
-            var dir = Path.Combine(paths.ModsDirectory, node.RelativePath);
+            var dir = IasFileTree.Under(paths.ModsDirectory, node.RelativePath);
             var facts = await IasLibraryCandidateReader.InspectAsync(dir, ct).ConfigureAwait(false);
             var reason = node.Id.Value == managed ? IasLibraryCandidateReader.ManagedModReason
                 : roleMods.Contains(node.Id.Value) ? IasLibraryCandidateReader.AlreadyRoleReason
                 : IasLibraryCandidateReader.UnavailableReason(facts);
             string? armor = facts.WardrobeTargetItemId is { } item ? catalog?.NameOf(item) : null;
-            if (facts.Source == IasLibrarySource.Standard)
+            if (!facts.UsesOriginal && reason is null)
             {
-                var assets = await center.RequestAssetInventoryAsync(node, paths.ModsDirectory,
-                    new(ModInformationKind.AssetInventory, "IAS"), ct).ConfigureAwait(false);
-                if (assets.Data is null) continue;
-                var summary = await projector.ProjectAsync(node, assets.Data, ct).ConfigureAwait(false);
-                var armors = summary.Assets.Where(asset => asset.ArchiveCategory.Equals("Armor", StringComparison.OrdinalIgnoreCase) ||
-                    asset.ArchiveCategory.Equals("护甲", StringComparison.Ordinal)).ToArray();
-                if (armors.Length == 0) continue;
-                var names = armors.Select(asset => asset.ArchiveDisplayName).Where(name => !string.IsNullOrWhiteSpace(name))
-                    .Distinct(StringComparer.Ordinal).ToArray();
-                armor = names.Length switch { 0 => null, 1 => names[0], _ => $"{names[0]} 等 {names.Length} 件" };
+                try
+                {
+                    armor = await ReadArmorAsync(node, paths, center, projector, ct).ConfigureAwait(false);
+                    if (armor is null)
+                    {
+                        if (!facts.HasConversionReport && !facts.IsBody) continue;
+                        reason = facts.HasConversionReport ? IasLibraryCandidateReader.MissingVpkReason :
+                            IasLibraryCandidateReader.CustomModelReason;
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    reason = "读取护甲补丁失败：" + ex.Message;
+                }
             }
             var options = node.Children.Count(child => snapshot.Nodes.TryGetValue(child, out var childNode) &&
                 childNode.Metadata.Kind == ModNodeKind.Option);
             var candidate = new IasLibraryCandidate(node.Id.Value.ToString("D"), node.Metadata.Name,
                 ModIconLocator.TryResolve(dir), "") with
             {
+                Input = facts.Input,
                 Source = facts.Source,
                 SourceFormat = facts.SourceFormat,
                 InActiveProfile = active.Contains(node.Id.Value),
@@ -771,6 +790,7 @@ public sealed class IasModuleService(
             return new(false, halfDropHint, []);
 
         var (conversions, noModels) = PlanDropConversions(inputs.Except(direct), origins, libraryName, warnings, progress, ct);
+        if (verifyLibrary is not null) VerifyLibraryConversion(paths, direct, conversions);
         var prepareTargets = new Lazy<Task<(string? Sdk, Exception? Error, IasVpkTargetCatalog? Catalog, IasVpkTargets? Targets)>>(
             () => PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct));
 
@@ -1016,7 +1036,8 @@ public sealed class IasModuleService(
         {
             progress.Report(new($"正在检查外观并试转「{name}」…", null, null, true));
             var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(sourceId, true, officialDirectory, ct,
-                IasDeploymentService.OrdinaryOrigin).ConfigureAwait(false);
+                IasDeploymentService.OrdinaryOrigin, selectedPatchDirectory: librarySource != null && rootPatchesOnly ? input : null,
+                verifySelection: librarySource != null ? verify : null).ConfigureAwait(false);
             return warning is null ? [] : [warning];
         }
         catch (Exception error) when (error is not OperationCanceledException && NeedsCompanion(error.Message))
@@ -1112,22 +1133,55 @@ public sealed class IasModuleService(
         finally { IasFileTree.Delete(stage); }
     }
 
-    /// <summary>「从库里选」在 2.0 下的入口：库里的源模型 Mod 走源模型流程，普通护甲 Mod 直接以库条目为源转换。</summary>
-    internal async Task<IasOperationResult> AddLibraryModInOfficialModeAsync(IasDeploymentService service, StoragePaths storage,
+    /// <summary>「从库里选」在两种模式下的共同入口：库里的源模型 Mod 走源模型流程，普通护甲 Mod 直接以库条目为源转换。</summary>
+    internal async Task<IasOperationResult> AddLibraryModAsync(IasDeploymentService service, StoragePaths storage, bool official,
         ModNode node, IasLibraryModFacts facts, string input, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets, Func<LibrarySnapshot, CancellationToken, Task> verifyNode)
     {
-        if (facts.Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel)
+        if (facts.Error is not null) throw new InvalidOperationException(facts.Error);
+        if (facts.UsesOriginal)
         {
-            var sources = facts.Source == IasLibrarySource.L4d2Vpk ? facts.SourceVpks : facts.SourcePackages ?? facts.SourceVpks;
-            var result = await AddInOfficialModeAsync(service, storage, sources, progress, ct, vpkTargets,
-                node.Metadata.Name, verifyNode).ConfigureAwait(false);
-            return result with { Message = result.Success ? "角色已转换并启用。" : result.Message };
+            var sources = facts.SourcePackages ?? facts.SourceVpks;
+            var result = official
+                ? await AddInOfficialModeAsync(service, storage, sources, progress, ct, vpkTargets,
+                    node.Metadata.Name, verifyNode).ConfigureAwait(false)
+                : await AddDroppedAsync(service, storage, sources, progress, ct, vpkTargets,
+                    node.Metadata.Name, verifyNode).ConfigureAwait(false);
+            return result.Success ? result with { Message = official ? "角色已转换并启用。" : "角色已转换并安装到 IAS。" } : result;
         }
-        var officialDirectory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
-        var warnings = await ConvertOfficialPatchAsync(service, storage, officialDirectory, input, node.Metadata.Name, null,
-            facts.Source == IasLibrarySource.CustomModel, progress, verifyNode, ct, node.Id).ConfigureAwait(false);
-        return new(true, "角色已转换并启用。", warnings);
+        var officialDirectory = official ? await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false) : null;
+        return await ConvertLibraryPatchesAsync(service, storage, node, facts, input, progress, ct, verifyNode,
+            officialDirectory).ConfigureAwait(false);
+    }
+
+    private async Task<IasOperationResult> ConvertLibraryPatchesAsync(IasDeploymentService service, StoragePaths storage,
+        ModNode node, IasLibraryModFacts facts, string input, IProgress<IasPageProgress> progress, CancellationToken ct,
+        Func<LibrarySnapshot, CancellationToken, Task> verifyNode, string? officialDirectory)
+    {
+        // 只有原生普通包声明的选项走原清单流程。其余只暂存已核对的载荷，避免递归纳入备份或重复的生成层。
+        var scoped = facts.IsBody || facts.HasConversionReport ||
+            !File.Exists(Path.Combine(input, "manifest.json")) && (officialDirectory is null || node.Children.Count == 0);
+        var stage = ConversionStage(storage);
+        try
+        {
+            var patchInput = scoped ? PreparePatchInput(facts.Files.ToDictionary(file => Path.GetFileName(file),
+                StringComparer.OrdinalIgnoreCase), stage, ct) : input;
+            if (officialDirectory is not null)
+            {
+                var warnings = await ConvertOfficialPatchAsync(service, storage, officialDirectory, patchInput,
+                    node.Metadata.Name, null, scoped, progress, verifyNode, ct, node.Id).ConfigureAwait(false);
+                return new(true, "角色已转换并启用。", warnings);
+            }
+            var origin = await IasSourceStamp.CaptureAsync(input, "模组库中的普通 Mod", ct).ConfigureAwait(false);
+            var legacyWarnings = await ConvertAndAddAsync(service, storage, patchInput, IasDropItemKind.PatchMod,
+                progress, ct, node.Metadata.Name, verifyOrigin: async (current, token) =>
+                {
+                    await verifyNode(current, token).ConfigureAwait(false);
+                    await origin.VerifyAsync(token).ConfigureAwait(false);
+                }, rootPatchesOnly: scoped).ConfigureAwait(false);
+            return new(true, "角色已转换并安装到 IAS。", legacyWarnings);
+        }
+        finally { IasFileTree.Delete(stage); }
     }
 
     /// <summary>
@@ -1141,12 +1195,14 @@ public sealed class IasModuleService(
         EnsureEnabledForAdd(service, await service.LoadModsAsync(ct).ConfigureAwait(false));
         using var workspace = new IasDropWorkspace();
         var (inputs, origins) = await ReadDropInputsAsync(workspace, paths, progress, ct).ConfigureAwait(false);
+        Probe?.Inspected(inputs);
         var (direct, halfDropHint) = PartitionDirectInputs(inputs);
         if (halfDropHint is not null && direct.Count == inputs.Count)
             return new(false, halfDropHint, []);
 
         var warnings = new List<string>();
         var (conversions, noModels) = PlanDropConversions(inputs.Except(direct), origins, libraryName, warnings, progress, ct);
+        if (verifyLibrary is not null) VerifyLibraryConversion(paths, direct, conversions);
         var prepareTargets = new Lazy<Task<(string? Sdk, Exception? Error, IasVpkTargetCatalog? Catalog, IasVpkTargets? Targets)>>(
             () => PrepareVpkTargetsAsync(service, storage, vpkTargets, progress, ct));
 
@@ -1208,6 +1264,20 @@ public sealed class IasModuleService(
             Message = halfDropHint,
             Warnings = result.Warnings.Contains(result.Message) ? result.Warnings : [result.Message, .. result.Warnings]
         };
+    }
+
+    // 防止读取期间换包导致共享拖入流程重新分类，或在分组时丢失已确认的材质。
+    private static void VerifyLibraryConversion(IReadOnlyList<string> paths, IReadOnlyList<IasInputContents> direct,
+        IReadOnlyList<DropConversion> conversions)
+    {
+        if (direct.Count != 0 || conversions.Count != 1 || paths.Count == 0)
+            throw new InvalidOperationException(IasLibraryInput.Changed);
+        var conversion = conversions[0];
+        var expected = SourcePackageFiles.IsVpk(paths[0]) ? IasDropItemKind.L4d2Vpk : IasDropItemKind.SourceModel;
+        // 散装 PMX 在工作目录打成 ZIP 后才交给转换器。
+        if (conversion.Kind != expected || !PmxSourcePackage.IsLooseModel(paths[0]) &&
+            !paths.SequenceEqual(conversion.MaterialVpks.Prepend(conversion.Path), StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException(IasLibraryInput.Changed);
     }
 
     /// <summary>逐个记录拖入源并识别 / 解包，1.x 与 2.0 共用。</summary>
@@ -1408,8 +1478,12 @@ public sealed class IasModuleService(
     }
 
     internal static (IReadOnlyList<VpkModelGroup> Groups, string? NoModelsMessage) PlanDroppedVpks(
-        IReadOnlyList<string> paths, List<string> warnings)
+        IReadOnlyList<string> paths, List<string> warnings) => PlanDroppedVpks(paths, warnings, out _);
+
+    internal static (IReadOnlyList<VpkModelGroup> Groups, string? NoModelsMessage) PlanDroppedVpks(
+        IReadOnlyList<string> paths, List<string> warnings, out bool onlyMaterials)
     {
+        onlyMaterials = false;
         var plan = VpkImportPlanner.Plan(paths);
         var byPath = plan.Candidates.ToDictionary(c => c.VpkPath, StringComparer.OrdinalIgnoreCase);
         var groups = new List<VpkModelGroup>();
@@ -1446,7 +1520,7 @@ public sealed class IasModuleService(
         }
         if (groups.Count != 0)
             return (groups, null);
-        var onlyMaterials = plan.Candidates.All(candidate => !candidate.HasModelContent
+        onlyMaterials = plan.Candidates.All(candidate => !candidate.HasModelContent
             && candidate.Kind is VpkImportKind.Material or VpkImportKind.ComponentSwitch or VpkImportKind.MaterialVariant);
         return ([], onlyMaterials
             ? "拖入的 VPK 只有材质包，没有角色模型。请将模型 VPK 一并拖入。"
@@ -1637,60 +1711,42 @@ public sealed class IasModuleService(
         }
     }
 
-    public Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,
+    public Task<IasOperationResult> AddFromLibraryAsync(IasLibraryCandidate selected, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null) =>
         ExecuteAsync("从 Mod 库添加 IAS 角色", progress, ct, async (service, paths) =>
         {
             var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
             var official = service.FindOfficialBootstrap(snapshot) is not null;
-            // 已有的角色（已转换或库里的 1.x 角色）只是启用；其它库 Mod 是新转换，走下面的 2.0 流程。
-            if (official && Guid.TryParse(modId, out var officialSource) &&
-                service.ReadOfficialRoles(snapshot, ct).Any(role => role.SourceId == officialSource))
-                return new(true, await service.SetOfficialRoleEnabledAsync(officialSource, true,
-                    getOfficialDirectory?.Invoke(), ct).ConfigureAwait(false), []);
             if (!official) EnsureEnabledForAdd(service, snapshot);
-            if (!Guid.TryParse(modId, out var id) || !snapshot.Nodes.TryGetValue(new(id), out var node) ||
+            if (!selected.IsConvertible || selected.Input is not { } expected ||
+                !Guid.TryParse(selected.ModId, out var id) || !snapshot.Nodes.TryGetValue(new(id), out var node) ||
                 node.Metadata.Kind != ModNodeKind.Standard || service.ManagedModId == id ||
-                service.GetRoles().Any(role => role.ModIds.Contains(id)))
-                throw new InvalidOperationException("找不到可转换的 Mod。");
-            var input = Path.Combine(paths.ModsDirectory, node.RelativePath);
+                service.GetRoles().Any(role => role.ModIds.Contains(id)) ||
+                official && service.ReadOfficialRoles(snapshot, ct).Any(role => role.SourceId == id || role.Mod.Id.Value == id))
+                throw new InvalidOperationException(IasLibraryInput.Changed);
+            var input = IasFileTree.Under(paths.ModsDirectory, node.RelativePath);
             var facts = await IasLibraryCandidateReader.InspectAsync(input, ct).ConfigureAwait(false);
-            if (IasLibraryCandidateReader.UnavailableReason(facts) is { } unavailable)
-                throw new InvalidOperationException($"「{node.Metadata.Name}」{unavailable}。");
+            expected.Verify(facts);
+            if (!facts.UsesOriginal)
+            {
+                await using var reader = CoreServices.CreateModInformationReader();
+                await using var center = CoreServices.CreateModInformationCenter(paths, reader);
+                if (await ReadArmorAsync(node, paths, center, CoreServices.CreateModAssetSummaryProjector(paths, center), ct)
+                    .ConfigureAwait(false) is null) throw new InvalidOperationException(IasLibraryInput.Changed);
+            }
 
-            Task VerifyNode(LibrarySnapshot current)
+            async Task VerifyNode(LibrarySnapshot current, CancellationToken token)
             {
                 if (!current.Nodes.TryGetValue(new(id), out var currentNode) ||
                     currentNode.RelativePath != node.RelativePath || currentNode.Metadata.Name != node.Metadata.Name ||
                     currentNode.Metadata.CreatedUtc != node.Metadata.CreatedUtc ||
                     currentNode.Metadata.ModifiedUtc != node.Metadata.ModifiedUtc)
-                    throw new InvalidOperationException("转换期间模组库中的源 Mod 已移除或改动，请重新选择。");
-                return Task.CompletedTask;
+                    throw new InvalidOperationException(IasLibraryInput.Changed);
+                expected.Verify(await IasLibraryCandidateReader.InspectAsync(input, token).ConfigureAwait(false));
             }
 
-            if (official)
-                return await AddLibraryModInOfficialModeAsync(service, paths, node, facts, input, progress, ct, vpkTargets,
-                    async (current, _) => await VerifyNode(current).ConfigureAwait(false)).ConfigureAwait(false);
-
-            // 求生 VPK 导入的 Mod：直接用原 VPK 走求生 VPK 转换（含同目录里的材质 VPK），与拖入 VPK 同一条流程。
-            // 其它源模型（GMod / PMX / GLB / VRChat …）同理，直接用根上的源文件。
-            if (facts.Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel)
-            {
-                var sources = facts.Source == IasLibrarySource.L4d2Vpk ? facts.SourceVpks : facts.SourcePackages ?? facts.SourceVpks;
-                var result = await AddDroppedAsync(service, paths, sources, progress, ct, vpkTargets,
-                    node.Metadata.Name, (current, _) => VerifyNode(current)).ConfigureAwait(false);
-                return result with { Message = result.Success ? "角色已转换并安装到 IAS。" : result.Message };
-            }
-
-            var origin = await IasSourceStamp.CaptureAsync(input, "模组库中的普通 Mod", ct).ConfigureAwait(false);
-            // 素体 Mod 的目录里还有 sectional/、Overwrite/ 两份转换产物，补丁重名；只用根上的原始补丁。
-            var warnings = await ConvertAndAddAsync(service, paths, input, IasDropItemKind.PatchMod, progress, ct, node.Metadata.Name,
-                verifyOrigin: async (current, token) =>
-                {
-                    await VerifyNode(current).ConfigureAwait(false);
-                    await origin.VerifyAsync(token).ConfigureAwait(false);
-                }, rootPatchesOnly: facts.Source == IasLibrarySource.CustomModel).ConfigureAwait(false);
-            return new(true, "角色已转换并安装到 IAS。", warnings);
+            return await AddLibraryModAsync(service, paths, official, node, facts, input, progress, ct,
+                vpkTargets, VerifyNode).ConfigureAwait(false);
         });
 
     private static void EnsureEnabledForAdd(IasDeploymentService service, LibrarySnapshot snapshot)

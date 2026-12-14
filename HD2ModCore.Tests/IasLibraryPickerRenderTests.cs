@@ -143,10 +143,11 @@ public sealed class IasLibraryPickerRenderTests
             { Source = IasLibrarySource.L4d2Vpk, MaterialPackCount = 2, Number = "2606520120", InActiveProfile = true },
         new("c", "Eku", covers[2], "普通 Mod")
             { ArmorName = "DP-8", InActiveProfile = true, UnavailableReason = IasLibraryCandidateReader.AlreadyRoleReason },
-        new("d", "尘白-胧嫣原皮换 O-3 甲", covers[3], "普通 Mod") { ArmorName = "O-3", OptionCount = 3, Number = "AR479939" },
-        new("e", "泳装", covers[4], "求生 VPK") { Source = IasLibrarySource.L4d2Vpk, MaterialPackCount = 1 },
+        new("d", "尘白-胧嫣原皮换 O-3 甲", covers[3], "普通 Mod") { Input = new(IasLibrarySource.Standard, false, true, null, ["armor.patch_0"]), ArmorName = "O-3", OptionCount = 3, Number = "AR479939" },
+        new("e", "泳装", covers[4], "PMX") { Source = IasLibrarySource.SourceModel, SourceFormat = "PMX",
+            Input = new(IasLibrarySource.SourceModel, true, false, "PMX", ["角色.zip"]) },
         new("f", "自定义素体", covers[5], "素体")
             { Source = IasLibrarySource.CustomModel, UnavailableReason = IasLibraryCandidateReader.CustomModelReason },
-        new("g", "布莱默顿", null, "普通 Mod") { ArmorName = "DP-8" },
+        new("g", "布莱默顿", null, "GMod") { Source = IasLibrarySource.SourceModel, SourceFormat = "GMod" },
     ];
 }

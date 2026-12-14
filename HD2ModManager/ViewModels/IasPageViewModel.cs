@@ -1013,14 +1013,16 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var targets = RequestedTargets();
         await QueueManyAsync(selected.Where(item => item.IsConvertible).DistinctBy(item => item.ModId)
             .Select(item => new QueuedWork("从 Mod 库添加 IAS 角色", item.Name, ["library:" + item.ModId],
-                (progress, ct) => service.AddFromLibraryAsync(item.ModId, progress, ct, targets))).ToArray(),
+                (progress, ct) => service.AddFromLibraryAsync(item, progress, ct, targets), item)).ToArray(),
             work => new("转为 IAS 并安装", work.Count == 1
-                ? $"把「{work[0].Name}」加入队列，转换为 IAS 角色并安装？"
-                : $"把 {work.Count} 个 Mod 加入队列，转换为 IAS 角色并安装？", "加入队列"));
+                ? $"把「{work[0].Name}」加入队列，转换为 IAS 角色并安装？\n{work[0].LibraryItem!.ConfirmationText}"
+                : $"把 {work.Count} 个 Mod 加入队列，转换为 IAS 角色并安装？\n" +
+                  string.Join("\n", work.OrderByDescending(w => w.LibraryItem!.MissingOriginal)
+                      .Select(w => $"{w.Name} · {w.LibraryItem!.ConfirmationText}")), "加入队列"));
     }
 
     private readonly record struct QueuedWork(string Operation, string Name, string[] Keys,
-        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> Execute);
+        Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> Execute, IasLibraryCandidate? LibraryItem = null);
 
     private Task QueueAsync(string operation, string name, string[] keys,
         IasConfirmation? confirmation, Func<IProgress<IasPageProgress>, CancellationToken, Task<IasOperationResult>> execute)

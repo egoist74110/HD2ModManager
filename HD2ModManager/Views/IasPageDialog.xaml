@@ -6,7 +6,9 @@
         WindowStartupLocation="CenterOwner" Background="{StaticResource SurfaceCard}">
     <StackPanel Margin="20,18,20,16" Width="420">
         <StackPanel x:Name="ConfirmationPanel" Visibility="Collapsed">
-            <TextBlock x:Name="ConfirmationText" TextWrapping="Wrap" FontSize="14" LineHeight="21" Foreground="{StaticResource TextPrimary}"/>
+            <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="ConfirmationText" TextWrapping="Wrap" FontSize="14" LineHeight="21" Foreground="{StaticResource TextPrimary}"/>
+            </ScrollViewer>
             <CheckBox x:Name="ConfirmationOption" IsChecked="False" Style="{StaticResource AppToggleSwitch}" Margin="0,12,0,0"/>
         </StackPanel>
 

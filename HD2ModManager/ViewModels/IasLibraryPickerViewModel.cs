@@ -15,13 +15,17 @@ public sealed class IasLibraryPickerItem(IasLibraryCandidate candidate) : BaseVi
     public string? ThumbnailPath => Candidate.ThumbnailPath;
     public string SourceText => Candidate.SourceText;
     public IasLibrarySource Source => Candidate.Source;
-    public string MetaText => Candidate.MetaText;
+    public string ActionText => Candidate.ActionText;
+    public bool ShowWarning => Candidate.MissingOriginal || !IsConvertible;
+    public string MetaText => string.Join(" · ", new[] { Candidate.IsBody ? "素体" : "普通 Mod",
+        Candidate.HasMeta ? Candidate.MetaText : null, Number }.OfType<string>());
     public bool HasMeta => Candidate.HasMeta;
     public string? Number => Candidate.Number;
     public bool HasNumber => !string.IsNullOrEmpty(Candidate.Number);
     public bool IsConvertible => Candidate.IsConvertible;
     public string? UnavailableReason => Candidate.UnavailableReason;
-    public string ToolTipText => HasNumber ? $"{Name}\n编号 {Number}" : Name;
+    public string ToolTipText => string.Join("\n", new[] { Name, HasNumber ? $"编号 {Number}" : null,
+        ActionText, MetaText }.OfType<string>().Concat(Candidate.Input?.Files ?? []));
 
     public bool IsSelected
     {
@@ -143,10 +147,10 @@ public sealed class IasLibraryPickerViewModel : BaseViewModel
         var inFilter = Filter switch
         {
             IasLibraryFilter.Current => candidate.InActiveProfile,
-            IasLibraryFilter.Standard => candidate.Source == IasLibrarySource.Standard,
+            IasLibraryFilter.Standard => !candidate.IsBody,
             // 页签「源模型」：求生 VPK 与 GMod / PMX / GLB / VRChat 等源文件导入的 Mod。
-            IasLibraryFilter.Vpk => candidate.Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel,
-            IasLibraryFilter.Body => candidate.Source == IasLibrarySource.CustomModel,
+            IasLibraryFilter.Vpk => candidate.HasOriginal && candidate.IsConvertible,
+            IasLibraryFilter.Body => candidate.IsBody,
             _ => true,
         };
         return inFilter && candidate.Matches(SearchText);

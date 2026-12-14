@@ -200,11 +200,11 @@ internal sealed class FakeIasModuleService : IIasModuleService
         });
     }
 
-    public Task<IasOperationResult> AddFromLibraryAsync(string modId, IProgress<IasPageProgress> progress, CancellationToken ct,
+    public Task<IasOperationResult> AddFromLibraryAsync(IasLibraryCandidate selected, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null)
         => CompleteAsync("正在转换并安装角色…", progress, ct, () =>
         {
-            var candidate = Candidates.FirstOrDefault(item => item.ModId == modId);
+            var candidate = Candidates.FirstOrDefault(item => item.ModId == selected.ModId);
             if (candidate is null) return new(false, "找不到要转换的 Mod。", []);
             AddCharacter(candidate.Name, IasCharacterSource.PatchMod);
             return new(true, $"已添加角色：{candidate.Name}", []);

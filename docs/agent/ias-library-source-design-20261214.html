@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>从库里选 Mod 转 IAS · 交互设计稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1f6;color:#1b2b44;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif}
+main{width:min(620px,96vw);margin:4vh auto}header,footer,nav,.row,.card{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between;margin:0 4px 12px;color:#60728a;font-size:12px;letter-spacing:1px}
+article,dialog{background:white;border:1px solid #d9e1ea;border-radius:14px;box-shadow:0 18px 60px #29486717;overflow:hidden}
+section,footer{padding:18px 20px}section{padding-bottom:10px}h1{font-size:17px;margin:0 0 3px}
+small,p,.meta{color:#65748a;font-size:12px;margin:0}button,input{font:inherit;color:inherit;border:1px solid #d9e1ea;border-radius:7px;padding:8px 12px;background:white}
+button{cursor:pointer}button:hover:not(:disabled){border-color:#3973df}button:disabled{cursor:default;opacity:.6}
+input{width:100%;margin:16px 0 10px}nav{background:#f0f3f7;padding:3px;border-radius:8px;gap:2px}
+nav button{background:transparent;border:0;flex:1;font-size:13px;padding:6px 0}nav [aria-pressed=true]{background:white;color:#175ccc;box-shadow:0 1px 4px #1d395526;font-weight:600}
+#library{height:360px;overflow:auto;padding:0 20px 16px;scrollbar-width:thin}
+h2{font-size:13px;margin:10px 0 8px}h2 small{margin-left:6px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.card{position:relative;text-align:left;padding:12px 9px;min-height:94px}.cover{background:linear-gradient(150deg,hsl(var(--h) 45% 78%),hsl(var(--h) 45% 33%));width:54px;height:66px;border-radius:6px;display:grid;place-items:center;color:white;font:600 23px Georgia;flex:none}
+.info{min-width:0;flex:1}.info>*{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.info b{padding-right:19px}
+.route{font-size:12px;color:#047065;font-weight:600;margin:4px 0}.patch{color:#40577f}.warn{color:#a25200}
+.card[aria-pressed=true]{border-color:#2965d7;background:#f3f7ff;box-shadow:inset 0 0 0 1px #2965d7}
+.check{position:absolute;right:9px;top:12px;height:16px;width:16px;line-height:15px;border:1px solid #bdcbe0;border-radius:50%;text-align:center;font-size:11px}
+[aria-pressed=true] .check,.primary{background:#245ecc;color:white;border-color:#245ecc}
+footer{border-top:1px solid #e1e7ee;font-size:13px}footer span{margin-right:auto}
+aside{padding:14px 4px;min-height:60px;color:#536884;font-size:13px;overflow-wrap:anywhere}
+dialog{width:min(430px,92vw);padding:22px;color:inherit}dialog::backdrop{background:#12213b55}ul{padding-left:18px;max-height:45vh;overflow:auto}li{margin:10px 0}dialog .row{justify-content:flex-end;margin-top:20px}
+@media(max-width:560px){.grid{grid-template-columns:1fr}section,footer,#library{padding-inline:10px}footer{flex-wrap:wrap}nav button{font-size:12px}}
+</style>
+<main>
+<header><b>HD2 MOD MANAGER　/　IAS</b> 交互设计稿 · 示例库</header>
+<article>
+<section><h1>从库里选 Mod 转 IAS</h1>
+<p>优先使用原件。找不到原件时，会标明是否能用补丁转换。</p>
+<input type="search" id="query" aria-label="搜索名字或编号" placeholder="搜索名字或编号">
+<nav></nav></section>
+<div id="library"></div>
+<footer><span id="total" aria-live="polite"></span><button id="reset">取消</button><button id="install" class="primary">转为 IAS 并安装</button></footer>
+</article>
+<aside id="detail">悬停或聚焦卡片查看输入文件。此设计稿不会读取本机目录或安装文件。</aside>
+</main>
+<dialog><h1>确认转换来源</h1><ul></ul><p>模拟队列仅展示结果，不会安装到游戏。</p>
+<div class="row"><button id="back">返回修改</button><button class="primary" id="queue">加入队列</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const rows=[
+ ['晨雾','普通 Mod','VPK','mist.vpk、mist_color.vpk','1 个材质包',190],
+ ['夏日来信','素体','PMX','summer.pmx.zip','',338],
+ ['远星','普通 Mod','GMod','star.gma','TG-8',245],
+ ['琥珀','普通 Mod','','amber.patch_0','B-01',29],
+ ['赤霞','普通 Mod','','sunset.patch_0','替换护甲',9],
+ ['雪境','素体','','没有可用的原件或护甲补丁','',198],
+ ['极昼','普通 Mod','VRM','daylight.vrm','B-01',165],
+ ['夜巡','普通 Mod','GLB','night.glb','',269]
+].map(([name,type,format,file,meta,hue],i)=>({name,type,format,file,meta,hue,i,
+ number:'AR'+(1201+i),current:i<2,blocked:i===5,
+ route:format?'使用 '+format+' 原件转换':i===5?'缺少原件，暂不能转':i===3?'未找到原件，使用补丁':'使用普通 Mod 补丁'}));
+const filters=['全部','当前配置','普通 Mod','源模型','素体'],selected=new Set(),modal=$('dialog');
+let tab=0;
+function update(){
+ $('#total').textContent='已选 '+selected.size+' 个';
+ $('#install').disabled=!selected.size;
+ $('#install').textContent='转为 IAS 并安装'+(selected.size?' ('+selected.size+')':'');
+}
+function draw(){
+ $('nav').innerHTML=filters.map((f,i)=>'<button aria-pressed="'+(tab===i)+'">'+f+'</button>').join('');
+ $('nav').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{tab=i;draw()});
+ const q=$('#query').value.trim().toLowerCase();
+ const visible=rows.filter(r=>(r.name+' '+r.number).toLowerCase().includes(q)&&[true,r.current,r.type===filters[2],!!r.format,r.type===filters[4]][tab]);
+ const list=$('#library');list.replaceChildren();
+ for(const current of [true,false]){
+  const group=visible.filter(r=>r.current===current);if(!group.length)continue;
+  const title=document.createElement('h2');title.innerHTML=(current?'当前配置里的':'库里其他的')+'<small>'+group.length+'</small>';list.append(title);
+  const grid=document.createElement('div');grid.className='grid';list.append(grid);
+  for(const r of group){
+   const b=document.createElement('button');b.className='card';b.disabled=r.blocked;b.title=r.file;
+   b.innerHTML='<span class="cover" style="--h:'+r.hue+'">'+r.name[0]+'</span><span class="info"><b>'+r.name+'</b><span class="route '+(r.format?'':r.i===4?'patch':'warn')+'">'+r.route+'</span><span class="meta">'+[r.type,r.meta].filter(Boolean).join(' · ')+'</span></span><span class="check"></span>';
+   const mark=()=>{b.setAttribute('aria-pressed',selected.has(r));b.lastChild.textContent=selected.has(r)?'✓':''};
+   mark();b.onmouseenter=b.onfocus=()=>$('#detail').textContent=r.name+' · '+r.number+'　'+r.file;
+   b.onclick=()=>{selected.has(r)?selected.delete(r):selected.add(r);mark();update()};grid.append(b);
+  }
+ }
+ if(!visible.length)list.textContent='没找到，换个关键词试试';update();
+}
+$('#query').oninput=draw;
+$('#reset').onclick=()=>{tab=0;selected.clear();$('#query').value='';$('#detail').textContent='已清空选择';draw()};
+$('#install').onclick=()=>{$('ul').innerHTML=[...selected].map(r=>'<li>'+r.name+' · '+r.route+'<p>'+r.file+'</p></li>').join('');modal.showModal()};
+$('#back').onclick=()=>modal.close();
+$('#queue').onclick=()=>{modal.close();$('#detail').textContent='已模拟加入 '+selected.size+' 个任务。未执行实际安装。';selected.clear();draw()};
+draw();
+</script>
+</html>

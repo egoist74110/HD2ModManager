@@ -246,7 +246,8 @@ public sealed partial class IasDeploymentService
 
 	/// <summary>启停角色，并回传成功转换时的适配诊断供批量导入界面显示。</summary>
 	public async Task<(string Message, string? Warning)> SetOfficialRoleEnabledWithDiagnosticAsync(Guid source, bool enabled,
-		string? officialDirectory, CancellationToken token, string? origin = null)
+		string? officialDirectory, CancellationToken token, string? origin = null,
+		string? selectedPatchDirectory = null, Func<LibrarySnapshot, CancellationToken, Task>? verifySelection = null)
 	{
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
 		Guid? stamped = null;
@@ -259,6 +260,11 @@ public sealed partial class IasDeploymentService
 			if (!profile.Entries.Any(entry => entry.NodeId == bootstrap)) throw new InvalidOperationException("请先在当前配置启用 IAS。");
 			var next = snapshot;
 			var existing = ConvertedRoles(snapshot).FirstOrDefault(item => item.Source == source).Node;
+			if (verifySelection is not null)
+			{
+				await verifySelection(snapshot, token).ConfigureAwait(false);
+				if (existing is not null) throw new InvalidOperationException("转换来源已变化，请重新从库里选择。");
+			}
 			var reconverted = false;
 			// 成品是旧版 IAS 转换器生成的（官方修过材质、骨骼等问题）：从原模型重新转换，旧成品换掉。
 			// 原模型就是成品自己（直接导入的 2.0 成品包）时没有可重转的来源，保持原样。
@@ -292,7 +298,14 @@ public sealed partial class IasDeploymentService
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
 				var exporter = new ModExporter(_paths);
-				if (string.IsNullOrEmpty(companion) && exporter.GetAppearances(original, snapshot) is { } appearances)
+				if (selectedPatchDirectory is not null)
+				{
+					var model = Path.Combine(tx.Work, "selected-patches.zip");
+					ZipFile.CreateFromDirectory(selectedPatchDirectory, model);
+					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory,
+						tx.Backup, output, model, null, token).ConfigureAwait(false);
+				}
+				else if (string.IsNullOrEmpty(companion) && exporter.GetAppearances(original, snapshot) is { } appearances)
 				{
 					(chosen, conversionWarning) = await ConvertAppearanceAsync(exporter, appearances, original, snapshot,
 						officialDirectory, tx, output, token).ConfigureAwait(false);
@@ -303,6 +316,7 @@ public sealed partial class IasDeploymentService
 					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
 						companion, token).ConfigureAwait(false);
 				}
+				if (verifySelection is not null) await verifySelection(snapshot, token).ConfigureAwait(false);
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,
 					OfficialRoleTag + source.ToString("N"), null, token).ConfigureAwait(false);
 				next = imported.Snapshot;

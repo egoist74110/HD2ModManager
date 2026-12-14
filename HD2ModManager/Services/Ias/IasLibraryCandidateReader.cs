@@ -1,22 +1,39 @@
 using System.IO;
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HD2ModCore.Domain;
 using HD2ModCore.Ias;
 using HD2ModCore.Infrastructure;
+using HD2SourceModel;
 
 namespace HD2ModManager.Services.Ias;
 
-/// <summary>从磁盘上识别一个库内 Mod 的来源。</summary>
-/// <param name="Source">Standard 表示既没有来源 VPK 也不是素体，是否可转由资产内容决定。</param>
-/// <param name="SourceVpks">Mod 根上的来源 VPK，只有 L4d2Vpk 才非空。</param>
-/// <param name="HasConversionReport">根上有 vpk2patch.json：说明这个 Mod 是 VPK 转出来的。</param>
-/// <param name="SourceFormat">Source 为 SourceModel 时的格式名（GMod / PMX …），多种格式用「/」连接。</param>
-/// <param name="SourcePackages">Mod 根上全部受支持的源文件（含 VPK）。</param>
-/// <param name="HasRootPatches">Mod 根上直接放着来源补丁（原始 Mod 的 patch）；独立素体只有转换产物目录，没有。</param>
+internal sealed record IasLibraryInput(IasLibrarySource Route, bool IsBody, bool MissingOriginal,
+    string? Format, IReadOnlyList<string> Files)
+{
+    public const string Changed = "转换来源已变化，请重新从库里选择。";
+
+    public void Verify(IasLibraryModFacts current)
+    {
+        var actual = current.Input;
+        if (IasLibraryCandidateReader.UnavailableReason(current) is not null || Route != actual.Route ||
+            IsBody != actual.IsBody || MissingOriginal != actual.MissingOriginal || Format != actual.Format ||
+            !Files.SequenceEqual(actual.Files, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException(Changed);
+    }
+}
+
 internal sealed record IasLibraryModFacts(IasLibrarySource Source, IReadOnlyList<string> SourceVpks,
     bool HasConversionReport, int MaterialPackCount, uint? WardrobeTargetItemId, bool HasRootPatches = false,
-    string? SourceFormat = null, IReadOnlyList<string>? SourcePackages = null);
+    string? SourceFormat = null, IReadOnlyList<string>? SourcePackages = null)
+{
+    public bool IsBody { get; init; }
+    public string? Error { get; init; }
+    public IReadOnlyList<string> Files { get; init; } = [];
+    public bool UsesOriginal => Source is IasLibrarySource.SourceModel or IasLibrarySource.L4d2Vpk;
+    public IasLibraryInput Input => new(Source, IsBody, HasConversionReport && !UsesOriginal, SourceFormat, Files);
+}
 
 /// <summary>
 /// 「从库里选 Mod 转 IAS」的识别规则：全部按现有存储判定与结构文件读，不看 Mod 名字。
@@ -25,59 +42,134 @@ internal static partial class IasLibraryCandidateReader
 {
     public const string AlreadyRoleReason = "已经是 IAS 角色";
     public const string ManagedModReason = "IAS 管理 Mod";
-    public const string CustomModelReason = "素体没有对应的原版装备，暂不能转";
-    public const string MissingVpkReason = "原 VPK 已不在，无法转";
+    public const string CustomModelReason = "素体没有可用的原版护甲补丁";
+    public const string MissingVpkReason = "未找到原件或可用护甲补丁";
 
     public static async Task<IasLibraryModFacts> InspectAsync(string modDirectory, CancellationToken ct)
     {
-        // 来源 VPK 在根上 = 存储形态 Vpk2Patch：与重构建、详情页用的是同一个判定。
-        var packages = VpkRebuildService.FindSourcePackagePaths(modDirectory);
-        var vpks = packages.Where(SourcePackageFiles.IsVpk).ToArray();
-        var others = packages.Where(path => !SourcePackageFiles.IsVpk(path)).ToArray();
-        var source = others.Length != 0 ? IasLibrarySource.SourceModel
-            : vpks.Length != 0 ? IasLibrarySource.L4d2Vpk
-            : VpkCustomModelFile.TryReadModel(modDirectory) is not null ? IasLibrarySource.CustomModel
-            : IasLibrarySource.Standard;
-        var report = File.Exists(VpkConversionReport.GetPath(modDirectory));
-        var materialPacks = 0;
-        uint? target = null;
-        if (source != IasLibrarySource.Standard)
-        {
-            var manifest = await SectionalPatchManifestFile.TryReadAsync(
-                Path.Combine(modDirectory, ModNodePayloadLayout.VpkPatchDirectoryName), ct).ConfigureAwait(false);
-            materialPacks = manifest?.Patches.Count(patch => patch.Role == SectionalPatchRole.Material &&
-                !string.Equals(patch.OptionName, SectionalPatchManifest.BuiltInMaterialOptionName, StringComparison.Ordinal)) ?? 0;
-            target = ReadWardrobeTargetItemId(modDirectory);
-        }
-        var format = source == IasLibrarySource.SourceModel
-            ? string.Join("/", others.Select(IasPackageDetector.DescribeSourceFormat).Distinct(StringComparer.Ordinal)) : null;
-        return new(source, vpks, report, materialPacks, target, HasRootPatches(modDirectory), format, packages);
-    }
-
-    /// <summary>
-    /// 素体 Mod 只有转换产物（自定义 unit）时没有对应的原版装备，实测 IAS 打包报「无法匹配到受支持的 IAS 装备归档」，不可转；
-    /// 根上留着原始补丁的（例如「替换 TG-8」转出来的素体）可以用那些原始补丁转，实测打包成功。
-    /// </summary>
-    public static string? UnavailableReason(IasLibraryModFacts facts) => facts.Source switch
-    {
-        IasLibrarySource.CustomModel when !facts.HasRootPatches => facts.HasConversionReport ? MissingVpkReason : CustomModelReason,
-        _ => null,
-    };
-
-    /// <summary>根上有没有来源补丁：与存储形态判定用同一个文件名解析器。</summary>
-    private static bool HasRootPatches(string modDirectory)
-    {
+        ct.ThrowIfCancellationRequested();
+        var body = false;
         try
         {
+            var root = Path.GetFullPath(modDirectory);
+            RejectLink(root);
+            var files = Directory.GetFiles(root).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var payload = ModNodePayloadLayout.TryGetExistingVpkPatchDirectory(root);
+            if (payload != null) RejectLink(payload);
+            var target = ReadWardrobeTargetItemId(root);
+            body = target is null && VpkCustomModelFile.TryReadModel(root) is not null;
+            var manifest = payload is null ? null :
+                await SectionalPatchManifestFile.TryReadAsync(payload, ct).ConfigureAwait(false);
+            if (payload != null && File.Exists(SectionalPatchManifestFile.GetPath(payload)) && manifest is null)
+                throw new InvalidDataException("无法读取转换清单");
+            var reportPath = VpkConversionReport.GetPath(root);
+            var report = files.Contains(reportPath, StringComparer.OrdinalIgnoreCase)
+                ? VpkConversionReport.TryRead(root) ?? throw new InvalidDataException("无法读取转换记录") : null;
+            var packs = manifest?.Patches.Count(p => p.Role == SectionalPatchRole.Material &&
+                p.OptionName != SectionalPatchManifest.BuiltInMaterialOptionName) ?? 0;
+
+            // 导入按主体分目录，来源文件平铺在节点根。只用记录中的文件名核对归属，绝不跟随外部路径。
+            var recorded = (report?.Patches.Where(p => p.Kind == "model").Select(p => p.Name) ?? [])
+                .Concat(manifest?.Patches.Where(p => p.Role == SectionalPatchRole.Unit).Select(p => p.SourceName) ?? [])
+                .OfType<string>().Select(name => Path.GetFileName(name))
+                .Where(name => SourceAssetArchive.HasSourceExtension(name) || PmxSourcePackage.IsLooseModel(name) ||
+                    name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (recorded.Count > 1) throw new InvalidDataException("转换记录中的角色原件不一致");
+            var converted = report != null || recorded.Count != 0;
+            var packages = new List<string>();
+            foreach (var path in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    RejectLink(path);
+                    using var zip = ZipFile.OpenRead(path);
+                    if (zip.Entries.Any(e => PmxSourcePackage.IsLooseModel(e.FullName)))
+                    {
+                        if (SourceAssetArchive.ListPmxModels(path).Count == 0)
+                            throw new InvalidDataException("PMX 压缩包混有其他输入或无法识别");
+                        packages.Add(path);
+                    }
+                    else if (path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("PMX 压缩包内没有模型");
+                    else if (SourceAssetArchive.IsSupportedPath(path)) packages.Add(path);
+                    else if (recorded.Contains(Path.GetFileName(path))) throw new InvalidDataException("无法识别原件格式");
+                }
+                else if (PmxSourcePackage.IsLooseModel(path) || SourceAssetArchive.HasSourceExtension(path))
+                {
+                    RejectLink(path);
+                    packages.Add(path);
+                }
+            }
+            var vpks = packages.Where(path => SourcePackageFiles.IsVpk(path) && !SourcePackageFiles.IsVolume(path)).ToArray();
+            var others = packages.Where(path => !SourcePackageFiles.IsVpk(path)).ToArray();
+            var source = others.Length > 0 ? IasLibrarySource.SourceModel : vpks.Length > 0 ? IasLibrarySource.L4d2Vpk :
+                body ? IasLibrarySource.CustomModel : IasLibrarySource.Standard;
+            var format = others.Length == 0 ? null : PmxSourcePackage.IsLooseModel(others[0]) ? "PMX" :
+                IasPackageDetector.DescribeSourceFormat(others[0]);
             var parser = CoreServices.CreatePatchFileNameParser();
-            return Directory.EnumerateFiles(modDirectory, "*", SearchOption.TopDirectoryOnly)
-                .Any(path => parser.TryParse(Path.GetFileName(path), out var info) && info?.SidecarKind == PatchSidecarKind.Base);
+            bool IsBase(string path) => parser.TryParse(Path.GetFileName(path), out var info) && info?.SidecarKind == PatchSidecarKind.Base;
+            var facts = new IasLibraryModFacts(source, vpks, converted, packs, target,
+                files.Any(IsBase), format, [.. vpks, .. others]) { IsBody = body };
+            if (others.Length > 1 || others.Length > 0 && vpks.Length > 0)
+                return facts with { Error = "找到多个角色原件，无法确定来源" };
+            if (vpks.Length != 0)
+            {
+                var warnings = new List<string>();
+                var plan = IasModuleService.PlanDroppedVpks(vpks, warnings, out var onlyMaterials);
+                if (onlyMaterials && converted && !vpks.Any(path => recorded.Contains(Path.GetFileName(path))))
+                {
+                    // 主体已删，只剩同组材质。按缺原件处理，仍须核对护甲补丁。
+                    facts = facts with { Source = body ? IasLibrarySource.CustomModel : IasLibrarySource.Standard,
+                        SourcePackages = [], SourceVpks = [] };
+                }
+                else if (plan.Groups.Count == 0)
+                    return facts with { Error = string.Join(" ", warnings.Prepend(plan.NoModelsMessage)) };
+                else if (plan.Groups.Count != 1) return facts with { Error = "VPK 中有多个角色主体" };
+                else
+                {
+                    var group = plan.Groups.Single();
+                    vpks = [group.ModelVpkPath, .. group.MaterialVpkPaths];
+                }
+            }
+            if (facts.UsesOriginal)
+            {
+                var model = vpks.Length != 0 ? vpks[0] : others[0];
+                if (recorded.Count != 0 && !recorded.Contains(Path.GetFileName(model)))
+                    return facts with { Error = "角色原件与转换记录不符" };
+                var inputs = vpks.Length == 0 ? others : vpks;
+                var payloadFiles = inputs.SelectMany(path => SourcePackageFiles.EnumeratePayload(path)
+                    .OrderBy(file => file != path).ThenBy(file => file, StringComparer.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                foreach (var file in payloadFiles)
+                {
+                    RejectLink(file);
+                    using var stream = File.OpenRead(file);
+                    if (stream.Length == 0) return facts with { Error = "原件为空：" + Path.GetFileName(file) };
+                }
+                return facts with { SourceVpks = vpks, SourcePackages = inputs, Files = payloadFiles };
+            }
+            var patches = (body ? files : ModNodePayloadLayout.EnumerateEffectiveFilesByName(root).Values.AsEnumerable())
+                .Where(path => parser.TryParse(Path.GetFileName(path), out _)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var path in patches) RejectLink(path);
+            return facts with { Files = patches, Error = patches.Any(IsBase) ? null :
+                converted ? MissingVpkReason : body ? CustomModelReason : null };
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException)
         {
-            return false;
+            return new(body ? IasLibrarySource.CustomModel : IasLibrarySource.Standard, [], false, 0, null)
+                { IsBody = body, Error = "读取转换来源失败：" + ex.Message };
         }
     }
+
+    private static void RejectLink(string path)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("无法使用链接文件：" + Path.GetFileName(path));
+    }
+
+    public static string? UnavailableReason(IasLibraryModFacts facts) => facts.Error;
 
     /// <summary>衣柜里记录的目标护甲条目；没有（或目标是素体）时为 null。</summary>
     private static uint? ReadWardrobeTargetItemId(string modDirectory)

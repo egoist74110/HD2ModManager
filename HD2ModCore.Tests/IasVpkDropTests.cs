@@ -244,7 +244,34 @@ public sealed class IasVpkDropTests : IDisposable
         }
     }
 
-    private string WriteModel(string name, int vertexCount, string folder = "models/survivors")
+    [Fact]
+    public async Task LibraryInputIncludesOnlyTheCharacterItsMaterialAndVolumes()
+    {
+        var model = WriteModel("bill", 3);
+        var material = WriteVpk("textures",
+            new("vmt", "materials/models/fixture", "surface", [], "VertexLitGeneric { $basetexture models/fixture/surface }"u8.ToArray()),
+            new("vtf", "materials/models/fixture", "surface", [], [1]));
+        var volume = Path.Combine(scratch.FullName, "bill_000.vpk");
+        File.WriteAllBytes(volume, [1]);
+        File.WriteAllText(Path.Combine(scratch.FullName, "0123456789abcdef.patch_0"), "patch");
+        var facts = await IasLibraryCandidateReader.InspectAsync(scratch.FullName, default);
+        Assert.Null(facts.Error);
+        Assert.Equal([model, material], facts.SourceVpks);
+        Assert.Equal([model, volume, material], facts.Input.Files);
+        File.Delete(volume);
+        var changed = await IasLibraryCandidateReader.InspectAsync(scratch.FullName, default);
+        Assert.Throws<InvalidOperationException>(() => facts.Input.Verify(changed));
+        File.Delete(model);
+        var onlyMaterial = await IasLibraryCandidateReader.InspectAsync(scratch.FullName, default);
+        Assert.Contains("材质", onlyMaterial.Error);
+        File.WriteAllText(Path.Combine(scratch.FullName, "vpk2patch.json"),
+            """{"patches":[{"kind":"model","name":"bill.vpk"}]}""");
+        var missing = await IasLibraryCandidateReader.InspectAsync(scratch.FullName, default);
+        Assert.True(missing.Input.MissingOriginal);
+        Assert.EndsWith(".patch_0", Assert.Single(missing.Files));
+    }
+
+    internal string WriteModel(string name, int vertexCount, string folder = "models/survivors")
     {
         var bones = new List<BoneSpec>();
         int Add(string part, int parent, float x, float z)
