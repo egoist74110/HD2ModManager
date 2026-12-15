@@ -25,7 +25,7 @@ internal sealed class IasFitRig
 				parents[node.Slot] = node.Parent < 0 ? -1 : profile.Nodes[node.Parent].Slot;
 	}
 
-	internal Mat4[] Palette(IReadOnlyDictionary<uint, Mat4> avatar)
+	internal Mat4[] Palette(IReadOnlyDictionary<uint, Mat4> avatar, bool preserveLengths = false)
 	{
 		var palette = Enumerable.Repeat(Mat4.Identity, bind.Length).ToArray();
 		foreach (var slot in order)
@@ -33,7 +33,7 @@ internal sealed class IasFitRig
 			var parent = parents[slot];
 			var inherited = parent < 0 ? Mat4.Identity : palette[parent];
 			if (!avatar.TryGetValue(hashes[slot], out var delta)) { palette[slot] = inherited; continue; }
-			if (!independent || parent < 0) { palette[slot] = delta; continue; }
+			if ((!independent && !preserveLengths) || parent < 0) { palette[slot] = delta; continue; }
 			// Preserve IAS bone lengths. Apply the avatar world rotation about the IAS joint
 			// carried by its posed parent, including custom nodes between semantic joints.
 			var offset = inherited.TransformPoint(bind[slot].Origin) - delta.TransformPoint(bind[slot].Origin);

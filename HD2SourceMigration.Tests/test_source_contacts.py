@@ -29,6 +29,17 @@ class SourceContacts(unittest.TestCase):
     def apply(self):
         add_body_contacts(self.project, [self.chain], self.rows, self.rest, self.units, self.warnings)
 
+    def test_fixed_driver_excludes_self_contact_but_keeps_other_capsules(self):
+        self.chain["root_swing"] = False
+        self.chain["joints"].insert(0, {"bone": "hips", "radius": 0.})
+        self.apply()
+        self.assertEqual(self.project["colliders"], [])
+        self.chain["joints"][0]["bone"] = "other"
+        self.apply()
+        self.assertEqual(len(self.project["colliders"]), 1)
+        self.assertNotIn("override_collision_filter", self.chain["joints"][0])
+        self.assertTrue(self.chain["joints"][-1]["override_collision_filter"])
+
     def test_segment_crossing_exempted_without_disabling_the_next_particle(self):
         self.apply()
         bones = [{"name": b, "parent_slot": i - 1, "palette_slot": i, "rest_head": m[3::4]}

@@ -10,6 +10,8 @@ public sealed record IasOfficialRole(Guid SourceId, ModNode Mod, bool Converted,
 /// <summary>登记进库的 IAS 角色（主包 + 配套包）。<paramref name="Created"/> 为 false 表示覆盖了库里已有的同一个 Mod。</summary>
 public sealed record IasRegisteredRole(Guid ModId, bool Created);
 
+public sealed record IasRebuiltPackage(string MainZip, string CompanionZip, string Origin);
+
 /// <summary>Generator 与 ArmorAssets 目录及其版本。<paramref name="Assets"/> 为 null 表示没取到材质资源。</summary>
 public sealed record IasPackagingTools(string Version, string Generator, string? Assets);
 
@@ -179,7 +181,8 @@ public sealed partial class IasDeploymentService
 			else
 			{
 				suspended = entries.Where(roles.Contains).Select(id => id.Value).ToArray();
-				result = entries.Where(id => id != bootstrap && !roles.Contains(id));
+				var firstPerson = ManagedFirstPerson(snapshot);
+				result = entries.Where(id => id != bootstrap && id != firstPerson && !roles.Contains(id));
 			}
 			return Task.FromResult((SetEntries(snapshot, profile, result), true));
 		}, token, captureRuntime: false).ConfigureAwait(false);
@@ -195,8 +198,10 @@ public sealed partial class IasDeploymentService
 		{
 			if (FindOfficialBootstrap(snapshot) is not { } bootstrap) return Task.FromResult((snapshot, false));
 			var roles = ConvertedRoles(snapshot).Select(item => item.Node.Id).ToHashSet();
-			var deploy = Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap || roles.Contains(entry.NodeId)) == true;
+			var firstPerson = ManagedFirstPerson(snapshot);
+			var deploy = Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap || entry.NodeId == firstPerson || roles.Contains(entry.NodeId)) == true;
 			var next = tx.RemoveMods(snapshot, [bootstrap.Value]);
+			if (firstPerson is { } fp) next = DetachFirstPerson(next, fp);
 			foreach (var profile in next.Profiles.ToArray())
 			{
 				if (profile.Entries.Any(entry => roles.Contains(entry.NodeId)))
@@ -229,6 +234,7 @@ public sealed partial class IasDeploymentService
 			var removed = converted.Concat(exists ? [sourceId] : []).ToHashSet();
 			var deploy = Active(snapshot)?.Entries.Any(entry => removed.Contains(entry.NodeId)) == true;
 			var next = tx.RemoveMods(snapshot, removed.Select(id => id.Value), includePackagedOptions: true);
+			tx.SetPhysicsHistory(source, null);
 			foreach (var profile in next.Profiles.ToArray())
 			{
 				var current = next.Profiles.Single(p => p.Id == profile.Id);
@@ -244,11 +250,18 @@ public sealed partial class IasDeploymentService
 		return warning is null ? message : $"{message}\n{warning}";
 	}
 
+	public string[] RebuildArchives(LibrarySnapshot snapshot, Guid source, CancellationToken token) =>
+		snapshot.Nodes.TryGetValue(new(source), out var node) ? ReadLibraryRole(node, token)?.Archives ?? [] : [];
+
 	/// <summary>启停角色，并回传成功转换时的适配诊断供批量导入界面显示。</summary>
 	public async Task<(string Message, string? Warning)> SetOfficialRoleEnabledWithDiagnosticAsync(Guid source, bool enabled,
 		string? officialDirectory, CancellationToken token, string? origin = null,
-		string? selectedPatchDirectory = null, Func<LibrarySnapshot, CancellationToken, Task>? verifySelection = null)
+		string? selectedPatchDirectory = null, Func<LibrarySnapshot, CancellationToken, Task>? verifySelection = null,
+		Guid? rebuildProduct = null, IasRebuiltPackage? replacement = null, IasPhysicsWriter? rebuildPhysics = null)
 	{
+		if (replacement is not null && (rebuildProduct is null || replacement.Origin is not ("求生 VPK" or "PMX")
+			|| replacement.Origin != ReadRoleOrigin(source)))
+			throw new InvalidOperationException("重构来源格式不匹配。");
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
 		Guid? stamped = null;
 		string[]? chosen = null;
@@ -265,12 +278,23 @@ public sealed partial class IasDeploymentService
 				await verifySelection(snapshot, token).ConfigureAwait(false);
 				if (existing is not null) throw new InvalidOperationException("转换来源已变化，请重新从库里选择。");
 			}
+			var previous = existing?.Id;
+			var previousProfiles = snapshot.Profiles;
+			if (rebuildProduct is { } expected)
+			{
+				if (!enabled || existing is null || existing.Id.Value != expected)
+					throw new InvalidOperationException("角色已变化，请刷新后重新选择。");
+				if (source == expected || !snapshot.Nodes.ContainsKey(new(source)))
+					throw new InvalidOperationException("只有成品，没有可重构的来源。");
+				if (string.IsNullOrEmpty(officialDirectory))
+					throw new InvalidOperationException("无法找到 IAS 客户端。");
+			}
 			var reconverted = false;
 			// 成品是旧版 IAS 转换器生成的（官方修过材质、骨骼等问题）：从原模型重新转换，旧成品换掉。
 			// 原模型就是成品自己（直接导入的 2.0 成品包）时没有可重转的来源，保持原样。
-			if (enabled && existing is not null && clientVersion is not null && source != existing.Id.Value &&
+			if (enabled && existing is not null && (clientVersion is not null || rebuildProduct.HasValue) && source != existing.Id.Value &&
 				snapshot.Nodes.ContainsKey(new(source)) && !string.IsNullOrEmpty(officialDirectory) &&
-				ReadConverterStamp(existing.Id.Value) != clientVersion)
+				(rebuildProduct.HasValue || ReadConverterStamp(existing.Id.Value) != clientVersion))
 			{
 				// 成品的「启用」等选项节点和主体同一编号体系，必须一起清掉，否则重新导入会撞编号。
 				snapshot = tx.RemoveMods(snapshot, IasLibraryScan.PackagedOptions(snapshot, existing)
@@ -278,13 +302,39 @@ public sealed partial class IasDeploymentService
 				profile = RequireActive(snapshot);
 				existing = null;
 				reconverted = true;
+				// A reviewed rebuild replaces history in StagePhysicsAsync. Other
+				// conversions must drop backups belonging to the outgoing product.
+				if (!rebuildProduct.HasValue || rebuildPhysics == null)
+					tx.SetPhysicsHistory(source, null);
 			}
 			if (existing is null)
 			{
 				if (!enabled) return (snapshot, false, "角色尚未启用。");
 				if (string.IsNullOrEmpty(officialDirectory) || !snapshot.Nodes.TryGetValue(new(source), out var original))
 					throw new InvalidOperationException("找不到 IAS 2.0 客户端或源模型。");
-				var companion = ReadLibraryRole(original, token)?.CompanionPath;
+				if (replacement is not null)
+				{
+					var expectedArchives = RebuildArchives(snapshot, source, token).ToHashSet(StringComparer.OrdinalIgnoreCase);
+					var folder = Path.Combine(tx.Work, "rebuilt-source");
+					IasFileTree.Extract(replacement.MainZip, folder, token);
+					var options = IasLibraryScan.PackagedOptions(snapshot, original).Select(item => item.Value).Append(source).ToHashSet();
+					if (snapshot.Profiles.Any(p => p.Entries.Any(e => options.Contains(e.NodeId.Value))))
+						throw new InvalidOperationException("来源还作为普通 Mod 使用，无法替换。");
+					var companionDir = Path.Combine(tx.Work, "rebuilt-companion");
+					IasFileTree.Extract(replacement.CompanionZip, companionDir, token);
+					var archives = IasLibraryScan.ReadCompanionDirectory(companionDir)?.Archives ?? [];
+					if (expectedArchives.Count == 0 || !expectedArchives.SetEquals(archives))
+						throw new InvalidDataException("重构后的护甲与原角色不符。");
+					var owned = new IasRole(source.ToString("N"), original.Metadata.Name, IasRoleSource.IasPackage,
+						original.Metadata.CreatedUtc, [source], options.ToArray());
+					var fresh = await tx.ImportAsync(snapshot, folder, original.Metadata.Name, RoleLabel, null,
+						token, owned, replacement.CompanionZip).ConfigureAwait(false);
+					snapshot = fresh.Snapshot;
+				}
+				var companion = replacement?.CompanionZip ?? ReadLibraryRole(original, token)?.CompanionPath;
+				if (rebuildProduct.HasValue && ReadRoleOrigin(source) is { } originKind && originKind != OrdinaryOrigin &&
+					!File.Exists(companion) && !Directory.Exists(companion))
+					throw new InvalidOperationException("来源配套包缺失，无法重构，已保留原成品。");
 				if (companion is not null && Directory.Exists(companion))
 				{
 					var archive = Path.Combine(tx.Work, "companion.zip");
@@ -298,7 +348,12 @@ public sealed partial class IasDeploymentService
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
 				var exporter = new ModExporter(_paths);
-				if (selectedPatchDirectory is not null)
+				if (replacement is not null)
+				{
+					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory,
+						tx.Backup, output, replacement.MainZip, replacement.CompanionZip, token).ConfigureAwait(false);
+				}
+				else if (selectedPatchDirectory is not null)
 				{
 					var model = Path.Combine(tx.Work, "selected-patches.zip");
 					ZipFile.CreateFromDirectory(selectedPatchDirectory, model);
@@ -322,6 +377,21 @@ public sealed partial class IasDeploymentService
 				next = imported.Snapshot;
 				existing = next.Nodes[imported.Roots.Single()];
 				if (clientVersion is not null && enabled) stamped = existing.Id.Value;
+			}
+			if (rebuildProduct.HasValue)
+			{
+				token.ThrowIfCancellationRequested();
+				if (rebuildPhysics != null)
+				{
+					var files = PhysicsFiles(next, existing, token, tx);
+					next = await StagePhysicsAsync(tx, next, source, files, IasPhysicsEdit.Apply, rebuildPhysics,
+						rebuilding: true, token).ConfigureAwait(false);
+				}
+				foreach (var saved in previousProfiles.Where(p => p.Entries.Any(e => e.NodeId == previous)))
+					next = SetEntries(next, saved, saved.Entries.Select(e => e.NodeId == previous ? existing.Id : e.NodeId));
+				var active = previousProfiles.Single(p => p.Id == profile.Id).Entries.Any(e => e.NodeId == previous);
+				var from = replacement is null ? "库中来源" : $"原始 {replacement.Origin} 包";
+				return (next, active, $"已从{from}重构『{existing.Metadata.Name}』，保留原启停状态。");
 			}
 			var entries = profile.Entries.Select(entry => entry.NodeId).Where(id => id != existing.Id && (!enabled || id.Value != source));
 			next = SetEntries(next, RequireActive(next), enabled ? entries.Append(existing.Id) : entries);

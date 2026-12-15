@@ -12,6 +12,7 @@ internal sealed record IasAutoChain(string PartId, PartCategory Category, string
 	internal Vector3[] GuidePoints { get; init; } = [];
 	internal Vector3[] GuideDirections { get; init; } = [];
 	internal bool HeadGuide { get; init; }
+	internal bool ExistingSkin { get; init; }
 	internal bool FittedGuide { get; init; }
 	internal bool UpperHair { get; init; }
 	internal bool SupportedHair { get; init; }
@@ -21,13 +22,73 @@ internal sealed record IasAutoEdit(UnitMeshWriteResult Write, IasAutoChain[] Cha
 public static partial class PatchAutoPhysics
 {
 	internal static IasAutoEdit? EditForIas(string identity, AnalyzedUnit analysis, PatchPhysicsInput input,
-		List<AutoPhysicsSkip> skipped, HashSet<uint> reservedNodes, int sharedGuideBudget)
+		List<AutoPhysicsSkip> skipped, HashSet<uint> reservedNodes, int sharedGuideBudget,
+		IReadOnlySet<string>? extraBones = null)
 	{
 		var selected = SelectForIas(analysis, skipped);
 		if (selected.Count == 0) return null;
 		var chains = new List<IasAutoChain>();
-		var edit = EditUnit(identity, analysis with { PatchInput = input }, selected, skipped, reservedNodes, [], chains, sharedGuideBudget);
-		return edit is null ? null : new(edit.Write, chains.ToArray(), edit.Parts);
+		var rebuild = new List<PartCandidate>();
+		var reused = new List<AutoPhysicsPartResult>();
+		foreach (var part in selected)
+		{
+			if (extraBones == null) { rebuild.Add(part); continue; }
+			var existing = ExistingAccessory(input.Geometry, part, extraBones, out var hasRig);
+			if (existing != null && !chains.Any(c => c.Bones.Intersect(existing.Bones).Any()))
+			{
+				chains.Add(existing);
+				reused.Add(new(part.Id, part.Category, 1, 0, existing.Bones.Length - 1, part.Lods.Sum(l => l.Vertices),
+					part.Lods.GroupBy(l => l.Lod).Select(g => new AutoPhysicsLodResult(g.Key, g.Sum(l => l.Vertices), 0, 0, 0)).ToArray()));
+			}
+			else if (hasRig) skipped.Add(new(part.Id, "已有附件蒙皮，无法确认单一连续链；保留原权重。"));
+			else rebuild.Add(part);
+		}
+		var edit = rebuild.Count == 0 ? null : EditUnit(identity, analysis with { PatchInput = input }, rebuild, skipped, reservedNodes, [], chains, sharedGuideBudget);
+		if (edit is null && reused.Count == 0) return null;
+		return new(edit?.Write ?? new(input.Payload.TocData, input.Payload.GpuResourceData), chains.ToArray(),
+			[.. reused, .. edit?.Parts ?? []]);
+	}
+
+	// Reuse an isolated chain only if every weighted slot belongs exclusively to this surface.
+	internal static IasAutoChain? ExistingAccessory(AnalysisUnit unit, PartCandidate part, IReadOnlySet<string> extras, out bool hasRig)
+	{
+		hasRig = false;
+		var selected = new Dictionary<AnalysisMesh, HashSet<int>>();
+		var slots = new HashSet<int>();
+		foreach (var lod in part.Lods)
+		{
+			var matches = unit.Meshes.Where(m => m.Lod == lod.Lod && m.Mesh == lod.Mesh).ToArray();
+			if (matches.Length != 1) { hasRig = true; return null; }
+			var mesh = matches[0];
+			if (!selected.TryGetValue(mesh, out var vertices)) selected[mesh] = vertices = [];
+			vertices.UnionWith(lod.VertexIndices);
+			foreach (var index in lod.FreeVertexIndices)
+			foreach (var w in mesh.Vertices[index].Weights)
+				if (w.Weight > 0.001f && extras.Contains(unit.Bones[w.Bone].Name)) slots.Add(w.Bone);
+		}
+		hasRig = slots.Count > 0;
+		if (slots.Count is < 2 or > 12 || part.Category is not (PartCategory.LongHair or PartCategory.Tail or PartCategory.CapeOrRibbon))
+			return null;
+		var roots = slots.Where(i => !slots.Contains(unit.Bones[i].Parent)).ToArray();
+		if (roots.Length != 1 || unit.Bones[roots[0]].Parent != part.AnchorIndex) return null;
+		var path = new List<int> { roots[0] };
+		while (path.Count <= slots.Count)
+		{
+			var children = unit.Bones.Where(b => b.Parent == path[^1]).ToArray();
+			if (children.Length != 1 || !extras.Contains(children[0].Name) || path.Contains(children[0].Index)) return null;
+			path.Add(children[0].Index);
+		}
+		if (!slots.SetEquals(path.Take(slots.Count)) || unit.Bones.Any(b => b.Parent == path[^1])) return null;
+		foreach (var mesh in unit.Meshes)
+		for (var i = 0; i < mesh.Vertices.Count; i++)
+		foreach (var weight in mesh.Vertices[i].Weights)
+			if (weight.Weight > 0 && (weight.Bone == path[^1] || (slots.Contains(weight.Bone)
+				&& (!selected.TryGetValue(mesh, out var vertices) || !vertices.Contains(i))))) return null;
+		var lengths = path.Zip(path.Skip(1), (a, b) => Vector3.Distance(unit.Bones[a].Origin, unit.Bones[b].Origin)).ToArray();
+		if (lengths.Any(l => !(l is > 0.002f and < 0.35f))) return null;
+		return new(part.Id, part.Category, path.Select(i => unit.Bones[i].Name).ToArray(),
+			lengths.Select(l => Math.Clamp(l * 0.15f, 0.002f, 0.02f)).ToArray(), MathF.PI / 4)
+			{ Anchor = part.AnchorIndex, ExistingSkin = true };
 	}
 
 	internal static IReadOnlyList<PartCandidate> SelectForIas(AnalyzedUnit analysis, List<AutoPhysicsSkip> skipped)

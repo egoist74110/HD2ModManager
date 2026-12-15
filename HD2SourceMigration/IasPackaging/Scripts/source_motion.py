@@ -3,6 +3,8 @@
 import math
 
 from pmx_swing import cross, dot, unit
+from chain_geometry import (bound_curvature, drag_per_step, edge_lengths, local_response,
+                            supported_rates, supported_response, supported_slope, supported_taper)
 
 
 FLEXIBLE, RIGID, YAW, PITCH, ANGLE, LENGTH, BASE = 1, 2, 4, 8, 16, 32, 64
@@ -78,10 +80,115 @@ def _rates(p, yaw, pitch, dt, notes):
     return -math.log1p(-spring) / dt, min(.999, max(0., drag)), retain
 
 
-def source_chain(name, bones, rows, rest, dt, warnings, approximations):
+def _hanging_strip(bones, rows, rest, spans, weighted):
+    """Only serial, skinned strips may consume a fixed head support."""
+    moving = bones[:-1]
+    if (not rows[bones[0]].get("slenderRoot") or not weighted
+            or not set(moving).issubset(weighted) or bones[-1] in weighted
+            or any(rows[b].get("refinedStrand") for b in moving)
+            or max(spans) > 2.5*min(spans)):
+        return False
+    # A continuation of a fork is still a shared pivot even if the other
+    # branch was culled from this particular render domain.
+    if sum(r.get("parentInExtra") in moving for r in rows.values()) != len(spans):
+        return False
+    # A fringe shorter than two stem lengths pivots mainly around the
+    # support itself if re-rooted. Retain the local swing in that case.
+    if math.fsum(spans) < 2 * math.dist(rest["head"][3:12:4], rest[moving[0]][3:12:4]):
+        return False
+    z = [rest[b][11] for b in moving]
+    return z[0]-z[-1] > .5*math.fsum(spans) and all(a >= b for a,b in zip(z,z[1:]))
+
+
+def support_contact_stems(project, chains, jiggle_rows, rest, weighted):
+    """Transfer the first swing to the stem of a supported two-span strip.
+
+    Keep the real pivots, skin and terminal lever. Only the free edges
+    already checked against the driver's capsule retain contact filters.
+    Never project a new attachment against the capsule it starts inside.
+    """
+    rows = {row["bone"]:row for row in jiggle_rows}
+    if "head" not in rest or len(rows) != len(jiggle_rows):
+        return 0
+    capsules = [c for c in project["colliders"] if c.get("kind") == "CAPSULE" and
+                "head" in (c.get("bone"),c.get("bone_b"))]
+    if not capsules:
+        return 0
+    changed = 0
+    for chain in chains:
+        joints = chain["joints"]
+        if (len(joints) != 4 or not chain.get("root_swing") or not chain.get("local_bend")
+                or chain.get("gravity") != [0.,0.,0.] or joints[0].get("override_collision_filter")
+                or any(j.get("limit_kind") != "CONE" or j["limit_angle"] <= 0 or
+                       j["stiffness_scale"] <= 0 for j in joints[1:])):
+            continue
+        bones = [j["bone"] for j in joints]
+        first = rows.get(bones[0], {})
+        if (not first.get("headRoot") or any(not rows.get(b,{}).get("sourceJiggle") for b in bones[:-1])
+                or any(rows[b].get("parentInExtra") != a for a,b in zip(bones,bones[1:-1]))):
+            continue
+        # An existing compatible mask on the first moving span proves
+        # that the consumer and the collider agree on the head transform.
+        link = joints[1]
+        if not link.get("override_collision_filter") or sum(
+                bool(link.get("collision_mask",0) & c.get("group_mask",0) and
+                     link.get("group_mask",0) & c.get("collision_mask",0)) for c in capsules) != 1:
+            continue
+        lengths = edge_lengths(["head",*bones],rest)
+        if not lengths or lengths[0] <= .01:
+            continue
+        stem, *spans = lengths[:-1]
+        if not _hanging_strip(bones,rows,rest,spans,weighted):
+            continue
+        a,b,c = (rest[n][3:12:4] for n in bones[:-1])
+        cosine = dot(unit([v-u for u,v in zip(a,b)]), unit([v-u for u,v in zip(b,c)]))
+        if cosine < .75:
+            continue
+        # Match the lateral displacement over one mean span when moving
+        # the pivot upstream. Keep the unprojected fraction of the remaining
+        # angular range at the bend. Total travel never exceeds the source.
+        angle = link["limit_angle"]
+        lifted = angle*math.fsum(spans)/(math.fsum(spans)+2*stem)
+        residual = (angle-lifted)*max(0.,1.-cosine)
+        support = dict(joints[0],bone="head")
+        joints[0].update(stiffness_scale=link["stiffness_scale"],damping_scale=link["damping_scale"],
+                         limit_kind="CONE",limit_angle=lifted,limit_angle2=lifted)
+        link.update(limit_angle=residual,limit_angle2=residual)
+        joints.insert(0,support)
+        chain["root_swing"] = False
+        changed += 1
+    return changed
+
+
+def source_chain(name, bones, rows, rest, dt, warnings, approximations, weighted=None):
     notes = set()
     joints = [dict(bone=bones[0], radius=0., stiffness_scale=0., damping_scale=0., limit_kind="NONE")]
     gravity = []
+    projected = set()
+    # Use only the span between real joints. The last edge can be a long
+    # Source control lever with no corresponding vertices.
+    lengths = edge_lengths(bones, rest)
+    spans = lengths[:-1]
+    head = rows[bones[0]].get("headRoot")
+    flags_by_bone = [(rows[b].get("sourceJiggle") or {}).get("flags", 0) for b in bones[:-1]]
+    flexible = all(f & FLEXIBLE and not f & (RIGID | BASE) for f in flags_by_bone)
+    # Long free appendages can be driven by a spine, neck or pelvis as well.
+    # Require several comparable real spans to avoid treating levers as strips.
+    strip = len(spans) >= 4 and max(spans) <= 4 * min(spans)
+    strand = flexible and len(spans) >= 2 and math.fsum(spans) >= .25 and (head or strip)
+    # Reconstructed midpoints split the existing motion. Counting them as
+    # independent authored springs would damp the same movement twice.
+    refined = all(rows[b].get("refinedStrand") for b in bones[:-1])
+    supported = (strand and head and "head" in rest
+                 and math.dist(rest["head"][3:12:4], rest[bones[0]][3:12:4]) > .01
+                 and (refined or _hanging_strip(bones, rows, rest, spans, weighted)))
+    # A short strip cannot take another independent pivot. Leave it
+    # unchanged until the contact pass can verify an existing support.
+    # The free lever is excluded from both the span count and the return floor.
+    fixed = supported and len(spans) >= 3
+    sparse = supported and not fixed
+    spring, drag = local_response(lengths) if strand and head and not refined else (6., .30)
+    support_rate = supported_response(spans)[0] if sparse else 0.
     try:
         for parent, child in zip(bones, bones[1:]):
             row = rows[parent]
@@ -103,7 +210,31 @@ def source_chain(name, bones, rows, rest, dt, warnings, approximations):
             if a and b and math.dist(a[3:12:4], b[3:12:4]) < 1e-6:
                 raise ValueError("绑定段为零长度")
             limit, yaw, pitch = _limit(row, a, b, notes)
+            if strand and flags & ANGLE and 0 < p["angleLimit"] <= math.pi:
+                # A one-sided interval touching zero collapses to a locked
+                # cone when the Source axis and the exported edge disagree.
+                cap = p["angleLimit"]
+                def span(flag, axis):
+                    if not flags & flag:
+                        return cap
+                    return max(0., min(cap, p["max"+axis]) - max(-cap, p["min"+axis])) / 2
+                y, z = span(YAW, "Yaw"), span(PITCH, "Pitch")
+                if min(y, z) > 0 and min(yaw, pitch) == 0:
+                    angle = min(y, z)
+                    limit = dict(limit_kind="CONE", limit_angle=angle, limit_angle2=angle)
+                    yaw = pitch = angle
+                    projected.add(parent)
+                    notes.add("长链单侧限位按有效角宽近似")
             k, d, retain = _rates(p, yaw, pitch, dt, notes)
+            if strand and k > 0:
+                # Fewer, longer links need less per-joint resistance.
+                spacing = math.dist(a[3:12:4], b[3:12:4])
+                density = min(1., .25 / max(spacing, 1e-6))
+                # Without an extra support the first pivot carries the
+                # whole lock. Keep its full return, let longer tips yield.
+                k = max(k, spring * density ** 2, spring if sparse and parent == bones[0] else support_rate)
+                d = max(d, drag_per_step(drag if sparse else drag*density, dt))
+                notes.add("长链按局部弯曲和回弹拟合" if head else "长链按动画方向与弧长限制累积弯曲")
             # tipMass is an acceleration in Source units/s², not a mass in kg.
             scale = row.get("sourceUnitMeters")
             if not scale or not math.isfinite(scale) or scale <= 0:
@@ -112,13 +243,58 @@ def source_chain(name, bones, rows, rest, dt, warnings, approximations):
             acceleration = -p["tipMass"] * scale / retain
             if not math.isfinite(acceleration) or abs(acceleration) > 10000:
                 raise ValueError("重力超出 HD2PHY1 范围")
-            gravity.append(acceleration)
+            gravity.append(0. if strand and k > 0 else acceleration)
             joints.append(dict(bone=child, radius=.005, stiffness_scale=k, damping_scale=d, **limit))
     except (KeyError, ValueError, ZeroDivisionError) as exc:
         if warnings is not None:
             warnings.append(f"Source {name}（{parent}）已跳过摆动链，{exc}。")
         return None
 
+    anchored = (fixed and all(f & ANGLE for f in flags_by_bone)
+                and all(j["limit_kind"] == "CONE" and j["limit_angle"] > 0 and j["stiffness_scale"] > 0
+                        for j in joints[1:]))
+    if anchored:
+        # Keep the native head fixed. Each skin segment gets a progressively
+        # wider cone, capped by the source rod's maximum swing.
+        # The additional support changes inertia. Recompute the response from
+        # the source floor, excluding the unweighted lever from the arc.
+        spring, drag = supported_response(spans)
+        expected = []
+        for parent, j in zip(bones, joints[1:]):
+            p = rows[parent]["sourceJiggle"]
+            k, d, _ = _rates(p, j["limit_angle"], j["limit_angle2"], dt, notes)
+            j.update(stiffness_scale=k, damping_scale=max(d, drag_per_step(drag, dt)))
+        joints[0] = dict(joints[1], bone=bones[0])
+        for i, j in enumerate(joints, 1):
+            source = bones[max(0, i-2)]
+            # On reconstructed edges a one-sided Source frame no longer
+            # exists. Use the original rod's hard cap for the new cone.
+            cap = (rows[source]["sourceJiggle"]["angleLimit"] if refined and source in projected
+                   else j["limit_angle"])
+            slope = math.radians(50.) / (len(bones)-1)
+            if refined:
+                slope = min(slope, supported_slope(spans, cap))
+            expected.append(slope * i)
+            angle = min(cap, expected[-1])
+            j.update(limit_angle=angle, limit_angle2=angle)
+        # When the distal cones saturate, distribute some of the restoring
+        # rate toward the tip. The stem can yield without enlarging a cone
+        # or reducing an authored spring. Use actual bind-space spacing,
+        # including where interpolated joints still span a long section.
+        taper = supported_taper(spans, expected, (j["limit_angle"] for j in joints))
+        stem = math.dist(rest["head"][3:12:4], rest[bones[0]][3:12:4])
+        for j, floor in zip(joints, supported_rates(stem, spans, spring, taper), strict=True):
+            j["stiffness_scale"] = max(j["stiffness_scale"], floor)
+        if taper > 0:
+            notes.add("按末端角限分配回弹")
+        joints.insert(0, dict(joints[0], bone="head", limit_kind="NONE"))
+        notes.add("头挂长链固定头部并逐段放宽角限")
+        if refined:
+            notes.add("稀疏长链已重建蒙皮")
+    elif strand and strip and not head:
+        # A long strip cannot accumulate a full cone at every pivot. Bound
+        # total curvature while retaining tight constraints and hinge axes.
+        bound_curvature(joints[1:], lengths)
     stiffness = max(j["stiffness_scale"] for j in joints)
     damping = max(j["damping_scale"] for j in joints)
     for j in joints:
@@ -128,8 +304,8 @@ def source_chain(name, bones, rows, rest, dt, warnings, approximations):
         notes.add("各段重力取链平均")
     if notes:
         approximations.setdefault("、".join(sorted(notes)), []).append(bones[0])
-    # Each Source tip is pulled toward its animated goal. Feeding the solved
-    # parent bend back into each goal amplified motion even after a full stop.
+    # Only the damped long strands use local bending. Other Source tips
+    # follow animated goals so solved rotations do not accumulate.
     return dict(name=name, stiffness=stiffness, damping=damping, joints=joints,
                 gravity=[0., 0., sum(gravity) / len(gravity)], wind=[0., 0., 0.],
-                group_mask=1, collision_mask=1 << 30, root_swing=True, local_bend=False)
+                group_mask=1, collision_mask=1 << 30, root_swing=not anchored, local_bend=bool(strand and head))

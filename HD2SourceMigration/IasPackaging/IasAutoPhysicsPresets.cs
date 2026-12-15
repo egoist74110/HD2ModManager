@@ -46,7 +46,8 @@ internal static class IasAutoPhysicsPresets
 		// 全局弯曲参考让小角度不会在首节之后逐节累积。
 		var minimum = chain.Category == PartCategory.LongHair ? 1.4f : MathF.PI / 6;
 		var maximum = limit * (MathF.PI / 180);
-		var angle = filterRest ? maximum : Math.Clamp(chain.Angle, minimum, maximum);
+		var angle = filterRest ? maximum : Math.Clamp(chain.Angle,
+			chain.ExistingSkin ? MathF.PI / 12 : Math.Min(minimum, maximum), maximum);
 		var collisionMask = capsules.Aggregate(0u, (mask, capsule) => mask | capsule.Layer);
 		return new
 		{
@@ -56,7 +57,7 @@ internal static class IasAutoPhysicsPresets
 			gravity = new[] { 0f, 0f, gravity },
 			group_mask = BodyLayer,
 			collision_mask = collisionMask,
-			root_swing = !chain.FittedGuide,
+			root_swing = !chain.FittedGuide && !chain.ExistingSkin,
 			local_bend = !filterRest || ((chain.HeadGuide || chain.SupportedHair) && !chain.UpperHair),
 			joints = chain.Bones.Select((bone, index) => new
 			{

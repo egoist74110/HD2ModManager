@@ -15,7 +15,7 @@ internal sealed record PmxModel(string Name, SourceBone[] Bones, SourceGeometry 
 /// <summary>PMX 2.x bind geometry. The destination uses ordinary linear skinning and three source influences.</summary>
 internal sealed partial class PmxReader(BinaryReader reader)
 {
-	private const double InchesPerUnit = 0.08 / 0.0254;
+	internal const double InchesPerUnit = 0.08 / 0.0254;
 	private byte[] globals = [];
 	private Encoding encoding = Encoding.Unicode;
 	private int reducedWeights;

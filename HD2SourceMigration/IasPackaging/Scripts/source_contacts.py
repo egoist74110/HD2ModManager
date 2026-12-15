@@ -17,7 +17,9 @@ def _matches(snapshot, bone, position):
 
 
 def _capsules(project, units, rest_world, snapshots):
-    animated = {j["bone"] for chain in project["chains"] for j in chain["joints"]}
+    # A fixed driver can still be a body capsule endpoint.
+    animated = {j["bone"] for chain in project["chains"]
+                for j in chain["joints"][0 if chain.get("root_swing", True) else 1:]}
     consumers = [row for row in units if animated.intersection(row["weightedBones"])]
     if not consumers:
         return {}
@@ -58,8 +60,12 @@ def _free_bits(project):
 def add_body_contacts(project, source_chains, jiggle_rows, rest_world, authored_units, warnings):
     """Add fixed dual-anchor shapes and per-moving-node filters, preserving unrelated chains."""
     declared = {row["bone"] for row in jiggle_rows if isinstance(row.get("sourceJiggle"), dict)}
-    chains = [c for c in source_chains if len(c["joints"]) >= 2 and
-              all(j["bone"] in declared for j in c["joints"][:-1])]
+    chains = []
+    for c in source_chains:
+        # Do not treat skin on a shared driver as a consumer of this strand.
+        joints = c["joints"][0 if c.get("root_swing", True) else 1:]
+        if len(joints) >= 2 and all(j["bone"] in declared for j in joints[:-1]):
+            chains.append((c, joints))
     if not chains:
         return
     snapshots = {id(row): {n["name"]: _point(n["world"]) for n in row["snapshotNodes"]} for row in authored_units}
@@ -69,8 +75,8 @@ def add_body_contacts(project, source_chains, jiggle_rows, rest_world, authored_
         return
 
     particles = []
-    for chain in chains:
-        bones = [j["bone"] for j in chain["joints"]]
+    for chain, joints in chains:
+        bones = [j["bone"] for j in joints]
         points = [_point(rest_world.get(bone)) for bone in bones]
         # The merged rest_world alone cannot prove that every consuming option
         # starts at the same pose. Reject a mismatch without disabling other chains.
@@ -80,7 +86,7 @@ def add_body_contacts(project, source_chains, jiggle_rows, rest_world, authored_
             warnings.append(f"Source JiggleBone：{chain['name']} 消费端缺骨或绑定不一致，已保留原链并跳过碰撞。")
             continue
         reach = 0.
-        for joint, a, b in zip(chain["joints"][1:], points, points[1:]):
+        for joint, a, b in zip(joints[1:], points, points[1:]):
             reach += math.dist(a, b)
             if not joint.get("override_collision_filter") and 0 <= joint["radius"] <= 10:
                 particles.append((chain, joint, a, b, reach))
@@ -96,7 +102,11 @@ def add_body_contacts(project, source_chains, jiggle_rows, rest_world, authored_
             continue
         ends = [_point(rest_world[bone]) for bone in pair]
         members = []
-        for index, (_, joint, a, b, reach) in enumerate(particles):
+        for index, (chain, joint, a, b, reach) in enumerate(particles):
+            # A fixed root already constrains the strand. Re-projecting it
+            # against its driver's own capsule can inject a large impulse.
+            if not chain.get("root_swing", True) and chain["joints"][0]["bone"] in pair:
+                continue
             gap = _segment_distance(a, b, *ends) - radius - joint["radius"]
             if gap < .001:
                 excluded += 1

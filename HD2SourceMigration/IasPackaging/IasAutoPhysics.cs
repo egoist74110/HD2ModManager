@@ -115,7 +115,8 @@ internal static class IasAutoPhysics
 			foreach (var unit in rows)
 			{
 				ct.ThrowIfCancellationRequested();
-				var result = PatchAutoPhysics.EditForIas(unit.Identity, unit.Analysis, unit.Input, skipped, new(reserved), guideBudget);
+				var result = PatchAutoPhysics.EditForIas(unit.Identity, unit.Analysis, unit.Input, skipped, new(reserved), guideBudget,
+					unit.Row["extraBones"]?.AsArray().Select(b => b!.GetValue<string>()).ToHashSet(StringComparer.Ordinal));
 				if (result is null) continue;
 				var updated = new UnitMeshReader().Read(result.Write.TocData, result.Write.GpuData);
 				var names = unit.Input.Geometry.Bones.ToDictionary(b => b.Hash!.Value, b => b.Name);
@@ -196,7 +197,7 @@ internal static class IasAutoPhysics
 		await File.WriteAllBytesAsync(String(row, "gpuPath"), edit.Result.Write.GpuData, ct).ConfigureAwait(false);
 		var info = edit.Model.TransformInfo;
 		var snapshots = row["snapshotNodes"]!.AsArray();
-		var extras = row["extraBones"]!.AsArray();
+		var extras = (row["extraBones"] ??= new JsonArray()).AsArray();
 		foreach (var bone in edit.Geometry.Bones.Skip(snapshots.Count))
 		{
 			var world = Hd2RigReader.FromHd2RowVector(info.Matrices[bone.Index].Values);

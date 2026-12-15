@@ -33,13 +33,22 @@ public sealed class IasFitMotion
 		if (action == Action.Bind) return model;
 		var sampled = Sample(action, phase);
 		var palettes = new Dictionary<IasFitRig, Mat4[]>();
+		return Skin(model, rig =>
+		{
+			if (!palettes.TryGetValue(rig, out var palette))
+				palettes.Add(rig, palette = rig.Palette(sampled));
+			return palette;
+		}, ct);
+	}
+
+	internal static IasFitModel Skin(IasFitModel model, Func<IasFitRig, Mat4[]> getPalette, CancellationToken ct)
+	{
 		var meshes = new List<IasFitMesh>();
 		foreach (var mesh in model.Meshes)
 		{
 			ct.ThrowIfCancellationRequested();
 			var skin = mesh.SkinData ?? throw new InvalidDataException("模型缺少姿势预览所需的蒙皮。");
-			if (!palettes.TryGetValue(skin.Rig, out var palette))
-				palettes.Add(skin.Rig, palette = skin.Rig.Palette(sampled));
+			var palette = getPalette(skin.Rig);
 			var points = new Vec3[mesh.Points.Length];
 			for (var i = 0; i < points.Length; i++)
 			{

@@ -166,6 +166,7 @@ public sealed partial class IasDeploymentService
 					removed.AddRange(IasLibraryScan.PackagedOptions(snapshot, existing).Select(option => option.Value).Append(existing.Id.Value));
 				removed.AddRange(IasLibraryScan.PackagedOptions(snapshot, node).Select(option => option.Value).Append(node.Id.Value));
 				var next = tx.RemoveMods(snapshot, removed);
+				tx.SetPhysicsHistory(source, null);
 				var registeredIds = GetRoles().SelectMany(role => role.OwnedModIds ?? role.ModIds).ToHashSet();
 				var imported = await tx.ImportAsync(next, mainDirectory, name, RoleLabel, null, token, null, companionZip, registeredIds)
 					.ConfigureAwait(false);

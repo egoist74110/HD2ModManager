@@ -103,7 +103,7 @@ internal sealed class PmxSkirtBudget
 		return (skirtCount, weighted.Count - skirtCount);
 	}
 
-	public RetargetInputs Apply(RetargetInputs inputs, int keptColumnCount)
+	public RetargetInputs Apply(RetargetInputs inputs, int keptColumnCount, bool interpolate = false)
 	{
 		ArgumentOutOfRangeException.ThrowIfLessThan(keptColumnCount, 2);
 		ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(keptColumnCount, SourceColumns);
@@ -129,6 +129,12 @@ internal sealed class PmxSkirtBudget
 			detached.Add(body);
 			bodies[body] = bodies[body] with { Bone = -1, Mask = 0 };
 		}
+		var blends = new Dictionary<int, (int Left, int Right, float Fraction)>();
+		// An ambiguous or unsupported link cannot be compressed into a
+		// synthetic constraint between the two remaining columns.
+		var excluded = source.UnsupportedJoints.SelectMany(j => new[] { j.A, j.B }).ToHashSet();
+		var ambiguous = source.Joints.GroupBy(j => Pair(j.A, j.B))
+			.Where(g => g.Count() != 1 || g.First().Type != 0).Select(g => g.Key).ToHashSet();
 		var joints = source.Joints.Where(joint => !detached.Contains(joint.A) && !detached.Contains(joint.B)).ToList();
 		for (int row = 0; row < rows - 1; row++)
 		{
@@ -144,15 +150,18 @@ internal sealed class PmxSkirtBudget
 				for (int col = first; col < last; col++)
 				{
 					var edge = Pair(bodyByCell[(row, col % SourceColumns)], bodyByCell[(row, (col + 1) % SourceColumns)]);
-					if (!jointByPair.TryGetValue(edge, out var link))
+					if (!jointByPair.TryGetValue(edge, out var link) || (interpolate &&
+						(ambiguous.Contains(edge) || excluded.Contains(link.A) || excluded.Contains(link.B))))
 					{
 						firstLink = null;
 						break;
 					}
 					firstLink ??= link;
 				}
-				if (firstLink is not null)
-					joints.Add(firstLink.A == a ? firstLink with { B = b } : firstLink with { A = b });
+				if (firstLink is null) continue;
+				joints.Add(firstLink.A == a ? firstLink with { B = b } : firstLink with { A = b });
+				if (interpolate && keep.Length >= 3)
+					InterpolateRow(row, first, last);
 			}
 		}
 		var bones = inputs.Model.Bones.Select(bone => replacements.ContainsKey(bone.Index)
@@ -164,17 +173,62 @@ internal sealed class PmxSkirtBudget
 			var w2 = Remap(vertex.Weight2);
 			if (w0 == vertex.Weight0 && w1 == vertex.Weight1 && w2 == vertex.Weight2)
 				return vertex;
+			// A column removed for the palette budget still lies between
+			// two animated strips. Split only the mass of removed influences.
+			// Do not trim existing channels to make room for the second side.
+			if (blends.Count > 0)
+			{
+				var mixed = new Dictionary<int, float>();
+				bool used = false;
+				foreach (var weight in vertex.Influences())
+				{
+					if (blends.TryGetValue(weight.BoneIndex, out var blend))
+					{
+						var right = weight.Weight * blend.Fraction;
+						Add(blend.Left, weight.Weight-right);
+						Add(blend.Right, right);
+						used = true;
+					}
+					else Add(Remap(weight).BoneIndex, weight.Weight);
+				}
+				if (used && mixed.Count <= 3)
+				{
+					var result = mixed.Select(p => new SourceVertexWeight(p.Key,p.Value)).ToArray();
+					return vertex with { Weight0 = result[0], Weight1 = result.ElementAtOrDefault(1), Weight2 = result.ElementAtOrDefault(2) };
+				}
+				void Add(int bone, float weight) => mixed[bone] = mixed.GetValueOrDefault(bone) + weight;
+			}
 			var weights = new[] { w0, w1, w2 }.Where(weight => weight.Weight > 0)
 				.GroupBy(weight => weight.BoneIndex)
 				.Select(group => new SourceVertexWeight(group.Key, group.Sum(weight => weight.Weight))).ToArray();
 			return vertex with { Weight0 = weights[0], Weight1 = weights.ElementAtOrDefault(1), Weight2 = weights.ElementAtOrDefault(2) };
 		}).ToArray();
-		return inputs with { Model = inputs.Model with { Bones = bones, PmxPhysics = new(bodies, joints) },
+		return inputs with { Model = inputs.Model with { Bones = bones, PmxPhysics = source with { Bodies = bodies, Joints = joints } },
 			Geometry = inputs.Geometry with { Vertices = vertices } };
 
 		SourceVertexWeight Remap(SourceVertexWeight weight) =>
 			weight.Weight > 0 && replacements.TryGetValue(weight.BoneIndex, out int bone)
 				? weight with { BoneIndex = bone } : weight;
+
+		void InterpolateRow(int row, int first, int last)
+		{
+			SourceBone At(int column) => grid[(row, column % SourceColumns)];
+			var arc = new double[last-first+1];
+			var chord = At(last).WorldOrigin - At(first).WorldOrigin;
+			for (int col = first; col < last; col++)
+			{
+				var step = At(col+1).WorldOrigin - At(col).WorldOrigin;
+				// A folded or coincident row does not give an unambiguous bracket.
+				if (!(Vec3.Dot(step, chord) > 0) || !double.IsFinite(step.Length)) return;
+				arc[col-first+1] = arc[col-first] + step.Length;
+			}
+			for (int col = first+1; col < last; col++)
+			{
+				var fraction = (float)(arc[col-first] / arc[^1]);
+				if (fraction is > 0 and < 1)
+					blends.Add(At(col).Index, (At(first).Index, At(last).Index, fraction));
+			}
+		}
 	}
 
 	private static (int, int) Pair(int a, int b) => a < b ? (a, b) : (b, a);

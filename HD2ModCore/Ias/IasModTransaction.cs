@@ -336,6 +336,22 @@ internal sealed class IasModTransaction : IDisposable
 
 	internal void CaptureManagedModRegistration() => Capture("library/managed-mod.json");
 
+	internal string StagedDirectory(ModNode node) =>
+		_writes.GetValueOrDefault(ModPath(node.RelativePath)) ?? throw new InvalidOperationException("缺少暂存的 IAS 角色。");
+
+	internal void StagePhysicsFile(string target, string replacement) =>
+		_writes.Add(ModPath(Path.GetRelativePath(_paths.ModsDirectory, target)), replacement);
+
+	internal void SetPhysicsHistory(Guid source, string? folder)
+	{
+		var relative = "physics-history/" + source.ToString("N");
+		var target = _snapshot.Target(new(relative, false));
+		if (folder == null && !IasSnapshot.Exists(target)) return;
+		Capture(relative);
+		IasFileTree.Delete(target);
+		if (folder != null) IasFileTree.Copy(folder, target);
+	}
+
 	internal void CaptureShaderToggler()
 	{
 		const string relative = "game/ShaderToggler.ini";

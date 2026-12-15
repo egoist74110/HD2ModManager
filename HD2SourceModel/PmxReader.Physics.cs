@@ -18,35 +18,44 @@ internal sealed partial class PmxReader
 			var dimensions = ReadPmxAxes() * InchesPerUnit;
 			var center = Vector() * InchesPerUnit;
 			var orientation = ReadPmxAxes();
-			Skip(8); // mass, linear damping
-			float damping = Number();
-			Skip(8);
+			var mass = Number();
+			var linearDamping = Number();
+			var damping = Number();
+			var restitution = Number();
+			var friction = Number();
 			var mode = reader.ReadByte();
 			if (bone < -1 || bone >= bones.Length || mode > 2) throw new InvalidDataException("PMX 刚体绑定无效。");
-			bodies[i] = new(bone, mode, shape, group, mask, dimensions, center, orientation, damping);
+			bodies[i] = new(bone, mode, shape, group, mask, dimensions, center, orientation, damping)
+				{ Mass = mass, LinearDamping = linearDamping, Restitution = restitution, Friction = friction };
 		}
 
 		var legacyAccessories = AccessoryDescendants(bones, includeClothing: false);
 		var accessoryBones = AccessoryDescendants(bones, includeClothing: true);
 		int count = Count(131_072, 105 + 2 * globals[7]);
 		var joints = new List<PmxRigidJoint>();
+		var unsupported = new List<PmxRigidJoint>();
 		for (int i = 0; i < count; i++)
 		{
 			Text(); Text();
 			var type = reader.ReadByte();
 			var a = Index(globals[7]);
 			var b = Index(globals[7]);
-			Skip(12); // joint position
+			var position = ReadPmxAxes();
 			var rotation = ReadPmxAxes();
-			Skip(24); // translation limits
+			var translationMin = ReadPmxAxes();
+			var translationMax = ReadPmxAxes();
 			var min = ReadPmxAxes();
 			var max = ReadPmxAxes();
-			Skip(12); // linear spring
+			var linearSpring = ReadPmxAxes();
 			var spring = ReadPmxAxes();
 			if (a < -1 || b < -1 || a >= bodies.Length || b >= bodies.Length)
 				throw new InvalidDataException("PMX 关节刚体索引越界。");
-			if (type > 1 || a < 0 || b < 0) continue;
-			var joint = new PmxRigidJoint(type, a, b, rotation, min, max, type == 0 ? spring : Vec3.Zero);
+			var joint = new PmxRigidJoint(type, a, b, rotation, min, max, type == 0 ? spring : Vec3.Zero)
+			{
+				SourceIndex = i, SourcePosition = position, TranslationMinimum = translationMin,
+				TranslationMaximum = translationMax, LinearSpring = linearSpring, SourceAngularSpring = spring
+			};
+			if (type > 1 || a < 0 || b < 0) { unsupported.Add(joint); continue; }
 			joints.Add(joint);
 			Bind(bodies[a], b);
 			Bind(bodies[b], a);
@@ -70,7 +79,7 @@ internal sealed partial class PmxReader
 				};
 			}
 		}
-		return new(bodies, joints);
+		return new(bodies, joints) { UnsupportedJoints = unsupported };
 	}
 
 	private Vec3 ReadPmxAxes() => new(Number(), Number(), Number());

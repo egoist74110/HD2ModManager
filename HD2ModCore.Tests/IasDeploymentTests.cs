@@ -418,6 +418,194 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task PhysicsEditIsBoundToTheWholeProductAndUndoSurvivesFailedDeployment()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var service = fixture.Service;
+		var source = (await service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "Test", default, origin: "PMX")).ModId;
+		await service.SetOfficialRoleEnabledAsync(source, true, client, default);
+		Task<IasPhysicsRevision> Read() => service.ReadPhysicsSourceAsync(source, default);
+		var first = await Read();
+		Assert.False(first.CanRestore);
+		static IasPhysicsWriter Change(string text) => async (files, stage, token) =>
+		{
+			var output = Path.Combine(stage, "candidate");
+			await File.WriteAllTextAsync(output, text, token);
+			return new Dictionary<string,string> { [files[0]] = output };
+		};
+		var original = File.ReadAllBytes(first.Files[0]);
+		await service.ChangePhysicsAsync(first, IasPhysicsEdit.Apply, Change("v1"), default);
+		var second = await Read();
+		Assert.True(second.CanUndo && second.CanRestore);
+		Assert.Equal(first.Product, second.Product);
+		Assert.NotEqual(first.Revision, second.Revision);
+		await Assert.ThrowsAsync<InvalidOperationException>(() =>
+			service.ChangePhysicsAsync(first, IasPhysicsEdit.Apply, Change("stale"), default));
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() =>
+			service.ChangePhysicsAsync(second, IasPhysicsEdit.Apply, Change("failed"), default));
+		fixture.FailProfileDeploy = false;
+		Assert.Equal(second.Revision, (await Read()).Revision);
+		Assert.True((await Read()).CanUndo);
+		await service.ChangePhysicsAsync(second, IasPhysicsEdit.Apply, Change("v2"), default);
+		await service.ChangePhysicsAsync(await Read(), IasPhysicsEdit.Undo, null, default);
+		var undone = await Read();
+		Assert.False(undone.CanUndo);
+		Assert.True(undone.CanRestore);
+		Assert.Equal("v1", File.ReadAllText(first.Files[0]));
+		await service.ChangePhysicsAsync(undone, IasPhysicsEdit.Restore, null, default);
+		Assert.Equal(original, File.ReadAllBytes(first.Files[0]));
+		Assert.Equal(first.Revision, (await Read()).Revision);
+		Assert.False((await Read()).CanRestore);
+	}
+
+	[Fact]
+	public async Task ReplacingOrUninstallingTheProductDropsOnlyItsOwnHistoryOnSuccess()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var service = fixture.Service;
+		var source = (await service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "Test", default, origin: "PMX")).ModId;
+		await service.SetOfficialRoleEnabledAsync(source, true, client, default);
+		var history = Path.Combine(fixture.Paths.IasDirectory, "physics-history", source.ToString("N"));
+		var other = Directory.CreateDirectory(Path.Combine(fixture.Paths.IasDirectory, "physics-history",
+			Guid.NewGuid().ToString("N"))).FullName;
+		async Task<IasPhysicsRevision> Apply()
+		{
+			var v = await service.ReadPhysicsSourceAsync(source, default);
+			await service.ChangePhysicsAsync(v, IasPhysicsEdit.Apply, async (files, stage, ct) =>
+			{
+				var output = Path.Combine(stage, "candidate");
+				await File.WriteAllTextAsync(output, "new physics", ct);
+				return new Dictionary<string,string> { [files[0]] = output };
+			}, default);
+			Assert.True(Directory.Exists(history));
+			return await service.ReadPhysicsSourceAsync(source, default);
+		}
+		var old = await Apply();
+		await service.SetOfficialRoleEnabledWithDiagnosticAsync(source, true, client, default, rebuildProduct: old.Product);
+		Assert.False(Directory.Exists(history));
+		var current = await Apply();
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.RemoveOfficialRoleAsync(source, default));
+		fixture.FailProfileDeploy = false;
+		Assert.True((await service.ReadPhysicsSourceAsync(source, default)).CanRestore);
+		Assert.Equal(current.Revision, (await service.ReadPhysicsSourceAsync(source, default)).Revision);
+		await service.RemoveOfficialRoleAsync(source, default);
+		Assert.False(Directory.Exists(history));
+		Assert.True(Directory.Exists(other));
+	}
+
+	[Fact]
+	public async Task RebuildReviewsStagedFilesBeforePublishAndCanRestoreTheFreshPhysicalBaseline()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var service = fixture.Service;
+		var source = (await service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "Test", default, origin: "求生 VPK")).ModId;
+		await service.SetOfficialRoleEnabledAsync(source, true, client, default);
+		await service.SetOfficialRoleEnabledAsync(source, false, client, default);
+		var first = await service.ReadPhysicsSourceAsync(source, default);
+		var calls = fixture.DeployCalls;
+		await Assert.ThrowsAsync<OperationCanceledException>(() =>
+			service.SetOfficialRoleEnabledWithDiagnosticAsync(source, true, client, default,
+				rebuildProduct: first.Product, rebuildPhysics: (_,_,_) => throw new OperationCanceledException()));
+		Assert.Equal(first.Revision, (await service.ReadPhysicsSourceAsync(source, default)).Revision);
+		byte[]? fresh = null;
+		await service.SetOfficialRoleEnabledWithDiagnosticAsync(source, true, client, default,
+			rebuildProduct: first.Product, rebuildPhysics: async (files, stage, token) =>
+			{
+				Assert.DoesNotContain(files[0], first.Files);
+				fresh = await File.ReadAllBytesAsync(files[0], token);
+				var output = Path.Combine(stage, "replayed");
+				await File.WriteAllTextAsync(output, "reviewed", token);
+				return new Dictionary<string,string> { [files[0]] = output };
+			});
+		var reviewed = await service.ReadPhysicsSourceAsync(source, default);
+		Assert.True(reviewed.CanRestore);
+		Assert.Equal("reviewed", File.ReadAllText(reviewed.Files[0]));
+		await service.ChangePhysicsAsync(reviewed, IasPhysicsEdit.Restore, null, default);
+		Assert.Equal(fresh, File.ReadAllBytes(reviewed.Files[0]));
+		Assert.Equal(calls, fixture.DeployCalls);
+	}
+
+	[Fact]
+	public async Task RawRebuildReplacesPairAndProductTogether()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		void Marker(string archive, string id)
+		{
+			using var zip = ZipFile.Open(fixture.Pair[1], ZipArchiveMode.Update);
+			zip.GetEntry("mod_group.json")!.Delete();
+			Write(zip, "mod_group.json", JsonSerializer.Serialize(new { name = "Sample", id, archive }));
+		}
+		const string original = "a7c4c9d700000000";
+		Marker(original, "old");
+		var registered = await fixture.Service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "Sample", default, origin: "PMX");
+		await fixture.Service.SetOfficialRoleEnabledAsync(registered.ModId, true, client, default);
+		async Task<IasOfficialRole> Role() => Assert.Single(fixture.Service.ReadOfficialRoles(await fixture.Service.LoadModsAsync(default), default));
+		var before = await Role();
+		Task Replace() => fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(before.SourceId, true, client, default,
+			rebuildProduct: before.Mod.Id.Value, replacement: new(fixture.Pair[0], fixture.Pair[1], "PMX"));
+		Marker("0123456789abcdef", "wrong");
+		Assert.Contains("护甲", (await Record.ExceptionAsync(Replace))?.Message);
+		Marker(original, "fresh");
+		fixture.Worker.ConvertFailure = _ => "转换失败";
+		Assert.NotNull(await Record.ExceptionAsync(Replace));
+		Assert.Equal(before.Mod.Id, (await Role()).Mod.Id);
+		fixture.Worker.ConvertFailure = null;
+		await Replace();
+		var after = await Role();
+		Assert.Equal(before.SourceId, after.SourceId);
+		Assert.True(after.Enabled);
+		var stage = Path.Combine(fixture.Root, "verify-raw");
+		await fixture.Service.StageOfficialSourceAsync(after.SourceId, stage, default);
+		Assert.Contains("fresh", File.ReadAllText(Path.Combine(stage, "companion", "mod_group.json")));
+	}
+
+	[Fact]
+	public async Task RebuildUsesStoredSourceEvenOnSameVersionAndPreservesActivation()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var added = await module.AddInOfficialModeAsync(fixture.Service, fixture.Paths, fixture.Pair,
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.True(added.Success, added.Message);
+		async Task<IasOfficialRole> Role() => Assert.Single(fixture.Service.ReadOfficialRoles(await fixture.Service.LoadModsAsync(default), default));
+		var first = await Role();
+		await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(
+			first.SourceId, true, client, default, rebuildProduct: Guid.NewGuid()));
+		Assert.Single(fixture.Worker.Conversions);
+		foreach (var enabled in new[] { true, false })
+		{
+			if (!enabled) await fixture.Service.SetOfficialRoleEnabledAsync(first.SourceId, false, client, default);
+			var current = await Role();
+			var result = await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(current.SourceId, true,
+				client, default, rebuildProduct: current.Mod.Id.Value);
+			Assert.Contains("重构", result.Message);
+			var after = await Role();
+			Assert.Equal(first.SourceId, after.SourceId);
+			Assert.Equal(enabled, after.Enabled);
+		}
+		Assert.Equal(3, fixture.Worker.Conversions.Count);
+		var saved = await Role();
+		fixture.Worker.ConvertFailure = _ => "模拟重构失败";
+		var failure = await Record.ExceptionAsync(() => fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(
+			saved.SourceId, true, client, default, rebuildProduct: saved.Mod.Id.Value));
+		Assert.Contains("模拟重构失败", failure?.Message);
+		var retained = await Role();
+		Assert.Equal(saved.Mod.Id, retained.Mod.Id);
+		Assert.False(retained.Enabled);
+	}
+
+	[Fact]
 	public async Task OfficialRoleConvertedByAnOlderClientIsReconvertedWhenEnabledAgain()
 	{
 		using var fixture = await Fixture.CreateAsync();
@@ -988,6 +1176,192 @@ public sealed class IasDeploymentTests
 		// 重复同一状态不动配置。
 		await fixture.Service.SetOfficialGraphicsEnabledAsync(client, true, default);
 		Assert.True((await State()).InProfile);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task OfficialBootstrapRoundTripsFlatAndDefaultPayloadPackages(bool useMdl)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var role = (await fixture.AddDirectAsync()).Role;
+		var flat = WriteBootstrap(fixture.Root);
+		var package = Path.Combine(fixture.Root, "Options.zip");
+		const string patch = "9ba626afa44a3aa3.patch_0";
+		using (var zip = ZipFile.Open(package, ZipArchiveMode.Create))
+		{
+			var manifest = JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Boot",
+				Options = new[] { new { Name = "Main", Include = new[] { "Payload" }, Default = true } } });
+			Write(zip, "manifest.json", manifest);
+			Write(zip, "MDL/manifest.json", manifest);
+			Write(zip, "Payload/" + patch, "native");
+			Write(zip, "MDL/Payload/" + patch, "mdl");
+			Write(zip, "Payload/" + patch + ".gpu_resources", "shared");
+			Write(zip, "Payload/007e093ca718ca1a.patch_0", "second");
+		}
+		var installed = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath);
+		var gpu = Path.Combine(installed, patch + ".gpu_resources");
+		var second = Path.Combine(installed, "007e093ca718ca1a.patch_0");
+		Task Deploy(string archive, bool mdl) =>
+			fixture.Service.DeployOfficialBootstrapAsync(archive, (_, _, _) => Task.FromResult(mdl), default);
+		async Task Check(string expected, bool hasExtras)
+		{
+			Assert.Equal(fixture.ManagedId, fixture.Service.ManagedModId);
+			Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+			Assert.Equal(role.Id, Assert.Single(fixture.Service.GetRoles()).Id);
+			Assert.Equal(expected, File.ReadAllText(Path.Combine(installed, patch)));
+			if (hasExtras)
+			{
+				Assert.Equal("shared", File.ReadAllText(gpu));
+				Assert.Equal("second", File.ReadAllText(second));
+			}
+			else
+			{
+				Assert.False(File.Exists(gpu));
+				Assert.False(File.Exists(second));
+			}
+		}
+
+		await Deploy(flat, !useMdl);
+		await Check(useMdl ? "native-boot" : "mdl-boot", false);
+		await Deploy(package, useMdl);
+		await Check(useMdl ? "mdl" : "native", true);
+
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => Deploy(flat, useMdl));
+		await Check(useMdl ? "mdl" : "native", true);
+		fixture.FailProfileDeploy = false;
+		await Deploy(flat, useMdl);
+		await Check(useMdl ? "mdl-boot" : "native-boot", false);
+		await Deploy(package, !useMdl);
+		await Check(useMdl ? "native" : "mdl", true);
+	}
+
+	[Fact]
+	public async Task OfficialBootstrapRejectsNestedMdlFileWithoutBase()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var package = WriteBootstrap(fixture.Root);
+		using (var zip = ZipFile.Open(package, ZipArchiveMode.Update))
+			Write(zip, "MDL/Extra/9ba626afa44a3aa3.patch_0", "unexpected");
+		var error = await Assert.ThrowsAsync<InvalidDataException>(() =>
+			fixture.Service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(true), default));
+		Assert.Contains("没有基础版本", error.Message);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task OfficialComponentsComparePayloadAndDetectSameSizeEdits(bool mdl)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var game = WriteBootstrap(fixture.Root);
+		using (var zip = ZipFile.Open(game, ZipArchiveMode.Update))
+			Write(zip, "9ba626afa44a3aa3.patch_0.gpu_resources", "shared");
+		await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(mdl), default);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		Task<IasOfficialComponents> Read() => fixture.Service.ReadOfficialComponentsAsync(snapshot, game, default);
+		Assert.Null((await Read()).BootstrapWarning);
+		var gpu = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath, "9ba626afa44a3aa3.patch_0.gpu_resources");
+		File.WriteAllText(gpu, "broken");
+		Assert.NotNull((await Read()).BootstrapWarning);
+		File.Delete(gpu);
+		Assert.NotNull((await Read()).BootstrapWarning);
+	}
+
+	[Fact]
+	public async Task FirstPersonIsOptInAndRollsBackWithProfile()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var game = WriteBootstrap(fixture.Root);
+		using (var zip = ZipFile.Open(game, ZipArchiveMode.Update))
+		{
+			zip.GetEntry("9ba626afa44a3aa3.patch_0")!.Delete();
+			WriteEmptyPatch(zip, "9ba626afa44a3aa3.patch_0");
+		}
+		using (var zip = ZipFile.Open(Path.Combine(fixture.Root, "FirstPerson.zip"), ZipArchiveMode.Create))
+		{
+			Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Optional",
+				Options = new[] { new { Name = "View", Include = new[] { "View" }, Default = true } } }));
+			WriteEmptyPatch(zip, "View/9ba626afa44a3aa3.patch_1");
+		}
+		await VerifyFirstPersonAsync(fixture, game);
+	}
+
+	[Fact]
+	public async Task FirstPersonRejectsAnActiveResourceCollisionWithoutChangingProfile()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var game = WriteBootstrap(fixture.Root);
+		const string toc = "9ba626afa44a3aa3.patch_0";
+		var template = Path.Combine(fixture.Root, toc);
+		var header = new byte[72];
+		BitConverter.GetBytes(0xF0000011u).CopyTo(header, 0);
+		File.WriteAllBytes(template, header);
+		var patch = await new HD2ModAdaptation.PatchReconstruction.PatchArchiveWriter().WriteAsync(template,
+			Path.Combine(fixture.Root, "collision"), [], [new(new(77, 123), [1, 2], [], [])]);
+		using (var zip = ZipFile.Open(game, ZipArchiveMode.Update))
+		{
+			zip.GetEntry(toc)!.Delete();
+			zip.CreateEntryFromFile(patch.TocFilePath, toc);
+		}
+		using (var zip = ZipFile.Open(Path.Combine(fixture.Root, "FirstPerson.zip"), ZipArchiveMode.Create))
+		{
+			Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Camera" }));
+			zip.CreateEntryFromFile(patch.TocFilePath, "9ba626afa44a3aa3.patch_9");
+		}
+		await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		var before = File.ReadAllBytes(fixture.Paths.ProfilesPath);
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.SetFirstPersonAsync(game, true, default));
+		Assert.Contains("占用了第一人称组件的资源", error.Message);
+		Assert.Equal(before, File.ReadAllBytes(fixture.Paths.ProfilesPath));
+		Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+	}
+
+	[Fact]
+	public async Task LocalOfficialComponentsUseInstalledArchives()
+	{
+		if (Environment.GetEnvironmentVariable("HD2_IAS_COMPONENT_FIXTURE") is not { } game) return;
+		using var fixture = await Fixture.CreateAsync();
+		await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(true), default);
+		var snapshot = await fixture.Service.LoadModsAsync(default);
+		Assert.Null((await fixture.Service.ReadOfficialComponentsAsync(snapshot, game, default)).BootstrapWarning);
+		using var zip = ZipFile.OpenRead(game);
+		var installed = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath);
+		var matched = 0;
+		foreach (var path in Directory.EnumerateFiles(installed).Where(IasPackageDetector.IsPatchPayload))
+			if (await IasBootSource.ReadMatchingStarterAsync(zip, File.ReadAllBytes(path), new(), default) is not null) matched++;
+		Assert.Equal(1, matched);
+		await VerifyFirstPersonAsync(fixture, game);
+	}
+
+	private static async Task VerifyFirstPersonAsync(Fixture fixture, string game)
+	{
+		var service = fixture.Service;
+		async Task<IasOfficialComponents> Read() =>
+			await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default);
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		Assert.Equal(new IasOfficialComponents(null, true, false), await Read());
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetFirstPersonAsync(game, true, default));
+		Assert.Single(await ActiveEntriesAsync(fixture));
+		fixture.FailProfileDeploy = false;
+		await service.SetFirstPersonAsync(game, true, default);
+		var enabled = await ActiveEntriesAsync(fixture);
+		Assert.Equal(2, enabled.Length);
+		Assert.True((await Read()).FirstPersonEnabled);
+		await service.SetFirstPersonAsync(null, false, default);
+		Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+		await service.SetFirstPersonAsync(game, true, default);
+		Assert.Equal(enabled, await ActiveEntriesAsync(fixture));
+		await service.SetOfficialBootstrapEnabledAsync(false, default);
+		Assert.Empty(await ActiveEntriesAsync(fixture));
+		await service.SetOfficialBootstrapEnabledAsync(true, default);
+		await service.SetFirstPersonAsync(game, true, default);
+		var old = WriteBootstrap(Directory.CreateDirectory(Path.Combine(fixture.Root, "flat")).FullName);
+		await service.DeployOfficialBootstrapAsync(old, (_, _, _) => Task.FromResult(false), default);
+		Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+		Assert.False((await Read()).FirstPersonEnabled);
 	}
 
 	private static string WriteBootstrap(string directory)

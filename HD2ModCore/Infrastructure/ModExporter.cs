@@ -46,9 +46,15 @@ public sealed partial class ModExporter : IModExporter
 		CancellationToken cancellationToken) =>
 		ExportAsync(rootNodeId, snapshot, destinationDirectory, IasManifestSerializerOptions, cancellationToken);
 
+	internal ValueTask<string> ExportPhysicsCopyAsync(ModNodeId root, LibrarySnapshot snapshot, string directory,
+		IReadOnlyDictionary<string, string> replacements, CancellationToken ct) =>
+		ExportAsync(root, snapshot, directory, IasManifestSerializerOptions, ct, replacements);
+
 	private async ValueTask<string> ExportAsync(ModNodeId rootNodeId, LibrarySnapshot snapshot, string destinationDirectory,
-		JsonSerializerOptions serializerOptions, CancellationToken cancellationToken)
+		JsonSerializerOptions serializerOptions, CancellationToken cancellationToken,
+		IReadOnlyDictionary<string, string>? replacements = null)
 	{
+		var remaining = replacements?.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		ArgumentNullException.ThrowIfNull(snapshot);
 		if (string.IsNullOrWhiteSpace(destinationDirectory))
 			throw new ArgumentException("Value cannot be null or whitespace.", nameof(destinationDirectory));
@@ -89,11 +95,24 @@ public sealed partial class ModExporter : IModExporter
 					var entryPath = CombineZipPath(packageDirectory, payload.RelativePath);
 					if (!entries.Add(entryPath))
 						throw new InvalidDataException($"导出内容产生重复的 zip 条目：{entryPath}");
-					zip.CreateEntryFromFile(payload.FullPath, entryPath, CompressionLevel.Optimal);
+					var source = payload.FullPath;
+					if (replacements != null && replacements.TryGetValue(source, out var replacement))
+					{
+						if (!remaining!.Remove(source)) throw new InvalidDataException("物理补丁目标不唯一。");
+						source = replacement;
+					}
+					if (replacements == null) zip.CreateEntryFromFile(source, entryPath, CompressionLevel.Optimal);
+					else
+					{
+						await using var input = File.OpenRead(source);
+						await using var output = zip.CreateEntry(entryPath, CompressionLevel.Fastest).Open();
+						await input.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+					}
 				}
 			}
 		}
 
+		if (remaining?.Count > 0) throw new InvalidDataException("角色内容已变更，请重新测试后再导出。");
 		return zipPath;
 	}
 

@@ -7,6 +7,12 @@ public sealed record IasOfficialInstallation(Version Version, string? Directory,
 /// <summary>在 Windows 卸载登记里找已安装的官方 IAS 客户端（管理器更新服务与命令行共用）。</summary>
 public static class IasOfficialClient
 {
+	public static string GamePackage(string directory)
+	{
+		var nested = Path.Combine(directory, "app", "Assets", "Patch", "Game.zip");
+		return File.Exists(nested) ? nested : Path.Combine(directory, "Assets", "Patch", "Game.zip");
+	}
+
 	public static IasOfficialInstallation? Find()
 	{
 		if (!OperatingSystem.IsWindows()) return null;

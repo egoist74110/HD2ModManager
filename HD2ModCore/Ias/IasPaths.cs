@@ -27,22 +27,7 @@ internal static class IasPaths
 
 	internal static bool IsSha256(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigit);
 
-	internal static bool IsRelativePath(string path)
-	{
-		foreach (var component in path.Split('/'))
-		{
-			if (component.Length == 0 || component.EndsWith('.') || component.EndsWith(' ') ||
-				component.Any(character => character < ' ' || "<>:\"\\|?*".Contains(character)))
-				return false;
-			// Windows 会把带扩展名的设备名也解释为设备。
-			var name = component.Split('.')[0].TrimEnd().ToUpperInvariant();
-			if (name is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
-				(name.Length == 4 && (name.StartsWith("COM", StringComparison.Ordinal) ||
-					name.StartsWith("LPT", StringComparison.Ordinal)) && "0123456789¹²³".Contains(name[3])))
-				return false;
-		}
-		return true;
-	}
+	internal static bool IsRelativePath(string path) => IasArchivePath.IsRelativePath(path);
 
 	internal static void RejectLink(string path)
 	{

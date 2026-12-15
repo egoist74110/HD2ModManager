@@ -107,8 +107,8 @@ public sealed class IasPackagingService
 			if (!Enum.IsDefined(options.PmxPhysicsTrial))
 				throw new ArgumentException("PMX 物理模式无效。");
 			if (options.PmxPhysicsTrial is IasPmxPhysicsTrial.Contacts or IasPmxPhysicsTrial.Strips
-				&& (!embedded || !options.WithIasPhys || options.AutoIasPhysics))
-				throw new ArgumentException("PMX 碰撞试验仅用于启用 IAS 物理的 PMX 来源，不能与自动补物理同时使用。");
+				&& (!embedded || !options.WithIasPhys))
+				throw new ArgumentException("PMX 碰撞试验仅用于启用 IAS 物理的 PMX 来源。");
 			if (options.ModelId == Guid.Empty)
 				throw new ArgumentException("复用的模型 UUID 不能是全零。");
 
@@ -184,7 +184,7 @@ public sealed class IasPackagingService
 					extraction.Add("--l4d2-root", l4d2Directory);
 				if (options.ModelStem is not null)
 					extraction.Add("--model-stem", options.ModelStem);
-				var pmxPhysics = options.AutoIasPhysics ? IasPmxPhysicsTrial.Off : options.PmxPhysicsTrial;
+				var pmxPhysics = options.PmxPhysicsTrial;
 				extractSource = (target, budgetPass) =>
 				{
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };

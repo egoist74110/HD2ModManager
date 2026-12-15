@@ -111,8 +111,12 @@ internal static class IasLegacyRoleCompatibility
 	private static bool ProbeLayers(ZipArchive archive, Dictionary<string, string> scripts, Action<string> log)
 	{
 		const string path = "converter/material_layers.py";
+		const string equivalent = "not same_unit(units[key], data)";
 		const string check = "                if priority(previous) >= priority(stem) or not is_material_overlay(units[key], data, materials):";
 		var source = ReadScript(archive, path);
+		// Only change the overlay fallback. Local slot labels may differ on equivalent Units.
+		var comparison = Unique(source, "            if key in units and " + equivalent + ":")
+			? equivalent : "units[key] != data";
 		if (archive.GetEntry(Module + ".py") is not null ||
 			!Unique(source, """
 				def armor_groups(model, stems, armor, read_group):
@@ -120,7 +124,7 @@ internal static class IasLegacyRoleCompatibility
 				    ordered = bool(stems) and stems[0] in assigned
 				    if not armor or len(stems) == 1 or (not ordered and len({PurePosixPath(s).parent for s in stems}) != 1):
 				""") ||
-			!Unique(source, """
+			!Unique(source, $$"""
 				    priority = assigned.__getitem__ if ordered else slot
 				    for stem in sorted(stems, key=priority):
 				        resources = read_group(model, stem)
@@ -129,7 +133,7 @@ internal static class IasLegacyRoleCompatibility
 				            if key[0] != UNIT:
 				                continue
 				            data = resources.pop(key)
-				            if key in units and units[key] != data:
+				            if key in units and {{comparison}}:
 				                previous = owners[key]
 				                if priority(previous) >= priority(stem) or not is_material_overlay(units[key], data, materials):
 				                    raise ValueError(f'模型部件 {key[1]:016x} 在 {previous} 和 {stem} 中有不同版本，请分别选择所需模型。')
@@ -158,9 +162,11 @@ internal static class IasLegacyRoleCompatibility
 		try
 		{
 			using var game = ZipFile.OpenRead(gamePath);
-			// Only root patches are deployed by the official bootstrap. MDL is a separate package.
-			var runtime = string.Join("\n", game.Entries
-				.Where(entry => entry.Name == entry.FullName && Regex.IsMatch(entry.Name, @"\.patch_\d+$"))
+			var patches = IasBootstrapLayout.Read(game).Native.Values
+				.Where(entry => IasBootstrapLayout.IsPatch(entry.Name)).ToArray();
+			if (patches.Sum(entry => entry.Length) > 32 * 1024 * 1024)
+				throw new InvalidDataException("引导补丁过大。");
+			var runtime = string.Join("\n", patches
 				.Select(entry => ReadScript(game, entry.FullName)));
 			if (GuardGait(ReadScript(worker, path), runtime) is { } patched)
 				scripts[path] = patched;

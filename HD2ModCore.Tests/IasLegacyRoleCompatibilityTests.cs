@@ -464,8 +464,13 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		    yield units
 		""";
 
+	private static readonly string EquivalentLayers = Layers.Replace("units[key] != data", "not same_unit(units[key], data)");
+
 	[Theory]
 	[InlineData("unrelated", true)]
+	[InlineData("same-unit", true)]
+	[InlineData("changed-comparison", false)]
+	[InlineData("mixed", false)]
 	[InlineData("duplicate", false)]
 	[InlineData("priority(previous)", false)]
 	[InlineData("owners[key] = stem", false)]
@@ -475,6 +480,9 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		var source = change switch
 		{
 			"duplicate" => Layers + "\n" + Layers,
+			"same-unit" => EquivalentLayers,
+			"changed-comparison" => EquivalentLayers.Replace("not same_unit", "same_unit"),
+			"mixed" => Layers + "\n" + EquivalentLayers,
 			"upstream-fixed" => Layers.Replace("                if priority", "                if ordered: continue\n                if priority"),
 			_ => Layers.Replace(change, "changed")
 		};
@@ -493,7 +501,7 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 	[PythonFact]
 	public async Task PhysicalUnitOverridesRequireContiguousUnassignedSlotsInOneDirectory()
 	{
-		WriteZip(WorkerPath, (LayerPath, Layers));
+		WriteZip(WorkerPath, (LayerPath, EquivalentLayers));
 		var staged = Assert.IsType<StagedWorker>(Stage(_root, Companion("other"), _root, Assert.Fail));
 		using var worker = ZipFile.OpenRead(Path.Combine(staged.Directory, "Assets", "Patch", "Worker.zip"));
 		using var script = new StreamReader(worker.GetEntry(LayerPath)!.Open());
@@ -503,6 +511,7 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 			import sys
 			sys.modules['hd2mm_legacy_roles'] = sys.modules[__name__]
 			MATERIAL, UNIT = 1, 2
+			def same_unit(left, right): return False
 			def is_material_overlay(*args): return False
 			def slot(stem): return int(stem.rsplit('_',1)[1])
 			def read_group(model,stem): return {(UNIT,7):stem, (MATERIAL,slot(stem)):stem}
@@ -519,6 +528,9 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 			    try: list(armor_groups(Model(),[a,c],True,read_group))
 			    except ValueError: pass
 			    else: raise AssertionError('ambiguous gap accepted')
+			    def same_unit(left, right): return True
+			    assert list(armor_groups(Model(),[a,c],True,read_group))[-1] == {(UNIT,7):c}
+			    def same_unit(left, right): return False
 			""");
 		using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Python!)
 		{

@@ -33,8 +33,9 @@ from hd2_system import (  # type: ignore
 
 from ias_physics.format_v1 import build as physbone_build
 from pmx_contacts import body_colliders as pmx_body_colliders, strip_links as pmx_strip_links
-from pmx_swing import apply_motion as apply_pmx_motion
-from source_motion import FLEXIBLE, RIGID, source_chain
+from chain_geometry import active_paths
+from pmx_swing import apply_motion as apply_pmx_motion, support_forks
+from source_motion import FLEXIBLE, RIGID, source_chain, support_contact_stems
 from project_identity import owner_id, point_id, project_filename
 
 UNIT_TYPE = 0xE0A48D0BE9A7453F
@@ -151,56 +152,10 @@ def build_domain_chains(
 ) -> list[dict]:
     """Decompose jiggle bone forest consumed by this domain into disjoint HD2PHY1 chains."""
     by_bone = {row["bone"]: row for row in jiggle_rows}
-    children_all: dict[str, list[str]] = {row["bone"]: [] for row in jiggle_rows}
-    for row in jiggle_rows:
-        p = row.get("parentInExtra")
-        if p and p in children_all:
-            children_all[p].append(row["bone"])
-
-    # Keep jiggle bones that are directly weighted in this domain OR have a weighted descendant
-    active: set[str] = set()
-
-    def mark_active(b: str) -> bool:
-        has_w = b in weighted_bones_in_domain
-        for c in children_all.get(b, ()):
-            if mark_active(c):
-                has_w = True
-        if has_w:
-            active.add(b)
-        return has_w
-
-    for row in jiggle_rows:
-        if not row.get("parentInExtra") or row["parentInExtra"] not in by_bone:
-            mark_active(row["bone"])
-
-    if not active:
-        return []
-
-    children_dom = {b: [c for c in children_all[b] if c in active] for b in active}
-    roots: list[str] = []
-    for b in sorted(active):
-        p = by_bone[b].get("parentInExtra")
-        if not p or p not in active:
-            roots.append(b)
-        else:
-            sibs = children_dom[p]
-            if len(sibs) >= 2 and sibs[0] != b:
-                roots.append(b)
-
     chains: list[dict] = []
     approximations = {}
-    for idx, root_bone in enumerate(roots):
-        seq = [root_bone]
-        cur = root_bone
-        while children_dom.get(cur):
-            nxt = children_dom[cur][0]
-            seq.append(nxt)
-            cur = nxt
-
-        # Confirm at least one bone in seq is directly weighted in this domain
-        if not any(b in weighted_bones_in_domain for b in seq):
-            continue
-
+    for idx, seq in enumerate(active_paths(by_bone, weighted_bones_in_domain, rest_world)):
+        root_bone = seq[0]
         if any(by_bone[b].get("sourceJiggle") is not None for b in seq):
             # A translation-only joint can terminate its parent's edge but
             # cannot drive its own edge. Restart below it without adding bones.
@@ -219,7 +174,8 @@ def build_domain_chains(
                         raise ValueError(f"IAS {domain_label} 物理链末端缺少对应节点：{segment[-1]}")
                     suffix = f"_{start}" if start else ""
                     chain = source_chain(f"{domain_label}_chain_{idx:02d}{suffix}", segment + [tip],
-                                         by_bone, rest_world or {}, fixed_dt, warnings, approximations)
+                                         by_bone, rest_world or {}, fixed_dt, warnings, approximations,
+                                         weighted_bones_in_domain)
                     if chain is not None:
                         chains.append(chain)
                 start = end + 1
@@ -276,9 +232,15 @@ def build_domain_chains(
             else:
                 del chain["damping"]
         apply_pmx_motion(chain, full_bones, by_bone, rest_world, fixed_dt,
-                         native_head_motion, body_skirt_damping=domain_label == "body")
+                         native_head_motion and (domain_label == "helmet" or by_bone[root_bone].get("headRoot")
+                                                 or by_bone[root_bone].get("chestRoot") and not any(
+                                                     by_bone[b].get("isSkirt") for b in seq)),
+                         body_skirt_damping=domain_label == "body",
+                         automatic=native_head_motion)
         chains.append(chain)
 
+    if native_head_motion and rest_world:
+        support_forks(chains, by_bone, weighted_bones_in_domain, rest_world, fixed_dt, domain_label == "helmet")
     if warnings is not None:
         for reason, roots in approximations.items():
             warnings.append(f"Source {domain_label} {len(roots)} 条链（{'、'.join(roots)}）{reason}。")
@@ -718,9 +680,15 @@ def build_domain_package(
         all_domain_weighted = set().union(*weighted_by_part.values()) if weighted_by_part else set()
         fixed_dt = float(authoring_project.get("fixed_dt", IAS_DEFAULT_FIXED_DT))
         rest_world = {node["name"]: node["world"] for unit in unit_snapshots for node in unit["nodes"]}
-        native_head_motion = domain_kind == "HELMET" and bool(pmx_physics and pmx_physics.get("nativeHeadMotion"))
+        native_head_motion = bool(pmx_physics and pmx_physics.get("nativeHeadMotion"))
         source_chains = build_domain_chains(jiggle_rows, all_domain_weighted, domain_kind.lower(),
                                             fixed_dt, rest_world, native_head_motion, warnings=warnings)
+        taken = {j["bone"] for chain in source_chains for j in chain["joints"]}
+        for chain in auto_chains:
+            driven = {j["bone"] for j in chain["joints"]}
+            if taken & driven:
+                raise ValueError("自动补链与已有物理重复，已停止写出")
+            taken.update(driven)
         dom_chains = source_chains + auto_chains
         if dom_chains:
             phys_authoring = copy.deepcopy(authoring_project)
@@ -731,6 +699,9 @@ def build_domain_package(
             if source_chains and any(row.get("sourceJiggle") for row in jiggle_rows):
                 from source_contacts import add_body_contacts
                 add_body_contacts(phys_authoring, source_chains, jiggle_rows, rest_world, authored_units, warnings)
+                stems = support_contact_stems(phys_authoring, source_chains, jiggle_rows, rest_world, all_domain_weighted)
+                if stems:
+                    warnings.append(f"Source JiggleBone：{stems} 条稀疏悬挂链在原角限内分配挂点摆动，保留原有蒙皮和接触。")
             if pmx_physics and source_chains:
                 phys_authoring["colliders"] = phys_authoring["colliders"] + pmx_body_colliders(
                     pmx_physics, source_chains, rest_world)

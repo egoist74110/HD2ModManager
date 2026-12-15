@@ -6,6 +6,23 @@ namespace HD2ModManager.Services.Ias;
 public sealed record IasFitSettings(IasModelFit Models, double? ScaleOverride, double? HeadScale, double GlobalHeadScale,
     string LibraryPath, IReadOnlySet<ulong> TargetSlots);
 
+public interface IIasRebuildService
+{
+    Task<IasOperationResult> RebuildAsync(string characterId, Guid product, IProgress<IasPageProgress> progress, CancellationToken ct,
+        IReadOnlyList<string>? inputs = null);
+}
+
+public interface IIasPhysicsPreviewService
+{
+    Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct);
+    string? PreviewGameData => null;
+    (bool CanUndo, bool CanRestore) PhysicsHistory(IasPreviewPart part) => default;
+    Task<IasOperationResult> ChangePhysicsAsync(string id, IasPhysicsScene scene, IasPhysicsEdit edit,
+        IProgress<IasPageProgress> progress, CancellationToken ct) => throw new NotSupportedException();
+    Task ExportPhysicsAsync(string id, IasPhysicsScene scene, string path, CancellationToken ct) =>
+        throw new NotSupportedException();
+}
+
 public interface IIasModelFitService
 {
     Task<IasFitSettings> ReadFitAsync(string characterId, string? armor, string? helmet, CancellationToken ct);
@@ -22,6 +39,8 @@ public interface IIasModuleService
     bool IsGameRunning();
     Task<bool> RecoverPendingAsync(CancellationToken ct);
     Task<IasPageStatus> GetStatusAsync(CancellationToken ct);
+    Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
     Task<IReadOnlyList<IasCharacterInfo>> GetCharactersAsync(CancellationToken ct);
     Task<IReadOnlyList<IasLibraryCandidate>> GetConvertibleLibraryModsAsync(CancellationToken ct);
     Task<IasVpkTargetCatalog> GetVpkTargetCatalogAsync(CancellationToken ct);
@@ -76,6 +95,7 @@ public sealed record IasPageStatus(
     string? Detail)             // GameMismatch 的细节
 {
     public bool UsesOfficialBootstrap { get; init; }
+    public IasOfficialComponents? OfficialComponents { get; init; }
     public bool EnabledInActiveProfile { get; init; }
     public bool PhysicsOn { get; init; }
     public bool BuiltInLuaOn { get; init; }
@@ -96,6 +116,7 @@ public sealed record IasCharacterInfo(string Id, string Name, string? IconPath, 
 {
     public string? SourceBadge { get; init; }
     public string? LibraryModId { get; init; }
+    public string? RebuildSource { get; init; }
     public string? RegisteredModId { get; init; }
     public string? LibraryOrigin { get; init; }
     public bool MissingFromLibrary { get; init; }

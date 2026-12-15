@@ -87,6 +87,10 @@ internal static class VpkExtractor
 			pmxTrial = IasPmxPhysicsTrial.Off;
 		if (pmxTrial != IasPmxPhysicsTrial.Off && !authoredPmxPhysics)
 			throw new ArgumentException("PMX 碰撞试验需要 PMX 来源。");
+		var refined = new HashSet<int>();
+		var slender = new HashSet<int>();
+		if (sourceJiggle && budgetPass == IasBudgetPass.Original)
+			inputs = SourceStrandRefinement.Apply(inputs, refined, cancellationToken, slender);
 		var sourceInputs = inputs;
 		var skirtGeometry = embedded is PmxAssetArchive
 			? PmxSkirtAnalysis.Analyze(sourceInputs.Model, sourceInputs.Geometry)
@@ -145,7 +149,8 @@ internal static class VpkExtractor
 				for (int columns = skirt.SourceColumns - 1; originalMerges.Skirt > 0 && columns >= 2; columns--)
 				{
 					cancellationToken.ThrowIfCancellationRequested();
-					var candidate = PreparePmx(skirt.Apply(sourceInputs, columns));
+					var candidate = PreparePmx(skirt.Apply(sourceInputs, columns,
+						authoredPmxPhysics && pmxTrial == IasPmxPhysicsTrial.Automatic));
 					var solution = CustomProportionRetarget.Solve(candidate, rig, stockAvatarTransform.NameHashes, authoredPmxPhysics, pmxTrial);
 					var groups = Segment(candidate, solution.Retarget);
 					if (groups.Keys.Any(region => !donorCounts.ContainsKey(region)))
@@ -259,6 +264,15 @@ internal static class VpkExtractor
 			return transform;
 		}
 
+		// Preserve the original bind pose, vertex partitions and rig budget.
+		// Only the final skin channels may change for a second fixed end.
+		var pinnedVertices = 0;
+		var seamVertices = 0;
+		if (authoredPmxPhysics && pmxTrial == IasPmxPhysicsTrial.Automatic)
+		{
+			inputs = PmxPinnedEnds.Apply(inputs, cancellationToken, out pinnedVertices, iasRetarget);
+			inputs = PmxAttachmentSeams.Apply(inputs, cancellationToken, out seamVertices, iasRetarget);
+		}
 		var allExtrasWithTips = new List<RetargetExtraBone>(iasRetarget.ExtraBones);
 		var tipBySourceIndex = new Dictionary<int, RetargetExtraBone>();
 		var tipNames = new IasBoneNames(customAvatarTransform.NameHashes.Concat(iasRetarget.ExtraBones.Select(extra => extra.NameHash)));
@@ -271,6 +285,21 @@ internal static class VpkExtractor
 				continue;
 			var (tipName, tipHash) = tipNames.Tip(eb);
 			var tipWorld = customSolution.JiggleTipWorldBySourceIndex[eb.SourceIndex];
+			// Source 控制杆可能远长于实际骨段。非头部还要求有连续且尺度相近的两段证据。
+			if (sourceJiggle && eb.ParentIndex >= extraBaseCount &&
+				(uint)eb.AnchorIndex < extraBaseCount)
+			{
+				var previous = iasRetarget.ExtraBones[eb.ParentIndex - extraBaseCount];
+				var spacing = (eb.WorldOrigin - previous.WorldOrigin).Length;
+				var rod = tipWorld - eb.WorldOrigin;
+				var headChain = customAvatarTransform.NameHashes[eb.AnchorIndex] == Hd2NameHash.Of("head");
+				var prior = previous.ParentIndex >= extraBaseCount
+					? (previous.WorldOrigin - iasRetarget.ExtraBones[previous.ParentIndex - extraBaseCount].WorldOrigin).Length : 0;
+				var flexible = inputs.Model.Bones[eb.SourceIndex].Jiggle is { IsFlexible: true, IsRigid: false, HasBaseSpring: false };
+				if (spacing > .01 && (headChain ? rod.Length > 1.5 * spacing :
+					flexible && prior >= spacing * .5 && prior <= spacing * 2 && rod.Length > 3 * Math.Max(spacing, prior)))
+					tipWorld = eb.WorldOrigin + rod.Normalized() * spacing;
+			}
 			var tipBone = new RetargetExtraBone(
 				Name: tipName,
 				NameHash: tipHash,
@@ -288,6 +317,10 @@ internal static class VpkExtractor
 		}
 
 		var warnings = new List<string>();
+		if (pinnedVertices > 0)
+			warnings.Add($"PMX 双端固定附件有 {pinnedVertices} 个顶点平滑了末端和固定骨的混合权重。IAS 弹簧链近似保留第二个固定端。");
+		if (seamVertices > 0)
+			warnings.Add($"PMX 独立骨链共用的接缝有 {seamVertices} 个顶点增强了原有固定端权重。");
 		if (eyeMessage is not null) warnings.Add(eyeMessage);
 		if (wingMessage is not null) warnings.Add(wingMessage);
 		if (withIasPhysics)
@@ -302,9 +335,13 @@ internal static class VpkExtractor
 					warnings.Add($"Source 物理：以下源骨因挂点或骨数限制未独立导出：{string.Join("、", lostBones)}。");
 			}
 			// 导出 IAS .hd2phys 编译所需的摆动骨事实。
+			var neighbours = pmxTrial == IasPmxPhysicsTrial.Automatic && skirtGeometry.Layers.Count > 0
+				? skirtGeometry.Neighbours(inputs.Model.PmxPhysics,
+					iasRetarget.ExtraBones.GroupBy(e => e.SourceIndex).Where(g => g.Count() == 1)
+						.ToDictionary(g => g.Key, g => g.Single().Name)) : [];
 			var exportedJiggleRows = BuildJiggleExportRows(jiggleFacts, iasRetarget, fullTransformBaseCount: extraBaseCount,
-				tipBySourceIndex, authoredPmxPhysics ? inputs.Model.Bones : [], skirtGeometry.BoneIndices,
-				sourceJiggle ? inputs.Model.Bones : [], warnings);
+				tipBySourceIndex, authoredPmxPhysics ? inputs.Model.Bones : [], skirtGeometry.BoneIndices, neighbours,
+				sourceJiggle ? inputs.Model.Bones : [], warnings, customAvatarTransform.NameHashes, refined, slender);
 			await File.WriteAllTextAsync(
 				Path.Combine(outDir, "jiggle_facts.json"),
 				JsonSerializer.Serialize(exportedJiggleRows, new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
@@ -1281,8 +1318,12 @@ internal static class VpkExtractor
 		int fullTransformBaseCount,
 		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
 		IReadOnlyList<SourceBone> pmxBones,
-		IReadOnlySet<int> skirtBones, IReadOnlyList<SourceBone> sourceBones, List<string> warnings)
+		IReadOnlySet<int> skirtBones, IReadOnlyDictionary<int, string[]> neighbours, IReadOnlyList<SourceBone> sourceBones,
+		List<string> warnings, IReadOnlyList<uint> baseHashes,
+		IReadOnlySet<int> refined, IReadOnlySet<int> slender)
 	{
+		var head = Hd2NameHash.Of("head");
+		var chest = Hd2NameHash.Of("chest");
 		var factsByIndex = jiggleFacts.ToDictionary(fact => fact.BoneIndex);
 		var rows = new List<object>(retarget.ExtraBones.Count);
 		foreach (var extra in retarget.ExtraBones)
@@ -1316,6 +1357,10 @@ internal static class VpkExtractor
 				sourceUp = frame is { } u ? Axis(u.Up) : null,
 				sourceForward = frame is { } z ? Axis(z.Forward) : null,
 				parentInExtra = parentName,
+				refinedStrand = refined.Contains(extra.SourceIndex),
+				slenderRoot = slender.Contains(extra.SourceIndex),
+				headRoot = (uint)extra.ParentIndex < baseHashes.Count && baseHashes[extra.ParentIndex] == head,
+				chestRoot = (uint)extra.ParentIndex < baseHashes.Count && baseHashes[extra.ParentIndex] == chest,
 				tipBone = tipBySourceIndex.GetValueOrDefault(extra.SourceIndex)?.Name,
 				sourceStiffness = rawStiff,
 				sourceDamping = rawDamp,
@@ -1323,6 +1368,7 @@ internal static class VpkExtractor
 				angleLimitRad = Math.Round(angleLimRad, 5),
 				pmxJoint = pmxBone?.PmxMotion is { } motion ? ExportPmxJoint(motion, extra.SourceAxes) : null,
 				isSkirt = pmxBone is not null && skirtBones.Contains(pmxBone.Index),
+				panelNeighbours = neighbours.GetValueOrDefault(extra.SourceIndex),
 				flags = fact?.FlagNames ?? [],
 			});
 		}

@@ -11,7 +11,7 @@ namespace HD2ModManager.Services.Ias;
 public sealed class IasInstallerUpdateService
 {
     // Display and version picker default. Never gate compatibility on this value.
-    public const string ReferenceVersion = "2.0.9";
+    public const string ReferenceVersion = "2.1.0";
 
     private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
         string? LatestNotes = null, string? PendingRegressionVersion = null, DateOnly? VerifiedDay = null);
@@ -232,9 +232,7 @@ public sealed class IasInstallerUpdateService
 
     private static string FindGamePackage(string directory)
     {
-        var package = Path.Combine(directory, "app", "Assets", "Patch", "Game.zip");
-        if (File.Exists(package)) return package;
-        package = Path.Combine(directory, "Assets", "Patch", "Game.zip");
+        var package = IasOfficialClient.GamePackage(directory);
         if (File.Exists(package)) return package;
         throw new FileNotFoundException("IAS 客户端已安装，但安装目录没有官方引导包 Assets/Patch/Game.zip。", package);
     }

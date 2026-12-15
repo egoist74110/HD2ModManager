@@ -5,10 +5,10 @@ public sealed record IasConfirmation(string Title, string Message, string Confir
 
 public interface IIasPageDialogs
 {
-    void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet,
-        bool mergeHelmet, bool fullBodyOnHelmet);
+    void PreviewPhysics(IIasPhysicsPreviewService service, string id, string name);
     // null 表示取消；false 表示确认且未勾选。
     bool? Confirm(IasConfirmation confirmation);
+    string[]? ChooseRebuildFiles(string format) => null;
     // 重新部署 IAS 引导包前选前置：mdl3Detected 为 false 时仍可选 MDL3 但会提醒；默认选 MDL3（检测到时）。
     // null 表示取消；true 用 MDL3 前置，false 用 IAS 自带前置。
     bool? ChooseBootstrapLoader(bool mdl3Detected) => null;

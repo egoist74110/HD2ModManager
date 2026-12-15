@@ -43,14 +43,27 @@ internal static class IasBootSource
 	private static async ValueTask<string?> ReadMatchingInstalledStarterAsync(
 		string installation, byte[] selectedPatch, AdaptationPatchTocScanner scanner, CancellationToken cancellationToken)
 	{
-		const string patch = "9ba626afa44a3aa3.patch_0";
-		var path = Path.Combine(installation, "app", "Assets", "Patch", "Game.zip");
-		if (!File.Exists(path)) path = Path.Combine(installation, "Assets", "Patch", "Game.zip");
+		var path = IasOfficialClient.GamePackage(installation);
 		if (!File.Exists(path)) return null;
 		using var zip = ZipFile.OpenRead(path);
-		var mdl = await ReadPatchAsync(zip.GetEntry("MDL/" + patch), cancellationToken).ConfigureAwait(false);
-		if (mdl is null || !mdl.AsSpan().SequenceEqual(selectedPatch)) return null;
-		var native = await ReadPatchAsync(zip.GetEntry(patch), cancellationToken).ConfigureAwait(false);
+		return await ReadMatchingStarterAsync(zip, selectedPatch, scanner, cancellationToken).ConfigureAwait(false);
+	}
+
+	internal static async ValueTask<string?> ReadMatchingStarterAsync(ZipArchive zip, byte[] selectedPatch,
+		AdaptationPatchTocScanner scanner, CancellationToken cancellationToken)
+	{
+		var layout = IasBootstrapLayout.Read(zip);
+		string? patch = null;
+		foreach (var (name, entry) in layout.Mdl)
+		{
+			if (entry.Length != selectedPatch.Length || !IasBootstrapLayout.IsPatch(name)) continue;
+			var mdl = await ReadPatchAsync(entry, cancellationToken).ConfigureAwait(false);
+			if (mdl is null || !mdl.AsSpan().SequenceEqual(selectedPatch)) continue;
+			if (patch is not null) return null;
+			patch = name;
+		}
+		if (patch is null) return null;
+		var native = await ReadPatchAsync(layout.Native[patch], cancellationToken).ConfigureAwait(false);
 		return native is null ? null : ReadStarter(native, scanner.ScanEntries(native, patch));
 	}
 

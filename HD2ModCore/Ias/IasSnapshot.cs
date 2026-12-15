@@ -26,6 +26,8 @@ internal sealed class IasSnapshot(string previous, string root, StoragePaths pat
 		("manager/library.json" or "manager/profiles.json" or "manager/option-activations.json", null) =>
 			IasFileTree.Under(ModsRoot, Path.GetFileName(entry.Copy)),
 		("game/ShaderToggler.ini", null) => IasFileTree.Under(game, "bin/ShaderToggler.ini"),
+		(var copy, null) when copy.StartsWith("physics-history/", StringComparison.Ordinal) &&
+			Guid.TryParseExact(copy.AsSpan("physics-history/".Length), "N", out _) => IasFileTree.Under(root, copy),
 		(var copy, { } node) when copy.StartsWith("manager/nodes/", StringComparison.Ordinal) &&
 			int.TryParse(copy.AsSpan("manager/nodes/".Length), out var index) && index >= 0 =>
 			IasFileTree.Under(ModsRoot, node),

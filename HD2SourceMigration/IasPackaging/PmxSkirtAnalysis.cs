@@ -7,6 +7,47 @@ internal sealed record PmxSkirtAnalysis(IReadOnlyList<int[][]> Layers, IReadOnly
 {
 	internal static readonly PmxSkirtAnalysis Empty = new([], new HashSet<int>());
 
+	// A reduction may have removed whole columns and reconnected their
+	// neighbours. Validate the joints that actually survived for each row.
+	// Do not infer a lateral restraint from proximity or from the waist alone.
+	internal Dictionary<int, string[]> Neighbours(PmxPhysicsData? physics, IReadOnlyDictionary<int, string> exported)
+	{
+		var result = new Dictionary<int, string[]>();
+		if (physics == null || Layers.Count == 0) return result;
+		var links = new HashSet<(int,int)>();
+		var ambiguous = new HashSet<(int,int)>();
+		var excluded = physics.UnsupportedJoints.SelectMany(j => new[] { j.A, j.B })
+			.Where(i => (uint)i < physics.Bodies.Count).Select(i => physics.Bodies[i].Bone).ToHashSet();
+		foreach (var joint in physics.Joints)
+		{
+			if ((uint)joint.A >= physics.Bodies.Count || (uint)joint.B >= physics.Bodies.Count) continue;
+			var a = physics.Bodies[joint.A];
+			var b = physics.Bodies[joint.B];
+			if (a.Mode == 0 || b.Mode == 0 || a.Bone < 0 || b.Bone < 0) continue;
+			var pair = Pair(a.Bone, b.Bone);
+			if (joint.Type != 0 || !links.Add(pair)) ambiguous.Add(pair);
+		}
+		foreach (var layer in Layers)
+		{
+			var columns = layer.Where(c => exported.ContainsKey(c[0])).ToArray();
+			if (columns.Length < 3) continue;
+			int depthCount = columns.Min(c => c.Length);
+			for (int depth = 0; depth < depthCount; depth++)
+			{
+				var row = columns.Select(c => c[depth]).ToArray();
+				var edges = row.Select((a,i) => Pair(a,row[(i+1) % row.Length]));
+				if (row.Any(n => excluded.Contains(n) || !exported.ContainsKey(n)) ||
+					edges.Any(e => !links.Contains(e) || ambiguous.Contains(e)))
+					break;
+				for (int i = 0; i < row.Length; i++)
+					result.Add(row[i], [exported[row[(i+row.Length-1) % row.Length]], exported[row[(i+1) % row.Length]]]);
+			}
+		}
+		return result;
+
+		static (int,int) Pair(int a, int b) => a < b ? (a,b) : (b,a);
+	}
+
 	internal static PmxSkirtAnalysis Analyze(SourceModelDocument model, SourceGeometry geometry)
 	{
 		if (model.PmxPhysics is not { } physics)

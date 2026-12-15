@@ -137,7 +137,8 @@ public sealed class IasPageViewModelTests
             Add = (_, _, _) => Task.FromResult(duplicate),
             ArmorChoices = ArmorChoices()
         };
-        using var page = CreatePage(service);
+        var previewDialogs = new DialogStub(null);
+        using var page = CreatePage(service, previewDialogs);
         page.EnterAsync().GetAwaiter().GetResult();
         Save("groups-and-conflict", "和『Milfy SR-64』占同一件护甲（SR-64 煤渣砖）");
 
@@ -170,14 +171,37 @@ public sealed class IasPageViewModelTests
                 Assert.DoesNotContain(buttons, button => Equals(button.Content, "部署 IAS"));
             });
             officialPage.ToggleVersionsAsync().GetAwaiter().GetResult();
+            Assert.Equal("2.0.0", officialPage.SelectedRelease?.Version);
+            officialPage.SelectedRelease = officialPage.Releases.First();
             Save("official-versions", "安装并部署", officialPage, interact: canvas =>
             {
                 var picker = Assert.Single(VisibleElements(canvas).OfType<ComboBox>(), box =>
                     box.DisplayMemberPath == "Version");
                 Assert.Same(app.Resources["AppComboBox"], picker.Style);
-                Assert.Equal(3, picker.Items.Count);
-                Assert.Equal("2.0.9", officialPage.SelectedRelease?.Version);
+                Assert.Equal(4, picker.Items.Count);
+                Assert.Equal("2.1.0", officialPage.SelectedRelease?.Version);
                 Assert.Equal(officialPage.SelectedRelease, picker.SelectedItem);
+            });
+            officialPage.SelectedRelease = officialPage.Releases.Last();
+            officialPage.CheckInstallerUpdateCommand.Execute(null);
+            Save("official-redeploy", "重新部署", officialPage, interact: canvas =>
+            {
+                var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
+                Assert.True(Assert.Single(buttons, b => b.Command == officialPage.SwitchVersionCommand).IsEnabled);
+                Assert.Contains(buttons, b => b.Command == officialPage.RedeployLoaderCommand && b.IsEnabled);
+            });
+        }
+
+        using (var installer = new InstallerFixture { InstalledVersion = new(2, 1, 0) })
+        using (var componentPage = CreatePage(new ServiceStub(IasStatusKind.Installed)
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) }, installerUpdates: installer.Updates))
+        {
+            componentPage.EnterAsync().GetAwaiter().GetResult();
+            Save("official-components", "手动第一人称", componentPage, interact: canvas =>
+            {
+                var pickers = VisibleElements(canvas).OfType<HD2ModManager.Views.IasTargetPicker>().ToArray();
+                Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkArmor);
+                Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkHelmet);
             });
         }
 
@@ -198,28 +222,21 @@ public sealed class IasPageViewModelTests
         Save("preview-capacity", capacity.Title, additional: ["默认外观 · 必选", "保留的 F4 差分 · 可多选", "84 条 · 223200 字节"],
             interact: canvas => ((FrameworkElement)canvas.Child).DataContext = new { HasOptionPrompt = true, OptionPrompt = capacity });
 
-        const string armorCarrierLabel = "头盔并进护甲（只占护甲位，不用穿头盔）";
-        const string helmetCarrierLabel = "头盔带全身（需同时穿目标护甲和头盔）";
-        var conversionRow = page.Characters.Single(item => item.Id == roles[0].Id);
-        page.ConvertCharacterCommand.Execute(conversionRow);
-        var conversion = Assert.IsType<IasConversionPanelViewModel>(conversionRow.Conversion);
-        Save("full-body-on-helmet", helmetCarrierLabel, additional: [armorCarrierLabel], interact: canvas =>
+        var previewRow = page.Characters.Single(item => item.Id == roles[0].Id);
+        Save("physics-preview", "物理预览", interact: canvas =>
         {
-            var checkboxes = VisibleElements(canvas).OfType<CheckBox>().ToArray();
-            var armorCarrier = Assert.Single(checkboxes, box => Equals(box.Content, armorCarrierLabel));
-            var helmetCarrier = Assert.Single(checkboxes, box => Equals(box.Content, helmetCarrierLabel));
-            Assert.False(armorCarrier.IsChecked);
-            Assert.False(helmetCarrier.IsChecked);
-
-            armorCarrier.SetCurrentValue(CheckBox.IsCheckedProperty, true);
-            Assert.True(conversion.MergeHelmet);
-            helmetCarrier.SetCurrentValue(CheckBox.IsCheckedProperty, true);
-            Assert.True(conversion.FullBodyOnHelmet);
-            Assert.False(conversion.MergeHelmet);
-            Assert.False(armorCarrier.IsChecked);
-            Assert.True(helmetCarrier.IsChecked);
+            var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
+            var preview = Assert.Single(buttons, b => Equals(b.Content, "物理预览") && b.CommandParameter == previewRow);
+            var rebuild = Assert.Single(buttons, b => Equals(b.Content, "重构") && b.CommandParameter == previewRow);
+            Assert.Same(page.RebuildCharacterCommand, rebuild.Command);
+            Assert.False(rebuild.IsEnabled);
+            Assert.Same(page.PhysicsPreviewCommand, preview.Command);
+            Assert.True(preview.IsEnabled);
+            preview.Command.Execute(preview.CommandParameter);
+            Assert.Equal(previewRow.Id, previewDialogs.PreviewId);
+            Assert.Null(previewRow.Conversion);
+            Assert.DoesNotContain(buttons, b => Equals(b.Content, "开始转换"));
         });
-        page.CloseConversionCommand.Execute(null);
 
         page.HandleWindowDropAsync([AppContext.BaseDirectory]).GetAwaiter().GetResult();
         Save("duplicate-drop", duplicate.Message);
@@ -1609,6 +1626,53 @@ public sealed class IasPageViewModelTests
     }
 
     [Fact]
+    public async Task RawRebuildFileCancellationNeverFallsBackToStoredPhysics()
+    {
+        var id = "official:" + Guid.NewGuid().ToString("N");
+        var product = Guid.NewGuid();
+        var service = new ServiceStub(IasStatusKind.Installed, "2.0.9")
+        {
+            UsesOfficialBootstrap = true,
+            AdditionalCharacter = new(id, "sample", null, IasCharacterSource.IasPackage, DateTimeOffset.UnixEpoch, true)
+                { SourceBadge = "求生 VPK", RebuildSource = "转入模型", RegisteredModId = product.ToString("N") }
+        };
+        var dialogs = new DialogStub(false);
+        using var page = CreatePage(service, dialogs);
+        await page.EnterAsync();
+        var row = page.Characters.Single(c => c.Id == id);
+        page.RebuildCharacterCommand.Execute(row);
+        Assert.Null(service.Rebuilt);
+        dialogs.RawFiles = ["body.vpk", "materials.vpk"];
+        page.RebuildCharacterCommand.Execute(row);
+        Assert.Equal((id, product), service.Rebuilt);
+        Assert.Equal(dialogs.RawFiles, service.RebuildInputs);
+    }
+
+    [Fact]
+    public async Task RebuildRequiresAnIndependentSourceAndConfirmation()
+    {
+        var id = "official:" + Guid.NewGuid().ToString("N");
+        var product = Guid.NewGuid();
+        var service = new ServiceStub(IasStatusKind.Installed, "2.0.9")
+        {
+            UsesOfficialBootstrap = true,
+            AdditionalCharacter = new(id, "sample", null, IasCharacterSource.IasPackage, DateTimeOffset.UnixEpoch, true)
+                { RebuildSource = "库中的测试模型", RegisteredModId = product.ToString("N") }
+        };
+        var dialogs = new DialogStub(null);
+        using var page = CreatePage(service, dialogs);
+        await page.EnterAsync();
+        var row = page.Characters.Single(c => c.Id == id);
+        Assert.False(page.RebuildCharacterCommand.CanExecute(page.Characters.Single(c => c.Id != id)));
+        Assert.True(page.RebuildCharacterCommand.CanExecute(row));
+        page.RebuildCharacterCommand.Execute(row);
+        Assert.Null(service.Rebuilt);
+        dialogs.Answer = true;
+        page.RebuildCharacterCommand.Execute(row);
+        Assert.Equal((id, product), service.Rebuilt);
+    }
+
+    [Fact]
     public async Task LeavingCancelsRefreshAndReentryStartsAnother()
     {
         var blocked = new TaskCompletionSource<IasPageStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1996,10 +2060,10 @@ public sealed class IasPageViewModelTests
             new DialogStub(confirm ? false : null), installerUpdates: fixture.Updates);
         await page.EnterAsync();
         await page.ToggleVersionsAsync();
-        Assert.Equal(new[] { "2.0.10", "2.0.9", "2.0.0" }, page.Releases.Select(r => r.Version));
+        Assert.Equal(new[] { "2.1.0", "2.0.10", "2.0.9", "2.0.0" }, page.Releases.Select(r => r.Version));
         Assert.Equal("2.0.9", page.SelectedRelease?.Version);
         Assert.Contains(IasInstallerUpdateService.ReferenceVersion, page.VersionSummary);
-        Assert.False(page.SwitchVersionCommand.CanExecute(null));
+        Assert.True(page.SwitchVersionCommand.CanExecute(null));
         page.SelectedRelease = page.Releases.Last();
         Assert.True(page.SwitchVersionCommand.CanExecute(null));
         await page.SwitchVersionAsync();
@@ -2007,6 +2071,63 @@ public sealed class IasPageViewModelTests
         Assert.Equal(confirm ? 1 : 0, fixture.DeployCalls);
         Assert.Equal(1, fixture.ReleaseRequests);
         Assert.Equal(confirm ? "2.0.0" : "2.0.9", fixture.Updates.InstalledVersion?.ToString());
+    }
+
+    [Fact]
+    public async Task StaleBootstrapOffersRepairAndBlocksFirstPersonUntilRedeployed()
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 1, 0) };
+        using var page = CreatePage(new ServiceStub(IasStatusKind.Installed)
+        {
+            UsesOfficialBootstrap = true, OfficialComponents = new("请重新部署 IAS。", true, false)
+        }, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+        Assert.True(page.ShowBootstrapWarning);
+        Assert.Equal("Yellow", page.InstallerStatusColor);
+        Assert.DoesNotContain("已部署", page.InstallerStatusText);
+        Assert.True(page.RedeployLoaderCommand.CanExecute(null));
+        Assert.False(page.ToggleFirstPersonCommand.CanExecute(null));
+        await page.ToggleVersionsAsync();
+        Assert.Equal("2.1.0", page.SelectedRelease?.Version);
+        Assert.Equal("重新部署", page.VersionActionText);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FirstPersonRequiresExplicitConfirmation(bool approve)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed)
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) };
+        using var page = CreatePage(module, new DialogStub(approve ? false : null));
+        await page.EnterAsync();
+        Assert.True(page.ShowFirstPerson);
+        Assert.True(page.ToggleFirstPersonCommand.CanExecute(null));
+        await page.ToggleFirstPersonAsync();
+        Assert.Equal(approve, page.FirstPersonEnabled);
+        if (!approve) return;
+        await page.ToggleFirstPersonAsync();
+        Assert.False(page.FirstPersonEnabled);
+    }
+
+    [Fact]
+    public async Task CurrentReleaseCanRedeployWithoutDownloadingAndManualCheckShowsResult()
+    {
+        using var fixture = new InstallerFixture { InstalledVersion = new(2, 0, 0) };
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true };
+        var dialogs = new DialogStub(null) { LoaderAnswer = false };
+        using var page = CreatePage(service, dialogs, installerUpdates: fixture.Updates);
+        await page.EnterAsync();
+        page.CheckInstallerUpdateCommand.Execute(null);
+        Assert.Equal(2, fixture.ReleaseRequests);
+        Assert.Contains("已是最新版本", page.InstallerStatusDetail);
+        await page.ToggleVersionsAsync();
+        page.SelectedRelease = page.Releases.Last();
+        Assert.True(page.SwitchVersionCommand.CanExecute(null));
+        await page.SwitchVersionAsync();
+        Assert.False(Assert.Single(service.RedeployCalls));
+        Assert.Equal(0, fixture.AssetRequests);
+        Assert.Equal(0, fixture.InstallerRuns);
     }
 
     [Fact]
@@ -2074,7 +2195,8 @@ public sealed class IasPageViewModelTests
                 var newer = release.Replace("2.0.0", "2.0.10");
                 var preview = release.Replace("2.0.0", "2.0.11").Replace("false", "true");
                 var invalid = release.Replace("2.0.0", "2.0.7").Replace("github.com", "example.org");
-                release = $"[{release},{preview},{invalid},{stable},{stable},{newer},{release.Replace("2.0.0", "1.6.5")}]";
+                var current = release.Replace("2.0.0", "2.1.0");
+                release = $"[{release},{preview},{invalid},{stable},{stable},{newer},{current},{release.Replace("2.0.0", "1.6.5")}]";
             }
             else
             {
@@ -2141,9 +2263,10 @@ public sealed class IasPageViewModelTests
 
     private sealed class DialogStub(bool? answer) : IIasPageDialogs
     {
-        public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet,
-            bool mergeHelmet, bool fullBodyOnHelmet) =>
-            throw new NotSupportedException();
+        public string[]? RawFiles { get; set; }
+        public string[]? ChooseRebuildFiles(string format) => RawFiles;
+        public string? PreviewId { get; private set; }
+        public void PreviewPhysics(IIasPhysicsPreviewService service, string id, string name) => PreviewId = id;
         public IReadOnlyList<IasLibraryCandidate>? Selected { get; init; }
         public int LibraryDialogs { get; private set; }
         public bool? Answer { get; set; } = answer;
@@ -2170,8 +2293,18 @@ public sealed class IasPageViewModelTests
         }
     }
 
-    private sealed class ServiceStub(IasStatusKind kind, string? version = null) : IIasModuleService
+    private sealed class ServiceStub(IasStatusKind kind, string? version = null) : IIasModuleService, IIasPhysicsPreviewService, IIasRebuildService
     {
+        public (string, Guid)? Rebuilt { get; private set; }
+        public IReadOnlyList<string>? RebuildInputs { get; private set; }
+        public Task<IasOperationResult> RebuildAsync(string id, Guid product, IProgress<IasPageProgress> progress, CancellationToken ct, IReadOnlyList<string>? inputs = null)
+        {
+            Rebuilt = (id, product);
+            RebuildInputs = inputs;
+            return Task.FromResult(new IasOperationResult(true, "已重构", []));
+        }
+        public Task<IReadOnlyList<HD2SourceMigration.IasConversion.IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct) =>
+            throw new NotSupportedException();
         public IasRetargetAnalysis? ArmorChoices { get; init; }
         public Func<string, string, IasOperationResult>? Retarget { get; init; }
         public Task<IasRetargetAnalysis> GetRetargetChoicesAsync(string id, CancellationToken ct) =>
@@ -2246,6 +2379,13 @@ public sealed class IasPageViewModelTests
         public int UninstallCalls { get; private set; }
         public bool? RemoveCharacters { get; private set; }
 
+        public IasOfficialComponents? OfficialComponents { get; set; }
+        public Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
+        {
+            OfficialComponents = new(null, true, enabled);
+            return Task.FromResult(new IasOperationResult(true, "已更新", []));
+        }
+
         public Task<IasPageStatus> GetStatusAsync(CancellationToken ct)
         {
             StatusReads++;
@@ -2253,6 +2393,7 @@ public sealed class IasPageViewModelTests
             {
                 EnabledInActiveProfile = EnabledInActiveProfile,
                 UsesOfficialBootstrap = UsesOfficialBootstrap,
+                OfficialComponents = OfficialComponents,
                 OfficialGraphics = OfficialGraphics,
                 Mdl3Enabled = Mdl3Enabled,
                 PhysicsOn = PhysicsOn,

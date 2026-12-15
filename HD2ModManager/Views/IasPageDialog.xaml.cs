@@ -44,9 +44,20 @@ public partial class IasPageDialog : Window
 
 internal sealed class IasPageDialogs : IIasPageDialogs
 {
-    public void EditModelFit(IIasModelFitService service, string id, string name, string? armor, string? helmet,
-        bool mergeHelmet, bool fullBodyOnHelmet) =>
-        new IasModelFitDialog(service, id, name, armor, helmet, mergeHelmet, fullBodyOnHelmet).ShowDialog();
+    public void PreviewPhysics(IIasPhysicsPreviewService service, string id, string name) =>
+        new IasPhysicsPreviewDialog(service, id, name).ShowDialog();
+
+    public string[]? ChooseRebuildFiles(string format)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = $"选择原始 {format} 包和配套材质",
+            Multiselect = format == "求生 VPK",
+            Filter = format == "PMX" ? "含 PMX 和贴图的压缩包|*.zip" : "求生模型、材质或压缩包|*.vpk;*.zip;*.7z;*.rar"
+        };
+        return dialog.ShowDialog() == true ? dialog.FileNames : null;
+    }
+
     public bool? Confirm(IasConfirmation confirmation)
     {
         var dialog = new IasPageDialog(confirmation);

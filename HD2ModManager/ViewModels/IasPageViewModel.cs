@@ -120,15 +120,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         ConvertCharacterCommand = new(character => ConvertAsync(character as IasCharacterRow), CanQueueConversion);
         CloseConversionCommand = new(_ => CloseConversion());
         StartConversionCommand = new(character => StartConversionAsync(character as IasCharacterRow), CanQueueConversion);
-        ModelFitCommand = new(async value =>
+        RebuildCharacterCommand = new(value => RebuildAsync(value as IasCharacterRow),
+            value => _service is IIasRebuildService && value is IasCharacterRow { CanRebuild: true } && CanQueueConversion(value));
+        PhysicsPreviewCommand = new(value =>
         {
-            if (value is not IasCharacterRow row || _service is not IIasModelFitService fit) return;
-            if (row.Conversion is null) await ConvertAsync(row);
-            if (row.Conversion is not { } panel) return;
-            panel.SelectPreviewTargets();
-            if (panel.TryGetTargets(out var armor, out var helmet))
-                _dialogs.EditModelFit(fit, row.Id, row.Name, armor, helmet, panel.MergeHelmet, panel.FullBodyOnHelmet);
-        }, value => _service is IIasModelFitService && CanQueueConversion(value));
+            if (value is IasCharacterRow row && _service is IIasPhysicsPreviewService preview)
+                _dialogs.PreviewPhysics(preview, row.Id, row.Name);
+        }, value => _service is IIasPhysicsPreviewService && value is IasCharacterRow { IsRegistered: true } row
+            && Characters.Contains(row) && _active);
         RetargetCharacterCommand = new(value => ToggleArmorAsync(value as IasCharacterRow ??
             Characters.FirstOrDefault(row => row.Id == _result?.RetargetRoleId)), value =>
             value is IasCharacterRow row ? CanQueueConversion(row) && row.CanRetarget : CanRetargetResult);
@@ -145,7 +144,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SwitchVersionCommand = new(_ => SwitchVersionAsync(), _ => CanSwitchVersion);
         CheckInstallerUpdateCommand = new(async _ =>
         {
-            if (_installerUpdates is not null) await _installerUpdates.CheckAsync(manual: true);
+            if (_installerUpdates is null) return;
+            _lastManualCheck = null;
+            if (await _installerUpdates.CheckAsync(manual: true) is null || !_active || _disposed) return;
+            _lastManualCheck = DateTime.Now;
+            NotifyState();
+            _refreshPending = true;
+            await RefreshPendingAsync();
         }, _ => !_disposed && _installerUpdates is { IsChecking: false });
         OpenOfficialPageCommand = new(_ => { OpenOfficialPage(); return Task.CompletedTask; }, _ => !_disposed);
         OpenCreatedModCommand = new(_ => OpenCreatedMod(), _ => CanAct && CanOpenCreatedMod);
@@ -163,7 +168,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SelectDlssCommand = new(value => SetDlssAsync((IasDlssMode)value!),
             value => value is IasDlssMode mode && CanSelectDlss(mode));
         RepairGraphicsCommand = new(_ => RunOperationAsync(_service.InstallOrUpdateAsync), _ => CanWrite && IsReady && ShowGraphicsRepair);
-        RedeployLoaderCommand = new(_ => RedeployLoaderAsync(), _ => CanWrite && UsesOfficialBootstrap && HasOfficialClient);
+        RedeployLoaderCommand = new(_ => RedeployLoaderAsync(), _ => CanWrite && ShowRedeploy);
+        ToggleFirstPersonCommand = new(_ => ToggleFirstPersonAsync(), _ => CanToggleFirstPerson);
         InstallGraphicsCommand = new(_ => InstallGraphicsAsync(), _ => CanEditGraphics && (!GfxInstalled || GfxDirty));
         ToggleGfxEnabledCommand = new(_ => SetGraphicsEnabledAsync(!GfxEnabled), _ => CanEditGraphics && GfxInstalled);
         UninstallGraphicsCommand = new(_ => UninstallGraphicsAsync(), _ => CanEditGraphics && (GfxInstalled || OfficialGraphics?.PackInLibrary == true));
@@ -181,7 +187,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ConvertCharacterCommand { get; }
     public RelayCommand CloseConversionCommand { get; }
     public AsyncRelayCommand StartConversionCommand { get; }
-    public AsyncRelayCommand ModelFitCommand { get; }
+    public AsyncRelayCommand RebuildCharacterCommand { get; }
+    public RelayCommand PhysicsPreviewCommand { get; }
     public AsyncRelayCommand RetargetCharacterCommand { get; }
     public RelayCommand CloseArmorCommand { get; }
     public AsyncRelayCommand ApplyArmorCommand { get; }
@@ -206,6 +213,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand SelectDlssCommand { get; }
     public AsyncRelayCommand RepairGraphicsCommand { get; }
     public AsyncRelayCommand RedeployLoaderCommand { get; }
+    public AsyncRelayCommand ToggleFirstPersonCommand { get; }
     public AsyncRelayCommand InstallGraphicsCommand { get; }
     public AsyncRelayCommand ToggleGfxEnabledCommand { get; }
     public AsyncRelayCommand UninstallGraphicsCommand { get; }
@@ -243,6 +251,24 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool CanToggleCharacter => CanQueue && _operation is null && IsReady;
     public bool CanAcceptDrop => CanQueue && IsReady;
     public bool UsesOfficialBootstrap => _status.UsesOfficialBootstrap;
+    public string? BootstrapWarning => _status.OfficialComponents?.BootstrapWarning;
+    public bool ShowBootstrapWarning => BootstrapWarning is not null;
+    public bool FirstPersonEnabled => _status.OfficialComponents?.FirstPersonEnabled == true;
+    public bool ShowFirstPerson => FirstPersonEnabled || _status.OfficialComponents?.FirstPersonAvailable == true;
+    private bool CanToggleFirstPerson => CanWrite && ShowFirstPerson &&
+        (FirstPersonEnabled || (IsReady && !ShowBootstrapWarning));
+
+    internal Task ToggleFirstPersonAsync()
+    {
+        if (!CanToggleFirstPerson) return Task.CompletedTask;
+        var enable = !FirstPersonEnabled;
+        return RunExclusiveAsync(async () =>
+        {
+            if (enable && !_dialogs.Confirm(new("启用手动第一人称？",
+                "将导入本机 IAS 的第一人称组件并部署到当前配置。请先停用其他第一人称 Mod。进游戏按 F9 切换，可在 F4 面板改键。", "启用并部署")).HasValue) return;
+            if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetFirstPersonAsync(enable, progress, ct));
+        });
+    }
     private bool CanChooseLibraryMod => CanQueue && IsReady && _chooseLibrary is null;
     public bool ReShadeEnabled => _status.Graphics?.ReShadeEnabled == true;
     public IasDlssMode DlssMode => _status.Graphics?.Dlss ?? IasDlssMode.Off;
@@ -453,6 +479,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool HasPrimaryAction => PrimaryActionText is not null;
 
     private bool HasOfficialClient => _installerUpdates?.InstalledVersion is { Major: >= 2 };
+    public bool ShowRedeploy => HasOfficialClient && UsesOfficialBootstrap;
     private bool ShouldDeployInstalled => HasOfficialClient && !UsesOfficialBootstrap && _installerUpdates?.HasUpdate == false;
     public bool ShowInstallerAction => !HasOfficialClient || !UsesOfficialBootstrap || _installerUpdates?.HasUpdate == true;
     public bool ShowUninstallIas => HasOfficialClient || HasInstalledVersion || UsesOfficialBootstrap;
@@ -460,21 +487,27 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         !_queue.Contains([InstallerDownloadKey]);
     public string InstallerActionText => ShouldDeployInstalled ? "部署 IAS" : _installerUpdates?.HasUpdate == true ||
         (_installerUpdates?.InstalledVersion is null && HasInstalledVersion) ? "更新 IAS" : "下载 IAS";
-    public string InstallerStatusColor => ShowProgress || _installerUpdates?.HasUpdate == true ? "Blue"
+    public string InstallerStatusColor => ShowProgress ? "Blue" : ShowBootstrapWarning ? "Yellow"
+        : _installerUpdates?.HasUpdate == true ? "Blue"
         : _installerUpdates?.Error is not null ? "Yellow"
         : _installerUpdates?.InstalledVersion is not null ? "Green" : "Gray";
     public string InstallerStatusText => ShowProgress ? StatusText : _installerUpdates switch
     {
         { IsChecking: true } => "正在检查 IAS 更新…",
+        _ when ShowBootstrapWarning => "IAS 引导包待核对",
         { HasUpdate: true, LatestVersion: { } version } => $"可更新至 IAS {version}",
         _ when UsesOfficialBootstrap && IasEnabled => "IAS 已部署到当前配置",
         _ when UsesOfficialBootstrap => "IAS 已在当前配置停用",
         _ when ShouldDeployInstalled => "IAS 已安装，等待部署",
         _ => "下载官方 IAS 安装器"
     };
+    private DateTime? _lastManualCheck;
     public string? InstallerStatusDetail => ShowProgress ? null : _installerUpdates switch
     {
         { Error: { } error } => $"检查更新失败：{error}",
+        { IsChecking: false, LatestVersion: { } latest } updates when _lastManualCheck is { } time =>
+            updates.IsInstalled(latest) ? $"{time:HH:mm:ss} 检查完成，IAS {latest} 已是最新版本。" :
+                $"{time:HH:mm:ss} 检查完成，官方最新版本为 IAS {latest}。",
         _ => null
     };
     public bool HasInstallerStatusDetail => InstallerStatusDetail is not null;
@@ -498,13 +531,16 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (_selectedRelease == value) return;
             _selectedRelease = value;
             OnPropertyChanged(nameof(SelectedRelease));
+            OnPropertyChanged(nameof(VersionActionText));
             SwitchVersionCommand.RaiseCanExecuteChanged();
         }
     }
     private bool CanChooseVersion => !_disposed && !_queue.IsStopping && _installerUpdates is not null &&
         !_queue.Contains([InstallerDownloadKey]);
+    private bool SelectedInstalled => SelectedRelease is { } release && _installerUpdates?.IsInstalled(release.Version) == true;
+    public string VersionActionText => SelectedInstalled ? (UsesOfficialBootstrap ? "重新部署" : "部署 IAS") : "安装并部署";
     private bool CanSwitchVersion => CanChooseVersion && VersionsOpen && !_loadingVersions && !GameRunning &&
-        SelectedRelease is { } release && Releases.Contains(release) && !_installerUpdates!.IsInstalled(release.Version);
+        SelectedRelease is { } release && Releases.Contains(release) && (!SelectedInstalled || CanWrite);
 
     internal async Task ToggleVersionsAsync()
     {
@@ -519,7 +555,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         try
         {
             Releases = await _installerUpdates!.ListVersionsAsync();
-            SelectedRelease = Releases.FirstOrDefault(r => r.Version == IasInstallerUpdateService.ReferenceVersion)
+            SelectedRelease = Releases.FirstOrDefault(r => _installerUpdates.IsInstalled(r.Version))
+                ?? Releases.FirstOrDefault(r => r.Version == IasInstallerUpdateService.ReferenceVersion)
                 ?? Releases.First();
             VersionMessage = "切换前请退出游戏和 IAS 客户端。";
         }
@@ -530,10 +567,16 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     internal async Task SwitchVersionAsync()
     {
         if (!CanSwitchVersion || SelectedRelease is not { } release) return;
+        if (SelectedInstalled)
+        {
+            if (UsesOfficialBootstrap) await RedeployLoaderAsync();
+            else await _queue.EnqueueInstallerDownload(InstallerDownloadKey, _installerUpdates!.DeployInstalledAsync);
+            return;
+        }
         var warning = release.Version == IasInstallerUpdateService.ReferenceVersion ? "" :
             $"管理器按 IAS {IasInstallerUpdateService.ReferenceVersion} 适配，所选版本的角色转换和游戏内表现可能有差异。";
         if (!_dialogs.Confirm(new($"切换至 IAS {release.Version}？",
-            $"将安装官方客户端并替换当前配置的引导包。其他配置也共用此客户端。{warning}", "安装并部署")).HasValue ||
+            $"将安装官方客户端并替换共用引导包。各配置中不兼容的 IAS 第一人称组件将停用。{warning}", "安装并部署")).HasValue ||
             !CanSwitchVersion || SelectedRelease != release) return;
         VersionsOpen = false;
         NotifyState();
@@ -571,6 +614,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     {
         if (!_active) return;
         _active = false;
+        _lastManualCheck = null;
         _queue.Changed -= OnQueueChanged;
         _queue.ResultPublished -= OnQueueResult;
         if (_installerUpdates is not null) _installerUpdates.Changed -= NotifyState;
@@ -795,6 +839,31 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var confirmation = physics && lua ? CombinedConfirmation : physics ? PhysicsConfirmation : LuaConfirmation;
         if (_dialogs.Confirm(confirmation).HasValue && _active)
             await ExecuteOperationAsync((_, ct) => _service.TurnOffManagerFeaturesAsync(physics, lua, ct));
+    }
+
+    private Task RebuildAsync(IasCharacterRow? row)
+    {
+        if (row is not { CanRebuild: true } || !CanQueueConversion(row) || _service is not IIasRebuildService rebuild ||
+            !Guid.TryParseExact(row.Info.RegisteredModId, "N", out var product)) return Task.CompletedTask;
+        string[] keys = ["role:" + row.Id];
+        if (_queue.Contains(keys)) return Task.CompletedTask;
+        var format = row.Info.SourceBadge;
+        var raw = format is "PMX" or "求生 VPK";
+        var choice = _dialogs.Confirm(new($"重构『{row.Name}』？",
+            (raw ? $"选择原始 {format} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。" :
+                $"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。") +
+            "自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。",
+            raw ? "继续" : "重构", raw ? "使用库中的 IAS 包重新转换和调参，保留原骨链与蒙皮" : null));
+        if (choice is null) return Task.CompletedTask;
+        string[]? files = null;
+        if (raw && !choice.Value)
+        {
+            files = _dialogs.ChooseRebuildFiles(format!);
+            if (files is not { Length: > 0 }) return Task.CompletedTask;
+        }
+        CloseArmor();
+        CloseConversion();
+        return _queue.Enqueue("重构", row.Name, keys, (progress, ct) => rebuild.RebuildAsync(row.Id, product, progress, ct, files));
     }
 
     private async Task ConvertAsync(IasCharacterRow? character)
@@ -1388,7 +1457,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RetargetCharacterCommand.RaiseCanExecuteChanged();
         ApplyArmorCommand.RaiseCanExecuteChanged();
         StartConversionCommand.RaiseCanExecuteChanged();
-        ModelFitCommand.RaiseCanExecuteChanged();
+        PhysicsPreviewCommand.RaiseCanExecuteChanged();
+        RebuildCharacterCommand.RaiseCanExecuteChanged();
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         DownloadInstallerCommand.RaiseCanExecuteChanged();
@@ -1400,6 +1470,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SelectDlssCommand.RaiseCanExecuteChanged();
         RepairGraphicsCommand.RaiseCanExecuteChanged();
         RedeployLoaderCommand.RaiseCanExecuteChanged();
+        ToggleFirstPersonCommand.RaiseCanExecuteChanged();
         InstallGraphicsCommand.RaiseCanExecuteChanged();
         ToggleGfxEnabledCommand.RaiseCanExecuteChanged();
         UninstallGraphicsCommand.RaiseCanExecuteChanged();
@@ -1502,6 +1573,10 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         }
     }
     public bool IsArmorOpen => ArmorPanel is not null;
+    public bool CanRebuild => IsRegistered && character.RebuildSource != null && Guid.TryParseExact(character.RegisteredModId, "N", out _);
+    public string RebuildHint => !CanRebuild ? "没有独立的来源和成品，无法重构。请先导入原包并完成转换。" :
+        character.SourceBadge is "求生 VPK" or "PMX" ? $"选择原始 {character.SourceBadge} 包重建骨链与蒙皮，回放后自动调参" :
+        $"从{character.RebuildSource}重新转换，回放后自动调参";
     public bool CanRetarget => IsRegistered && character.CanRetarget &&
         (character.Source == IasCharacterSource.IasPackage || Id.StartsWith("official:", StringComparison.Ordinal));
 

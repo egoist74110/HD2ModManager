@@ -168,7 +168,24 @@ class IasVpkPhysicsTests(unittest.TestCase):
         self.assertTrue(all(j["limit_kind"] == "HINGE" for j in long_chain["joints"][1:]))
         self.assertGreater(long_chain["stiffness"], chain["stiffness"])
         self.assertGreater(long_chain["damping"], chain["damping"])
-        self.assertEqual(long_chain["gravity"][2], -3.)
+        self.assertFalse(long_chain["local_bend"])
+        self.assertEqual(long_chain["gravity"][2], 0.)
+        self.assertTrue(all(abs(j["limit_angle"]-.4)<1e-6 for j in long_chain["joints"][1:]))
+
+    def test_head_chain_in_body_uses_same_arc_bound_as_helmet(self):
+        joint = dict(mode=2, minimum=[-.4]*3, maximum=[.4]*3,
+                     axes=[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]], angularSpring=[0.]*3, angularDamping=.5)
+        rows = [dict(bone=str(i), parentInExtra=str(i-1), tipBone=str(i+1),
+                     sourceStiffness=80, sourceDamping=10, pmxJoint=joint) for i in range(14)]
+        rest = {str(i):[1,0,0,.08*i,0,1,0,0,0,0,1,0] for i in range(15)}
+        def make(domain):
+            return build_domain_chains(rows, {"13"}, domain, rest_world=rest, native_head_motion=True)[0]
+        self.assertEqual(make("body")["stiffness"], 0.)
+        rows[0]["headRoot"] = True
+        body = make("body")
+        self.assertEqual(body["joints"], make("helmet")["joints"])
+        self.assertAlmostEqual(sum(j["limit_angle"] for j in body["joints"][1:]), .6283185307)
+        self.assertGreater(body["damping"], .3)
 
     def test_pmx_skirt_damping_follows_bind_length_and_solver_step(self):
         joint = {"mode": 1, "minimum": [0., 0., -.4], "maximum": [0., 0., .4],

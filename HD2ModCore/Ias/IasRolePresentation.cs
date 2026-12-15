@@ -63,6 +63,18 @@ public sealed partial class IasDeploymentService
 			value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 	}
 
+	public async Task<string[]> ReadPhysicsPatchesAsync(Guid source, CancellationToken token)
+		=> (await ReadPhysicsSourceAsync(source, token).ConfigureAwait(false)).Files;
+
+	public async Task<string> ExportPhysicsCopyAsync(Guid source, string directory,
+		IReadOnlyDictionary<string, string> replacements, CancellationToken ct)
+	{
+		var snapshot = await LoadModsAsync(ct).ConfigureAwait(false);
+		var role = ReadOfficialRoles(snapshot, ct).Single(r => r.Converted && r.SourceId == source);
+		return await new ModExporter(_paths).ExportPhysicsCopyAsync(role.Mod.Id, snapshot, directory, replacements, ct)
+			.ConfigureAwait(false);
+	}
+
 	private bool IsOrdinaryOwner(LibrarySnapshot snapshot, ModNode root, CancellationToken token)
 	{
 		bool matched = false;

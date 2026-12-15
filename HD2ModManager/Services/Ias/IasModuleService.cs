@@ -26,9 +26,65 @@ public sealed class IasModuleService(
     OptionActivationStore? optionActivations = null,
     Func<IReadOnlyList<RuntimeArmorCatalogEntry>, CancellationToken, Task<IReadOnlyDictionary<string, string?>>>? readArmorIcons = null,
     Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null,
-    Func<string?>? getTextureEncodingDevice = null) : IIasModuleService, IIasModelFitService
+    Func<string?>? getTextureEncodingDevice = null) : IIasModuleService, IIasModelFitService, IIasPhysicsPreviewService, IIasRebuildService
 {
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IasPreviewPart, IasPhysicsRevision> physicsSources = new();
+
+    public Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct) => Task.Run(async () =>
+    {
+        if (!TryOfficialId(id, out var source))
+            throw new InvalidOperationException("物理预览目前支持 IAS 2.0 成品。");
+        var input = await Open(getPaths(), requireGame: false).ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false);
+        var parts = await IasStandardConverter.ReadOutfitAsync(input.Files, ct).ConfigureAwait(false);
+        foreach (var part in parts) physicsSources.Add(part, input);
+        return parts;
+    }, ct);
+
+    public string? PreviewGameData => getGameRoot() is { Length: > 0 } root ? Path.Combine(root, "data") : null;
+
+    public (bool CanUndo, bool CanRestore) PhysicsHistory(IasPreviewPart part) =>
+        physicsSources.TryGetValue(part, out var input) ? (input.CanUndo, input.CanRestore) : default;
+
+    public Task<IasOperationResult> ChangePhysicsAsync(string id, IasPhysicsScene scene, IasPhysicsEdit edit,
+        IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync(edit == IasPhysicsEdit.Apply ? "应用物理候选" : "恢复物理配置", progress, ct, async (service, _) =>
+        {
+            if (!TryOfficialId(id, out var source) || scene.Subject == null ||
+                !physicsSources.TryGetValue(scene.Subject, out var input) || input.Source != source)
+                throw new InvalidOperationException("预览来源发生变化，请重新打开角色。");
+            if (edit == IasPhysicsEdit.Apply && !scene.CanApply)
+                throw new InvalidOperationException("应用前需要通过完整角色的四个动作复检。");
+            await service.ChangePhysicsAsync(input, edit, edit == IasPhysicsEdit.Apply
+                ? (_, stage, token) => scene.WritePatchesAsync(stage, token) : null, ct).ConfigureAwait(false);
+            return new(true, edit switch
+            {
+                IasPhysicsEdit.Apply => "已应用候选并保存原物理配置。",
+                IasPhysicsEdit.Undo => "已撤销上一次应用。",
+                _ => "已恢复本次重构或首次优化前的物理配置。"
+            }, []);
+        });
+
+    public Task ExportPhysicsAsync(string id, IasPhysicsScene scene, string path, CancellationToken ct) => Task.Run(async () =>
+    {
+        if (!TryOfficialId(id, out var source) || !scene.Improved) throw new InvalidOperationException("没有可导出的物理候选。");
+        var target = Path.GetFullPath(path);
+        if (File.Exists(target)) throw new IOException("请另选文件名，预览不会覆盖原包。");
+        var stage = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(target)!, $".ias-{Guid.NewGuid():N}"));
+        try
+        {
+            var service = Open(getPaths(), requireGame: false);
+            if (scene.Subject == null || !physicsSources.TryGetValue(scene.Subject, out var input) || source != input.Source ||
+                (await service.ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false)).Revision != input.Revision)
+                throw new InvalidOperationException("预览后角色发生变化，请重新打开角色。");
+            var replacements = await scene.WritePatchesAsync(stage.FullName, ct).ConfigureAwait(false);
+            var zip = await service.ExportPhysicsCopyAsync(source, stage.FullName, replacements, ct).ConfigureAwait(false);
+            await scene.VerifyArchiveAsync(zip, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            File.Move(zip, target);
+        }
+        finally { stage.Delete(recursive: true); }
+    }, ct);
 
     public bool IsGameRunning() => GameProcessProbe.IsGameRunning();
 
@@ -178,7 +234,14 @@ public sealed class IasModuleService(
                     EnabledInActiveProfile = deployed,
                     Mdl3Enabled = await HasMdl3Async(paths, snapshot, IasDeploymentService.Active(snapshot), ct).ConfigureAwait(false)
                 };
-                if (getOfficialDirectory?.Invoke() is not { Length: > 0 } client || !Directory.Exists(client)) return official;
+                var client = getOfficialDirectory?.Invoke();
+                var gamePackage = Directory.Exists(client) ? IasOfficialClient.GamePackage(client) : null;
+                official = official with
+                {
+                    OfficialComponents = await service.ReadOfficialComponentsAsync(snapshot, gamePackage, ct)
+                        .ConfigureAwait(false)
+                };
+                if (client is null || gamePackage is null) return official;
                 try { return official with { OfficialGraphics = await service.ReadOfficialGraphicsAsync(client, ct).ConfigureAwait(false) }; }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
@@ -337,6 +400,9 @@ public sealed class IasModuleService(
                 ordinary ? IasCharacterSource.PatchMod : IasCharacterSource.IasPackage, role.Mod.Metadata.CreatedUtc, role.Enabled)
             {
                 RegisteredModId = role.Mod.Id.Value.ToString("N"),
+                RebuildSource = role.Converted && role.SourceId != role.Mod.Id.Value && snapshot.Nodes.ContainsKey(new(role.SourceId))
+                    ? ordinary ? "库中保存的普通 Mod" : info.Origin is null or "IAS 原包" ? "库中保存的 IAS 源模型" :
+                        $"库中保存的 {info.Origin} 转入模型与配套包" : null,
                 SourceBadge = info.Origin switch
                 {
                     IasDeploymentService.OrdinaryOrigin => "普通 Mod",
@@ -626,6 +692,83 @@ public sealed class IasModuleService(
             return new(true, enabled ? "已在当前配置启用 IAS。" : "已在当前配置停用 IAS。", []);
         });
 
+    public Task<IasOperationResult> RebuildAsync(string characterId, Guid product, IProgress<IasPageProgress> progress, CancellationToken ct,
+        IReadOnlyList<string>? inputs = null) =>
+        ExecuteAsync("按来源重构角色", progress, ct, async (service, storage) =>
+        {
+            if (!TryOfficialId(characterId, out var source)) throw new InvalidOperationException("请先选择有来源的 IAS 2.0 角色。");
+            var directory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
+            var warnings = new List<string>();
+            var stage = ConversionStage(storage);
+            try
+            {
+                IasRebuiltPackage? replacement = null;
+                if (inputs is not null)
+                {
+                    using var workspace = new IasDropWorkspace();
+                    var (items, origins) = await ReadDropInputsAsync(workspace, inputs, progress, ct).ConfigureAwait(false);
+                    var (plans, hint) = PlanDropConversions(items, origins, null, warnings, progress, ct);
+                    var format = service.ReadRoleOrigin(source);
+                    var candidates = plans.Where(p => UsesVpkTargets(p.Kind) && DescribeOrigin(p.Path, p.Kind) == format).ToArray();
+                    if (candidates.Length == 0 || format is not ("PMX" or "求生 VPK"))
+                        throw new InvalidDataException(hint ?? $"请选择原始 {format} 模型和配套材质。");
+                    var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
+                    var name = snapshot.Nodes[new(source)].Metadata.Name;
+                    var index = 0;
+                    if (candidates.Length > 1)
+                    {
+                        var choose = OptionChooser ?? throw new InvalidDataException("请只选择一个模型及配套材质。");
+                        var choices = candidates.Select((p, i) => new IasConversionOption(i.ToString(CultureInfo.InvariantCulture),
+                            p.Name ?? DropName(p.Path))).ToArray();
+                        var picked = await choose(new IasOptionPrompt(name, "选择用于重构的原始模型", choices, false, [])
+                            { SingleChoice = true }, ct).ConfigureAwait(false);
+                        if (picked is not { Length: 1 } || (index = Array.FindIndex(choices, c => c.Key == picked[0])) < 0)
+                            return new(false, "已取消重构，保留原件。", []);
+                    }
+                    var plan = await SelectSourceModelAsync(candidates[index], OptionChooser, ct, true).ConfigureAwait(false);
+                    if (plan is null) return new(false, "已取消重构，保留原件。", []);
+                    var sdk = await IasAqSdk.GetAsync(storage, stage, ct, http).ConfigureAwait(false);
+                    var targets = await IasPackagingService.GetVpkTargetsAsync(sdk, service.GameData, ct).ConfigureAwait(false);
+                    var archives = service.RebuildArchives(snapshot, source, ct);
+                    string Match(IEnumerable<string> available) =>
+                        available.Intersect(archives, StringComparer.OrdinalIgnoreCase).ToArray() is [var match] ? match :
+                            throw new InvalidDataException("无法唯一确认当前护甲或头盔，已保留原件。");
+                    var current = new IasVpkTargets(Match(targets.BodyArchives), Match(targets.HelmetArchives));
+                    var package = await PackageAsync(service, storage, stage, directory, plan.Path, plan.Kind, progress, ct,
+                        name, sdk, current, plan.MaterialVpks, false, false, plan.ModelStem, plan.PmxAccessories).ConfigureAwait(false);
+                    if (!package.IsSuccess) throw new InvalidDataException(string.Join("；", package.Errors));
+                    foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
+                    warnings.AddRange(package.Warnings);
+                    replacement = new(package.MainModZip!, package.CompanionZip!, format);
+                }
+                string? physicsNote = null;
+                async Task<IReadOnlyDictionary<string,string>> OptimizeRebuilt(IReadOnlyList<string> files, string output, CancellationToken token)
+                {
+                    void Report(string text) => progress.Report(new("复检重构后的角色 · " + text, null, null, true));
+                    Report("回读成品");
+                    var parts = await IasStandardConverter.ReadOutfitAsync(files, token).ConfigureAwait(false);
+                    var outfit = parts.SingleOrDefault(p => p.IsOutfit);
+                    if (outfit == null || !parts.Any(p => !p.IsOutfit))
+                    {
+                        physicsNote = "没有可验证的完整物理定义，保留转换器原参数。";
+                        return new Dictionary<string,string>();
+                    }
+                    var game = IasOfficialClient.GamePackage(directory);
+                    var scene = await IasStandardConverter.TestPhysicsAsync(outfit, 1, game, token, optimize: true,
+                        gameData: service.GameData, progress: new Progress<string>(Report)).ConfigureAwait(false);
+                    physicsNote = $"物理试算 {scene.Trials} 组，" + (scene.CanApply
+                        ? "已应用通过全身复检的方案，可在物理预览中恢复。" : "没有通过复检的改善，保留转换结果。");
+                    if (!scene.CanApply) return new Dictionary<string,string>();
+                    return await scene.WritePatchesAsync(output, token).ConfigureAwait(false);
+                }
+                var (message, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(source, true,
+                    directory, ct, rebuildProduct: product, replacement: replacement, rebuildPhysics: OptimizeRebuilt).ConfigureAwait(false);
+                if (warning is not null) warnings.Add(warning);
+                return new(true, message + physicsNote, warnings) { FlashRoleId = characterId };
+            }
+            finally { IasFileTree.Delete(stage); }
+        });
+
     public Task<IasOperationResult> SetCharacterEnabledAsync(string characterId, bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         ExecuteAsync(enabled ? "启用 IAS 角色" : "停用 IAS 角色", progress, ct, async (service, _) =>
         {
@@ -677,10 +820,18 @@ public sealed class IasModuleService(
         ExecuteAsync("重新部署 IAS", progress, ct, async (service, _) =>
         {
             var directory = RequireOfficialDirectory();
-            var package = new[] { Path.Combine(directory, "app", "Assets", "Patch", "Game.zip"), Path.Combine(directory, "Assets", "Patch", "Game.zip") }
-                .FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("IAS 客户端目录里没有官方引导包 Assets/Patch/Game.zip。");
+            var package = IasOfficialClient.GamePackage(directory);
+            if (!File.Exists(package)) throw new FileNotFoundException("IAS 客户端目录里没有官方引导包 Assets/Patch/Game.zip。");
             await service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(useMdl), ct).ConfigureAwait(false);
             return new(true, useMdl ? "已用 MDL3 前置重新部署 IAS。" : "已用 IAS 自带前置重新部署 IAS。", []);
+        }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("手动第一人称", progress, ct, async (service, _) =>
+        {
+            var package = enabled ? IasOfficialClient.GamePackage(RequireOfficialDirectory()) : null;
+            await service.SetFirstPersonAsync(package, enabled, ct).ConfigureAwait(false);
+            return new(true, enabled ? "已启用手动第一人称，进游戏按 F9 切换。" : "已在当前配置停用手动第一人称。", []);
         }, keepErrorMessage: true);
 
     public Task<IasOperationResult> InstallOfficialGraphicsAsync(bool shader, bool fog, bool cape, IProgress<IasPageProgress> progress,

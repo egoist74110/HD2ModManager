@@ -7,6 +7,114 @@ namespace HD2SourceMigration.Tests;
 public sealed class PmxSkirtBudgetTests
 {
 	[Fact]
+	public void LateralGuidesRequireAnUnambiguousClosedRowOfLiveBones()
+	{
+		var source = MakeSkirt();
+		var analysis = PmxSkirtAnalysis.Analyze(source.Model, source.Geometry);
+		var plan = Assert.Single(PmxSkirtBudget.Recognize(source.Model,analysis));
+		var physics = plan.Apply(source,9).Model.PmxPhysics!;
+		var exported = physics.Bodies.Where(b => b.Mode != 0 && b.Bone >= 0)
+			.ToDictionary(b => b.Bone, b => $"renamed_{b.Bone}");
+		var sides = analysis.Neighbours(physics,exported);
+		Assert.Equal(18,sides.Count);
+		Assert.Equal(["renamed_20","renamed_3"], sides[1]);
+		Assert.Equal(["renamed_41","renamed_24"], sides[22]);
+		var link = physics.Joints.First(j => j.A == 22 && j.B == 24);
+		var partial = physics with { Joints = physics.Joints.Except([link]).ToArray() };
+		Assert.Equal(9,analysis.Neighbours(partial,exported).Count);
+		Assert.Equal(9,analysis.Neighbours(physics with { Joints = [.. physics.Joints, link] },exported).Count);
+		Assert.Equal(9,analysis.Neighbours(physics with
+			{ UnsupportedJoints = [link with { Type = 5, A = -1 }] },exported).Count);
+		Assert.Empty(analysis.Neighbours(null,exported));
+		exported.Remove(1);
+		Assert.Empty(analysis.Neighbours(physics,exported));
+	}
+
+	[Fact]
+	public void AnInterpolatedColumnNeverConsumesAnAnchorOrExceedsThreeChannels()
+	{
+		var source = MakeSkirt();
+		var mixed = source.Geometry.Vertices[0] with { Weight0 = new(2,.5f), Weight1 = new(0,.5f) };
+		var full = mixed with { Weight0 = new(2,.375f), Weight2 = new(22,.125f) };
+		source = source with { Geometry = source.Geometry with { Vertices = [.. source.Geometry.Vertices,mixed,full] } };
+		var plan = Assert.Single(PmxSkirtBudget.Recognize(source.Model,
+			PmxSkirtAnalysis.Analyze(source.Model,source.Geometry)));
+		var v = plan.Apply(source,9,interpolate:true).Geometry.Vertices;
+		Assert.Equal([new SourceVertexWeight(1,.25f),new SourceVertexWeight(3,.25f),new SourceVertexWeight(0,.5f)], v[^2].Influences());
+		Assert.Equal(plan.Apply(source,9).Geometry.Vertices[^1], v[^1]);
+	}
+
+	[Fact]
+	public void RemovedRigidColumnsUseBothSurvivingSidesOfTheAuthoredRow()
+	{
+		var source = MakeSkirt();
+		var vertex = source.Geometry.Vertices[0] with { Weight0 = new(2,1f), Weight1 = default };
+		var hem = vertex with { Weight0 = new(2+21,1f) };
+		var closing = vertex with { Weight0 = new(21,1f) };
+		source = source with { Geometry = source.Geometry with { Vertices = [.. source.Geometry.Vertices, vertex, hem, closing] } };
+		var analysis = PmxSkirtAnalysis.Analyze(source.Model, source.Geometry);
+		var plan = Assert.Single(PmxSkirtBudget.Recognize(source.Model, analysis));
+		var legacy = plan.Apply(source, 9);
+		var fitted = plan.Apply(source, 9, interpolate: true);
+		var v = fitted.Geometry.Vertices;
+		Assert.Equal(1, v[0].Weight0.BoneIndex);
+		Assert.Equal(.85f, v[0].Weight0.Weight, 6);
+		Assert.Equal(new SourceVertexWeight(3,.15f), v[0].Weight1);
+		Assert.Equal(vertex, source.Geometry.Vertices[^3]);
+		Assert.Single(legacy.Geometry.Vertices[^3].Influences());
+		Assert.Equal([new SourceVertexWeight(1,.5f), new SourceVertexWeight(3,.5f)], v[^3].Influences());
+		Assert.Equal([new SourceVertexWeight(22,.5f), new SourceVertexWeight(24,.5f)], v[^2].Influences());
+		Assert.Equal([new SourceVertexWeight(20,.5f), new SourceVertexWeight(1,.5f)], v[^1].Influences());
+		Assert.Equal(legacy.Model.PmxPhysics!.Joints, fitted.Model.PmxPhysics!.Joints);
+		Assert.Same(source.Geometry.Triangles, fitted.Geometry.Triangles);
+	}
+
+	[Fact]
+	public void AnAmbiguousJointDoesNotBecomeALateralGuideAfterReduction()
+	{
+		var source = MakeSkirt();
+		var analysis = PmxSkirtAnalysis.Analyze(source.Model,source.Geometry);
+		var physics = source.Model.PmxPhysics!;
+		var link = physics.Joints.Single(j => j.A == 22 && j.B == 23);
+		var v = source.Geometry.Vertices[0] with { Weight0 = new(23,1f), Weight1 = default };
+		foreach (var invalid in new[]
+		{
+			physics with { Joints = [.. physics.Joints, link with { A = link.B, B = link.A }] },
+			physics with { Joints = [.. physics.Joints.Except([link]), link with { Type = 1 }] },
+			physics with { UnsupportedJoints = [link with { Type = 5, A = -1 }] }
+		})
+		{
+			var input = source with
+			{
+				Model = source.Model with { PmxPhysics = invalid },
+				Geometry = source.Geometry with { Vertices = [.. source.Geometry.Vertices, v] }
+			};
+			var plan = Assert.Single(PmxSkirtBudget.Recognize(input.Model,analysis));
+			var reduced = plan.Apply(input,9,interpolate:true);
+			Assert.Single(reduced.Geometry.Vertices[^1].Influences());
+			Assert.Equal(invalid.UnsupportedJoints,reduced.Model.PmxPhysics!.UnsupportedJoints);
+			Assert.DoesNotContain(reduced.Model.PmxPhysics.Joints,j => j.A == 22 && j.B == 24);
+		}
+	}
+
+	[Fact]
+	public void MissingLateralSegmentDoesNotInventAnExtraSkinChannel()
+	{
+		var source = MakeSkirt();
+		var physics = source.Model.PmxPhysics!;
+		var v = source.Geometry.Vertices[0] with { Weight0 = new(23,1f), Weight1 = default };
+		source = source with
+		{
+			Model = source.Model with { PmxPhysics = physics with
+				{ Joints = physics.Joints.Where(j => j.A != 22 || j.B != 23).Reverse().ToArray() } },
+			Geometry = source.Geometry with { Vertices = [.. source.Geometry.Vertices,v] }
+		};
+		var plan = Assert.Single(PmxSkirtBudget.Recognize(source.Model,
+			PmxSkirtAnalysis.Analyze(source.Model,source.Geometry)));
+		Assert.Single(plan.Apply(source,9,interpolate:true).Geometry.Vertices[^1].Influences());
+	}
+
+	[Fact]
 	public void 缩减整圈裙骨时保留纵向与网格并合并同层权重()
 	{
 		var source = MakeSkirt();

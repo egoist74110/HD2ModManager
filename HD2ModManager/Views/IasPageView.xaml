@@ -3,13 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:HD2ModManager.Views"
              xmlns:ias="clr-namespace:HD2ModCore.Ias;assembly=HD2ModCore"
-             xmlns:vm="clr-namespace:HD2ModManager.ViewModels"
              xmlns:scroll="clr-namespace:HD2ModManager.Controls.Scrolling">
     <UserControl.Resources>
         <local:ImagePlaceholderConverter x:Key="IasImagePlaceholder"/>
-        <DataTemplate DataType="{x:Type vm:IasTargetPickerViewModel}">
-            <local:IasTargetPicker/>
-        </DataTemplate>
         <SolidColorBrush x:Key="IasStatusGray" Color="#8B949E"/>
         <Style x:Key="IasOptionCard" TargetType="Button">
             <Setter Property="Cursor" Value="Hand"/>
@@ -232,6 +228,9 @@
                                       Visibility="{Binding ShowIasToggle, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="检查更新" Style="{StaticResource AppSecondaryButton}" Margin="12,0,0,0"
                                     Command="{Binding CheckInstallerUpdateCommand}"/>
+                            <Button Content="重新部署…" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
+                                    Command="{Binding RedeployLoaderCommand}"
+                                    Visibility="{Binding ShowRedeploy, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="{Binding InstallerActionText}" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"
                                     Command="{Binding DownloadInstallerCommand}"
                                     Visibility="{Binding ShowInstallerAction, Converter={StaticResource BoolToVis}}"/>
@@ -252,13 +251,22 @@
                             <ComboBox ItemsSource="{Binding Releases}" SelectedItem="{Binding SelectedRelease, Mode=TwoWay}"
                                       DisplayMemberPath="Version" Width="144" Style="{StaticResource AppComboBox}"
                                       AutomationProperties.Name="目标 IAS 官方版本"/>
-                            <Button Content="安装并部署" Command="{Binding SwitchVersionCommand}"
+                            <Button Content="{Binding VersionActionText}" Command="{Binding SwitchVersionCommand}"
                                     Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"/>
                         </WrapPanel>
                         <TextBlock Text="{Binding VersionMessage}" Margin="0,6,0,0" TextWrapping="Wrap" Style="{StaticResource AppSupportingText}"/>
                     </StackPanel>
                     <TextBlock Text="{Binding InstallerStatusDetail}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding HasInstallerStatusDetail, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Text="{Binding BootstrapWarning}" Foreground="{StaticResource StatusWarning}"
+                               TextWrapping="Wrap" Margin="20,4,0,0"
+                               Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
+                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
+                        <CheckBox Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                  IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
+                        <TextBlock Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
+                                   Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </WrapPanel>
 
                     <Grid Margin="20,8,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
@@ -434,11 +442,11 @@
                         <WrapPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
                                 <TextBlock Text="护甲" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <ContentControl Content="{Binding VpkArmor}"/>
+                                <local:IasTargetPicker DataContext="{Binding VpkArmor}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                 <TextBlock Text="头盔" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <ContentControl Content="{Binding VpkHelmet}"/>
+                                <local:IasTargetPicker DataContext="{Binding VpkHelmet}"/>
                             </StackPanel>
                             <Button Content="恢复自动分配" Style="{StaticResource AppSecondaryButton}"
                                     Margin="12,0,0,6" Command="{Binding ResetVpkTargetsCommand}"
@@ -549,16 +557,15 @@
                                                 Command="{Binding DataContext.OpenLibraryCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
-                                            <Button Content="模型设置" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
-                                                    ToolTip="对比模型尺寸、头部倍率与动作"
-                                                    Command="{Binding DataContext.ModelFitCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
+                                            <Button Content="物理预览" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="测试成品的摆动和回弹，不修改角色"
+                                                    Command="{Binding DataContext.PhysicsPreviewCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
+                                            <Button Content="重构" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="{Binding RebuildHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanRebuild}"
+                                                    Command="{Binding DataContext.RebuildCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="换护甲 ▾" Style="{StaticResource AppQuietButton}" Margin="0,0,8,0"
                                                     Visibility="{Binding CanRetarget, Converter={StaticResource BoolToVis}}"
                                                     Command="{Binding DataContext.RetargetCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
-                                                    CommandParameter="{Binding}"/>
-                                            <!-- 已隐藏：IAS 角色转普通 Mod 暂不提供（2.0 成品没有可转换的原材料）。恢复时删掉 Visibility 即可。 -->
-                                            <Button Content="转为普通 Mod ▾" Style="{StaticResource AppSecondaryButton}" Visibility="Collapsed"
-                                                    Command="{Binding DataContext.ConvertCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                     CommandParameter="{Binding}"/>
                                         </StackPanel>
                                         <Button Grid.Column="5" Content="卸载" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center" Margin="8,0,0,0"
@@ -773,40 +780,6 @@
                                                     </TextBlock>
                                                 </DockPanel>
                                             </Border>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Margin="0,6,0,0" Padding="12" CornerRadius="6"
-                                            Background="{StaticResource AppSurfaceBrush}"
-                                            Visibility="{Binding IsConversionOpen, Converter={StaticResource BoolToVis}}">
-                                        <StackPanel>
-                                            <WrapPanel>
-                                                <StackPanel Margin="0,0,12,6" DataContext="{Binding Conversion}"
-                                                            Visibility="{Binding HasArmor, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="目标护甲" Margin="0,0,0,4"/>
-                                                    <ContentControl Content="{Binding Armor}"/>
-                                                    <TextBlock Text="包里没写原来用哪套护甲，选一套再转" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" MaxWidth="232"
-                                                               Visibility="{Binding Armor.NeedsSelection, Converter={StaticResource BoolToVis}}"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="0,0,12,6" DataContext="{Binding Conversion}"
-                                                            Visibility="{Binding HasHelmet, Converter={StaticResource BoolToVis}}">
-                                                    <TextBlock Text="目标头盔" Margin="0,0,0,4"/>
-                                                    <ContentControl Content="{Binding Helmet}"/>
-                                                    <TextBlock Text="包里没写原来用哪顶头盔，选一顶再转" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" MaxWidth="232"
-                                                               Visibility="{Binding Helmet.NeedsSelection, Converter={StaticResource BoolToVis}}"/>
-                                                </StackPanel>
-                                            </WrapPanel>
-                                            <CheckBox Content="头盔并进护甲（只占护甲位，不用穿头盔）" IsChecked="{Binding Conversion.MergeHelmet}"
-                                                      Visibility="{Binding Conversion.CanMerge, Converter={StaticResource BoolToVis}}"/>
-                                            <CheckBox Content="头盔带全身（需同时穿目标护甲和头盔）" IsChecked="{Binding Conversion.FullBodyOnHelmet}"
-                                                      Visibility="{Binding Conversion.CanMerge, Converter={StaticResource BoolToVis}}"/>
-                                            <TextBlock Text="{Binding Conversion.Message}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap"/>
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                                <Button Content="收起" Style="{StaticResource AppSecondaryButton}"
-                                                        Command="{Binding DataContext.CloseConversionCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"/>
-                                                <Button Content="开始转换" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"
-                                                        Command="{Binding DataContext.StartConversionCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
-                                                        CommandParameter="{Binding}"/>
-                                            </StackPanel>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
