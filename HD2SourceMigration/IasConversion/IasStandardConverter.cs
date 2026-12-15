@@ -708,19 +708,10 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 		var textures = new HashSet<ulong>();
 		var entries = new List<PatchArchiveAdditionalEntry>();
 		var external = new HashSet<AssetKey>();
+		var game = IasMaterialResolver.CreateLookup(resolver);
 		var found = new Dictionary<AssetKey, PatchTocEntry>();
 		var missing = new List<AssetKey>();
-		var defaults = new IasMaterialDefaults();
-		using var archives = (await resolver.GetPackageNamesAsync(cancellationToken).ConfigureAwait(false)).GetEnumerator();
-		foreach (var (parent, template) in materialTemplates)
-		{
-			var key = new AssetKey(MaterialDependencyResolver.MaterialTypeId, parent);
-			var current = await ReadGameMaterialAsync(key).ConfigureAwait(false);
-			if (current is null)
-				throw new InvalidDataException($"游戏数据缺少 IAS 默认模板对应的父材质 {parent:x16}。");
-			defaults.Add(parent, template, current);
-		}
-
+		var local = new Dictionary<ulong, PatchEntryPayload>();
 		var pending = new Queue<ulong>(usedMaterials.Order());
 		var visited = new HashSet<ulong>();
 		while (pending.TryDequeue(out var id))
@@ -732,26 +723,8 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			if (resources.TryGetValue(key, out var source))
 			{
 				var payload = await payloadReader.ReadPayloadAsync(source, cancellationToken).ConfigureAwait(false);
-				material = defaults.Migrate(payload.TocData);
-				var missingIds = new HashSet<ulong>();
-				foreach (var texId in references.ReadTextureIds(material))
-				{
-					if (texId == 0)
-						continue;
-					var texKey = new AssetKey(MaterialDependencyResolver.TextureTypeId, texId);
-					if (!resources.ContainsKey(texKey) && await FindGameEntryAsync(texKey).ConfigureAwait(false) is null)
-						missingIds.Add(texId);
-				}
-				if (missingIds.Count > 0)
-				{
-					var sourceParent = IasMaterialDefaults.ReadParent(material);
-					var parentMaterial = sourceParent != 0
-						? await ReadGameMaterialAsync(new AssetKey(MaterialDependencyResolver.MaterialTypeId, sourceParent)).ConfigureAwait(false)
-						: null;
-					var parentSlots = parentMaterial is not null ? IasMaterialDefaults.ReadSlots(parentMaterial) : null;
-					material = defaults.MigrateMissing(material, missingIds.Contains, parentSlots);
-				}
-				entries.Add(ToAddition(payload with { TocData = material }));
+				local.Add(id, payload);
+				material = payload.TocData;
 			}
 			else
 			{
@@ -763,10 +736,18 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 					continue;
 				}
 			}
-			textures.UnionWith(references.ReadTextureIds(material).Where(value => value != 0));
+			if (!local.ContainsKey(id)) textures.UnionWith(references.ReadTextureIds(material).Where(value => value != 0));
 			var parent = IasMaterialDefaults.ReadParent(material);
 			if (parent != 0 && parent != id)
 				pending.Enqueue(parent);
+		}
+		var migrated = await IasMaterialResolver.ResolveAsync(local.ToDictionary(p => p.Key, p => p.Value.TocData),
+			resources.Keys.Where(k => k.TypeId == MaterialDependencyResolver.TextureTypeId).Select(k => k.FileId).ToHashSet(),
+			game, cancellationToken, materialTemplates).ConfigureAwait(false);
+		foreach (var (id, material) in migrated)
+		{
+			entries.Add(ToAddition(local[id] with { TocData = material }));
+			textures.UnionWith(references.ReadTextureIds(material).Where(value => value != 0));
 		}
 		foreach (var id in textures.Order())
 		{
@@ -776,8 +757,8 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			else
 			{
 				external.Add(key);
-				if (await FindGameEntryAsync(key).ConfigureAwait(false) is null)
-					missing.Add(key);
+				if (await game.FindAsync(key, cancellationToken).ConfigureAwait(false) is { } hit) found[key] = hit;
+				else missing.Add(key);
 			}
 		}
 
@@ -787,26 +768,12 @@ public sealed partial class IasStandardConverter(Func<string, uint> boneHash, Ia
 			.Select(key => new IasDependency(key.FileId, found[key].SourceFileName)).ToArray();
 		return (entries, ExternalOf(MaterialDependencyResolver.TextureTypeId), ExternalOf(MaterialDependencyResolver.MaterialTypeId));
 
-		async ValueTask<PatchTocEntry?> FindGameEntryAsync(AssetKey key)
+		async ValueTask<byte[]?> ReadGameMaterialAsync(AssetKey key)
 		{
-			while (!found.ContainsKey(key) && archives.MoveNext())
-			{
-				var archive = archives.Current;
-				var toc = await resolver.GetPackageTocAsync(archive, cancellationToken).ConfigureAwait(false);
-				if (toc is null)
-					continue;
-				foreach (var entry in scanner.ScanEntries(toc.Data, archive, toc.UsesSlimEntryOffset))
-					if (entry.AssetKey.TypeId is MaterialDependencyResolver.MaterialTypeId or MaterialDependencyResolver.TextureTypeId)
-						found.TryAdd(entry.AssetKey, entry);
-			}
-			return found.GetValueOrDefault(key);
+			if (await game.ReadLocatedAsync(key, cancellationToken).ConfigureAwait(false) is not { } hit) return null;
+			found[key] = hit.Entry;
+			return hit.Data;
 		}
-
-		async ValueTask<byte[]?> ReadGameMaterialAsync(AssetKey key) =>
-			await FindGameEntryAsync(key).ConfigureAwait(false) is { TocDataSize: > 0 } entry
-				? await resolver.GetPackageResourceAsync(entry.SourceFileName, entry.TocDataOffset, entry.TocDataSize, cancellationToken)
-					.ConfigureAwait(false)
-				: null;
 	}
 
 	private async Task WritePatchAsync(string samplePatch, string fileName, string templateDirectory, string outputDirectory,

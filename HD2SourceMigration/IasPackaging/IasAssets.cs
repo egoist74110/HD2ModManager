@@ -217,28 +217,19 @@ internal static class IasAssets
 
 		if (!entries.Any(e => e.AssetKey.TypeId == PackageTypeId && e.AssetKey.FileId == archiveId))
 		{
-			foreach (var candidatePkg in await resolver.GetPackageNamesAsync(cancellationToken).ConfigureAwait(false))
+			var lookup = new GameAssetLookup(resolver, new HashSet<ulong> { PackageTypeId });
+			if (await lookup.ReadAsync(new(PackageTypeId, archiveId), cancellationToken).ConfigureAwait(false) is { } pkgBytes)
 			{
-				var cToc = await resolver.GetPackageTocAsync(candidatePkg, cancellationToken).ConfigureAwait(false);
-				if (cToc is null)
-					continue;
-				var cEntries = scanner.ScanEntries(cToc.Data, candidatePkg, cToc.UsesSlimEntryOffset);
-				var hit = cEntries.FirstOrDefault(e => e.AssetKey.TypeId == PackageTypeId && e.AssetKey.FileId == archiveId);
-				if (hit is not null && hit.TocDataSize > 0)
+				var prefix = $"{PackageTypeId:x16}_{archiveId:x16}";
+				await File.WriteAllBytesAsync(Path.Combine(destDir, prefix + ".toc"), pkgBytes, cancellationToken).ConfigureAwait(false);
+				indexRows.Add(new
 				{
-					var pkgBytes = (await resolver.GetPackageResourceAsync(candidatePkg, hit.TocDataOffset, hit.TocDataSize, cancellationToken).ConfigureAwait(false))!;
-					var prefix = $"{PackageTypeId:x16}_{archiveId:x16}";
-					await File.WriteAllBytesAsync(Path.Combine(destDir, prefix + ".toc"), pkgBytes.AsSpan(0, checked((int)hit.TocDataSize)).ToArray(), cancellationToken).ConfigureAwait(false);
-					indexRows.Add(new
-					{
-						typeHex = PackageTypeId.ToString("x16", CultureInfo.InvariantCulture),
-						fileHex = archiveId.ToString("x16", CultureInfo.InvariantCulture),
-						tocSize = hit.TocDataSize,
-						gpuSize = 0u,
-						streamSize = 0u,
-					});
-					break;
-				}
+					typeHex = PackageTypeId.ToString("x16", CultureInfo.InvariantCulture),
+					fileHex = archiveId.ToString("x16", CultureInfo.InvariantCulture),
+					tocSize = pkgBytes.Length,
+					gpuSize = 0u,
+					streamSize = 0u,
+				});
 			}
 		}
 

@@ -413,7 +413,7 @@ internal static class VpkExtractor
 
 		var matOutDir = Path.Combine(outDir, "materials_patch");
 		Directory.CreateDirectory(matOutDir);
-		var assembler = new VpkPatchAssembler();
+		var assembler = new VpkPatchAssembler(resolver);
 		var matPkgResult = await timing.MeasureAsync("材质与贴图转换",
 			async () => await assembler.AssembleAsync(
 			plans: [],

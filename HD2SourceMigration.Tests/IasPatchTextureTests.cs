@@ -26,7 +26,9 @@ public sealed class IasPatchTextureTests
 			writer.Write(0x4000000010UL);
 			writer.Write(contains ? 99UL : 76UL);
 			writer.Write(MaterialDependencyResolver.TextureTypeId);
-			writer.Write(new byte[64]);
+			writer.Write(new byte[40]);
+			writer.Write(1u);
+			writer.Write(new byte[20]);
 			return ValueTask.FromResult<GameDataPackageToc?>(new(stream.ToArray(), false));
 		}
 

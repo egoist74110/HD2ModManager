@@ -5,6 +5,7 @@ using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh.Canonical;
 using HD2SourceModel;
 using HD2SourceMigration.Retarget;
+using HD2SourceMigration.IasConversion;
 using HD2SourceMigration.Segmentation;
 
 namespace HD2SourceMigration.VpkConversion;
@@ -322,7 +323,7 @@ public sealed record VpkPackageResult(
 /// 模型 VPK 因此产出"零材质零贴图"的纯 unit patch；材质 VPK 产出纯材质/纯贴图 patch。</item>
 /// </list>
 /// </summary>
-public sealed class VpkPatchAssembler
+public sealed class VpkPatchAssembler(IGameDataPackageResolver? game = null)
 {
 	/// <summary>诊断探针文件写入的串行化锁（装配可能并行）。</summary>
 	private static readonly object MarkerLock = new();
@@ -852,6 +853,38 @@ public sealed class VpkPatchAssembler
 				+ (diagnostics.Count > 3 ? "…" : string.Empty)
 				+ $")；其余 {unitsWritten} 个部件与全部材质仍然写进本 patch —— "
 				+ "这些部件在游戏里会退回外壳护甲的外观，请结合上面的诊断确认原因是几何问题还是材质问题。");
+		}
+
+		// Resolve each preset against its base, never against a mutually exclusive sibling.
+		if (game != null && materialCount > 0)
+		{
+			var lookup = IasMaterialResolver.CreateLookup(game);
+			var baseTextures = new HashSet<ulong>();
+			async Task<CanonicalPatchSession> ResolveSessionAsync(CanonicalPatchSession source, bool isBase)
+			{
+				var materials = source.Entries.Where(e => e.Key.TypeId == MaterialDependencyResolver.MaterialTypeId)
+					.ToDictionary(e => e.Key.FileId, e => e.EffectiveTocData);
+				var textures = source.Entries.Where(e => e.Key.TypeId == MaterialDependencyResolver.TextureTypeId)
+					.Select(e => e.Key.FileId).ToHashSet();
+				if (isBase) baseTextures.UnionWith(textures);
+				else textures.UnionWith(baseTextures);
+				var resolved = await IasMaterialResolver.ResolveAsync(materials, textures, lookup,
+					cancellationToken, warnings: warnings).ConfigureAwait(false);
+				if (resolved.All(p => ReferenceEquals(p.Value, materials[p.Key]))) return source;
+				var updated = new CanonicalPatchSession();
+				foreach (var entry in source.Entries)
+					updated.AddEntry(entry.Key.TypeId == MaterialDependencyResolver.MaterialTypeId
+						? entry with { TocData = resolved[entry.Key.FileId] } : entry);
+				return updated;
+			}
+
+			if (presetSessions.Count == 0)
+				materialSession = await ResolveSessionAsync(materialSession, true).ConfigureAwait(false);
+			for (var i = 0; i < presetSessions.Count; i++)
+			{
+				var (preset, current) = presetSessions[i];
+				presetSessions[i] = (preset, await ResolveSessionAsync(current, i == 0).ConfigureAwait(false));
+			}
 		}
 
 		string? tocPath = null;

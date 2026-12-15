@@ -931,9 +931,24 @@ public sealed class IasModuleService(
             if (inputs.Any(i => i.Vpks.Count > 0))
                 warnings.Add("同一来源还包含 VPK，已优先导入带完整骨架的原生 IAS 版本。");
             progress.Report(new("正在核对分包材质与当前游戏贴图…", null, null, true));
+            IReadOnlyDictionary<ulong, byte[]>? templates = null;
+            try
+            {
+                if (service.GetInstalled() is { } installed)
+                    templates = await IasMaterialTemplates.ReadAsync(installed, ct).ConfigureAwait(false);
+                else if (IasMaterialTemplates.FindCached(storage) is { } cached)
+                    templates = await IasMaterialTemplates.ReadAsync(cached, ct).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                IasTiming.Diagnostic($"可选材质模板读取失败，仅使用已验证的游戏资源：{error.Message}");
+            }
+            var diagnostics = new List<string>();
             var migrated = await IasSplitMaterialMigration.RepairStagedAsync(inputs[0].Main.Single(),
-                new HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver(Probe?.GameData ?? service.GameData), ct).ConfigureAwait(false);
-            if (migrated > 0) warnings.Add($"已按当前游戏父材质恢复 {migrated} 份材质缺失的默认贴图引用。");
+                new HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver(Probe?.GameData ?? service.GameData),
+                ct, templates, diagnostics).ConfigureAwait(false);
+            foreach (var detail in diagnostics) IasTiming.Diagnostic(detail);
+            if (migrated > 0) warnings.Add($"已核对分包和当前游戏资源，恢复 {migrated} 份材质缺失的默认贴图引用。");
         }
         Probe?.Inspected(inputs);
         var (direct, halfDropHint) = PartitionDirectInputs(inputs);

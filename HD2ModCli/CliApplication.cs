@@ -3233,7 +3233,7 @@ public static class CliApplication
 				materialConverter.AddOpaqueMaterials(holey.Select(item => item.Material));
 			}
 
-			var package = await new VpkPatchAssembler().AssembleAsync(
+			var package = await new VpkPatchAssembler(new HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver(gameData)).AssembleAsync(
 				plans, retarget, inputs.Geometry, avatar, headerTemplate,
 				Path.GetFullPath(output), "9ba626afa44a3aa3.patch_0", modelKey,
 				cancellationToken: default,
@@ -4110,7 +4110,9 @@ public static class CliApplication
 			// 只有材质包、没有模型时给 null ⇒ 与以前一样，一个 VPK 一个材质 patch。
 			var presets = ResolveMaterialPresets(matcapModel, materialSource);
 
-			var materialPackage = await new VpkPatchAssembler().AssembleAsync(
+			var materialGame = CliWorkspace.Open(options).GameDataRoot;
+			var materialPackage = await new VpkPatchAssembler(materialGame is null ? null :
+				new HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver(materialGame)).AssembleAsync(
 				[], null, null, null, headerTemplate, outputDirectory, null, string.Empty,
 				cancellationToken: cancellationToken,
 				materialConverter: materialConverter,
@@ -4371,7 +4373,7 @@ public static class CliApplication
 		if (materialConverter is not null)
 			materialConverter.ModelMaterialNames = inputs.Model.MaterialPaths;
 
-		var package = await new VpkPatchAssembler().AssembleAsync(
+		var package = await new VpkPatchAssembler(new HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver(gameData)).AssembleAsync(
 			plans, retarget, inputs.Geometry, avatar, headerTemplate,
 			outputDirectory, $"{ArmorArchiveHex}.patch_0", modelKey,
 			cancellationToken: cancellationToken,

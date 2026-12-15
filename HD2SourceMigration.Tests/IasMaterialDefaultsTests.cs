@@ -106,7 +106,12 @@ public sealed class IasMaterialDefaultsTests
 	[InlineData(10u, true, true)]
 	[InlineData(10u, false, false)]
 	[InlineData(0x4c567810u, true, false)]
-	public async Task SplitRigOnlyRestoresAvailableDefaults(uint slot, bool available, bool safe)
+	[InlineData(10u, true, true, true)]
+	[InlineData(10u, true, false, true, 502)]
+	[InlineData(0x90b84a53u, true, false, true)]
+	[InlineData(10u, false, false, true)]
+	public async Task SplitRigOnlyRestoresAvailableDefaults(uint slot, bool available, bool safe,
+		bool flattened = false, int secondDefault = 500)
 	{
 		var dir = Directory.CreateTempSubdirectory("ias-split-material-");
 		try
@@ -120,10 +125,13 @@ public sealed class IasMaterialDefaultsTests
 			var game = Path.Combine(dir.FullName, "game");
 			var writer = new PatchArchiveWriter();
 			await writer.WriteAsync(source, mod, [], [
-				new(new(MaterialDependencyResolver.MaterialTypeId, 9), Material(Parent, (slot, 900), (11, 800)), [], []),
+				new(new(MaterialDependencyResolver.MaterialTypeId, 9), Material(flattened ? 0 : Parent, (slot, 900), (11, 800)), [], []),
+				new(new(MaterialDependencyResolver.MaterialTypeId, 10), Material(Parent), [], []),
+				new(new(MaterialDependencyResolver.MaterialTypeId, 11), Material(Parent + 1), [], []),
 				new(new(MaterialDependencyResolver.TextureTypeId, 800), [1], [], [])]);
 			await writer.WriteAsync(source, game, [], [
 				new(new(MaterialDependencyResolver.MaterialTypeId, Parent), Material(0, (11, 700), (slot, 500)), [], []),
+				new(new(MaterialDependencyResolver.MaterialTypeId, Parent + 1), Material(0, (slot, (ulong)secondDefault)), [], []),
 				new(new(MaterialDependencyResolver.TextureTypeId, available ? 500UL : 501UL), [1], [], [])]);
 			var resolver = new SplitGame(File.ReadAllBytes(Path.Combine(game, Path.GetFileName(source))));
 			var file = Path.Combine(mod, Path.GetFileName(source));
@@ -134,11 +142,49 @@ public sealed class IasMaterialDefaultsTests
 				Assert.Equal(before, File.ReadAllBytes(file));
 				return;
 			}
+			var exported = new IasPackaging.PatchExtractor.RawPatchEntry[]
+			{
+				new IasPackaging.PatchExtractor.RawPatchEntry(MaterialDependencyResolver.MaterialTypeId, 9, "",
+					Material(flattened ? 0 : Parent, (slot, 900), (11, 800)), [], []),
+				new(MaterialDependencyResolver.MaterialTypeId, 10, "", Material(Parent), [], []),
+				new(MaterialDependencyResolver.MaterialTypeId, 11, "", Material(Parent + 1), [], []),
+				new(MaterialDependencyResolver.TextureTypeId, 800, "", [1], [], [])
+			};
+			await IasPackaging.PatchExtractor.CheckPatchTexturesAsync(exported, [9, 10, 11], resolver, [], default);
 			Assert.Equal(1, await IasSplitMaterialMigration.RepairStagedAsync(mod, resolver, default));
 			Assert.Equal(0, await IasSplitMaterialMigration.RepairStagedAsync(mod, resolver, default));
 			var material = (await new PatchTocScanner().ScanEntriesAsync(file)).Single(e => e.AssetKey.FileId == 9);
 			var payload = await new PatchEntryPayloadReader().ReadPayloadAsync(material, default);
 			Assert.Equal(new ulong[] { 500, 800 }, References.ReadTextureIds(payload.TocData));
+			Assert.Equal(exported[0].TocData, payload.TocData);
+		}
+		finally { dir.Delete(true); }
+	}
+
+	[Fact]
+	public async Task TemplateRecoveryNeverReplacesBundledOrCurrentGameTextures()
+	{
+		var dir = Directory.CreateTempSubdirectory("ias-template-");
+		try
+		{
+			var path = Path.Combine(dir.FullName, "0000000000000001.patch_0");
+			var header = new byte[72];
+			BinaryPrimitives.WriteUInt32LittleEndian(header, 4026531857u);
+			File.WriteAllBytes(path, header);
+			var dest = Path.Combine(dir.FullName, "stock");
+			await new PatchArchiveWriter().WriteAsync(path, dest, [], [
+				new(new(MaterialDependencyResolver.MaterialTypeId, Parent), Material(0, (10, 501), (11, 502), (12, 503)), [], []),
+				new(new(MaterialDependencyResolver.TextureTypeId, 101), [1], [], []),
+				new(new(MaterialDependencyResolver.TextureTypeId, 503), [1], [], [])]);
+			var game = new SplitGame(File.ReadAllBytes(Path.Combine(dest, Path.GetFileName(path))));
+			var source = Material(0, (10, 101), (11, 102), (12, 103));
+			var warnings = new List<string>();
+			var result = await IasMaterialResolver.ResolveAsync(new Dictionary<ulong, byte[]> { [8] = source },
+				new HashSet<ulong> { 102 }, IasMaterialResolver.CreateLookup(game), default,
+				new Dictionary<ulong, byte[]> { [Parent] = source }, warnings: warnings);
+			Assert.Equal(new ulong[] { 101, 102, 503 }, References.ReadTextureIds(result[8]));
+			Assert.Equal(new ulong[] { 101, 102, 103 }, References.ReadTextureIds(source));
+			Assert.Single(warnings);
 		}
 		finally { dir.Delete(true); }
 	}

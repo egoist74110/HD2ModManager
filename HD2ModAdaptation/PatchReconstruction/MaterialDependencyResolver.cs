@@ -36,6 +36,7 @@ public sealed class MaterialDependencyResolver
 		ArgumentException.ThrowIfNullOrWhiteSpace(gameDataDirectory);
 		var sourceEntries = sourcePatchEntries.ToDictionary(entry => entry.AssetKey);
 		var resolver = gameResolverFactory(gameDataDirectory);
+		var lookup = new GameAssetLookup(resolver, new HashSet<ulong> { MaterialTypeId, TextureTypeId }, tocScanner);
 		var entries = new Dictionary<AssetKey, PatchArchiveAdditionalEntry>();
 		var texturesByMaterial = new Dictionary<ulong, IReadOnlyList<ulong>>();
 		var failures = new Dictionary<ulong, string>();
@@ -52,7 +53,7 @@ public sealed class MaterialDependencyResolver
 				orderedMaterialIds.Length,
 				materialId,
 				null));
-			var material = await ResolvePayloadAsync(materialKey, sourceEntries, resolver, preferredArchivesByAsset, cancellationToken).ConfigureAwait(false);
+			var material = await ResolvePayloadAsync(materialKey, sourceEntries, resolver, lookup, preferredArchivesByAsset, cancellationToken).ConfigureAwait(false);
 			if (material is null)
 			{
 				failures[materialId] = "Material entry was not found in source patch or game archives.";
@@ -93,7 +94,7 @@ public sealed class MaterialDependencyResolver
 					materialId,
 					textureId));
 				var textureKey = new AssetKey(TextureTypeId, textureId);
-				var texture = await ResolvePayloadAsync(textureKey, sourceEntries, resolver, preferredArchivesByAsset, cancellationToken).ConfigureAwait(false);
+				var texture = await ResolvePayloadAsync(textureKey, sourceEntries, resolver, lookup, preferredArchivesByAsset, cancellationToken).ConfigureAwait(false);
 				if (texture is null) { missing.Add(textureId); continue; }
 				if (entries.TryAdd(textureKey, ToAdditionalEntry(texture))) origins[textureKey] = texture.Origin;
 			}
@@ -122,42 +123,29 @@ public sealed class MaterialDependencyResolver
 		return new MaterialDependencyResolutionResult(entries.Values.ToArray(), texturesByMaterial, failures, origins);
 	}
 
-	private async ValueTask<ResolvedPayload?> ResolvePayloadAsync(AssetKey key, IReadOnlyDictionary<AssetKey, PatchTocEntry> sourceEntries, IGameDataPackageResolver resolver, IReadOnlyDictionary<AssetKey, IReadOnlyList<string>> preferredArchives, CancellationToken cancellationToken)
+	private async ValueTask<ResolvedPayload?> ResolvePayloadAsync(AssetKey key, IReadOnlyDictionary<AssetKey, PatchTocEntry> sourceEntries, IGameDataPackageResolver resolver, GameAssetLookup lookup, IReadOnlyDictionary<AssetKey, IReadOnlyList<string>> preferredArchives, CancellationToken cancellationToken)
 	{
 		if (sourceEntries.TryGetValue(key, out var entry))
 		{
 			var payload = await patchPayloadReader.ReadPayloadAsync(entry, cancellationToken).ConfigureAwait(false);
 			return new ResolvedPayload(key, payload.TocData, payload.StreamData, payload.GpuResourceData, entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4, new MaterialDependencyOrigin(MaterialDependencyOriginKind.SourcePatch, entry.SourceFilePath));
 		}
-		if (preferredArchives.TryGetValue(key, out var names))
+		ResolvedPayload? result = null;
+		await lookup.LocateAsync(key, preferredArchives.GetValueOrDefault(key), async candidate =>
 		{
-			foreach (var name in names) { var payload = await TryReadGamePayloadAsync(key, resolver, name, cancellationToken).ConfigureAwait(false); if (payload is not null) return payload; }
-		}
-		foreach (var name in await resolver.GetPackageNamesAsync(cancellationToken).ConfigureAwait(false))
-		{
-			if (name.EndsWith(".stream", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".gpu_resources", StringComparison.OrdinalIgnoreCase)) continue;
-			var payload = await TryReadGamePayloadAsync(key, resolver, name, cancellationToken).ConfigureAwait(false);
-			if (payload is not null) return payload;
-		}
-		return null;
+			result = await TryReadGamePayloadAsync(key, resolver, candidate, cancellationToken).ConfigureAwait(false);
+			return result != null;
+		}, cancellationToken).ConfigureAwait(false);
+		return result;
 	}
 
-	private async ValueTask<ResolvedPayload?> TryReadGamePayloadAsync(AssetKey key, IGameDataPackageResolver resolver, string packageName, CancellationToken cancellationToken)
+	private static async ValueTask<ResolvedPayload?> TryReadGamePayloadAsync(AssetKey key, IGameDataPackageResolver resolver, PatchTocEntry entry, CancellationToken cancellationToken)
 	{
-		GameDataPackageToc? toc;
-		try { toc = await resolver.GetPackageTocAsync(packageName, cancellationToken).ConfigureAwait(false); }
-		catch (Exception exception) when (exception is IOException or InvalidDataException or EndOfStreamException or UnauthorizedAccessException) { return null; }
-		if (toc is null) return null;
-		IReadOnlyList<PatchTocEntry> entries;
-		try { entries = tocScanner.ScanEntries(toc.Data, Path.GetFileName(packageName), toc.UsesSlimEntryOffset); }
-		catch (Exception exception) when (exception is InvalidDataException or EndOfStreamException) { return null; }
-		var entry = entries.FirstOrDefault(candidate => candidate.AssetKey == key);
-		if (entry is null) return null;
 		var tocData = await ReadRequiredAsync(resolver, entry.SourceFileName, entry.TocDataOffset, entry.TocDataSize, cancellationToken).ConfigureAwait(false);
 		if (tocData is null) return null;
 		var streamData = await ReadOptionalAsync(resolver, entry.SourceFileName + ".stream", entry.StreamOffset, entry.StreamSize, cancellationToken).ConfigureAwait(false);
 		var gpuData = await ReadOptionalAsync(resolver, entry.SourceFileName + ".gpu_resources", entry.GpuResourceOffset, entry.GpuResourceSize, cancellationToken).ConfigureAwait(false);
-		return new ResolvedPayload(key, tocData, streamData, gpuData, entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4, new MaterialDependencyOrigin(MaterialDependencyOriginKind.GameArchive, packageName));
+		return new ResolvedPayload(key, tocData, streamData, gpuData, entry.Unknown1, entry.Unknown2, entry.Unknown3, entry.Unknown4, new MaterialDependencyOrigin(MaterialDependencyOriginKind.GameArchive, entry.SourceFileName));
 	}
 
 	private static async ValueTask<byte[]?> ReadRequiredAsync(IGameDataPackageResolver resolver, string packageName, ulong offset, uint size, CancellationToken cancellationToken) => size == 0 ? null : Trim(await resolver.GetPackageResourceAsync(packageName, offset, size, cancellationToken).ConfigureAwait(false), size);

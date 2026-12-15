@@ -6,9 +6,9 @@ using HD2ModAdaptation.PatchReconstruction;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using PatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
 using AssetKey = HD2ModCore.Domain.AssetKey;
 using GameDataPackageResolver = HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver;
-using PatchTocScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
 
 namespace HD2ModCore.Ias;
 
@@ -61,29 +61,17 @@ public sealed class IasSlotAuthority
 					fingerprint.ArchivesIndexed == fingerprint.ArchivesTotal)
 				{
 					var matches = await index.FindAssetArchivesAsync(units, token).ConfigureAwait(false);
-					return matches.ToDictionary(match => match.AssetKey.FileId,
-						match => (IReadOnlyList<string>)match.Archives.Select(archive => archive.ArchiveId).ToArray());
+					if (units.All(key => matches.Any(m => m.AssetKey == key && m.Archives.Any())))
+						return matches.ToDictionary(match => match.AssetKey.FileId,
+							match => (IReadOnlyList<string>)match.Archives.Select(archive => archive.ArchiveId).ToArray());
 				}
 			}
 		}
 
 		// CLI 可以直接使用游戏数据目录，索引缺失或过期时只扫描原版归档目录表。
-		var unitIds = units.Select(unit => unit.FileId).ToHashSet();
-		var archives = unitIds.ToDictionary(unit => unit, _ => new List<string>());
-		var resolver = new GameDataPackageResolver(gameData);
-		var scanner = new PatchTocScanner();
-		foreach (var name in await resolver.GetPackageNamesAsync(token).ConfigureAwait(false))
-		{
-			token.ThrowIfCancellationRequested();
-			if (name.Length != 16 || !ulong.TryParse(name, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _)) continue;
-			var toc = await resolver.GetPackageTocAsync(name, token).ConfigureAwait(false);
-			if (toc is null) continue;
-			foreach (var id in scanner.ScanEntries(toc.Data, name, toc.UsesSlimEntryOffset)
-				.Where(entry => entry.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId && unitIds.Contains(entry.AssetKey.FileId))
-				.Select(entry => entry.AssetKey.FileId).Distinct())
-				archives[id].Add(name);
-		}
-		return archives.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value);
+		var keys = units.Select(u => new HD2ModAdaptation.PatchReconstruction.AssetKey(u.TypeId, u.FileId)).ToHashSet();
+		var archives = await GameAssetLookup.FindAllArchivesAsync(new GameDataPackageResolver(gameData), keys, token).ConfigureAwait(false);
+		return archives.ToDictionary(p => p.Key.FileId, p => p.Value);
 	}
 
 	public IReadOnlyDictionary<uint, string> GetBodyIsolationConflicts(

@@ -16,7 +16,8 @@ internal sealed class IasMaterialDefaults
 	internal void Add(ulong parent, byte[] template, byte[] current) =>
 		defaults.Add(parent, (ReadSlots(template), ReadSlots(current)));
 
-	internal bool ContainsParent(ulong parent) => defaults.ContainsKey(parent);
+	internal void AddCurrent(ulong parent, Dictionary<uint, ulong> current) =>
+		defaults.Add(parent, ([], current));
 
 	internal byte[] Migrate(byte[] material)
 	{
@@ -77,7 +78,10 @@ internal sealed class IasMaterialDefaults
 		return copy ?? material;
 	}
 
-	private static bool IsAuthoredSlot(uint key) => key is 0x4c567810 or 0x90b84a53 or 0xe67ac0c7;
+	internal static bool IsAuthoredSlot(uint key) => key is 0x4c567810 or 0x90b84a53 or 0xe67ac0c7;
+
+	internal bool HasConflict(uint key) =>
+		defaults.Values.Select(s => s.Current.GetValueOrDefault(key)).Where(id => id != 0).Distinct().Take(2).Count() > 1;
 
 	private bool TryResolveCurrentSlotDefault(uint key, out ulong current)
 	{

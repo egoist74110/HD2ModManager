@@ -51,6 +51,7 @@ internal static class IasPublishedPackage
             var input = await LoadAsync(main, "Files");
             var output = await LoadAsync(official, "Addon");
             var materials = new HashSet<ulong>();
+            var external = new HashSet<AssetKey>();
             var units = new HashSet<ulong>();
             ulong Private(ulong id) => StingrayHash.Murmur64A($"mods/ias_port/ias_{guid:N}/{PatchUnitMeshReader.UnitTypeId:x16}/{id:x16}");
             foreach (var (key, entry) in input.Where(p => p.Key.TypeId == PatchUnitMeshReader.UnitTypeId))
@@ -68,9 +69,15 @@ internal static class IasPublishedPackage
                 {
                     var material = Assert.Single(model.Materials.Where(m => m.SectionId == section.MaterialSlotId)
                         .Select(m => m.MaterialId).Distinct());
-                    if (!materials.Add(material)) continue;
-                    Assert.True(output.ContainsKey(new(MaterialDependencyResolver.MaterialTypeId, material)),
+                    materials.Add(material);
+                    var asset = new AssetKey(MaterialDependencyResolver.MaterialTypeId, material);
+                    if (output.ContainsKey(asset)) continue;
+                    // Only unchanged stock bindings may rely on the game archives.
+                    Assert.True(gameData != null && !input.ContainsKey(asset),
                         $"成品 Unit {published.FileId:x16} 引用缺失材质 {material:x16}");
+                    var sourceModel = new UnitMeshReader().Read(original.TocData, original.GpuResourceData);
+                    Assert.Contains(sourceModel.Materials, m => m.SectionId == section.MaterialSlotId && m.MaterialId == material);
+                    external.Add(asset);
                 }
                 units.Add(key.FileId);
             }
@@ -79,33 +86,25 @@ internal static class IasPublishedPackage
             if (gameData != null)
             {
                 var reader = new StingrayMaterialReferenceReader();
-                var external = new HashSet<ulong>();
                 foreach (var id in materials)
                 {
+                    if (external.Contains(new(MaterialDependencyResolver.MaterialTypeId, id))) continue;
                     var entry = output[new(MaterialDependencyResolver.MaterialTypeId, id)];
                     var material = await payloads.ReadPayloadAsync(entry, token);
                     foreach (var texture in reader.ReadTextureIds(material.TocData).Where(t => t != 0))
                     {
                         if (!output.TryGetValue(new(MaterialDependencyResolver.TextureTypeId, texture), out var found))
-                            external.Add(texture);
+                            external.Add(new(MaterialDependencyResolver.TextureTypeId, texture));
                         else Assert.True(found.TocDataSize > 0, $"空贴图 {texture:x16}");
                     }
                 }
                 if (external.Count != 0)
                 {
                     var game = new GameDataPackageResolver(gameData);
-                    var scanner = new PatchTocScanner();
-                    foreach (var archive in await game.GetPackageNamesAsync(token))
-                    {
-                        if (archive.Length != 16 || !archive.All(Uri.IsHexDigit)) continue;
-                        var toc = await game.GetPackageTocAsync(archive, token);
-                        if (toc == null) continue;
-                        foreach (var entry in scanner.ScanEntries(toc.Data, archive, toc.UsesSlimEntryOffset))
-                            if (entry.AssetKey.TypeId == MaterialDependencyResolver.TextureTypeId && entry.TocDataSize > 0)
-                                external.Remove(entry.AssetKey.FileId);
-                        if (external.Count == 0) break;
-                    }
-                    Assert.True(external.Count == 0, $"成品及原版游戏均缺少贴图 {string.Join(", ", external.Select(x => x.ToString("x16")))}");
+                    var lookup = new GameAssetLookup(game, new HashSet<ulong> { MaterialDependencyResolver.MaterialTypeId, MaterialDependencyResolver.TextureTypeId });
+                    foreach (var key in external.ToArray())
+                        if (await lookup.FindAsync(key, token) != null) external.Remove(key);
+                    Assert.True(external.Count == 0, $"成品及原版游戏均缺少资源 {string.Join(", ", external.Select(x => $"{x.TypeId:x16}/{x.FileId:x16}"))}");
                 }
             }
             using var rig = ZipFile.OpenRead(companion);

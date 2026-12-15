@@ -39,19 +39,17 @@ public sealed class CurrentGameMaterialFallbackResolver
 		}
 
 		var matches = await indexService.FindAssetArchivesAsync(new HashSet<CoreAssetKey> { unitKey }, cancellationToken).ConfigureAwait(false);
-		var archive = matches.SingleOrDefault()?.Archives.FirstOrDefault();
-		if (archive is null)
-		{
-			cache[key] = null;
-			return null;
-		}
-
+		var hints = matches.SelectMany(m => m.Archives).ToArray();
 		try
 		{
-			var target = await new AdaptationGameDataUnitMeshReader(new AdaptationGameDataPackageResolver(fingerprint.GameDataDirectory)).ReadAsync(
-				archive.ArchiveId,
-				new AdaptationAssetKey(unitKey.TypeId, unitKey.FileId),
-				allowGlobalDependencySearch: true,
+			var game = new AdaptationGameDataPackageResolver(fingerprint.GameDataDirectory);
+			var lookup = new GameAssetLookup(game, new HashSet<ulong> { unitKey.TypeId });
+			var asset = new AdaptationAssetKey(unitKey.TypeId, unitKey.FileId);
+			var hit = await lookup.FindAsync(asset, cancellationToken, hints.Select(h => h.ArchiveId).ToArray()).ConfigureAwait(false);
+			if (hit == null) return null;
+			var name = hints.FirstOrDefault(h => h.ArchiveId == hit.SourceFileName)?.DisplayName ?? hit.SourceFileName;
+			var target = await new AdaptationGameDataUnitMeshReader(game).ReadAsync(
+				hit.SourceFileName, asset, allowGlobalDependencySearch: true,
 				cancellationToken: cancellationToken).ConfigureAwait(false);
 			var mesh = target.Model.Meshes.FirstOrDefault(item => item.Index == reference.MeshInfoIndex.Value);
 			if (mesh is null || reference.ReferenceIndex.Value < 0 || reference.ReferenceIndex.Value >= mesh.Sections.Count)
@@ -68,7 +66,7 @@ public sealed class CurrentGameMaterialFallbackResolver
 				return null;
 			}
 
-			var result = new SectionResolution(new CoreAssetKey(MaterialDependencyResolver.MaterialTypeId, materialIds[0]), archive.DisplayName, reference.IsPlaceholderMesh);
+			var result = new SectionResolution(new CoreAssetKey(MaterialDependencyResolver.MaterialTypeId, materialIds[0]), name, reference.IsPlaceholderMesh);
 			cache[key] = result;
 			return result;
 		}

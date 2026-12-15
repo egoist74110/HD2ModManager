@@ -100,7 +100,8 @@ public sealed class IasSectionalMaterialTests(ITestOutputHelper output)
 			var result = await Legacy2SectionalConverter.RunAsync(modelNode.Id.Value.ToString("N"), model, context);
 			Assert.True(result.Ok, result.Error);
 			output.WriteLine($"材质组 {result.MaterialGroups}");
-			var gameAssets = new Dictionary<ulong, IReadOnlyList<PatchTocEntry>>();
+			var gameAssets = new HD2ModAdaptation.PatchReconstruction.GameAssetLookup(new GameDataPackageResolver(game),
+				new HashSet<ulong> { MaterialDependencyResolver.MaterialTypeId, MaterialDependencyResolver.TextureTypeId });
 			var regular = await VerifyOverwriteAsync(model, game, original, gameAssets, lowPollution: false);
 
 			var lowPollution = await ModCompileService.CompileAsync(modelNode.Id.Value.ToString("N"), model,
@@ -120,7 +121,7 @@ public sealed class IasSectionalMaterialTests(ITestOutputHelper output)
 	}
 
 	private async Task<ulong[]> VerifyOverwriteAsync(string model, string game, IReadOnlyList<PatchTocEntry> original,
-		Dictionary<ulong, IReadOnlyList<PatchTocEntry>> gameAssets, bool lowPollution)
+		HD2ModAdaptation.PatchReconstruction.GameAssetLookup gameAssets, bool lowPollution)
 	{
 		var overwrite = ModNodePayloadLayout.GetOverwriteDirectory(model);
 		var map = await WardrobeSectionMapFile.ReadAsync(Path.Combine(overwrite, WardrobeSectionMapFile.FileName));
@@ -165,7 +166,6 @@ public sealed class IasSectionalMaterialTests(ITestOutputHelper output)
 		output.WriteLine($"可见 Unit {units.Length} · LOD0 section {sections}（结构表 {mappedSections}）· {direct.Length} 个材质 "
 			+ string.Join(" ", direct.Select(id => id.ToString("x16"))));
 
-		var resolver = new GameDataPackageResolver(game);
 		var references = new StingrayMaterialReferenceReader();
 		var visited = new HashSet<ulong>();
 		var textures = new HashSet<ulong>();
@@ -203,28 +203,11 @@ public sealed class IasSectionalMaterialTests(ITestOutputHelper output)
 				return (await payloadReader.ReadPayloadAsync(entry)).TocData;
 			}
 			// 自带资源若有同键原版条目，也必须保留 IAS 自己的版本。
-			if (!sourceResources.Contains(key))
+			if (!sourceResources.Contains(key) && await gameAssets.ReadLocatedAsync(key, default) is { } hit)
 			{
-				if (!gameAssets.TryGetValue(key.TypeId, out var candidates))
-				{
-					var indexed = new List<PatchTocEntry>();
-					foreach (var archive in await resolver.GetPackageNamesAsync())
-					{
-						var toc = await resolver.GetPackageTocAsync(archive);
-						if (toc is not null)
-							indexed.AddRange(scanner.ScanEntries(toc.Data, archive, toc.UsesSlimEntryOffset)
-								.Where(asset => asset.AssetKey.TypeId == key.TypeId));
-					}
-					gameAssets[key.TypeId] = candidates = indexed;
-				}
-				foreach (var candidate in candidates.Where(asset => asset.AssetKey == key))
-				{
-					var toc = await resolver.GetPackageResourceAsync(candidate.SourceFileName, candidate.TocDataOffset, candidate.TocDataSize);
-					if (toc is not { Length: > 0 }) continue;
-					gameCount++;
-					output.WriteLine($"{key.TypeId:x16}:{key.FileId:x16} 游戏 {candidate.SourceFileName}");
-					return toc;
-				}
+				gameCount++;
+				output.WriteLine($"{key.TypeId:x16}:{key.FileId:x16} 游戏 {hit.Entry.SourceFileName}");
+				return hit.Data;
 			}
 			var formatted = $"{key.TypeId:x16}:{key.FileId:x16}";
 			missing.Add(formatted);

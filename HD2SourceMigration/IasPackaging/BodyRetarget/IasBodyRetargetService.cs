@@ -315,105 +315,16 @@ public sealed class IasBodyRetargetService(string version, string generator, str
 		private const ulong Texture = MaterialDependencyResolver.TextureTypeId;
 		private const ulong Bone = PatchUnitMeshReader.BoneTypeId;
 		internal GameDataPackageResolver Resolver { get; } = new(gameData);
-		private readonly PatchTocScanner _scanner = new();
-		private readonly Dictionary<string, Dictionary<AssetKey, PatchTocEntry>> _archives = new(StringComparer.Ordinal);
 		private readonly Dictionary<(string Archive, string Unit), (string Hash, uint Nodes)> _units = new();
 		private readonly Dictionary<string, byte[]> _packages = new(StringComparer.OrdinalIgnoreCase);
-		private readonly Dictionary<AssetKey, (string Archive, PatchTocEntry Entry)> _globalIndex = new();
-		private readonly HashSet<string> _indexedArchives = new(StringComparer.OrdinalIgnoreCase);
-		private string[]? _allArchives;
-		private int _globalCursor;
-
-		private async Task<Dictionary<AssetKey, PatchTocEntry>> ReadArchiveEntriesAsync(string archiveName, CancellationToken ct)
-		{
-			if (!_archives.TryGetValue(archiveName, out var entries))
-			{
-				var archive = await Resolver.GetPackageTocAsync(archiveName, ct).ConfigureAwait(false)
-					?? throw new InvalidDataException($"当前游戏缺少原版 Archive {archiveName}。");
-				entries = new Dictionary<AssetKey, PatchTocEntry>();
-				var indexed = _indexedArchives.Add(archiveName);
-				foreach (var entry in _scanner.ScanEntries(archive.Data, archiveName, archive.UsesSlimEntryOffset))
-				{
-					if (entry.AssetKey.TypeId is Unit or Package) entries[entry.AssetKey] = entry;
-					if (indexed && entry.AssetKey.TypeId is Unit or Package or Material or Texture or Bone)
-						_globalIndex.TryAdd(entry.AssetKey, (archiveName, entry));
-				}
-				_archives.Add(archiveName, entries);
-			}
-			return entries;
-		}
-
-		private async Task IndexArchiveAsync(string archiveName, bool ignoreErrors, CancellationToken ct)
-		{
-			if (!_indexedArchives.Add(archiveName)) return;
-			GameDataPackageToc? toc;
-			try { toc = await Resolver.GetPackageTocAsync(archiveName, ct).ConfigureAwait(false); }
-			catch (Exception error) when (ignoreErrors && Expected(error)) { return; }
-			if (toc is null) return;
-			foreach (var entry in _scanner.ScanEntries(toc.Data, archiveName, toc.UsesSlimEntryOffset))
-			{
-				if (entry.AssetKey.TypeId is Unit or Package or Material or Texture or Bone)
-					_globalIndex.TryAdd(entry.AssetKey, (archiveName, entry));
-			}
-		}
-
-		private async Task<Dictionary<AssetKey, byte[]>> FindPayloadsIncrementalAsync(
-			HashSet<AssetKey> wanted, IReadOnlyList<string> preferred, CancellationToken ct)
-		{
-			var found = new Dictionary<AssetKey, byte[]>();
-			if (wanted.Count == 0) return found;
-			var remaining = new HashSet<AssetKey>(wanted);
-			await CollectFromIndexAsync().ConfigureAwait(false);
-			foreach (var archive in preferred)
-			{
-				if (remaining.Count == 0) return found;
-				ct.ThrowIfCancellationRequested();
-				await IndexArchiveAsync(archive, ignoreErrors: false, ct).ConfigureAwait(false);
-				await CollectFromIndexAsync().ConfigureAwait(false);
-			}
-			if (remaining.Count == 0) return found;
-			_allArchives ??= (await Resolver.GetPackageNamesAsync(ct).ConfigureAwait(false))
-				.Where(name => name.Length == 16).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-			while (remaining.Count > 0 && _globalCursor < _allArchives.Length)
-			{
-				ct.ThrowIfCancellationRequested();
-				await IndexArchiveAsync(_allArchives[_globalCursor++], ignoreErrors: true, ct).ConfigureAwait(false);
-				await CollectFromIndexAsync().ConfigureAwait(false);
-			}
-			return found;
-
-			async Task CollectFromIndexAsync()
-			{
-				foreach (var key in remaining.ToArray())
-				{
-					if (!_globalIndex.TryGetValue(key, out var hit)) continue;
-					var bytes = await Resolver.GetPackageResourceAsync(hit.Archive, hit.Entry.TocDataOffset, hit.Entry.TocDataSize, ct)
-						.ConfigureAwait(false);
-					if (bytes is not { Length: > 0 }) continue;
-					found[key] = bytes;
-					remaining.Remove(key);
-				}
-			}
-		}
+		private GameAssetLookup? lookup;
+		private GameAssetLookup Lookup => lookup ??= new(Resolver, new HashSet<ulong> { Unit, Package, Material, Texture, Bone });
 
 		internal async Task<byte[]> ReadStockPackageAsync(string archiveName, CancellationToken ct)
 		{
 			if (_packages.TryGetValue(archiveName, out var cached)) return cached;
 			var key = new AssetKey(Package, Hex(archiveName));
-			var entries = await ReadArchiveEntriesAsync(archiveName, ct).ConfigureAwait(false);
-			if (entries.TryGetValue(key, out var entry) && entry.TocDataSize > 0)
-			{
-				var bytes = await Resolver.GetPackageResourceAsync(archiveName, entry.TocDataOffset, entry.TocDataSize, ct)
-					.ConfigureAwait(false);
-				if (bytes is { Length: > 0 })
-				{
-					ValidatePackagePayload(bytes);
-					_packages[archiveName] = bytes;
-					return bytes;
-				}
-			}
-			var found = await FindPayloadsIncrementalAsync([key], [archiveName], ct).ConfigureAwait(false);
-			if (found.TryGetValue(key, out var fallback))
+			if (await Lookup.ReadAsync(key, ct, [archiveName]).ConfigureAwait(false) is { } fallback)
 			{
 				ValidatePackagePayload(fallback);
 				_packages[archiveName] = fallback;
@@ -428,11 +339,7 @@ public sealed class IasBodyRetargetService(string version, string generator, str
 			{
 				if (!_units.TryGetValue((donor.Archive, donor.Unit), out var verified))
 				{
-					var entries = await ReadArchiveEntriesAsync(donor.Archive, ct).ConfigureAwait(false);
-					if (!entries.TryGetValue(new(Unit, Hex(donor.Unit)), out var entry))
-						throw new InvalidDataException($"当前游戏缺少原版 Unit {donor.Unit}。");
-					var bytes = await Resolver.GetPackageResourceAsync(donor.Archive, entry.TocDataOffset, entry.TocDataSize, ct)
-						.ConfigureAwait(false);
+					var bytes = await Lookup.ReadAsync(new(Unit, Hex(donor.Unit)), ct, [donor.Archive]).ConfigureAwait(false);
 					if (bytes is null || bytes.Length < 56) throw new InvalidDataException($"原版 Unit {donor.Unit} 的载荷无效。");
 					var offset = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(0x34));
 					if (offset < 0x38 || offset > bytes.Length - 16)
@@ -484,85 +391,22 @@ public sealed class IasBodyRetargetService(string version, string generator, str
 
 			var preferred = archives.Append("9ba626afa44a3aa3").Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
-			IasMaterialDefaults? defaults = null;
-			if (sourceMaterials.Count > 0 && materialTemplates is { Count: > 0 })
-			{
-				var parentKeys = materialTemplates.Keys.Select(id => new AssetKey(Material, id)).ToHashSet();
-				var parentPayloads = await FindPayloadsIncrementalAsync(parentKeys, preferred, ct).ConfigureAwait(false);
-				defaults = new IasMaterialDefaults();
-				foreach (var (parent, template) in materialTemplates)
-				{
-					if (parentPayloads.TryGetValue(new(Material, parent), out var current))
-						defaults.Add(parent, template, current);
-				}
-			}
-
-			var migratedMaterials = new List<byte[]>(sourceMaterials.Count);
-			foreach (var material in sourceMaterials.Values)
-			{
-				var effective = defaults is not null ? defaults.Migrate(material) : material;
-				migratedMaterials.Add(effective);
-				AddReferences(Material, effective, refs);
-			}
-
+			var resolved = await IasMaterialResolver.ResolveAsync(sourceMaterials.ToDictionary(p => p.Key.FileId, p => p.Value),
+				entries.Keys.Where(k => k.TypeId == Texture).Select(k => k.FileId).ToHashSet(),
+				Lookup, ct, materialTemplates, preferred).ConfigureAwait(false);
+			foreach (var material in resolved.Values) AddReferences(Material, material, refs);
 			refs.ExceptWith(entries.Keys);
-			if (refs.Count == 0) return;
-
-			var materialTextures = new HashSet<AssetKey>();
-			await FindAsync(refs, materialTextures, throwIfMissing: defaults is null).ConfigureAwait(false);
-			if (refs.Count > 0 && defaults is not null)
+			var dependencies = new HashSet<AssetKey>();
+			foreach (var key in refs)
 			{
-				var missingTextures = refs.Where(key => key.TypeId == Texture).Select(key => key.FileId).ToHashSet();
-				if (missingTextures.Count > 0)
-				{
-					var parentIds = migratedMaterials.Select(m => IasMaterialDefaults.ReadParent(m))
-						.Where(id => id != 0).Distinct().Select(id => new AssetKey(Material, id)).ToHashSet();
-					var parentPayloads = parentIds.Count > 0
-						? await FindPayloadsIncrementalAsync(parentIds, preferred, ct).ConfigureAwait(false)
-						: [];
-					var parentSlotMap = parentPayloads.ToDictionary(pair => pair.Key.FileId, pair => IasMaterialDefaults.ReadSlots(pair.Value));
-					var replacements = new HashSet<AssetKey>();
-					var stillReferenced = new HashSet<ulong>();
-					var refReader = new StingrayMaterialReferenceReader();
-					foreach (var material in migratedMaterials)
-					{
-						var parent = IasMaterialDefaults.ReadParent(material);
-						parentSlotMap.TryGetValue(parent, out var parentSlots);
-						var fixedMaterial = defaults.MigrateMissing(material, missingTextures.Contains, parentSlots);
-						foreach (var texId in refReader.ReadTextureIds(fixedMaterial))
-							if (texId != 0) stillReferenced.Add(texId);
-						if (ReferenceEquals(fixedMaterial, material)) continue;
-						var beforeSlots = IasMaterialDefaults.ReadSlots(material);
-						var afterSlots = IasMaterialDefaults.ReadSlots(fixedMaterial);
-						foreach (var (slot, afterTex) in afterSlots)
-						{
-							if (beforeSlots.TryGetValue(slot, out var beforeTex) && beforeTex != afterTex && missingTextures.Contains(beforeTex) && afterTex != 0)
-								replacements.Add(new(Texture, afterTex));
-						}
-					}
-					foreach (var texId in missingTextures)
-						if (!stillReferenced.Contains(texId)) refs.Remove(new(Texture, texId));
-					replacements.ExceptWith(entries.Keys);
-					if (replacements.Count > 0)
-						await FindAsync(replacements, [], throwIfMissing: true).ConfigureAwait(false);
-				}
-				if (refs.Count != 0)
-					throw new InvalidDataException($"游戏和两件套缺少资源闭包：{string.Join("、", refs.Take(3).Select(key => $"{key.TypeId:x16}/{key.FileId:x16}"))}。");
+				var bytes = await Lookup.ReadAsync(key, ct, preferred).ConfigureAwait(false)
+					?? throw new InvalidDataException($"游戏和两件套缺少资源闭包：{key.TypeId:x16}/{key.FileId:x16}。");
+				if (key.TypeId == Material) AddReferences(Material, bytes, dependencies);
 			}
-			materialTextures.ExceptWith(entries.Keys);
-			await FindAsync(materialTextures, [], throwIfMissing: true).ConfigureAwait(false);
-
-			async Task FindAsync(HashSet<AssetKey> pending, HashSet<AssetKey> more, bool throwIfMissing)
-			{
-				var found = await FindPayloadsIncrementalAsync(pending, preferred, ct).ConfigureAwait(false);
-				foreach (var (key, bytes) in found)
-				{
-					pending.Remove(key);
-					if (key.TypeId == Material) AddReferences(Material, bytes, more);
-				}
-				if (throwIfMissing && pending.Count != 0)
-					throw new InvalidDataException($"游戏和两件套缺少资源闭包：{string.Join("、", pending.Take(3).Select(key => $"{key.TypeId:x16}/{key.FileId:x16}"))}。");
-			}
+			dependencies.ExceptWith(entries.Keys);
+			foreach (var key in dependencies)
+				if (await Lookup.FindAsync(key, ct, preferred).ConfigureAwait(false) == null)
+					throw new InvalidDataException($"游戏和两件套缺少资源闭包：{key.TypeId:x16}/{key.FileId:x16}。");
 		}
 
 		private static void AddReferences(ulong type, ReadOnlySpan<byte> bytes, HashSet<AssetKey> refs)

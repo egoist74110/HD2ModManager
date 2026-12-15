@@ -148,6 +148,37 @@ public sealed class MaterialDependencyResolverTests : IDisposable
 	private static void Write32(byte[] data, int offset, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset, 4), value);
 	private static void Write64(byte[] data, int offset, ulong value) => BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(offset, 8), value);
 
+	[Fact]
+	public async Task SharedLookupRetriesBrokenPayloadAndKeepsTheActualOrigin()
+	{
+		var game = new FakePackageResolver();
+		game.AddPackage("broken", new Dictionary<AssetKey, byte[]> { [TextureKey] = [1] });
+		game.AddPackage("other", new Dictionary<AssetKey, byte[]> { [MaterialKey] = [2] });
+		game.AddPackage("good", new Dictionary<AssetKey, byte[]> { [TextureKey] = [3] });
+		game.AddPackage("installed.patch_0", new Dictionary<AssetKey, byte[]> { [TextureKey] = [4] });
+		var lookup = new GameAssetLookup(game, new HashSet<ulong> { TextureKey.TypeId, MaterialKey.TypeId });
+		var hit = await lookup.ReadLocatedAsync(TextureKey, default, ["obsolete"]);
+		Assert.Equal("good", hit?.Entry.SourceFileName);
+		Assert.Equal(new byte[] { 3 }, hit?.Data);
+		Assert.NotNull(await lookup.FindAsync(MaterialKey, default));
+		Assert.Null(await lookup.FindAsync(new(MaterialKey.TypeId, TextureKey.FileId + 1000), default));
+		Assert.Equal(new[] { "obsolete", "broken", "other", "good" }, game.TocRequests);
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+			await lookup.FindAsync(TextureKey, new CancellationToken(true)));
+	}
+
+	[Fact]
+	public async Task IncompleteScanNeverReportsAnOrdinaryMiss()
+	{
+		var game = new FakePackageResolver();
+		game.AddPackage("badToc", new Dictionary<AssetKey, byte[]> { [TextureKey] = [1] });
+		game.AddPackage("good", new Dictionary<AssetKey, byte[]> { [MaterialKey] = [2] });
+		var lookup = new GameAssetLookup(game, new HashSet<ulong> { TextureKey.TypeId, MaterialKey.TypeId });
+		Assert.NotNull(await lookup.FindAsync(MaterialKey, default));
+		var error = await Assert.ThrowsAsync<InvalidDataException>(async () => await lookup.FindAsync(TextureKey, default));
+		Assert.Contains("badToc", error.Message);
+	}
+
 	private sealed class FakePackageResolver : IGameDataPackageResolver
 	{
 		private readonly Dictionary<string, GameDataPackageToc> tocs = new(StringComparer.OrdinalIgnoreCase);
@@ -162,11 +193,13 @@ public sealed class MaterialDependencyResolverTests : IDisposable
 
 		public ValueTask<GameDataPackageToc?> GetPackageTocAsync(string packageName, CancellationToken cancellationToken = default)
 		{
-			TocRequests.Add(packageName); return ValueTask.FromResult(tocs.TryGetValue(packageName, out var toc) ? toc : null);
+			TocRequests.Add(packageName);
+			if (packageName == "badToc") throw new IOException("invalid archive");
+			return ValueTask.FromResult(tocs.TryGetValue(packageName, out var toc) ? toc : null);
 		}
 
 		public ValueTask<byte[]?> GetPackageResourceAsync(string packageName, ulong resourceOffset, uint resourceSize, CancellationToken cancellationToken = default)
-			=> ValueTask.FromResult(resources.TryGetValue(packageName, out var data) && data.TryGetValue((resourceOffset, resourceSize), out var payload) ? payload : null);
+			=> ValueTask.FromResult(packageName != "broken" && resources.TryGetValue(packageName, out var data) && data.TryGetValue((resourceOffset, resourceSize), out var payload) ? payload : null);
 
 		public ValueTask<IReadOnlyList<string>> GetPackageNamesAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult<IReadOnlyList<string>>(tocs.Keys.ToArray());
 	}

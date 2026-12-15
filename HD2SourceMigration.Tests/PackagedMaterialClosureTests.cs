@@ -98,7 +98,7 @@ public sealed class PackagedMaterialClosureTests
 		Directory.CreateDirectory(outputDirectory);
 		try
 		{
-			var package = await new VpkPatchAssembler().AssembleAsync(
+			var package = await new VpkPatchAssembler(new GameDataPackageResolver(gameData)).AssembleAsync(
 				plans, retarget, inputs.Geometry, avatar, packageToc?.Data, outputDirectory,
 				"9ba626afa44a3aa3.patch_0", "custom-e2e", cancellationToken: default,
 				sourceMaterialNames: materialNames, materialConverter: converter);

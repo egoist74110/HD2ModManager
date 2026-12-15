@@ -5,6 +5,7 @@ public sealed class GameDataUnitMeshReader
 {
 	private readonly IGameDataPackageResolver resolver;
 	private readonly IPatchTocScanner tocScanner;
+	private GameAssetLookup? dependencies;
 	private readonly UnitMeshReader unitMeshReader;
 	private readonly Dictionary<string, IReadOnlyList<PatchTocEntry>> entriesByArchive = new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,6 +32,7 @@ public sealed class GameDataUnitMeshReader
 	public void ClearCaches()
 	{
 		entriesByArchive.Clear();
+		dependencies = null;
 		if (resolver is GameDataPackageResolver packageResolver)
 			packageResolver.ClearCaches();
 	}
@@ -154,37 +156,16 @@ public sealed class GameDataUnitMeshReader
 			return null;
 		}
 
-		// Armor Units often keep Composite/Bones in a different archive. Search lazily and cache
-		// only the TOCs actually required by this Unit instead of preloading the whole Game Data set.
-		foreach (var archiveName in await resolver.GetPackageNamesAsync(cancellationToken).ConfigureAwait(false))
+		dependencies ??= new GameAssetLookup(resolver, new HashSet<ulong>
 		{
-			if (archiveName.EndsWith(".stream", StringComparison.OrdinalIgnoreCase)
-				|| archiveName.EndsWith(".gpu_resources", StringComparison.OrdinalIgnoreCase)
-				|| entriesByArchive.ContainsKey(archiveName))
-			{
-				continue;
-			}
-
-			IReadOnlyList<PatchTocEntry> entries;
-			try
-			{
-				entries = await GetEntriesAsync(archiveName, cancellationToken).ConfigureAwait(false);
-			}
-			catch (Exception exception) when (exception is IOException or InvalidDataException or EndOfStreamException or UnauthorizedAccessException)
-			{
-				continue;
-			}
-			entriesByArchive[archiveName] = entries;
-			var entry = entries.SingleOrDefault(candidate => candidate.AssetKey == new AssetKey(typeId, fileId));
-			if (entry is not null)
-			{
-				return await ReadPayloadAsync(archiveName, entry, cancellationToken).ConfigureAwait(false);
-			}
-		}
+			PatchUnitMeshReader.CompositeUnitTypeId, PatchUnitMeshReader.BoneTypeId
+		}, tocScanner);
+		if (await dependencies.FindAsync(new(typeId, fileId), cancellationToken).ConfigureAwait(false) is { } dependency)
+			return await ReadPayloadAsync(dependency.SourceFileName, dependency, cancellationToken).ConfigureAwait(false);
 
 		if (isRequired)
 		{
-			throw new InvalidDataException($"Unit references {resourceName} asset 0x{fileId:x16}, but it is absent from the explicit archive scope.");
+			throw new InvalidDataException($"Unit references {resourceName} asset 0x{fileId:x16}, but it is absent from the game archives.");
 		}
 
 		return null;
