@@ -4,7 +4,7 @@
     {
       "kind": "patch",
       "input": "6d6d6d566c8beca552af9dfca9f56d6a9d5d1792be29056cb0a255d90d4c95fc",
-      "inspection": "c8051e00dade6f2f2abcdd04e6f9ab3c3c30a54785f1b306b401d803f6298ece",
+      "inspection": "57de0b128091e6fab6c34f375e0cfefe21a3a59290beecaaca23ebb81de7e4a8",
       "degraded": true,
       "approved": {
         "3ae06da7949b6b26162d19d2d240580ea1f216ea4f8f2624cb82c12a7158f554": "17d1c1a9e55b79d8794f3e66592767f6f5a2ecfd6444ae09e3e82eda921cfbec",
@@ -16,21 +16,21 @@
         "392af0a75c6df94a0838fa15c8206f8340cde4b7b19fd7ce22e63d868880246b": "9eed3e495454e0d6ee080289c9b161f1f9b430b2f0e41ead3de9a1dffa7df1cc"
       },
       "package": {
-        "main": "da3a7f201c0eabf7f1eb636c485075fa08c11da9438bcdf91d7a668ba03b5d6a",
-        "companion": "0577d7a810718a5b483720ba5b4f9792458abfe9b712e46b83d13c8c33d00557",
-        "matched": "ce1536388e7e4bd338eae6a6c3bd590e3dac6c170bfe9f0c2b0c095af2afbb66"
+        "main": "0dc2ef39a0a076d93d5ca823cf328208d9c6478cc0ebe98f918e777623949c7d",
+        "companion": "2161cd0d40478e55b1577e59c9b0768ae3e89029d867a66db882c8af9e2cb455",
+        "matched": "e99e6c15cb98d0fd924a34d72de2839b9019c9b253aace6db647d66c0080af69"
       }
     }
   ],
   "source": {
-    "tree": "39a257277ca99cb0e837093bf5395ae892cbbd94fcc7765caeb88a4447ae1461",
+    "tree": "5330a23a0e94d58d9b9780be6ed9e9389b81d5d0000fdc39236ccc2b6be29ecc",
     "clean": true
   },
-  "tested": 1797163755,
-  "version": "2.0.9",
+  "tested": 1797299110,
+  "version": "2.1.0",
   "worker": "cfe37718718777c651f3b82860b73fe531f0420b1f29aafe9c00b11fab51558f",
-  "bootstrap": "61f140016a4e9ba093f407e3152cdb80121e51cb71885f5d84632936ea63b9d5",
-  "trx": "7f24944fcc73256ba3987afd7750708549868cd81e1d2c65724fb58675e04a05",
+  "bootstrap": "0768d94779da0faf3ba3b0d164e3c344b4440bd3301ff72e355d4644e4111829",
+  "trx": "ecddf4e43dabeb99683ba41c7e711b7532f33abe694918102aad630fc43abfad",
   "archives": {
     "repi": "0372899a8198657035eae30f4fe967d6016b7bf92605ebd22b05126244fce58e",
     "springfield": "1c3b24ad96b0eb675e81e112be977513c0864032ed6a4ac8e34004ff52e03640"
@@ -68,18 +68,18 @@
         "7b34c2dcd6ac79a945f955bf9e8cd139cfb5e6967bf235b0eeb4dba59996d238": "1084629d9932eead3fd7c0b4fa71f068e94b31a615c858ad9e6e830de7228fa1",
         "ba4216bc4c57063924dc4b40d74e244a4560d6e492e3b2b421864964e6dde011": "3a235103eafa2c99d101d995b7e1b0e26e1413a73ede8119f1eacb67745d290b",
         "70d50b4a7d8ac5045f862b12b968e210df028f2784ea61429d2e03de4e8f9a44": "df1f1cb36837994b275eee0709646baab81b9fe4c3d6dec052ad194067388a79",
-        "6fa9068f42f2bba69c61b28394026b0476d9c6b9004dc029ccd88b44b171a382": "07b8e8cde7af6e4c7c85c064fc85c1f49811e665c8aba03c2de43aa71bfb5533"
+        "4727ab52e170b23a96afb594593fabda751533ab8677a632087a4c77f78fdd7d": "2f06fa57dba98a7dd901b7be9d9b7b52e923ebf135718fb1cc47c8d87c24ff12"
       },
       "roles": {
         "repi": {
-          "main": "b97b179123982c8237af4b0787dbc795e4072f9317d140fc456b670eef74a75b",
-          "companion": "d243d48b21d95cd2285a283ae2a95e1d28883d6124825b2a53b6616e2c3cdb64",
-          "matched": "af90f98b6ea2e5ce7108e784ba2e786bf8303f3a5a74b4eb70e18cf59fb5d9ed"
+          "main": "ddf13820ea4dbd3d18014247e229e1ff400797b106d4a631d63d1f1023c93b6a",
+          "companion": "43e660cf7b639094d20f56bcf7469b5a7932d4c0410f708c5374d2d7df080b4d",
+          "matched": "9182cf8f2a3480502c1aa36a27de147095aaf2b4efcc48f8a7c747b1a7b9bea2"
         },
         "springfield": {
-          "main": "6be6afe409e052651096125339f0b1bc949b0a187c2195a65f299b39db0d6b04",
-          "companion": "5ed2651ba05e1fbfd5442009c0b086b104dd3458d8310f4be1603caf7bd45fdf",
-          "matched": "24fd3507abb0adb2c6de3a63f378b0ab6922faaa411ad00d6600880556e25a7f"
+          "main": "0f431159e390260ebffe05e72cd38e0fe3d2f713ac233c8f364abf879a86a8a0",
+          "companion": "3590fc102d3f76e32512a5ec30c432b5914cb6bf0f602ec617453b3903c3030e",
+          "matched": "f2360b6a84aeb4339c90155fc808dc2475d213feace6305aea3f93975da9898c"
         }
       }
     },
@@ -87,7 +87,7 @@
       "outcome": "带降级完成",
       "approved": {
         "70d50b4a7d8ac5045f862b12b968e210df028f2784ea61429d2e03de4e8f9a44": "f04d96e0fc1efe30ef42b930712033d6b95508d82d93b4164797cc2605d98ca9",
-        "6fa9068f42f2bba69c61b28394026b0476d9c6b9004dc029ccd88b44b171a382": "e5a5aee25e6255544b7d2888154468851ae550878dd46ff56499bdd70c28689d",
+        "4727ab52e170b23a96afb594593fabda751533ab8677a632087a4c77f78fdd7d": "2f06fa57dba98a7dd901b7be9d9b7b52e923ebf135718fb1cc47c8d87c24ff12",
         "0da2fef05fa1d94a22f4fafd2332450fda09dc25987af332185289631d0f3c5d": "add496740a50860aeedd91f7f335ba7b7eb19320dab90636b25715171cbec6dd",
         "de78ab863df9ef8810fb788f5aa88d3fc4247c6278894862c582288e719b6827": "3e31131c97ac214ebe3156a320fa0b7230b3bc031be640ea3a192e7e0dd1332d",
         "ba9da6fa5ce43de133fa39b48427e4ac5154bdac5d283266f9e49a6da706b551": "a7716b999adbe710e8c1223e1ec6767d036e64cb654b3ff5804769dd165c95fb",
@@ -119,14 +119,14 @@
       },
       "roles": {
         "repi": {
-          "main": "9d3a9507ae5e9f178f0205a925e081fa014af904cbc03067976b8ed37088253c",
-          "companion": "a6df7b212fa7a132d06d0f63cd1a6a0a2ddc9435d1d672f2ea391fd6bc9b4504",
-          "matched": "15d109fce7383edcaafd86deb077abc653c8862093bc2051b39435200cf5c48c"
+          "main": "8cc6cac0f26db9602f7c197057af8717d1f2c51478e8160ef58274d3431f61a9",
+          "companion": "9c3add9710a8568e765cf7d4b4cb954f8b0c9a6ce82141e0e3616ce73aa1ea25",
+          "matched": "4527280dabb63ec67bac09b485f17322fd0cf0350ab39c35cfdc4ad09e039a7f"
         },
         "springfield": {
-          "main": "ad9f8da3a16c52b1769cf00063a2b950fb671d910056013a4c9fb70e0ac3b3cc",
-          "companion": "331bbb5533f636fc1e47257dddc7169f089f1b91c7eba53e355ece87610b4cad",
-          "matched": "388e3b1b73038788aaa512b237f848bd85030d4943b3ebb177472fbfa9ad7c5d"
+          "main": "fa2a88265bf1e133ed6686b61eb6bc214432f20fd82ce3617dbbbce574069565",
+          "companion": "8b4f7c67e1e96ac3664bcb919344f1c07f4a8148a2f8531fbac8a7494fcc24ce",
+          "matched": "90535cae09bb2e7ddb3d24000203411716b815507385d767ce90c90dce81ecc0"
         }
       }
     },
@@ -164,9 +164,9 @@
       },
       "roles": {
         "repi": {
-          "main": "5789ed46de70840a97ee97092606bfffc9d1424ddb8c3f64410f462526cee812",
-          "companion": "f00594fc50d05502bf0fd4ca462856307367fe0752598e983e96bee792ab8c5e",
-          "matched": "bcd37ac4ff6731182d3016dcf3763c880f582a3d2b2c4a995eb9dc78818a0f25"
+          "main": "5c5a5b90764d1dd8372fc943472e8398b0196d58ac3f10c482f800d4dbefedcd",
+          "companion": "df382e7c743050cbcad4736bf18d84d354be2bafb5545db1d96e96d822f938bf",
+          "matched": "a614b10f7a68d676ee78ea6c21a835dcad62a6574fcf2f7ea5fabe2469c6db5d"
         }
       }
     },
@@ -174,13 +174,13 @@
       "outcome": "带降级完成",
       "approved": {
         "70d50b4a7d8ac5045f862b12b968e210df028f2784ea61429d2e03de4e8f9a44": "072848aa7d709bc08732ceda478e35e0d6ff029adb3b9593a1499940e43d8ced",
-        "6fa9068f42f2bba69c61b28394026b0476d9c6b9004dc029ccd88b44b171a382": "e66bc44474e9a034123dbcef5f047afe2f9c1f5ad1b4f26df397ad7136b06cfe"
+        "4727ab52e170b23a96afb594593fabda751533ab8677a632087a4c77f78fdd7d": "2f06fa57dba98a7dd901b7be9d9b7b52e923ebf135718fb1cc47c8d87c24ff12"
       },
       "roles": {
         "springfield": {
-          "main": "c126318d5984aa7fe8645f38cc146afaead4213d7c96e97e41ede72626969b7b",
-          "companion": "c4f39d26e5bcd75895c37dd5ee2b075e6ae8692c15774a650c8b8c24712f4644",
-          "matched": "c089d3724a704c738906541b1d8804728b4711793afb5b5736ff11f29a597b11"
+          "main": "6a202a4f42baaaa0217cd9695d9a8cd8acdca9189b83eb56b2bc871a70749950",
+          "companion": "2c58fa6447c9b2ef9079f821c36950410f4d52aada1d9455b317e093fbbf9255",
+          "matched": "3cf2a4f19415b6aa06dc92badf52cc8e2cdb3a6a03af58ff6d65a8a4017ea799"
         }
       }
     },
@@ -188,7 +188,7 @@
       "outcome": "带降级完成",
       "approved": {
         "70d50b4a7d8ac5045f862b12b968e210df028f2784ea61429d2e03de4e8f9a44": "0291af8e769540fd1a34c93c1e667ea4067205abb793df9ae8aa6856f086d35e",
-        "6fa9068f42f2bba69c61b28394026b0476d9c6b9004dc029ccd88b44b171a382": "4adb08a92991c90a57688dd7376bbb0748148d2bffcb3d2fef4d7eb661c222fa",
+        "4727ab52e170b23a96afb594593fabda751533ab8677a632087a4c77f78fdd7d": "2f06fa57dba98a7dd901b7be9d9b7b52e923ebf135718fb1cc47c8d87c24ff12",
         "0da2fef05fa1d94a22f4fafd2332450fda09dc25987af332185289631d0f3c5d": "08f85e42e37a13cb618e86720fbab2f8ec4e9e093406c90753701ea604812dce",
         "de78ab863df9ef8810fb788f5aa88d3fc4247c6278894862c582288e719b6827": "7d108ddea3fa027bada3cd2c288432a8d6ec8daacfb1c5a5a935a52a46c4a143",
         "ba9da6fa5ce43de133fa39b48427e4ac5154bdac5d283266f9e49a6da706b551": "c9886992bdbdbc601fcd50d735562fd11adf1ee9d4b0956e147695a550743b80",
@@ -220,14 +220,14 @@
       },
       "roles": {
         "repi": {
-          "main": "2ee8c71d601d613ea484e540fec75648ce0fa97562735e8d44dbe6f6950f71f4",
-          "companion": "520d9f84110ded8638a2846797fb5d387794e51f8590669df1b53d161aff1313",
-          "matched": "c6045d59ef4ae208793f63bdf5510cf2abbc65f779be3743119852c2ea736f00"
+          "main": "5808aec1192228073eaf82a2700281c26372b7f6bc1da7d4bc9bb06b16dc3b00",
+          "companion": "0964d99c9bae96defbfede55a30bf5777f16d557e968df59b90518ab313d3eb5",
+          "matched": "2ccd76d83caa6cb96c2e6f3079120e592cc344194c81726f6a38162c0cf62dfa"
         },
         "springfield": {
-          "main": "1ac22bfa0c0cb6eeacbb718bd5cd5e18c3ec04ee3baa2bb9168bbfa934f6d72b",
-          "companion": "7b1179543317c923bafd36702f55fa8c758c34ff87bf41c4207c3c7ad2cbb434",
-          "matched": "ec8d599e98362989a4c50eaeb8cd8253fdf9257ffea32ea9e5ed817be12b31f3"
+          "main": "06b2549b5115f7f0cc434e0009baf6db8d7c73f1ed976b45c61be26f7105ae0a",
+          "companion": "714365bff933e8d8d27d283f21db7973b765078f70266b31c69f075264e31f83",
+          "matched": "34a5a777f9b61f3e3a2c8ae205fde4c960302086e38c16699ec95724156a6954"
         }
       }
     },
@@ -263,13 +263,13 @@
         "7b34c2dcd6ac79a945f955bf9e8cd139cfb5e6967bf235b0eeb4dba59996d238": "c0a00ebf8c03ddb56e73b66e6b53ea311789921137057b69418a3409fec47fa6",
         "ba4216bc4c57063924dc4b40d74e244a4560d6e492e3b2b421864964e6dde011": "1af0efa279e2ac1122a92ec09d2bc7bde424d12ee16a853acf77b9b1902b427a",
         "70d50b4a7d8ac5045f862b12b968e210df028f2784ea61429d2e03de4e8f9a44": "fe131165548ace8200ad30ed0f668f9fa4719860a2ba0c5f7cb183035a5ff47f",
-        "6fa9068f42f2bba69c61b28394026b0476d9c6b9004dc029ccd88b44b171a382": "01a667114f0c4ee6bc06d9489b08ec76725b843034f124b56320d2eff3f19aec"
+        "4727ab52e170b23a96afb594593fabda751533ab8677a632087a4c77f78fdd7d": "2f06fa57dba98a7dd901b7be9d9b7b52e923ebf135718fb1cc47c8d87c24ff12"
       },
       "roles": {
         "repi": {
-          "main": "f272846ffc9737efa3f1b5e4a50132c1223d4d39bf667b4f82b3ee99c16846a0",
-          "companion": "c32359587e45724d5218f4bc96e4e480a66c3b26bd6df074b40df20f625e8935",
-          "matched": "e7c571ea6e5db6e39e18ef86d4a7c729972e5a62e38d79180422d11f706b13c7"
+          "main": "c6e1311246860271d7f58bafeb208195323a0a8524aa5eac32604b6c2954ae30",
+          "companion": "de7a4cb570aac680fdedd69c9f8f819ca4907c7718710e69377c84f4a66c15ce",
+          "matched": "a58cbeba497c2fe317ab288b57be1622fc7d46b5a835256c19267361ba485d92"
         }
       }
     }
@@ -278,38 +278,43 @@
     {
       "main": "427288fe89524d8f4d552f786ad37a403ba28ea0cb1fbd7084a1a4094fafced1",
       "companion": "34334000562c4873790e2d28d4f41dc16b3c10d30789f5663ab79a12b9bf278c",
-      "matched": "97ffc3e36255a109aad11d4b98a2329c2e800c389b31f161d3ec39d54527e75c"
+      "matched": "f2b64e2387fcbc4ec2be0c6dd957a31c764af67c0bdc5dd5782df8c3abb256fd"
     },
     {
       "main": "667ab2d55f5a951f4377a4208ef1b3f224ec4326ee43d2978c0ba2864d5de713",
       "companion": "083cb0026f584e72f43205c28270fbeb3edce052e69ece386831da5cbae0f6c8",
-      "matched": "9fef14a4c9d6d867bfd9547bff732823f1802867aa021e6945966cf3942d55e4"
+      "matched": "f11978c790b210513aecf688cb06dc513481489aeccb33b50c166693a0ae15e6"
+    },
+    {
+      "main": "89efc286c0e7575bd1db770796e809cf5a96c2270a7f6428f2d24b519772f129",
+      "companion": "c86f284835dc3c2a58aeee6bbe86b199cfe59a4385659ea0daacbcbea8e904a4",
+      "matched": "6044a40a9cd607f20f9bb3569711da97f8cb3058f2e033fc18194e34682c59b3"
     }
   ],
   "manual": {
     "motion": {
       "passed": true,
-      "sample": "427288fe89524d8f4d552f786ad37a403ba28ea0cb1fbd7084a1a4094fafced1",
-      "evidence": "e0396f339b793b86a7fbbdd45d1be94a513827ccb910acc2edf9b57337ca309f",
-      "notes": "a27b35369c97d13bc340871d5b26b9b657f2c2b952c948c928f3825523091b82"
+      "sample": "667ab2d55f5a951f4377a4208ef1b3f224ec4326ee43d2978c0ba2864d5de713",
+      "evidence": "273ea63108306020d60627adb87d38640bb0b9fe7f0d14d83a4e0eac1bbb7ac9",
+      "notes": "2ae60a0597e573e0355cb2f0b05bcc4055835ace09c016a58183fb30f8b49342"
     },
     "physics": {
       "passed": true,
-      "sample": "427288fe89524d8f4d552f786ad37a403ba28ea0cb1fbd7084a1a4094fafced1",
-      "evidence": "557ae8c545e085806bd127394b85474a89bd1e98fe79d4a46a9d118fc6ef407c",
-      "notes": "770853e9150c236ed7e820ebeea9b825f91339c1c0b9e5697ea6c1d994fd1f93"
+      "sample": "667ab2d55f5a951f4377a4208ef1b3f224ec4326ee43d2978c0ba2864d5de713",
+      "evidence": "e6a8e32f9e0edb51230b9206423fce1c6f06ed105999fef57be839b486811c80",
+      "notes": "5a11899029960bf62e83063d8505c4ffed6163b6e9bf81a631510a7f386fd043"
     },
     "game": {
       "passed": true,
-      "sample": "427288fe89524d8f4d552f786ad37a403ba28ea0cb1fbd7084a1a4094fafced1",
-      "evidence": "35eb911e1b28156d363b3b24f2386bcc42bd218e34c18aa8ef6475131e392298",
-      "notes": "0de37185640973aca55b034bbee243023a7579d497c7b852b67db8342593082e"
+      "sample": "89efc286c0e7575bd1db770796e809cf5a96c2270a7f6428f2d24b519772f129",
+      "evidence": "2562a75b5fe7a1700b44f5eeff39055d03a49a5041de2be431f3e4677a781984",
+      "notes": "79cf4a26f14f20528d3bf3e3b32447f3aac6289004b530c25b38b801068da304"
     },
     "f4": {
       "passed": true,
-      "sample": "667ab2d55f5a951f4377a4208ef1b3f224ec4326ee43d2978c0ba2864d5de713",
-      "evidence": "bde9df08809a1318a3549bf7aa5b03ada813de409ac85d8ec0d2260fe3a487ad",
-      "notes": "faa65963edea392affb535e59df22136cd0dceeb644c6fc1737ea07d1c73962b"
+      "sample": "89efc286c0e7575bd1db770796e809cf5a96c2270a7f6428f2d24b519772f129",
+      "evidence": "005e060c1bfffce70d90e5c6beb86501e7c4c3841f43ca8a3c7d127e577cd88b",
+      "notes": "44de380c14d98447692a6a242dfa15933b596977e227028be711961472c45f53"
     }
   }
 }
