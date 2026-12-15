@@ -213,12 +213,14 @@ public partial class IasPhysicsPreviewDialog : Window
             var motion = Motion.SelectedIndex;
             var fill = optimize && Fill.IsChecked == true;
             var gameData = service.PreviewGameData;
+            var previousComparison = optimize ? null : comparison;
             var progress = new Progress<string>(text => { if (pending == work && !ct.IsCancellationRequested) Message.Text = text; });
             var result = await Task.Run(() => IasStandardConverter.TestPhysicsAsync(part, motion, game, ct,
-                optimize, fill, gameData, progress, optimize ? null : comparison), ct);
+                optimize, fill, gameData, progress, previousComparison), ct);
             ct.ThrowIfCancellationRequested();
+            if (pending != work) return;
             clip = result;
-            if (optimize) comparison = result.HasComparison ? result : null;
+            (comparison, var attemptedComparison) = UpdateComparison(result, previousComparison, optimize);
             if (sameSubject) UpdateCamera();
             else ResetCamera();
             Timeline.Maximum = result.Count - 1;
@@ -257,7 +259,7 @@ public partial class IasPhysicsPreviewDialog : Window
             else if (result.Improved)
                 Status.Text = result.CanApply ? "候选已通过全身复检 · 切换动作可继续对照"
                     : part.IsOutfit ? "未核验步行 · 可另存，暂不能应用" : "单件试算 · 请选择完整角色复检后再应用";
-            else if (optimize || comparison != null) Status.Text = "保留原版 · 未找到通过检查的候选";
+            else if (attemptedComparison) Status.Text = "保留原版 · 未找到通过检查的候选";
             MessageBox.Visibility = Visibility.Collapsed;
             DrawFrame();
             Start();
@@ -279,6 +281,14 @@ public partial class IasPhysicsPreviewDialog : Window
                 Activity.Visibility = CancelJob.Visibility = Visibility.Collapsed;
             }
         }
+    }
+
+    internal static (IasPhysicsScene? Comparison, bool Attempted) UpdateComparison(
+        IasPhysicsScene result, IasPhysicsScene? previous, bool optimize)
+    {
+        var attempted = optimize || previous != null;
+        var next = result.HasComparison ? (optimize ? result : previous) : null;
+        return (next, attempted);
     }
 
     private void DisplayDetails(bool checks)
