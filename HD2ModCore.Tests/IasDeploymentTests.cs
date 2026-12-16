@@ -418,6 +418,47 @@ public sealed class IasDeploymentTests
 	}
 
 	[Fact]
+	public async Task ModelEditAppliesRestoresAndCreatesDisabledCopy()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var service = fixture.Service;
+		var source = (await service.RegisterOfficialLibraryRoleAsync(fixture.Pair, "Test", default, origin: "PMX")).ModId;
+		await service.SetOfficialRoleEnabledAsync(source, true, client, default);
+		Task<IasPhysicsRevision> Read() => service.ReadPhysicsSourceAsync(source, default);
+		var first = await Read();
+		Assert.False(first.CanRestore);
+		static IasPhysicsWriter Change(string text) => async (files, stage, token) =>
+		{
+			var output = Path.Combine(stage, "candidate");
+			await File.WriteAllTextAsync(output, text, token);
+			return new Dictionary<string,string> { [files[0]] = output };
+		};
+		var original = File.ReadAllBytes(first.Files[0]);
+		await service.ChangeModelAsync(first, Change("edit"), null, default);
+		var edited = await Read();
+		Assert.True(edited.CanRestoreModel);
+		Assert.False(edited.CanRestore);
+		Assert.Equal("edit", File.ReadAllText(first.Files[0]));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.ChangeModelAsync(first, Change("old"), null, default));
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.ChangeModelAsync(edited, null, null, default));
+		fixture.FailProfileDeploy = false;
+		Assert.Equal(edited.Revision, (await Read()).Revision);
+		await service.ChangeModelAsync(edited, null, null, default);
+		Assert.Equal(original, File.ReadAllBytes(first.Files[0]));
+		Assert.False((await Read()).CanRestoreModel);
+		await service.ChangeModelAsync(await Read(), Change("copy"), "Edited", default);
+		var roles = service.ReadOfficialRoles(await service.LoadModsAsync(default), default);
+		var copy = Assert.Single(roles, r=>r.SourceId!=source && r.Converted);
+		Assert.False(copy.Enabled);
+		Assert.Equal("Edited", copy.Mod.Metadata.Name);
+		Assert.Equal("copy", File.ReadAllText((await service.ReadPhysicsSourceAsync(copy.SourceId,default)).Files[0]));
+		Assert.Equal(first.Revision, (await Read()).Revision);
+	}
+
+	[Fact]
 	public async Task PhysicsEditIsBoundToTheWholeProductAndUndoSurvivesFailedDeployment()
 	{
 		using var fixture = await Fixture.CreateAsync();

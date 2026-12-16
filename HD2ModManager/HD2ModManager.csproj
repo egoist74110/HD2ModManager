@@ -4,6 +4,8 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <!-- The desktop development watcher also builds Release. Ordinary Release builds omit these controls. -->
+    <DefineConstants Condition="'$(Hd2Development)' == 'true'">$(DefineConstants);HD2_DEVELOPMENT</DefineConstants>
     <IasWorkerPublishPrefix>bin\</IasWorkerPublishPrefix>
     <!-- 程序版本号（SemVer）。应用内更新用它判断有没有新版本；发布脚本据此给压缩包命名，所以发版只改这一处。 -->
     <Version>1.1.11</Version>

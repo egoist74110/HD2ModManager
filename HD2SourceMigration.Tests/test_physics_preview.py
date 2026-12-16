@@ -185,8 +185,16 @@ class PhysicsPreviewDataTests(unittest.TestCase):
     def test_routes_and_layout_select_one_outfit(self):
         model = 'local model = {model={domains={head={{id="style",default="a",options={{id="a",routes={hair="chosen"}},{id="b"}}}}},shapes={head={{"hair","face"},{"other"}}}},routes={hair={"old"},face={"face1"}}}'
         self.assertEqual(default_units(model), ["chosen", "face1"])
+        routes = default_units(model, variants=True)
+        self.assertIn(["old", "face1"], [a["Units"] for a in routes])
+        self.assertNotEqual(routes[0]["Family"], routes[-1]["Family"])
+        variants = default_units(model.replace('{"other"}','{"face","hair"}'), variants=True)
+        self.assertEqual(variants[0]["Family"], variants[1]["Family"])
+        self.assertEqual(variants[2]["Family"], variants[3]["Family"])
         layout = 'local layouts={head={{base={"face1"},parts={style={a={"new"},b={"ignored"}}}}}}'
         self.assertEqual(default_units(model+"\n"+layout), ["face1", "new"])
+        self.assertEqual([a["Units"] for a in default_units(model+"\n"+layout, variants=True)],
+                         [["face1", "new"], ["face1", "ignored"]])
         with self.assertRaises(ValueError):
             default_units(model.replace('default="a"', 'default="bad"'))
 

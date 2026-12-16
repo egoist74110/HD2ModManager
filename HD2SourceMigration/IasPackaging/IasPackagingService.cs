@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using HD2ModAdaptation.PatchReconstruction;
 using HD2SourceModel;
+using HD2SourceMigration.IasConversion;
 
 namespace HD2SourceMigration.IasPackaging;
 
@@ -300,6 +301,7 @@ public sealed class IasPackagingService
 			System.IO.Compression.ZipFile.ExtractToDirectory(worker, generator);
 			python = Path.Combine(generator, "runtime", "python.exe");
 		}
+        python = await IasPreviewPython.ResolveAsync(false,ct,python).ConfigureAwait(false);
 		var start = new ProcessStartInfo(python)
 		{
 			WorkingDirectory = staging,
@@ -316,7 +318,7 @@ public sealed class IasPackagingService
 			start.Environment["HD2_ADDONS"] = Path.Combine(generator, "addons");
 		foreach (var argument in new[]
 		{
-			"-B", "-X", "utf8", script, "--raw", raw, "--out", output,
+			"-I", "-B", "-X", "utf8", script, "--raw", raw, "--out", output,
 			"--generator", generator, "--aqsdk", tools.AqSdkDirectory,
 			"--generator-version", tools.GeneratorVersion,
 			$"--name={name}", "--id", id.ToString("D"), "--rig-gender", options.RigGender.ToString().ToUpperInvariant(),
@@ -328,7 +330,7 @@ public sealed class IasPackagingService
 		if (options.WithIasPhys)
 			start.ArgumentList.Add("--with-physics");
 
-		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 IAS Generator 的 Python。");
+		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动模型打包环境，请检查 IAS 页的「Python 环境」。");
 		var stdout = process.StandardOutput.ReadToEndAsync();
 		var stderr = process.StandardError.ReadToEndAsync();
 		try

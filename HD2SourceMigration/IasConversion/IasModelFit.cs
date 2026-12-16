@@ -7,10 +7,23 @@ namespace HD2SourceMigration.IasConversion;
 
 public sealed record IasFitMesh(Vec3[] Points, int[] Indices)
 {
+	public string UnitId { get; internal init; } = "";
+    public IasBodyPreview.ChestRegion Region { get; internal init; }
+    public uint MaterialSlot { get; internal init; }
+    internal int MeshIndex { get; init; }
+    internal int SectionIndex { get; init; }
+    internal int[] Faces { get; init; } = [];
+    internal ChestPair Pair { get; init; } = new([]);
+	internal double[] ChestMask { get; init; } = [];
+	public double ChestInfluence(int index) => ChestMask.Length == 0 ? 0 : ChestMask[index];
 	internal IasFitSkin? SkinData { get; init; }
 }
 public sealed record IasFitModel(string Name, IReadOnlyList<IasFitMesh> Meshes, Vec3 Min, Vec3 Max)
 {
+    internal Dictionary<int,int[]> ShapePeers { get; init; } = [];
+    public IEnumerable<int> LinkedPieces(int index) =>
+        ShapePeers.TryGetValue(index, out var peers) ? peers : new[] { index };
+
 	public double Height => Max.Z - Min.Z;
 	public double Width => Max.X - Min.X;
 
@@ -135,7 +148,7 @@ public sealed partial class IasStandardConverter
 	}
 
 	private static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
-		IasRigProfile? profile = null, bool includeSkin = true)
+		IasRigProfile? profile = null, bool includeSkin = true, bool splitSections = false)
 	{
 		var rig = includeSkin ? new IasFitRig(model.TransformInfo, profile) : null;
 		foreach (var mesh in model.RawMeshData.Where(raw => raw.LodIndex == 0))
@@ -149,24 +162,48 @@ public sealed partial class IasStandardConverter
 			var indices = new List<int>();
 			var hasWeights = includeSkin && mesh.Vertices.FirstOrDefault()?.Components.Any(c => c.Type == 7) == true;
 			var rigid = new[] { ((int)info.TransformIndex, 1f) };
-			foreach (var group in mesh.Sections.Zip(info.Sections).GroupBy(s => s.Second.GroupIndex))
+			foreach (var group in mesh.Sections.Zip(info.Sections).Select((s,i) => (s.First,s.Second,Section: splitSections ? i : 0)).GroupBy(s => (s.Second.GroupIndex,s.Section)))
 			{
-				var faces = group.SelectMany(s => s.First.Triangles).Where(f => f.A != f.B && f.B != f.C && f.A != f.C).ToArray();
-				var weights = hasWeights ? IasNativeMesh.ReadGroupWeights(mesh, model.BoneInfos.Single(b => b.Index == mesh.LodIndex),
-					group.Key, faces, model.TransformInfo.Matrices.Count) : null;
-				var remap = new Dictionary<uint, int>();
-				foreach (var face in faces)
-				{
-					indices.Add(Vertex(face.A));
-					indices.Add(Vertex(face.B));
-					indices.Add(Vertex(face.C));
-				}
+                var triangles = group.SelectMany(s => s.First.Triangles).ToArray();
+                var live = Enumerable.Range(0, triangles.Length).Where(i =>
+                {
+                    var f = triangles[i];
+                    return f.A != f.B && f.B != f.C && f.A != f.C;
+                }).ToArray();
+                if (live.Length == 0) continue;
+                var weights = hasWeights ? IasNativeMesh.ReadGroupWeights(mesh, model.BoneInfos.Single(b => b.Index == mesh.LodIndex),
+                    group.Key.GroupIndex, live.Select(i => triangles[i]).ToArray(), model.TransformInfo.Matrices.Count) : null;
+                var remap = new Dictionary<uint, int>();
+                int[][] pieces = splitSections ? ConnectedFaces(triangles, live) : [live];
+                foreach (var piece in pieces)
+                {
+                    foreach (var index in piece)
+                    {
+                        var face = triangles[index];
+                        indices.Add(Vertex(face.A));
+                        indices.Add(Vertex(face.B));
+                        indices.Add(Vertex(face.C));
+                    }
+                    if (!splitSections) continue;
+                    surfaces.Add(new(points.ToArray(), indices.ToArray())
+                    {
+                        SkinData = rig is null ? null : new(rig, skin.ToArray()),
+                        MaterialSlot = info.Sections[group.Key.Section].MaterialSlotId,
+                        MeshIndex = mesh.MeshInfoIndex, SectionIndex = group.Key.Section, Faces = piece
+                    });
+                    points.Clear();
+                    indices.Clear();
+                    skin.Clear();
+                    remap.Clear();
+                }
 
 				int Vertex(uint i)
 				{
 					if (remap.TryGetValue(i, out var index)) return index;
 					if (i >= mesh.Vertices.Count) throw new InvalidDataException($"网格 {mesh.MeshInfoIndex} 顶点 {i} 越界。");
-					var pos = IasNativeMesh.Component(mesh.Vertices[(int)i], 0).FloatValues;
+					var field = IasNativeMesh.Component(mesh.Vertices[(int)i], 0);
+					var pos = field.FloatValues;
+					if (pos.Length < 3) throw new InvalidDataException($"网格 {mesh.MeshInfoIndex} 坐标解码失败 {string.Join(" ", model.StreamAbiResolution.Evidence)}");
 					var point = world.TransformPoint(new(pos[0], pos[1], pos[2]));
 					if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || !double.IsFinite(point.Z))
 						throw new InvalidDataException("模型包含无效的顶点坐标。");
@@ -179,4 +216,33 @@ public sealed partial class IasStandardConverter
 			if (indices.Count > 0) surfaces.Add(new(points.ToArray(), indices.ToArray()) { SkinData = rig is null ? null : new(rig, skin.ToArray()) });
 		}
 	}
+
+    // Preserve raw triangle ordinals, including gaps left by previously hidden pieces.
+    internal static int[][] ConnectedFaces(UnitTriangleIndices[] triangles, int[] live)
+    {
+        var owners = new Dictionary<uint, int>();
+        var parents = Enumerable.Range(0, triangles.Length).ToArray();
+        int Root(int i)
+        {
+            while (parents[i] != i)
+            {
+                parents[i] = parents[parents[i]];
+                i = parents[i];
+            }
+            return i;
+        }
+        void Link(uint vertex, int i)
+        {
+            if (owners.TryGetValue(vertex, out var other)) parents[Root(other)] = Root(i);
+            else owners.Add(vertex, i);
+        }
+        foreach (var i in live)
+        {
+            var t = triangles[i];
+            Link(t.A, i);
+            Link(t.B, i);
+            Link(t.C, i);
+        }
+        return live.GroupBy(Root).Select(g => g.ToArray()).ToArray();
+    }
 }

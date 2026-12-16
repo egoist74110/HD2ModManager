@@ -1,4 +1,4 @@
-"""已发布 IAS 两件套的身体槽位规划与配套改写。仅使用官方 Generator Python。"""
+"""已发布 IAS 两件套的身体槽位规划与配套改写。使用管理器选定的 Python 和官方 Generator 数据。"""
 import hashlib
 import json
 from pathlib import Path

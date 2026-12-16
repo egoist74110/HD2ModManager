@@ -190,7 +190,7 @@ public sealed partial class IasStandardConverter
 			{
 				game, motion, rest, profile = data.Profile, unit = member.Id, poses, optimize, fill, weighted, checkTimes,
 				linked = linked?[part.IsOutfit ? Array.IndexOf(active, member) : member.ProfileIndex]
-			}, ct, progress).ConfigureAwait(false);
+			}, ct, progress, physics: true).ConfigureAwait(false);
 			var original = new IasPhysicsClip(mesh, bind, output.Base);
 			var chosen = compare?.Layers.SingleOrDefault(l => l.Part == member && l.Payload != null);
 			if (chosen != null)
@@ -198,7 +198,7 @@ public sealed partial class IasStandardConverter
 				var replay = await RunPhysicsWorkerAsync<IasPhysicsClip.Analysis>(new
 				{
 					game, motion, rest, profile = chosen.Payload, unit = member.Id, poses, weighted
-				}, ct).ConfigureAwait(false);
+				}, ct, physics: true).ConfigureAwait(false);
 				layers.Add(new(member, mesh, original, new(mesh, bind, replay.Base), chosen.Payload,
 					$"{replay.Note} · ", chosen.Decision, preview));
 			}

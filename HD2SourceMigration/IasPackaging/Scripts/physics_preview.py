@@ -173,7 +173,7 @@ def replay(request, d, motion, lua, solver):
 
 
 
-def default_units(owner):
+def default_units(owner, variants=False):
     """Resolve a single default outfit. Never evaluate the owner's code."""
     def declaration(key):
         rows = re.findall(r"(?m)^local " + key + r"\s*=\s*(\{.*\})\s*$", owner)
@@ -184,27 +184,50 @@ def default_units(owner):
     model = declaration("model")
     appearance = model["model"]
     layouts = declaration("layouts") if re.search(r"(?m)^local layouts\s*=", owner) else None
-    ids = []
+    def resolve(scope=None, field=None, choice=None, shape_key=None):
+        ids = []
+        for domain, shapes in (layouts or appearance["shapes"]).items():
+            if domain not in ("head", "body") or not shapes:
+                continue
+            shape = shapes[shape_key if domain == scope and shape_key is not None else min(shapes, key=int)]
+            choices = {}
+            for part in appearance["domains"].get(domain, {}).values():
+                options = [o for o in part["options"].values() if o["id"] == (choice if domain == scope and part["id"] == field else part.get("default"))]
+                if len(options) != 1:
+                    raise ValueError("默认外观选项不明确")
+                choices[part["id"]] = options[0]
+            if layouts:
+                ids.extend(shape["base"].values())
+                for part, option in choices.items():
+                    ids.extend(shape["parts"][part][option["id"]].values())
+            else:
+                routes = {k: v[1] for k, v in model["routes"].items()}
+                for option in choices.values():
+                    routes.update(option.get("routes", {}))
+                ids.extend(routes[key] for key in shape.values() if key in routes)
+        return list(dict.fromkeys(ids))
+
+    base = resolve()
+    if not variants:
+        return base
+    result = [{"Label": "默认外观", "Units": base, "Family": "base"}]
     for domain, shapes in (layouts or appearance["shapes"]).items():
         if domain not in ("head", "body") or not shapes:
             continue
-        shape = shapes[min(shapes, key=int)]
-        choices = {}
+        for key in sorted(shapes, key=int)[1:]:
+            result.append({"Label": ("头部" if domain == "head" else "身体") + f" · 形态 {key}",
+                           "Units": resolve(domain, shape_key=key), "Family": "base"})
         for part in appearance["domains"].get(domain, {}).values():
-            options = [o for o in part["options"].values() if o["id"] == part.get("default")]
-            if len(options) != 1:
-                raise ValueError("默认外观选项不明确")
-            choices[part["id"]] = options[0]
-        if layouts:
-            ids.extend(shape["base"].values())
-            for part, option in choices.items():
-                ids.extend(shape["parts"][part][option["id"]].values())
-        else:
-            routes = {k: v[1] for k, v in model["routes"].items()}
-            for option in choices.values():
-                routes.update(option.get("routes", {}))
-            ids.extend(routes[key] for key in shape.values() if key in routes)
-    return list(dict.fromkeys(ids))
+            for opt in part["options"].values():
+                if opt["id"] == part.get("default"):
+                    continue
+                label = f"{part.get('label') or part['id']} · {opt.get('label') or opt['id']}"
+                for key in sorted(shapes, key=int):
+                    suffix = "" if key == min(shapes, key=int) else f" · 形态 {key}"
+                    result.append({"Label": label + suffix,
+                                   "Family": json.dumps([domain, part["id"], opt["id"]]),
+                                   "Units": resolve(domain, part["id"], opt["id"], key)})
+    return [a for a in result if a["Units"]]
 
 
 def encode(value):
@@ -1043,7 +1066,7 @@ if __name__ == "__main__":
             sys.stderr.buffer.write(("@progress " + message + "\n").encode("utf8", "replace"))
             sys.stderr.buffer.flush()
         if "owner" in request:
-            result = default_units(request["owner"])
+            result = default_units(request["owner"], request.get("variants", False))
         elif "profiles" in request:
             result = linked_slots([literal(p)["definition"] for p in request["profiles"]])
         else:

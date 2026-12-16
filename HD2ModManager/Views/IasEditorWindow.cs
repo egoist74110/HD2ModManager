@@ -1,0 +1,373 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using HD2ModManager.Services.Ias;
+using HD2SourceMigration.IasConversion;
+
+namespace HD2ModManager.Views;
+
+internal sealed partial class IasEditorWindow : Window
+{
+    private readonly Viewport3D view = new();
+    private readonly OrthographicCamera camera = new();
+    private readonly StackPanel layers = new();
+    private readonly TextBlock status = new() { Text = "正在读取 F4 外观和材质…", TextWrapping = TextWrapping.Wrap };
+    private readonly Slider thigh = ControlSlider(), round = ControlSlider(), chest = ControlSlider();
+    private readonly Slider[] tuning = Enumerable.Range(0,6).Select(_=>ControlSlider()).ToArray();
+    private ChestTuning Tuning => new(tuning[0].Value,tuning[1].Value,tuning[2].Value,tuning[3].Value,tuning[4].Value,tuning[5].Value);
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly List<(GeometryModel3D Model, MeshGeometry3D Geometry, IasFitMesh Mesh, int Index)> rows = [];
+    private readonly HashSet<int> hidden = [];
+    private readonly ComboBox materials = new();
+    private readonly ComboBox pieces = new();
+    private readonly Button pieceAction = new() { Margin = new Thickness(0,5,0,5) };
+    private readonly Model3DGroup scene = new();
+    private int[][] groups = [];
+    private int current = -1;
+    private readonly Material normal = new DiffuseMaterial(Brushes.LightSteelBlue);
+    private readonly Material focus = new DiffuseMaterial(Brushes.Orange);
+    private IasFitModel? source;
+    private double angle = Math.PI;
+    private double elevation;
+    private Point? last;
+    private bool pending;
+    private IasModelEdit previewed = new(0,0,0,[]);
+
+    private static Slider ControlSlider() => new() { Minimum = -1, Maximum = 1, Value = 0, Margin = new Thickness(0,5,0,14) };
+
+    internal IasEditorWindow(IIasPhysicsPreviewService service, string id, string name)
+    {
+        Title = $"模型编辑 · {name}";
+        Width = 1080;
+        Height = Math.Min(780, SystemParameters.WorkArea.Height);
+        MinWidth = 620;
+        MinHeight = 520;
+        if (Application.Current?.MainWindow is { IsLoaded: true } owner && owner != this) Owner = owner;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var panel = new DockPanel();
+        Content = panel;
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12) };
+        DockPanel.SetDock(actions, Dock.Bottom);
+        panel.Children.Add(actions);
+        Button ActionButton(string label)
+        {
+            var button = new Button { Content = label, Padding = new Thickness(14,7,14,7),
+                Margin = new Thickness(6,0,0,0), IsEnabled = false };
+            actions.Children.Add(button);
+            return button;
+        }
+        var restore = ActionButton("恢复原版");
+        var copy = ActionButton("另存为新角色");
+        var apply = ActionButton("保存并应用");
+        var side = new DockPanel { Width = 265, Margin = new Thickness(18) };
+        DockPanel.SetDock(side, Dock.Right);
+        panel.Children.Add(side);
+        var top = new StackPanel();
+        side.Children.Add(new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        top.Children.Add(status);
+        var appearance = new ComboBox { ToolTip = "切换预览不会更改游戏中的 F4 默认选择", Margin = new Thickness(0,6,0,6), DisplayMemberPath = "Label" };
+        top.Children.Add(appearance);
+        top.Children.Add(new TextBlock { Text = "左键选区 · 右键旋转 · 滚轮缩放\n同款体型匹配成功时联动隐藏", Margin = new Thickness(0,12,0,10) });
+#if DEBUG || HD2_DEVELOPMENT
+        top.Children.Add(new TextBlock { Text = "自动身材调整 · 应用到所有差分", Margin = new Thickness(0,0,0,8) });
+        foreach (var (label, slider) in new[] { ("大腿丰满度", thigh), ("大腿圆润度", round), ("胸部大小", chest) })
+        {
+            var valueLabel = new TextBlock { Text = $"{label}   0%" };
+            top.Children.Add(valueLabel);
+            slider.ValueChanged += (_, _) => valueLabel.Text = $"{label}   {slider.Value:+0.0%;-0.0%;0%}";
+            top.Children.Add(slider);
+            slider.ValueChanged += (_, _) => Schedule();
+            slider.MouseDoubleClick += (_, _) => slider.Value = 0;
+        }
+        chest.TickFrequency = .25;
+        chest.TickPlacement = System.Windows.Controls.Primitives.TickPlacement.BottomRight;
+        chest.SmallChange = .05;
+        chest.LargeChange = .25;
+        chest.ToolTip = "从中点向右依次为 25%、50%、75%、100%。双击恢复原始大小。";
+        var fine = new StackPanel { Margin = new Thickness(6) };
+        var details = new Expander { Header = "胸部微调", Content = fine, Margin = new Thickness(0,0,0,10) };
+        top.Children.Add(details);
+        foreach (var (slider,label) in tuning.Zip(new[]{"圆润度","上缘丰满度","自然下垂","左右间距","高度","前凸程度"}))
+        {
+            fine.Children.Add(new TextBlock { Text = label });
+            fine.Children.Add(slider);
+            slider.ValueChanged += (_, _) => Schedule();
+            slider.MouseDoubleClick += (_, _) => slider.Value = 0;
+        }
+#endif
+        top.Children.Add(SculptControls());
+        var help = new Button { Content = "Python 环境", Margin = new Thickness(0,0,0,8) };
+        help.Click += (_,_) => IasPythonGuide.Show(this);
+        top.Children.Add(help);
+        var reset = new Button { Content = "重置本次调整", Margin = new Thickness(0,0,0,12) };
+        top.Children.Add(reset);
+        top.Children.Add(layers);
+        layers.Children.Add(new TextBlock { Text = "材质槽与独立小件" });
+        materials.ToolTip = "材质槽按分件分组，可在下方选择独立小件";
+        layers.Children.Add(materials);
+        layers.Children.Add(pieces);
+        layers.Children.Add(pieceAction);
+        var batch = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        layers.Children.Add(batch);
+        foreach (var hide in new[] { true, false })
+        {
+            var action = new Button { Content = hide ? "隐藏该材质" : "显示该材质" };
+            action.Click += (_, _) =>
+            {
+                if (materials.SelectedIndex < 0) return;
+                foreach (var i in groups[materials.SelectedIndex]) SetHidden(i, hide);
+                UpdateAction();
+            };
+            batch.Children.Add(action);
+        }
+        int marked = -1;
+        materials.SelectionChanged += (_, _) =>
+        {
+            if (marked >= 0) foreach (int i in groups[marked]) Paint(i,normal);
+            marked = materials.SelectedIndex;
+            pieces.ItemsSource = materials.SelectedIndex < 0 ? null :
+                groups[materials.SelectedIndex].Select((i,n) => $"小件 {n+1}  ·  {rows[i].Mesh.Indices.Length/3:N0} 面").ToArray();
+            pieces.SelectedIndex = -1;
+            if (marked >= 0) foreach (int i in groups[marked]) Paint(i,focus);
+        };
+        pieces.SelectionChanged += (_, _) =>
+        {
+            if (current >= 0) Paint(current, normal);
+            else if (marked >= 0) foreach (int i in groups[marked]) Paint(i,normal);
+            current = pieces.SelectedIndex < 0 || materials.SelectedIndex < 0 ? -1 :
+                groups[materials.SelectedIndex][pieces.SelectedIndex];
+            if (current >= 0) Paint(current, focus);
+            UpdateAction();
+        };
+        pieceAction.Click += (_, _) =>
+        {
+            if (current < 0) return;
+            SetHidden(current, !hidden.Contains(rows[current].Index));
+            UpdateAction();
+        };
+        UpdateAction();
+        view.Children.Add(new ModelVisual3D { Content = scene });
+        reset.Click += (_, _) =>
+        {
+            thigh.Value = round.Value = chest.Value = 0;
+            foreach (var slider in tuning) slider.Value = 0;
+            ClearSculpt();
+            hidden.Clear();
+            scene.Children.Clear();
+            foreach (var row in rows) scene.Children.Add(row.Model);
+            SelectPart(null);
+        };
+        var background = new Border { Background = new SolidColorBrush(Color.FromRgb(34,42,54)), Child = view };
+        panel.Children.Add(background);
+        view.Camera = camera;
+        view.Children.Add(new ModelVisual3D { Content = new AmbientLight(Color.FromRgb(95,95,95)) });
+        view.Children.Add(new ModelVisual3D { Content = new DirectionalLight(Colors.White, new Vector3D(-1,-2,-3)) });
+        view.Children.Add(new ModelVisual3D { Content = new DirectionalLight(Colors.Gray, new Vector3D(1,2,0)) });
+        background.MouseRightButtonDown += (_, e) => { last = e.GetPosition(background); background.CaptureMouse(); };
+        background.MouseRightButtonUp += (_, _) => background.ReleaseMouseCapture();
+        background.LostMouseCapture += (_, _) => last = null;
+        background.MouseMove += (_, e) =>
+        {
+            if (last is not Point start) return;
+            var point = e.GetPosition(background);
+            angle += (point.X - start.X) * .01;
+            elevation = Math.Clamp(elevation + (point.Y - start.Y) * .01, -1.4, 1.4);
+            last = point;
+            Aim();
+        };
+        background.MouseWheel += (_, e) => camera.Width = Math.Clamp(camera.Width * Math.Pow(.85,e.Delta / 120d), .25, 8);
+        background.MouseLeftButtonDown += (_, e) =>
+            PickSurface(VisualTreeHelper.HitTest(view, e.GetPosition(view)) as RayMeshGeometry3DHitTestResult);
+        IasPreviewPart? selected = null;
+        bool saving = false;
+        Closing += (_, e) => e.Cancel = saving;
+        Closed += (_, _) => lifetime.Cancel();
+        restore.Click += async (_, _) => await SaveAsync(true, null);
+        apply.Click += async (_, _) => await SaveAsync(false, null);
+        copy.Click += async (_, _) =>
+        {
+            var copyName = Microsoft.VisualBasic.Interaction.InputBox("新角色名称（副本默认停用）", "另存为新角色", name + " · 自定义").Trim();
+            if (copyName.Length > 0) await SaveAsync(false, copyName);
+        };
+        async Task SaveAsync(bool revert, string? copyName)
+        {
+            if (selected is null || saving) return;
+            // Commit the slider snapshot used to render the viewport, including a
+            // last drag event that may still be queued at Render priority.
+            if (!revert && pending) RenderPreview();
+            var edit = previewed with { Hidden = hidden.Order().ToArray() };
+            if (!revert && !edit.HasChanges) { status.Text = "请先调整滑块或隐藏分区。"; return; }
+            if (revert && MessageBox.Show(this, "恢复首次编辑前的模型？本次调整将丢弃。", "恢复原版",
+                MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            saving = true;
+            panel.IsEnabled = false;
+            bool done = false;
+            try
+            {
+                status.Text = "正在处理角色，请稍候…";
+                var progress = new Progress<IasPageProgress>(p => { if (saving) status.Text = p.Title + "…"; });
+                var result = await service.ChangeModelAsync(selected, revert ? null : edit, copyName, progress, lifetime.Token);
+                done = result.Success;
+                var summary = result.Message;
+#if DEBUG || HD2_DEVELOPMENT
+                if (done && !revert)
+                    summary += $"\n本次调整  胸部 {edit.Chest:P1} · 大腿丰满 {edit.Thigh:P1} · 圆润 {edit.Round:P1}";
+#endif
+                if (done && !revert && edit.Hidden.Length > 0)
+                    summary += $"\n隐藏 {edit.Hidden.Length} 个小件（含联动体型）";
+                if (done && !revert && edit.Sculpt is { Strength: not 0 } field)
+                    summary += $"\n局部缩放 {field.Strength:P0} · 半径 {field.Radius*100:F1} 厘米";
+                MessageBox.Show(this, string.Join("\n", result.Warnings.Prepend(summary)), "模型编辑",
+                    MessageBoxButton.OK, done ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                status.Text = result.Message;
+            }
+            catch (Exception error) { status.Text = error.Message; }
+            finally { saving = false; panel.IsEnabled = true; }
+            if (done) Close();
+        }
+        Loaded += async (_, _) =>
+        {
+            var token = lifetime.Token;
+            try
+            {
+                var parts = await service.ReadEditorPartsAsync(id, token);
+                var outfit = parts.FirstOrDefault(p => p.IsOutfit) ?? throw new InvalidOperationException(parts.FirstOrDefault()?.LayoutIssue ?? "无法确认默认外观");
+                selected = outfit;
+                restore.IsEnabled = service.CanRestoreModel(outfit);
+                source = await Task.Run(() => IasStandardConverter.ReadEditorModelAsync(outfit, token), token);
+                token.ThrowIfCancellationRequested();
+#if DEBUG || HD2_DEVELOPMENT
+                details.IsEnabled = chest.IsEnabled = source.Meshes.Any(m=>m.Region.Depth > 0);
+                if (!chest.IsEnabled) chest.ToolTip = "未识别到左右胸部蒙皮，可使用局部塑形手动选点";
+#endif
+                camera.Width = source.Height * 1.25;
+                Aim();
+                appearance.SelectionChanged += (_, _) =>
+                {
+                    if (appearance.SelectedItem is not IasAppearance option) return;
+                    ShowAppearance(option);
+                    status.Text = $"F4 外观切换 · {groups.Length} 个材质槽 · {rows.Count} 个小件";
+                };
+                appearance.ItemsSource = outfit.Appearances;
+                appearance.SelectedIndex = 0;
+                apply.IsEnabled = copy.IsEnabled = true;
+                Schedule();
+            }
+            catch (Exception ex) when (!token.IsCancellationRequested) { status.Text = ex.Message; }
+            catch (OperationCanceledException) { }
+        };
+    }
+
+    private void Aim()
+    {
+        if (source is null) return;
+        var direction = new Vector3D(-Math.Sin(angle), Math.Cos(angle), Math.Tan(elevation));
+        camera.Position = new Point3D(0,0,(source.Min.Z + source.Max.Z)/2) - direction * 4;
+        camera.LookDirection = direction;
+        camera.UpDirection = new Vector3D(0,0,1);
+    }
+
+    private void ShowAppearance(IasAppearance option)
+    {
+        if (source is null) return;
+        SelectPart(null);
+        scene.Children.Clear();
+        rows.Clear();
+        var active = option.Units.ToHashSet();
+        for (int index=0; index<source.Meshes.Count; index++)
+        {
+            var mesh = source.Meshes[index];
+            if (!active.Contains(mesh.UnitId)) continue;
+            var geometry = new MeshGeometry3D { TriangleIndices = new Int32Collection(mesh.Indices) };
+            var model = new GeometryModel3D(geometry, normal) { BackMaterial = normal };
+            rows.Add((model, geometry, mesh, index));
+            if (!hidden.Contains(index)) scene.Children.Add(model);
+        }
+        var slots = Enumerable.Range(0, rows.Count)
+            .GroupBy(i => (rows[i].Mesh.UnitId, rows[i].Mesh.MaterialSlot)).ToArray();
+        groups = slots.Select(g => g.ToArray()).ToArray();
+        materials.ItemsSource = slots.Select((g,i) => $"材质 {i+1} · {g.Key.MaterialSlot:x8} · {g.Count()} 件").ToArray();
+        Schedule();
+    }
+
+    private void Paint(int i, Material material) =>
+        rows[i].Model.Material = rows[i].Model.BackMaterial = material;
+
+    private void UpdateAction()
+    {
+        pieceAction.IsEnabled = current >= 0;
+        if (current < 0) { pieceAction.Content = "点击模型选择小件"; return; }
+        var index = rows[current].Index;
+        var count = source!.LinkedPieces(index).Count();
+        pieceAction.Content = (hidden.Contains(index) ? "显示选中小件" : "隐藏选中小件")
+            + (count > 1 ? $"（联动 {count} 套体型）" : "");
+    }
+
+    private void SetHidden(int i, bool hide)
+    {
+        var row = rows[i];
+        if (source is null) return;
+        foreach (var linked in source.LinkedPieces(row.Index))
+        {
+            if (hide) hidden.Add(linked);
+            else hidden.Remove(linked);
+        }
+        if (hide) scene.Children.Remove(row.Model);
+        else if (!scene.Children.Contains(row.Model)) scene.Children.Add(row.Model);
+        if (anchor != null) Schedule();
+    }
+
+    private void SelectPart(Model3D? selected)
+    {
+        int i = rows.FindIndex(r => r.Model == selected);
+        int group = i < 0 ? -1 : Array.FindIndex(groups, g => Array.IndexOf(g,i) >= 0);
+        materials.SelectedIndex = group;
+        pieces.SelectedIndex = group < 0 ? -1 : Array.IndexOf(groups[group],i);
+        if (group >= 0) layers.BringIntoView();
+    }
+
+    private void Schedule()
+    {
+        if (pending || source is null) return;
+        pending = true;
+        Dispatcher.InvokeAsync(RenderPreview, System.Windows.Threading.DispatcherPriority.Render);
+    }
+
+    private void RenderPreview()
+    {
+        if (!pending || lifetime.IsCancellationRequested) return;
+        pending = false;
+        var edit = new IasModelEdit(thigh.Value, round.Value, chest.Value, [], Tuning, CurrentSculpt());
+        int affected = 0;
+        bool tint = edit.Sculpt != null && heat.IsChecked == true;
+        foreach (var row in rows)
+        {
+            var points = new Point3DCollection(row.Mesh.Points.Length);
+            var colors = tint ? new PointCollection(row.Mesh.Points.Length) : null;
+            for (int i=0;i<row.Mesh.Points.Length;i++)
+            {
+                var v = edit.Transform(row.Mesh.Points[i], row.Mesh.ChestInfluence(i), row.Mesh, out var weight);
+                if (weight > 0 && !hidden.Contains(row.Index)) affected++;
+                colors?.Add(new Point(weight,.5));
+                points.Add(new Point3D(v.X,v.Y,v.Z));
+            }
+            points.Freeze();
+            row.Geometry.Positions = points;
+            if (colors != null)
+            {
+                colors.Freeze();
+                row.Geometry.TextureCoordinates = colors;
+                row.Model.Material = row.Model.BackMaterial = heatMaterial;
+            }
+            else if (row.Model.Material == heatMaterial)
+            {
+                row.Geometry.ClearValue(MeshGeometry3D.TextureCoordinatesProperty);
+                row.Model.Material = row.Model.BackMaterial = normal;
+            }
+        }
+        coverageText.Text = edit.Sculpt == null ? "尚未选点" : $"当前外观范围内有 {affected:N0} 个可见顶点";
+        previewed = edit;
+    }
+}

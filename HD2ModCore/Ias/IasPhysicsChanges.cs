@@ -2,10 +2,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HD2ModCore.Domain;
+using HD2ModCore.Infrastructure;
 
 namespace HD2ModCore.Ias;
 
-public sealed record IasPhysicsRevision(Guid Source, Guid Product, string Revision, string[] Files, bool CanUndo, bool CanRestore);
+public sealed record IasPhysicsRevision(Guid Source, Guid Product, string Revision, string[] Files, bool CanUndo, bool CanRestore, bool CanRestoreModel = false);
 public enum IasPhysicsEdit { Apply, Undo, Restore }
 public delegate Task<IReadOnlyDictionary<string,string>> IasPhysicsWriter(
 	IReadOnlyList<string> patches, string stage, CancellationToken token);
@@ -13,7 +14,7 @@ public delegate Task<IReadOnlyDictionary<string,string>> IasPhysicsWriter(
 public sealed partial class IasDeploymentService
 {
 	private sealed record PhysicsFile(ModNodeId Node, string Path, string Key, string Digest);
-	private sealed record PhysicsHistory(string Revision, Dictionary<string,string> Original, Dictionary<string,string> Last);
+	private sealed record PhysicsHistory(string Revision, Dictionary<string,string> Original, Dictionary<string,string> Last, Dictionary<string,string>? Model = null);
 	private string HistoryPath(Guid source) => IasFileTree.Under(_root, $"physics-history/{source:N}");
 
 	private static string Digest(string file, CancellationToken ct)
@@ -77,7 +78,7 @@ public sealed partial class IasDeploymentService
 		var files = PhysicsFiles(snapshot, role.Mod, ct);
 		var revision = PhysicsRevision(files);
 		var history = CurrentHistory(source, revision);
-		return new(source, role.Mod.Id.Value, revision, PhysicsTocs(files), history?.Last.Count > 0, history?.Original.Count > 0);
+		return new(source, role.Mod.Id.Value, revision, PhysicsTocs(files), history?.Last.Count > 0, history?.Original.Count > 0, history?.Model?.Count > 0);
 	}
 
 	public Task ChangePhysicsAsync(IasPhysicsRevision expected, IasPhysicsEdit edit, IasPhysicsWriter? writer, CancellationToken ct) =>
@@ -91,14 +92,42 @@ public sealed partial class IasDeploymentService
 			return (next, role.Enabled);
 		}, ct, captureRuntime: false);
 
+	public Task ChangeModelAsync(IasPhysicsRevision expected, IasPhysicsWriter? writer, string? copyName, CancellationToken ct) =>
+		ChangeAsync(async (tx, snapshot) =>
+		{
+			var role = PhysicsRole(snapshot, expected.Source, ct);
+			var files = PhysicsFiles(snapshot, role.Mod, ct);
+			if (role.Mod.Id.Value != expected.Product || PhysicsRevision(files) != expected.Revision)
+				throw new InvalidOperationException("角色已变化，请重新打开模型编辑器。");
+			if (copyName is not null)
+			{
+				ArgumentNullException.ThrowIfNull(writer);
+				ArgumentException.ThrowIfNullOrWhiteSpace(copyName);
+				var stage = Directory.CreateDirectory(Path.Combine(tx.Work, "editor")).FullName;
+				var changes = await writer(PhysicsTocs(files), stage, ct).ConfigureAwait(false);
+				var archive = await new ModExporter(_paths).ExportModelCopyAsync(role.Mod.Id, snapshot, tx.Export, changes, ct)
+					.ConfigureAwait(false);
+				var copy = await tx.ImportAsync(snapshot, archive, copyName, OfficialRoleTag.TrimEnd(), null, ct,
+					labelWithId: true).ConfigureAwait(false);
+				if (copy.Roots.Length != 1 || copy.All.Any(snapshot.Nodes.ContainsKey))
+					throw new InvalidDataException("副本编号冲突。");
+				return (copy.Snapshot, false);
+			}
+			var next = await StagePhysicsAsync(tx, snapshot, expected.Source, files,
+				writer == null ? IasPhysicsEdit.Restore : IasPhysicsEdit.Apply, writer, false, ct, modelEdit:true).ConfigureAwait(false);
+			return (next, role.Enabled);
+		}, ct, captureRuntime:false);
+
 	private async Task<LibrarySnapshot> StagePhysicsAsync(IasModTransaction tx, LibrarySnapshot snapshot,
-		Guid source, PhysicsFile[] files, IasPhysicsEdit edit, IasPhysicsWriter? writer, bool rebuilding, CancellationToken ct)
+		Guid source, PhysicsFile[] files, IasPhysicsEdit edit, IasPhysicsWriter? writer, bool rebuilding, CancellationToken ct, bool modelEdit = false)
 	{
 		var previous = rebuilding ? null : CurrentHistory(source, PhysicsRevision(files));
 		var byKey = files.ToDictionary(f => f.Key, StringComparer.Ordinal);
 		var byPath = files.ToDictionary(f => f.Path, StringComparer.OrdinalIgnoreCase);
-		var originals = previous?.Original ?? [];
-		var last = new Dictionary<string,string>();
+		var physics = previous?.Original ?? [];
+		var models = previous?.Model ?? [];
+		var originals = modelEdit ? models : physics;
+		var last = modelEdit ? previous?.Last ?? [] : new Dictionary<string,string>();
 		var stage = Directory.CreateDirectory(Path.Combine(tx.Work, "physics")).FullName;
 		var changes = new Dictionary<string,string>();
 		string Backup(string digest)
@@ -119,7 +148,9 @@ public sealed partial class IasDeploymentService
 				var path = IasFileTree.Under(stage, Path.GetRelativePath(stage, replacement));
 				if (Digest(path, ct) == file.Digest) continue;
 				changes.Add(file.Key, path);
-				last.Add(file.Key, file.Digest);
+				if (modelEdit ? physics.ContainsKey(file.Key) || last.ContainsKey(file.Key) : models.ContainsKey(file.Key))
+					throw new InvalidOperationException("模型和物理修改涉及同一个补丁，请先恢复另一项修改或另存角色。");
+				if (!modelEdit) last.Add(file.Key, file.Digest);
 				originals.TryAdd(file.Key, file.Digest);
 			}
 		}
@@ -128,10 +159,10 @@ public sealed partial class IasDeploymentService
 			var restore = edit switch
 			{
 				IasPhysicsEdit.Undo => previous?.Last,
-				IasPhysicsEdit.Restore => previous?.Original,
+				IasPhysicsEdit.Restore => originals,
 				_ => throw new ArgumentOutOfRangeException(nameof(edit))
 			};
-			if (restore is not { Count: > 0 }) throw new InvalidOperationException("当前版本没有可恢复的物理备份。");
+			if (restore is not { Count: > 0 }) throw new InvalidOperationException(modelEdit ? "没有可恢复的模型备份。" : "当前版本没有可恢复的物理备份。");
 			foreach (var (key, digest) in restore)
 			{
 				if (!byKey.ContainsKey(key)) throw new InvalidDataException("物理备份与当前成品不匹配。");
@@ -143,25 +174,25 @@ public sealed partial class IasDeploymentService
 		if (changes.Count == 0)
 		{
 			if (rebuilding) { tx.SetPhysicsHistory(source, null); return snapshot; }
-			throw new InvalidOperationException("没有可应用的物理改动。");
+			throw new InvalidOperationException(modelEdit ? "没有可应用的模型改动。" : "没有可应用的物理改动。");
 		}
 		var updated = files.Select(f => changes.TryGetValue(f.Key, out var replacement)
 			? f with { Digest = Digest(replacement, ct) } : f).ToArray();
 		foreach (var f in updated)
 			if (originals.GetValueOrDefault(f.Key) == f.Digest) originals.Remove(f.Key);
 		string? history = null;
-		if (originals.Count > 0 || last.Count > 0)
+		if (models.Count > 0 || physics.Count > 0 || last.Count > 0)
 		{
 			history = Directory.CreateDirectory(Path.Combine(stage, "history")).FullName;
-			foreach (var digest in originals.Values.Concat(last.Values).Distinct())
+			foreach (var digest in models.Values.Concat(physics.Values).Concat(last.Values).Distinct())
 			{
 				var input = files.FirstOrDefault(f => f.Digest == digest)?.Path ?? Backup(digest);
 				var backup = Path.Combine(history, digest + ".bin");
 				File.Copy(input, backup);
-				if (Digest(backup, ct) != digest) throw new IOException("备份物理配置时成品发生变化。");
+				if (Digest(backup, ct) != digest) throw new IOException("备份角色时成品发生变化。");
 			}
 			File.WriteAllText(Path.Combine(history, "index.json"),
-				JsonSerializer.Serialize(new PhysicsHistory(PhysicsRevision(updated), originals, last)));
+				JsonSerializer.Serialize(new PhysicsHistory(PhysicsRevision(updated), physics, last, models)));
 		}
 		var nodes = snapshot.Nodes.ToDictionary();
 		foreach (var (key, replacement) in changes)

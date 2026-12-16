@@ -32,7 +32,7 @@ public sealed class IasDirectoryDependencyLocator : IasDependencyLocator
 		if (generator is not null && Directory.Exists(Path.Combine(generator, "Generator")))
 			generator = Path.Combine(generator, "Generator");
 		var version = generator is null ? "未知" : ReadGeneratorVersion(generator);
-		var generatorFiles = new[] { "python/python.exe", "runtime/companion/archive_payloads.py", "runtime/companion/library_catalog.py" };
+		var generatorFiles = new[] { "runtime/companion/archive_payloads.py", "runtime/companion/library_catalog.py" };
 		var missingGenerator = worker is not null ? [] : generatorFiles.Where(file => generator is null || !File.Exists(Path.Combine(generator, file))).ToArray();
 		if (missingGenerator.Length != 0)
 			errors.Add($"IAS Generator（版本 {version}）缺少 {string.Join("、", missingGenerator)}。请从 {IasDownload} 下载并解压官方 Generator。");

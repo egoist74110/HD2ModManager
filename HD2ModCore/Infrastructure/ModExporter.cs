@@ -50,9 +50,13 @@ public sealed partial class ModExporter : IModExporter
 		IReadOnlyDictionary<string, string> replacements, CancellationToken ct) =>
 		ExportAsync(root, snapshot, directory, IasManifestSerializerOptions, ct, replacements);
 
+	internal ValueTask<string> ExportModelCopyAsync(ModNodeId root, LibrarySnapshot snapshot, string directory,
+		IReadOnlyDictionary<string, string> replacements, CancellationToken ct) =>
+		ExportAsync(root, snapshot, directory, IasManifestSerializerOptions, ct, replacements, independentCopy: true);
+
 	private async ValueTask<string> ExportAsync(ModNodeId rootNodeId, LibrarySnapshot snapshot, string destinationDirectory,
 		JsonSerializerOptions serializerOptions, CancellationToken cancellationToken,
-		IReadOnlyDictionary<string, string>? replacements = null)
+		IReadOnlyDictionary<string, string>? replacements = null, bool independentCopy = false)
 	{
 		var remaining = replacements?.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		ArgumentNullException.ThrowIfNull(snapshot);
@@ -67,6 +71,19 @@ public sealed partial class ModExporter : IModExporter
 			node => node.Id,
 			node => GetPackagePath(rootNodeId, node.Id));
 		var manifest = CreateManifest(root, exportTree, packagePaths);
+		if (independentCopy)
+		{
+			var id = Guid.NewGuid().ToString("D");
+			manifest = manifest with
+			{
+				Guid = id, Description = null,
+				Nodes = manifest.Nodes.Select(n => n with
+				{
+					Guid = n.Guid == manifest.Guid ? id : Guid.NewGuid().ToString("D"),
+					Notes = n.Guid == manifest.Guid ? null : n.Notes
+				}).ToArray()
+			};
+		}
 		var manifestJson = JsonSerializer.Serialize(manifest, serializerOptions);
 
 		Directory.CreateDirectory(destinationDirectory);
@@ -92,6 +109,9 @@ public sealed partial class ModExporter : IModExporter
 				var packageDirectory = packagePaths[node.Id];
 				foreach (var payload in EnumeratePayloadFiles(sourceDirectory, cancellationToken))
 				{
+					if (independentCopy && (payload.RelativePath.Equals(ModSettingsFile.FileName, StringComparison.OrdinalIgnoreCase)
+						|| payload.RelativePath.Equals(ModNodeStorageProtocol.LogicalMarkerFileName, StringComparison.OrdinalIgnoreCase)
+						|| payload.RelativePath.Equals(ModNodeStorageProtocol.OptionRelationFileName, StringComparison.OrdinalIgnoreCase))) continue;
 					var entryPath = CombineZipPath(packageDirectory, payload.RelativePath);
 					if (!entries.Add(entryPath))
 						throw new InvalidDataException($"导出内容产生重复的 zip 条目：{entryPath}");

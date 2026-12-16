@@ -54,6 +54,8 @@ public partial class IasPhysicsPreviewDialog : Window
         Before.SizeChanged += (_, _) => UpdateCamera();
     }
 
+    private void ShowPythonGuide(object sender, RoutedEventArgs args) => IasPythonGuide.Show(this);
+
     private async void LoadParts(object sender, RoutedEventArgs args) => await ReloadPartsAsync();
 
     private async Task ReloadPartsAsync()

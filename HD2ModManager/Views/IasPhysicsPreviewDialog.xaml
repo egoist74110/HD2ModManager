@@ -11,6 +11,7 @@
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Python 环境" Style="{StaticResource AppQuietButton}" Margin="8,0,0,0" Click="ShowPythonGuide"/>
             <TextBlock x:Name="Status" DockPanel.Dock="Right" Text="离线试算 · 应用前不会改动原件" VerticalAlignment="Center"
                        MaxWidth="500" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextSecondary}"/>
             <TextBlock x:Name="Role" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}"/>

@@ -342,7 +342,7 @@ public sealed class CanonicalMeshPreparation
 		return packed;
 	}
 
-	private static uint PackOctNormal(float[] values)
+	public static uint PackOctNormal(float[] values)
 	{
 		if (values.Length < 3) throw new InvalidDataException("Packed normal requires three float values.");
 

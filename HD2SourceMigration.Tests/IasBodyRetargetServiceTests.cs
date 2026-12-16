@@ -69,8 +69,16 @@ public sealed class IasBodyRetargetServiceTests
 		try
 		{
 			var service = new IasBodyRetargetService("1.6.5", work, work, work, work);
-			var result = await service.AnalyzeAsync(work, ["e4e41c5f9c3848f0"], work, CancellationToken.None);
-			Assert.Equal("缺少 IAS Generator Python 或换护甲脚本。", result.Error);
+			var environment = await HD2SourceMigration.IasConversion.IasPreviewPython.DetectAsync(true, default);
+			Task<IasBodyFit> Analyze() => service.AnalyzeAsync(work, ["e4e41c5f9c3848f0"], work, CancellationToken.None);
+			if (environment.Select(false) is null)
+			{
+				var error = await Assert.ThrowsAsync<InvalidOperationException>(Analyze);
+				Assert.Contains("Python 环境", error.Message);
+				return;
+			}
+			// A shared interpreter reaches the script even when Generator has no python.exe.
+			Assert.StartsWith("缺少兼容的官方目录或配套格式（FileNotFoundError", (await Analyze()).Error);
 		}
 		finally
 		{

@@ -5,6 +5,7 @@ public sealed record IasConfirmation(string Title, string Message, string Confir
 
 public interface IIasPageDialogs
 {
+    void EditModel(IIasPhysicsPreviewService service, string id, string name) { }
     void PreviewPhysics(IIasPhysicsPreviewService service, string id, string name);
     // null 表示取消；false 表示确认且未勾选。
     bool? Confirm(IasConfirmation confirmation);

@@ -1,0 +1,125 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using HD2ModManager.Services.Ias;
+using HD2SourceMigration.IasConversion;
+using Microsoft.Win32;
+
+namespace HD2ModManager.Views;
+
+internal sealed class IasPythonGuide : Window
+{
+    private readonly IasPythonInstaller installer = IasPythonInstaller.Default;
+    private readonly TextBlock local = Line(), system = Line(), active = Line(), state = Line(), plan = Line();
+    private readonly Button install = Action("一键安装"), remove = Action("卸载内置环境"),
+        check = Action("重新检测"), import = Action("离线导入"), cancel = Action("取消");
+    private CancellationTokenSource? pending;
+    private static TextBlock Line() => new() { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,4,0,6) };
+    private static Button Action(string text) => new() { Content=text, Margin=new Thickness(0,4,8,4), Padding=new Thickness(10,5,10,5) };
+
+    public static void Show(Window? owner) => new IasPythonGuide { Owner=owner }.ShowDialog();
+
+    private IasPythonGuide()
+    {
+        Title="IAS · Python 环境";
+        Width=610;
+        MaxHeight=Math.Min(720,SystemParameters.WorkArea.Height);
+        SizeToContent=SizeToContent.Height;
+        WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        var panel = new StackPanel { Margin=new Thickness(22) };
+        Content=new ScrollViewer { Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+        panel.Children.Add(new TextBlock { Text="模型编辑与物理工具", FontSize=19, FontWeight=FontWeights.SemiBold });
+        var description = Line();
+        description.Text="模型编辑、打包与换护甲使用 Python，物理预览、检测和优化还需要 lupa。优先使用可用的内置环境，其次使用系统环境。两者都可离线使用。";
+        panel.Children.Add(description);
+        panel.Children.Add(local);
+        panel.Children.Add(system);
+        active.FontWeight=FontWeights.SemiBold;
+        panel.Children.Add(active);
+        panel.Children.Add(plan);
+        var actions = new WrapPanel();
+        foreach (var button in new[]{install,remove,check,import,cancel}) actions.Children.Add(button);
+        panel.Children.Add(actions);
+        panel.Children.Add(state);
+        var more = new StackPanel();
+        var explanation = Line();
+        explanation.Text="内置环境只供管理器使用，不更改系统 PATH 和官方 IAS。安装目录为 "+IasPreviewPython.Root+
+            "\n\n下载失败时可用浏览器下载下面的文件，保持原文件名，然后点「离线导入」。有兼容的 IAS Worker 时只需要 lupa，否则同时选择两个文件。";
+        more.Children.Add(explanation);
+        foreach (var asset in new[]{IasPythonInstaller.Wheel,IasPythonInstaller.Embed})
+        {
+            var row = new WrapPanel();
+            more.Children.Add(new TextBlock { Text=asset.Name });
+            foreach (var url in IasPythonInstaller.Sources(asset))
+            {
+                var link = Action(new Uri(url).Host);
+                link.Click += (_,_) =>
+                {
+                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute=true })?.Dispose(); }
+                    catch (Exception e) { state.Text=e.Message; }
+                };
+                row.Children.Add(link);
+            }
+            more.Children.Add(row);
+        }
+        var manual=Line();
+        manual.Text="也可使用自装的 64 位 Python 3.12。安装时将 Python 加入 PATH，打开终端运行下面的命令，验证通过后重启管理器。";
+        more.Children.Add(manual);
+        more.Children.Add(new TextBox { IsReadOnly=true, TextWrapping=TextWrapping.Wrap,
+            Text="python -m pip install --only-binary=:all: lupa==2.8\r\npython -I -c \"from lupa.luajit21 import LuaRuntime; print(LuaRuntime().eval('6*7'))\"" });
+        panel.Children.Add(new Expander { Header="离线下载和系统安装说明",Content=more });
+        Loaded += async (_,_) => await Run(null);
+        check.Click += async (_,_) => await Run(null);
+        install.Click += async (_,_) => await Run("install");
+        remove.Click += async (_,_) =>
+        {
+            if (MessageBox.Show(this,"卸载管理器内置的 Python 和下载缓存？系统 Python、IAS 及模型会保留。",
+                Title,MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK) await Run("remove");
+        };
+        import.Click += async (_,_) =>
+        {
+            var dialog = new OpenFileDialog { Filter="Python 与 lupa 组件|*.whl;*.zip",Multiselect=true };
+            if (dialog.ShowDialog(this)==true) await Run("import",dialog.FileNames);
+        };
+        cancel.Click += (_,_) => pending?.Cancel();
+        Closing += (_,e) => { if (pending != null) { pending.Cancel(); e.Cancel=true; } };
+    }
+
+    private async Task Run(string? operation,string[]? offline=null)
+    {
+        if (pending != null) return;
+        using var cts = new CancellationTokenSource();
+        pending=cts;
+        install.IsEnabled=remove.IsEnabled=check.IsEnabled=import.IsEnabled=false;
+        cancel.IsEnabled=true;
+        state.Text="正在检测本机环境…";
+        var progress = new Progress<string>(text=> { if (pending==cts && !cts.IsCancellationRequested) state.Text=text; });
+        try
+        {
+            if (operation=="remove") await Task.Run(installer.Uninstall,cts.Token);
+            else if (operation!=null) await Task.Run(()=>installer.InstallAsync(offline,progress,cts.Token),cts.Token);
+            var status = await Task.Run(()=>IasPreviewPython.DetectAsync(true,cts.Token),cts.Token);
+            string Source(bool physics) => status.Select(physics) is not { } chosen ? "不可用" :
+                chosen == status.Managed ? "内置" : "系统";
+            local.Text="管理器内置    "+status.Managed.Status;
+            system.Text="系统环境    "+status.SystemPython.Status;
+            system.ToolTip=status.SystemPython.Path;
+            local.ToolTip=IasPreviewPython.PrivateExe;
+            active.Text=$"模型工具  {Source(false)}    ·    物理工具  {Source(true)}";
+            plan.Text=status.Managed.Lua ? "卸载只移除管理器内置环境及其下载缓存。" :
+                (status.SystemPython.Lua ? "系统环境已满足要求，可跳过安装。\n" : "") + await Task.Run(installer.Plan,cts.Token);
+            install.Content=Directory.Exists(installer.Runtime) ? "修复内置环境" : "一键安装";
+            state.Text=operation switch { "remove"=>"已卸载内置环境。",null=>"检测完成。",_=>"安装完成，已验证 LuaJIT。请重新打开正在使用的工具。" };
+        }
+        catch (OperationCanceledException) { state.Text="已取消，可重新检测或重试。"; }
+        catch (Exception e) { state.Text=e.Message+" 请重试或使用离线导入。"; }
+        finally
+        {
+            pending=null;
+            install.IsEnabled=check.IsEnabled=import.IsEnabled=true;
+            remove.IsEnabled=Directory.Exists(installer.Runtime) || Directory.Exists(Path.Combine(IasPreviewPython.Root,"packages"));
+            cancel.IsEnabled=false;
+        }
+    }
+}

@@ -14,7 +14,11 @@ public interface IIasRebuildService
 
 public interface IIasPhysicsPreviewService
 {
+    Task<IReadOnlyList<IasPreviewPart>> ReadEditorPartsAsync(string id, CancellationToken ct) => ReadPartsAsync(id, ct);
     Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct);
+    bool CanRestoreModel(IasPreviewPart part) => false;
+    Task<IasOperationResult> ChangeModelAsync(IasPreviewPart part, IasModelEdit? edit, string? copyName,
+        IProgress<IasPageProgress> progress, CancellationToken ct) => throw new NotSupportedException();
     string? PreviewGameData => null;
     (bool CanUndo, bool CanRestore) PhysicsHistory(IasPreviewPart part) => default;
     Task<IasOperationResult> ChangePhysicsAsync(string id, IasPhysicsScene scene, IasPhysicsEdit edit,

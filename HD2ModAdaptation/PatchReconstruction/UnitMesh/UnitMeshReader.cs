@@ -89,7 +89,7 @@ public sealed class UnitMeshReader
 		var isCompositeBacked = streamInfoOffset == UnsupportedOffset;
 		var streamRead = streamInfoOffset == UnsupportedOffset
 			? UnitStreamReadResult.Empty(version)
-			: ReadStreams(tocData, streamInfoOffset, version);
+			: ReadStreams(tocData, streamInfoOffset, version, options == UnitMeshReadOptions.Preview);
 		var streams = streamRead.Streams;
 		var streamAbiResolution = streamRead.Resolution;
 		var customizationInfo = customizationInfoOffset == UnsupportedOffset
@@ -534,7 +534,7 @@ public sealed class UnitMeshReader
 			=> new(Index, VertexStride, Components);
 	}
 
-	private static UnitStreamReadResult ReadStreams(ReadOnlySpan<byte> data, uint streamInfoOffset, uint unitVersion)
+	private static UnitStreamReadResult ReadStreams(ReadOnlySpan<byte> data, uint streamInfoOffset, uint unitVersion, bool preview = false)
 	{
 		EnsureRange(data, streamInfoOffset, 4, "stream info count");
 		var count = checked((int)ReadUInt32(data, streamInfoOffset));
@@ -554,7 +554,11 @@ public sealed class UnitMeshReader
 			rawStreams.Add(ReadStream(data, i, absoluteOffset));
 		}
 		var resolution = UnitStreamAbiProfiles.Resolve(unitVersion, rawStreams.Select(stream => stream.ToAbiStream()).ToArray());
-		return new UnitStreamReadResult(rawStreams.Select(stream => stream.Resolve(resolution)).ToArray(), resolution);
+		// Composite outfits can mix stream layouts. Keep the Unit unresolved for writers.
+		return new UnitStreamReadResult(rawStreams.Select(stream => stream.Resolve(
+			preview && !resolution.IsResolved
+				? UnitStreamAbiProfiles.Resolve(unitVersion, [stream.ToAbiStream()])
+				: resolution)).ToArray(), resolution);
 	}
 
 	private static RawUnitStreamInfo ReadStream(ReadOnlySpan<byte> data, int index, uint absoluteOffset)

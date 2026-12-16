@@ -44,6 +44,9 @@ public partial class IasPageDialog : Window
 
 internal sealed class IasPageDialogs : IIasPageDialogs
 {
+    public void EditModel(IIasPhysicsPreviewService service, string id, string name) =>
+        new IasEditorWindow(service, id, name).ShowDialog();
+
     public void PreviewPhysics(IIasPhysicsPreviewService service, string id, string name) =>
         new IasPhysicsPreviewDialog(service, id, name).ShowDialog();
 

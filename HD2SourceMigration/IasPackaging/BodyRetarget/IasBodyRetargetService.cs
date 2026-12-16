@@ -273,22 +273,23 @@ public sealed class IasBodyRetargetService(string version, string generator, str
 		if (!IsSupportedVersion(version)) return new(null, null, null, null, $"IAS {version} 的配套格式尚未验证。", null, null, null, null);
 		var script = Path.Combine(AppContext.BaseDirectory, "data", "resources", "ias", "ias_retarget.py");
 		var python = Path.Combine(generator, "python", "python.exe");
-		if (!File.Exists(script) || !File.Exists(python))
-			return new(null, null, null, null, "缺少 IAS Generator Python 或换护甲脚本。", null, null, null, null);
+		if (!File.Exists(script))
+			return new(null, null, null, null, "缺少 IAS 换护甲脚本。", null, null, null, null);
 		Directory.CreateDirectory(work);
 		var request = Path.Combine(work, "request.json");
 		await File.WriteAllTextAsync(request, JsonSerializer.Serialize(new
 		{
 			Source = source, Sdk = sdk, Metadata = metadata, Generator = generator, Targets = targets, Build = build
 		}), ct).ConfigureAwait(false);
+        python = await IasPreviewPython.ResolveAsync(false,ct,python).ConfigureAwait(false);
 		var start = new ProcessStartInfo(python)
 		{
 			WorkingDirectory = work, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
 			RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
 		};
 		foreach (var name in new[] { "TEMP", "TMP", "APPDATA", "LOCALAPPDATA" }) start.Environment[name] = work;
-		foreach (var arg in new[] { "-B", "-X", "utf8", script, request }) start.ArgumentList.Add(arg);
-		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 IAS Generator Python。");
+		foreach (var arg in new[] { "-I", "-B", "-X", "utf8", script, request }) start.ArgumentList.Add(arg);
+		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动换护甲环境，请检查 IAS 页的「Python 环境」。");
 		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		timeout.CancelAfter(TimeSpan.FromMinutes(2));
 		var stdout = process.StandardOutput.ReadToEndAsync();

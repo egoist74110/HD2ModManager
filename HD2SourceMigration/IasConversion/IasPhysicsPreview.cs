@@ -11,8 +11,11 @@ using HD2SourceModel;
 
 namespace HD2SourceMigration.IasConversion;
 
+public sealed record IasAppearance(string Label, string[] Units, string? Family = null);
+
 public sealed class IasPreviewPart
 {
+	public IasAppearance[] Appearances { get; internal init; } = [];
 	internal PartData Data { get; }
 	internal IReadOnlyList<IasPreviewPart>? Ensemble { get; init; }
 	internal IReadOnlyList<string> Profiles { get; init; } = [];
@@ -104,13 +107,17 @@ public sealed partial class IasStandardConverter
 	public static IReadOnlyList<IasPreviewPart> PreviewParts(IEnumerable<string> files, CancellationToken ct)
 		=> ReadParts(files, ct, out _, out _);
 
-	public static async Task<IReadOnlyList<IasPreviewPart>> ReadOutfitAsync(IEnumerable<string> files, CancellationToken ct)
+	public static async Task<IReadOnlyList<IasPreviewPart>> ReadOutfitAsync(IEnumerable<string> files, CancellationToken ct, bool variants = false)
 	{
 		var parts = ReadParts(files, ct, out var owners, out var models, allowStatic: true);
 		try
 		{
 			if (owners.Count != 1) throw new InvalidDataException("无法确认唯一的外观清单。");
-			var ids = await RunPhysicsWorkerAsync<string[]>(new { owner = owners.Single() }, ct).ConfigureAwait(false);
+			var owner = owners.Single();
+            IasAppearance[] appearances = variants
+                ? await RunPhysicsWorkerAsync<IasAppearance[]>(new { owner, variants }, ct).ConfigureAwait(false)
+                : [new("默认外观", await RunPhysicsWorkerAsync<string[]>(new { owner }, ct).ConfigureAwait(false))];
+            var ids = appearances.SelectMany(a => a.Units).Distinct().ToArray();
 			if (ids.Length == 0) throw new InvalidDataException("默认外观没有可见分件。");
 			var selected = new List<IasPreviewPart>();
 			foreach (var id in ids)
@@ -120,7 +127,7 @@ public sealed partial class IasStandardConverter
 					throw new InvalidDataException($"默认外观分件 {id} 缺失或不唯一。");
 				selected.Add(matches.SingleOrDefault() ?? model);
 			}
-			parts.Insert(0, new(selected[0].Data) { Label = $"完整角色 · 默认外观（{selected.Count} 件）", Ensemble = selected });
+			parts.Insert(0, new(selected[0].Data) { Label = $"完整角色 · 默认外观（{selected.Count} 件）", Ensemble = selected, Appearances = appearances });
 		}
 		catch (InvalidDataException ex) when (parts.Count > 0)
 		{
@@ -207,12 +214,10 @@ public sealed partial class IasStandardConverter
 		return parts;
 	}
 
-	private static async Task<T> RunPhysicsWorkerAsync<T>(object request, CancellationToken ct, IProgress<string>? progress = null)
+	private static async Task<T> RunPhysicsWorkerAsync<T>(object request, CancellationToken ct, IProgress<string>? progress = null, bool physics = false)
 	{
 		var script = Path.Combine(AppContext.BaseDirectory, "data", "resources", "ias", "physics_preview.py");
-		var python = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
-			.Where(Path.IsPathFullyQualified).Select(p => Path.Combine(p, "python.exe")).FirstOrDefault(File.Exists)
-			?? throw new InvalidOperationException("物理预览需要 Python 3 和 lupa，未找到 Python。");
+        var python = await IasPreviewPython.ResolveAsync(physics,ct).ConfigureAwait(false);
 		using var process = new Process { StartInfo = new(python)
 		{
 			UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
@@ -243,8 +248,10 @@ public sealed partial class IasStandardConverter
 			process.StandardInput.Close();
 			await process.WaitForExitAsync(token).ConfigureAwait(false);
 			var error = await errors.ConfigureAwait(false);
-			if (process.ExitCode != 0) throw new InvalidDataException(error.Contains("No module named 'lupa'", StringComparison.Ordinal)
-				? "物理预览需要 Python 的 lupa 模块，当前环境未安装。" : $"物理测试失败 · {error}");
+			if (process.ExitCode != 0) throw new InvalidDataException((error.Contains("lupa", StringComparison.OrdinalIgnoreCase) || error.Contains("luajit21", StringComparison.OrdinalIgnoreCase))
+				? "无法加载物理组件 lupa。请在 IAS 页「Python 环境」中重新检测或修复。" : string.IsNullOrWhiteSpace(error) || error.Contains("Python was not found",StringComparison.OrdinalIgnoreCase)
+                    ? "Python 未能运行。请打开 IAS 页「Python 环境」重新检测。"
+                    : $"IAS 脚本执行失败 · {error}");
 			return JsonSerializer.Deserialize<T>(await output.ConfigureAwait(false))
 				?? throw new InvalidDataException("求解器未返回动作。");
 

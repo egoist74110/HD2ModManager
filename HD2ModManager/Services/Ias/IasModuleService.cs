@@ -31,15 +31,32 @@ public sealed class IasModuleService(
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IasPreviewPart, IasPhysicsRevision> physicsSources = new();
 
-    public Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct) => Task.Run(async () =>
+    public Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct) => ReadPartsAsync(id, ct, false);
+    public Task<IReadOnlyList<IasPreviewPart>> ReadEditorPartsAsync(string id, CancellationToken ct) => ReadPartsAsync(id, ct, true);
+    private Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct, bool variants) => Task.Run(async () =>
     {
         if (!TryOfficialId(id, out var source))
             throw new InvalidOperationException("物理预览目前支持 IAS 2.0 成品。");
         var input = await Open(getPaths(), requireGame: false).ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false);
-        var parts = await IasStandardConverter.ReadOutfitAsync(input.Files, ct).ConfigureAwait(false);
+        var parts = await IasStandardConverter.ReadOutfitAsync(input.Files, ct, variants).ConfigureAwait(false);
         foreach (var part in parts) physicsSources.Add(part, input);
         return parts;
     }, ct);
+
+    public bool CanRestoreModel(IasPreviewPart part) =>
+        physicsSources.TryGetValue(part, out var input) && input.CanRestoreModel;
+
+    public Task<IasOperationResult> ChangeModelAsync(IasPreviewPart part, IasModelEdit? edit, string? copyName,
+        IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync(edit is null ? "恢复模型" : copyName is null ? "保存并应用模型" : "另存为新角色", progress, ct, async (service, _) =>
+        {
+            if (!physicsSources.TryGetValue(part, out var input))
+                throw new InvalidOperationException("编辑来源已失效，请重新打开角色。");
+            await service.ChangeModelAsync(input, edit is null ? null :
+                (_, stage, token) => IasStandardConverter.WriteEditorAsync(part, edit, stage, token), copyName, ct).ConfigureAwait(false);
+            return new(true, edit is null ? "已恢复首次编辑前的模型。" : copyName is null
+                ? "模型已保存，角色启用状态保持不变。" : $"已另存为「{copyName}」。副本默认停用，请勿与原角色同时启用。", []);
+        });
 
     public string? PreviewGameData => getGameRoot() is { Length: > 0 } root ? Path.Combine(root, "data") : null;
 

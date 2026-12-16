@@ -128,6 +128,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                 _dialogs.PreviewPhysics(preview, row.Id, row.Name);
         }, value => _service is IIasPhysicsPreviewService && value is IasCharacterRow { IsRegistered: true } row
             && Characters.Contains(row) && _active);
+        EditModelCommand = new(value =>
+        {
+            if (value is IasCharacterRow row && _service is IIasPhysicsPreviewService service)
+            {
+                _dialogs.EditModel(service, row.Id, row.Name);
+                if (_active) _ = RequestRoleScan(manual: true);
+            }
+        }, value => PhysicsPreviewCommand.CanExecute(value));
         RetargetCharacterCommand = new(value => ToggleArmorAsync(value as IasCharacterRow ??
             Characters.FirstOrDefault(row => row.Id == _result?.RetargetRoleId)), value =>
             value is IasCharacterRow row ? CanQueueConversion(row) && row.CanRetarget : CanRetargetResult);
@@ -188,6 +196,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand CloseConversionCommand { get; }
     public AsyncRelayCommand StartConversionCommand { get; }
     public AsyncRelayCommand RebuildCharacterCommand { get; }
+    public RelayCommand EditModelCommand { get; }
     public RelayCommand PhysicsPreviewCommand { get; }
     public AsyncRelayCommand RetargetCharacterCommand { get; }
     public RelayCommand CloseArmorCommand { get; }
@@ -1458,6 +1467,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         ApplyArmorCommand.RaiseCanExecuteChanged();
         StartConversionCommand.RaiseCanExecuteChanged();
         PhysicsPreviewCommand.RaiseCanExecuteChanged();
+        EditModelCommand.RaiseCanExecuteChanged();
         RebuildCharacterCommand.RaiseCanExecuteChanged();
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();

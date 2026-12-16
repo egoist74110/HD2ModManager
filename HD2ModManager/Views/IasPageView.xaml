@@ -376,6 +376,7 @@
                     </Expander>
                     <StackPanel Orientation="Horizontal" Margin="12,6,0,0">
                         <Button Content="打开官方页面" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
+                        <Button Content="Python 环境" Style="{StaticResource AppQuietButton}" Click="ShowPythonGuide" Margin="8,0,0,0"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -557,6 +558,9 @@
                                                 Command="{Binding DataContext.OpenLibraryCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
+                                            <Button Content="模型编辑" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="调整默认外观，保存并应用或另存为新角色"
+                                                    Command="{Binding DataContext.EditModelCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="物理预览" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="测试成品的摆动和回弹，不修改角色"
                                                     Command="{Binding DataContext.PhysicsPreviewCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>

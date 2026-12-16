@@ -77,7 +77,7 @@ function Stop-App {
 
 function Build-And-Start {
     Write-Host "[$(Get-Date -Format HH:mm:ss)] building ($Configuration) ..."
-    & dotnet build $proj -c $Configuration --nologo -v q
+    & dotnet build $proj -c $Configuration '-p:Hd2Development=true' '-m:2' --disable-build-servers --nologo -v q
     if ($LASTEXITCODE -ne 0) {
         Write-Host "[$(Get-Date -Format HH:mm:ss)] build FAILED - app not restarted; waiting for the next change." -ForegroundColor Red
         return
