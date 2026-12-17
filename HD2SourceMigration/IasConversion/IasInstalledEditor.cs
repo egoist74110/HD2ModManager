@@ -18,7 +18,7 @@ public sealed partial class IasStandardConverter
             if (UnitSourceVisibilityClassifier.Classify(unit).IsHidden) continue;
             var sections = new List<IasFitMesh>();
             AddSurface(unit.Model, sections, token, includeSkin: true, splitSections: true);
-            var pair = ChestPair.Find(sections);
+            var pair = ChestPair.Find(sections, TorsoFrame.Read(unit.Model.TransformInfo));
             foreach (var mesh in sections)
             {
                 var mask = mesh.SkinData!.Weights.Select(pair.Influence).ToArray();
@@ -27,39 +27,34 @@ public sealed partial class IasStandardConverter
         }
         // A rigid F4 replacement may reuse a surface from a skinned outfit.
         // Only borrow weights when both sides have matching bind-space vertices.
-        foreach (var look in outfit.Appearances.Skip(1))
-        {
-            var units = look.Units.ToHashSet();
-            if (meshes.Any(m => units.Contains(m.UnitId) && m.Pair.Slots.Count != 0)) continue;
-            var reference = meshes.Where(m => outfit.Appearances[0].Units.Contains(m.UnitId) &&
-                !units.Contains(m.UnitId) && m.Pair.Slots.Count != 0).ToArray();
-            if (reference.Length == 0) continue;
-            var field = new SharedChestSurface(reference);
-            foreach (var id in units.Except(outfit.Appearances[0].Units))
-            {
-                var group = meshes.Select((m,i)=>(m,i)).Where(x=>x.m.UnitId==id).ToArray();
-                if (group.Length == 0 || group[0].m.Pair.Surface != null) continue;
-                var hits = group.SelectMany(x=>x.m.Points).Where(field.Matches).Distinct().ToArray();
-                if (hits.Count(p=>p.X<0)<25 || hits.Count(p=>p.X>0)<25) continue;
-                var transferred = new ChestPair([]) { Surface = field };
-                foreach (var (m,i) in group)
-                    meshes[i] = m with { Pair = transferred, ChestMask = m.Points.Select(field.Sample).ToArray() };
-            }
-        }
-        // Shared units use their first appearance as a stable reference across switches.
-        var regions = new Dictionary<string,IasBodyPreview.ChestRegion>();
-        foreach (var look in outfit.Appearances)
+        var groups = meshes.Select((m,i) => (m,i)).GroupBy(x => x.m.UnitId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var references = groups.Where(g => g.Value.Any(x => x.m.Pair.Slots.Count > 0))
+            .ToDictionary(g => g.Key, g => new SharedChestSurface(g.Value.Select(x => x.m)));
+        foreach (var (id, group) in groups)
         {
             token.ThrowIfCancellationRequested();
-            var active = look.Units.ToHashSet();
-            var visible = meshes.Where(m=>active.Contains(m.UnitId)).ToList();
-            if (visible.Count == 0) continue;
-            var region = IasBodyPreview.LocateChest(IasFitModel.Create(look.Label,visible));
-            if (region.Depth > 0)
-                foreach (var id in active) regions.TryAdd(id,region);
+            if (references.Count == 0 || references.ContainsKey(id)) continue;
+            var points = group.SelectMany(x => x.m.Points).Distinct().ToArray();
+            var matches = references.Where(r => !outfit.Appearances.Any(a =>
+                    a.Units.Contains(id) && a.Units.Contains(r.Key)))
+                .Select(r => (Field: r.Value, Hits: points.Where(r.Value.Matches).ToArray()))
+                .Where(r => r.Hits.Count(p => p.X < 0) >= 25 && r.Hits.Count(p => p.X > 0) >= 25)
+                .OrderByDescending(r => r.Hits.Length).Take(2).ToArray();
+            if (matches.Length == 0 || matches.Length > 1 && matches[0].Hits.Length == matches[1].Hits.Length) continue;
+            var field = matches[0].Field;
+            var transferred = new ChestPair([]) { Surface = field };
+            foreach (var (m,i) in group)
+                meshes[i] = m with { Pair = transferred, ChestMask = m.Points.Select(field.Sample).ToArray() };
         }
-        for (int i=0;i<meshes.Count;i++)
-            meshes[i] = meshes[i] with { Region = regions.GetValueOrDefault(meshes[i].UnitId) };
+        // Derive the field from the weighted surface itself, independent of F4 ordering.
+        foreach (var (id, group) in groups)
+        {
+            var own = group.Select(x => meshes[x.i]).ToList();
+            if (!own.Any(m => m.ChestMask.Any(w => w > .4))) continue;
+            var region = IasBodyPreview.LocateChest(IasFitModel.Create(id, own));
+            foreach (var (_,i) in group) meshes[i] = meshes[i] with { Region = region };
+        }
         return IasFitModel.Create(outfit.Label, meshes) with
         {
             ShapePeers = PairShapePieces(meshes, outfit.Appearances)
@@ -71,41 +66,57 @@ public sealed partial class IasStandardConverter
     internal static Dictionary<int,int[]> PairShapePieces(IReadOnlyList<IasFitMesh> meshes,
         IReadOnlyList<IasAppearance> appearances)
     {
+        // Face offsets, section numbers and material ids are local to a Unit.
+        // Hash only to form buckets, then verify every coordinate and triangle.
+        static int Signature(IasFitMesh mesh)
+        {
+            var hash = new HashCode();
+            foreach (var p in mesh.Points) hash.Add(p);
+            foreach (var index in mesh.Indices) hash.Add(index);
+            return hash.ToHashCode();
+        }
         var result = new Dictionary<int,int[]>();
+        var conflicts = new HashSet<int>();
         var byUnit = Enumerable.Range(0, meshes.Count).ToLookup(i => meshes[i].UnitId);
+        var signatures = meshes.Select(Signature).ToArray();
+        var scopes = appearances.Select((look, index) => (look, index))
+            .SelectMany(x => x.look.Units.Distinct().Select(id => (id, x.index)))
+            .ToLookup(x => x.id, x => x.index);
         foreach (var family in appearances.Where(a => !string.IsNullOrEmpty(a.Family)).GroupBy(a => a.Family))
         {
             var looks = family.ToArray();
             if (looks.Length < 2) continue;
-            var units = looks.SelectMany(a=>a.Units).Distinct().ToArray();
-            var members = units.ToDictionary(id=>id, id=>looks.Where(a=>a.Units.Contains(id)).ToHashSet());
-            var candidates = units.Where(id=>members[id].Count < looks.Length).SelectMany(id=>byUnit[id]);
-            foreach (var group in candidates.GroupBy(i =>
+            var candidates = looks.SelectMany(a => a.Units).Distinct()
+                .Where(id => !looks.All(a => a.Units.Contains(id))).SelectMany(id => byUnit[id]);
+            foreach (var bucket in candidates.GroupBy(i => signatures[i]))
             {
-                var m = meshes[i];
-                return (m.MeshIndex,m.SectionIndex,m.Faces[0],m.Faces.Length,m.Points.Length);
-            }))
-            {
-                var ids = group.ToArray();
-                if (ids.Length < 2) continue;
-                foreach (var i in ids)
+                var remaining = bucket.ToHashSet();
+                while (remaining.Count > 1)
                 {
-                    var a = meshes[i];
-                    var matches = ids.Where(j =>
-                    {
-                        var b = meshes[j];
-                        return a.Faces.AsSpan().SequenceEqual(b.Faces) &&
-                            a.Indices.AsSpan().SequenceEqual(b.Indices) &&
-                            a.Points.AsSpan().SequenceEqual(b.Points);
-                    }).ToArray();
+                    var a = meshes[remaining.First()];
+                    var matches = remaining.Where(j =>
+                        a.Indices.AsSpan().SequenceEqual(meshes[j].Indices) &&
+                        a.Points.AsSpan().SequenceEqual(meshes[j].Points)).Order().ToArray();
+                    remaining.ExceptWith(matches);
                     if (matches.Length < 2) continue;
-                    var scopes = matches.SelectMany(j=>members[meshes[j].UnitId]).ToArray();
-                    if (scopes.Distinct().Count()!=scopes.Length) continue;
-                    if (result.TryGetValue(i,out var previous)) matches = previous.Union(matches).ToArray();
+                    var occurrences = matches.SelectMany(j => scopes[meshes[j].UnitId]).ToArray();
+                    if (occurrences.Distinct().Count() != occurrences.Length ||
+                        matches.Any(j => conflicts.Contains(j) ||
+                            result.TryGetValue(j, out var previous) && !previous.SequenceEqual(matches)))
+                    {
+                        // Never transitively merge A-B and B-C across distinct choices.
+                        foreach (var j in matches)
+                        {
+                            conflicts.Add(j);
+                            if (result.TryGetValue(j, out var prior)) conflicts.UnionWith(prior);
+                        }
+                        continue;
+                    }
                     foreach (var j in matches) result[j] = matches;
                 }
             }
         }
+        foreach (var index in conflicts) result.Remove(index);
         return result;
     }
 }
@@ -123,7 +134,7 @@ internal sealed class SharedChestSurface
         for (int i=0;i<mesh.Points.Length;i++)
         {
             var p = mesh.Points[i];
-            if (p.Z is <1.31 or >1.60 || p.Y<.025 || Math.Abs(p.X)>.19) continue;
+            if (mesh.ChestInfluence(i) <= 0) continue;
             var key = Cell(p);
             if (!cells.TryGetValue(key,out var list)) cells.Add(key,list=[]);
             list.Add((p,mesh.ChestInfluence(i)));
@@ -135,7 +146,7 @@ internal sealed class SharedChestSurface
 
     internal double Sample(Vec3 p)
     {
-        if (p.Z is <1.31 or >1.60 || p.Y<.025 || Math.Abs(p.X)>.19) return 0;
+
         var (x,y,z) = Cell(p);
         double sum=0, total=0, nearest=.02;
         for(int i=x-1;i<=x+1;i++)
@@ -158,18 +169,36 @@ internal sealed class SharedChestSurface
     }
 }
 
+internal readonly record struct TorsoFrame(double Base, double Span)
+{
+    internal static TorsoFrame Read(UnitTransformInfo info)
+    {
+        double? Height(string name)
+        {
+            var hash = Hd2NameHash.Of(name);
+            var slots = info.NameHashes.Select((h,i) => (h,i)).Where(x => x.h == hash).ToArray();
+            return slots.Length == 1 ? Hd2RigReader.FromHd2RowVector(info.Matrices[slots[0].i].Values).Origin.Z : null;
+        }
+        if (Height("chest") is not double chest) return default;
+        var span = Height("neck") - chest ?? (chest - Height("spine2")) ?? 0;
+        return double.IsFinite(span) && span > 0 ? new(chest, span) : default;
+    }
+}
+
 internal sealed record ChestPair(HashSet<int> Slots)
 {
     internal SharedChestSurface? Surface { get; init; }
     // Only accept paired, local influences. Spine weights span both sides,
     // while hanging strands extend up past the shoulder line.
-    internal static ChestPair Find(List<IasFitMesh> sections)
+    internal static ChestPair Find(List<IasFitMesh> sections, TorsoFrame frame)
     {
+        if (frame.Span <= 0) return new([]);
         var boxes = new Dictionary<int,(Vec3 Lo,Vec3 Hi)>();
         foreach (var mesh in sections)
         for (int i=0;i<mesh.Points.Length;i++)
         {
-            var p=mesh.Points[i];
+            var point = mesh.Points[i];
+            var p = new Vec3(point.X, point.Y, point.Z - frame.Base) * (1 / frame.Span);
             foreach (var (slot,w) in mesh.SkinData!.Weights[i])
             {
                 if (w <= .2) continue;
@@ -181,17 +210,17 @@ internal sealed record ChestPair(HashSet<int> Slots)
         var sides=boxes.Where(k =>
         {
             var (a,b)=k.Value;
-            return a.Z>1.30 && b.Z<1.60 && a.Y>-.01 && b.Y>.09 &&
-                Math.Max(Math.Abs(a.X),Math.Abs(b.X))<.19 && (a.X>-.025 || b.X<.025);
+            return a.Z>-.25 && b.Z<1.25 && a.Y>-.05 && b.Y>.40 &&
+                Math.Max(Math.Abs(a.X),Math.Abs(b.X))<.95 && (a.X>-.125 || b.X<.125);
         }).ToArray();
-        var anchors=sides.Where(k=>k.Value.Hi.Z-k.Value.Lo.Z>.065 && k.Value.Hi.Y-k.Value.Lo.Y>.045 &&
-            k.Value.Lo.Z<1.47 && k.Value.Hi.Z>1.42).ToArray();
+        var anchors=sides.Where(k=>k.Value.Hi.Z-k.Value.Lo.Z>.30 && k.Value.Hi.Y-k.Value.Lo.Y>.20 &&
+            k.Value.Lo.Z<.65 && k.Value.Hi.Z>.35).ToArray();
         var slots=new HashSet<int>();
         foreach(var (slot,(a,b)) in anchors)
         {
             if (!anchors.Any(k=>k.Key!=slot && (a.X+b.X)*(k.Value.Lo.X+k.Value.Hi.X)<0 &&
-                Math.Abs(a.X+k.Value.Hi.X)<.03 && Math.Abs(b.X+k.Value.Lo.X)<.03 &&
-                Math.Abs(a.Z-k.Value.Lo.Z)<.035 && Math.Abs(b.Y-k.Value.Hi.Y)<.035)) continue;
+                Math.Abs(a.X+k.Value.Hi.X)<.15 && Math.Abs(b.X+k.Value.Lo.X)<.15 &&
+                Math.Abs(a.Z-k.Value.Lo.Z)<.175 && Math.Abs(b.Y-k.Value.Hi.Y)<.175)) continue;
             slots.Add(slot);
             foreach(var (child,(lo,hi)) in sides)
                 if (lo.X>=a.X && hi.X<=b.X && lo.Z>=a.Z && hi.Z<=b.Z && lo.Y>=a.Y && hi.Y<=b.Y)
@@ -221,7 +250,7 @@ public static class IasBodyPreview
     {
         // Use a robust front envelope to ignore isolated accessories and loose vertices.
         var slices = model.Meshes.SelectMany(m => m.Points.Where((_,i)=>m.ChestInfluence(i)>.4))
-            .Where(p => Math.Abs(p.X) is > .04 and < .115 && p.Z is >= 1.34 and < 1.54)
+            .Where(p => Math.Abs(p.X) > 1e-6)
             .GroupBy(p => (int)(p.Z * 50))
             .Where(g => g.Count() >= 20)
             .ToDictionary(g => g.Key, g => g.Select(p => p.Y).Order().ElementAt(g.Count() * 19 / 20));

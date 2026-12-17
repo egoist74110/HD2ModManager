@@ -14,6 +14,41 @@ internal static class IasAutoPhysics
 	private sealed record Unit(JsonNode Row, PatchPhysicsInput Input, AnalyzedUnit Analysis, string Identity);
 	private sealed record Edit(Unit Unit, IasAutoEdit Result, UnitMeshModel Model, AnalysisUnit Geometry);
 
+	internal static Dictionary<uint, string> BoneNames(IEnumerable<(uint Hash, string Name)> nodes)
+	{
+		var names = new Dictionary<uint, string>();
+		foreach (var (hash, name) in nodes)
+		{
+			if (!names.TryAdd(hash, name) && names[hash] != name)
+				throw new InvalidDataException($"骨骼哈希 {hash:x8} 对应多个名称，跳过自动补链。");
+		}
+		return names;
+	}
+
+	// The authoring format uses the first driven bone as the chain name and
+	// forbids shared driven joints. Only coalesce equivalent definitions.
+	internal static bool TryMergeChains(IEnumerable<IasAutoChain> input, out IasAutoChain[] chains)
+	{
+		chains = [];
+		var claimed = new HashSet<string>(StringComparer.Ordinal);
+		var unique = new List<IasAutoChain>();
+		foreach (var group in input.GroupBy(c => c.Bones[0], StringComparer.Ordinal))
+		{
+			var chain = group.First();
+			if (group.Skip(1).Any(c => !c.Bones.SequenceEqual(chain.Bones) ||
+				!c.Radii.SequenceEqual(chain.Radii) || c.Angle != chain.Angle || c.Category != chain.Category ||
+				c.HeadGuide != chain.HeadGuide || c.UpperHair != chain.UpperHair ||
+				c.FittedGuide != chain.FittedGuide || c.SupportedHair != chain.SupportedHair ||
+				c.ExistingSkin != chain.ExistingSkin || c.Column != chain.Column ||
+				!c.StripPoints.SequenceEqual(chain.StripPoints) || !c.GuidePoints.SequenceEqual(chain.GuidePoints) ||
+				!c.GuideDirections.SequenceEqual(chain.GuideDirections))) return false;
+			if (chain.Bones.Any(b => !claimed.Add(b))) return false;
+			unique.Add(chain);
+		}
+		chains = unique.ToArray();
+		return true;
+	}
+
 	internal static async Task<IasAutoPhysicsResult> ApplyAsync(string input, string raw, string boneHash, bool vpk, CancellationToken ct)
 	{
 		var manifestPath = Path.Combine(raw, "authored_manifest.json");
@@ -64,9 +99,18 @@ internal static class IasAutoPhysics
 					var toc = await File.ReadAllBytesAsync(tocPath, ct).ConfigureAwait(false);
 					var gpu = await File.ReadAllBytesAsync(String(row, "gpuPath"), ct).ConfigureAwait(false);
 					var model = new UnitMeshReader().Read(toc, gpu);
-					var names = row["snapshotNodes"]!.AsArray().OfType<JsonObject>()
-						.GroupBy(node => node["name_hash"]!.GetValue<uint>())
-						.ToDictionary(group => group.Key, group => String(group.First(), "name"));
+					Dictionary<uint, string> names;
+					try
+					{
+						names = BoneNames(row["snapshotNodes"]!.AsArray().OfType<JsonObject>()
+							.Select(node => (node["name_hash"]!.GetValue<uint>(), String(node, "name"))));
+					}
+					catch (InvalidDataException error)
+					{
+						skipped.Add(new(asset, error.Message));
+						units[domain].Clear();
+						break;
+					}
 					var identity = $"{domain}/{slot}/{(vpk || domain == "helmet" ? "" : sourceId)}";
 					var geometry = GeometryInputs.Patch(identity, model, names);
 					var original = originalUnits.GetValueOrDefault(sourceId);
@@ -110,6 +154,7 @@ internal static class IasAutoPhysics
 		var reserved = units.Values.SelectMany(rows => rows.SelectMany(row => row.Input.Model.TransformInfo.NameHashes)).ToHashSet();
 		foreach (var (domain, rows) in units)
 		{
+			if (rows.Count == 0) continue;
 			var edits = new List<Edit>();
 			var guideBudget = domain == "body" ? SharedGuideBudget(rows, shared) : 256;
 			foreach (var unit in rows)
@@ -119,8 +164,18 @@ internal static class IasAutoPhysics
 					unit.Row["extraBones"]?.AsArray().Select(b => b!.GetValue<string>()).ToHashSet(StringComparer.Ordinal));
 				if (result is null) continue;
 				var updated = new UnitMeshReader().Read(result.Write.TocData, result.Write.GpuData);
-				var names = unit.Input.Geometry.Bones.ToDictionary(b => b.Hash!.Value, b => b.Name);
-				foreach (var bone in result.Chains.SelectMany(chain => chain.Bones)) names[Hd2NameHash.Of(bone)] = bone;
+				Dictionary<uint, string> names;
+				try
+				{
+					names = BoneNames(unit.Input.Geometry.Bones.Select(b => (b.Hash!.Value, b.Name))
+						.Concat(result.Chains.SelectMany(chain => chain.Bones).Select(name => (Hd2NameHash.Of(name), name))));
+				}
+				catch (InvalidDataException error)
+				{
+					skipped.Add(new(domain, error.Message));
+					edits.Clear();
+					break;
+				}
 				var geometry = GeometryInputs.Patch(unit.Identity, updated, names);
 				var weighted = WeightedNames(geometry);
 				var liveChains = result.Chains.Where(c => c.Bones[..^1].Any(weighted.Contains)).ToArray();
@@ -140,7 +195,11 @@ internal static class IasAutoPhysics
 				skipped.Add(new(domain, "官方头盔编译要求各变体提供同一套物理链，当前变体不一致。"));
 				continue;
 			}
-			var chains = edits.SelectMany(edit => edit.Result.Chains).DistinctBy(chain => chain.Bones[0]).ToArray();
+			if (!TryMergeChains(edits.SelectMany(edit => edit.Result.Chains), out var chains))
+			{
+				skipped.Add(new(domain, "自动物理链的骨骼或参数冲突，保留该部位的原始配置。"));
+				continue;
+			}
 			var colliders = IasAutoPhysicsPresets.BodyColliders(units["body"].Select(u => (u.Input.Geometry, u.Analysis)).ToArray(),
 				edits.Select(e => e.Unit.Input.Geometry).ToArray(),
 				chains.Any(chain => chain.StripPoints.Length != 0 || chain.GuidePoints.Length != 0),

@@ -7,7 +7,8 @@ namespace HD2ModCore.Ias;
 public sealed partial class IasDeploymentService
 {
 	public Task DeployOfficialBootstrapAsync(string package,
-		Func<LibrarySnapshot, Profile, CancellationToken, Task<bool>> useMdl, CancellationToken token) =>
+		Func<LibrarySnapshot, Profile, CancellationToken, Task<bool>> useMdl, CancellationToken token,
+		ICollection<string>? warnings = null) =>
 		ChangeAsync(async (tx, snapshot) =>
 		{
 			var profile = RequireActive(snapshot);
@@ -26,7 +27,32 @@ public sealed partial class IasDeploymentService
 			{
 				var component = FirstPersonPackage(package);
 				if (!File.Exists(component) || !await MatchesPackageAsync(next, fp, component, token).ConfigureAwait(false))
-					next = DetachFirstPerson(next, fp);
+				{
+					next = DetachComponent(next, fp);
+					warnings?.Add("当前客户端未提供相同的第一人称组件，已在各配置中停用。");
+				}
+			}
+			if (ManagedStock(next) is { } stock && next.Profiles.Any(p => p.Entries.Any(e => e.NodeId == stock)))
+			{
+				// Compare only this component. A new bootstrap alone need not invalidate it.
+				var compatible = false;
+				try
+				{
+					if (HasStockAssets(package))
+					{
+						var component = await ExportStockAsync(package, tx.Work, token).ConfigureAwait(false);
+						compatible = await MatchesPackageAsync(next, stock, component, token).ConfigureAwait(false);
+					}
+				}
+				catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
+				{
+					IasTiming.Record($"无法核对老 Mod 幻化组件，已停用：{e.Message}", TimeSpan.Zero);
+				}
+				if (!compatible)
+				{
+					next = DetachComponent(next, stock);
+					warnings?.Add("无法匹配当前客户端的老 Mod 幻化组件，已在各配置中停用。原包仍在模组库，F4 不再显示这些外观。");
+				}
 			}
 			tx.CaptureManagedModRegistration();
 			Write(At("library/managed-mod.json"), root.Value);

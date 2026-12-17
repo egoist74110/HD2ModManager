@@ -197,7 +197,27 @@ public sealed class StaticHumanoidBindingTests
 		Near(weaponWrist, points[count + 5]);
 	}
 
-	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false, bool longSkirt = false, double armDepth = 0)
+	[Theory]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public void RearLayerOrFlaredSkirtDoesNotMoveShouldersIntoSleeves(bool panel, bool skirt)
+	{
+		var mesh = Humanoid(.22, rearPanel: panel, flaredSkirt: skirt);
+		var character = StaticHumanoidBinder.Bind("panel", mesh, ["cloth"]);
+		var model = character.Model;
+		foreach (var side in new[] { "L", "R" })
+		{
+			var shoulder = model.Bones.Single(b => b.Name == $"ValveBiped.Bip01_{side}_UpperArm").WorldOrigin;
+			Assert.InRange(Math.Abs(shoulder.X), .18, .26);
+			Assert.InRange(Math.Abs(shoulder.Y), 0, .01);
+		}
+		foreach (var vertex in character.Geometry.Vertices.TakeLast(16))
+			Assert.EndsWith("_Head1", model.Bones[vertex.Weight0.BoneIndex].Name);
+		foreach (var vertex in character.Geometry.Vertices.TakeLast(24).Take(8))
+			Assert.All(vertex.Influences(), weight => Assert.Contains("Spine", model.Bones[weight.BoneIndex].Name));
+	}
+
+	private static SourceGeometry Humanoid(double armDrop, bool addTail = false, bool backLayer = false, bool longSkirt = false, double armDepth = 0, bool rearPanel = false, bool flaredSkirt = false)
 	{
 		var vertices = new List<SourceVertex>();
 		var triangles = new List<SourceTriangle>();
@@ -216,7 +236,8 @@ public sealed class StaticHumanoidBindingTests
 			for (int i = 0; i < faces.Length; i += 3)
 				triangles.Add(new(start + faces[i], start + faces[i + 1], start + faces[i + 2], 0));
 		}
-		Box(-.21, .21, .14, .76, 1.45);
+		Box(-.21, .21, .14, flaredSkirt ? 1.06 : .76, 1.45);
+		if (flaredSkirt) Box(-.35, .35, .17, .76, 1.07);
 		Box(-.115, .115, .10, 1.41, 1.8);
 		Box(.06, .20, .08, 0, .80);
 		Box(-.20, -.06, .08, 0, .80);
@@ -225,6 +246,13 @@ public sealed class StaticHumanoidBindingTests
 		if (addTail) Box(.32, .48, .06, .38, .83, depth: .15);
 		if (longSkirt) Box(-.38, .38, .22, .23, .98);
 		if (backLayer) Box(-.62, .62, .06, .86, 1.50, depth: .24);
+		if (rearPanel) Box(-.36, .36, .04, .90, 1.30, depth: .27);
+		if (rearPanel || flaredSkirt)
+		{
+			Box(.10, .19, .01, 1.23, 1.30, depth: -.14);
+			Box(.05, .09, .01, 1.10, 1.63, depth: .16);
+			Box(.05, .09, .01, .99, 1.095, depth: .16);
+		}
 		return new(vertices, triangles, [new("human", "mesh", 0, vertices.Count, 0, triangles.Count)]);
 	}
 }

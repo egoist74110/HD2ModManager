@@ -93,6 +93,8 @@ internal static class IasLibraryScan
 	}
 
 	private static bool IsRevisionFile(string file) => IasPackageDetector.IsPatch(file) || IsCompanionFile(file) ||
+		file.EndsWith(".hd2morph", StringComparison.OrdinalIgnoreCase) ||
+		Path.GetFileName(file).Equals("ias_morph.json", StringComparison.OrdinalIgnoreCase) ||
 		Path.GetFileName(file).Equals("manifest.json", StringComparison.OrdinalIgnoreCase) ||
 		Path.GetExtension(file) is ".rigbin" or ".hd2phys" or ".hd2shared";
 

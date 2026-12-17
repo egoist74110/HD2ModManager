@@ -27,6 +27,18 @@ try
 		});
 		response = new(true, adaptationWarning);
 	}
+	else if (request.Command == "export-official-stock")
+		response = await OfficialRoleConverter.WithClientAsync(request, client =>
+		{
+			var type = client.GetType("IAS.PatchClient.StockAppearancePackage");
+			const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
+			var export = type?.GetMethod("Export", flags, null,
+				[typeof(string), typeof(DateTimeOffset), typeof(bool), typeof(CancellationToken)], null);
+			if (export?.ReturnType != typeof(void) || type?.GetProperty("Available", flags)?.GetValue(null) is not true)
+				throw new InvalidOperationException("当前 IAS 客户端未提供兼容的注入幻化包导出接口。");
+			export.Invoke(null, [request.Export, DateTimeOffset.Now, false, CancellationToken.None]);
+			return Task.FromResult(new IasWorkerResponse(true));
+		});
 	else if (request.Command == "inspect-official-inputs")
 		response = new(true, JsonSerializer.Serialize(await OfficialRoleConverter.InspectAsync(request)));
 	else if (request.Command.StartsWith("official-graphics-", StringComparison.Ordinal))

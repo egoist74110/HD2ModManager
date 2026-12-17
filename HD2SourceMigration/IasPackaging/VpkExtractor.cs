@@ -361,8 +361,9 @@ internal static class VpkExtractor
 			warnings.Add($"模型超出 IAS 的 256 骨上限，已减少 {collapsedExtras} 根附属骨，保留主骨架和网格，合并权重后重试。");
 		else if (fitBoneBudget && skirtDiagnostic is null)
 			warnings.Add("模型超出 IAS 的 256 骨上限，使用必要的物理链末端节点重新打包。");
-		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code == "PMX_TEXTURE_MISSING")
-			.Select(diagnostic => diagnostic.Message));
+		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code is "PMX_TEXTURE_MISSING" or "GLB_FINGERS_UNRESOLVED")
+			.Select(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED"
+				? $"[{diagnostic.Code}] {diagnostic.Message}" : diagnostic.Message));
 		var switchPaths = switches.Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		var materialLayers = materialVpks.Where(path => !switchPaths.Contains(Path.GetFullPath(path))
 			&& !path.Equals(vpkPath, StringComparison.OrdinalIgnoreCase))

@@ -182,7 +182,8 @@ public sealed partial class IasDeploymentService
 			{
 				suspended = entries.Where(roles.Contains).Select(id => id.Value).ToArray();
 				var firstPerson = ManagedFirstPerson(snapshot);
-				result = entries.Where(id => id != bootstrap && id != firstPerson && !roles.Contains(id));
+				var stock = ManagedStock(snapshot);
+				result = entries.Where(id => id != bootstrap && id != firstPerson && id != stock && !roles.Contains(id));
 			}
 			return Task.FromResult((SetEntries(snapshot, profile, result), true));
 		}, token, captureRuntime: false).ConfigureAwait(false);
@@ -199,9 +200,10 @@ public sealed partial class IasDeploymentService
 			if (FindOfficialBootstrap(snapshot) is not { } bootstrap) return Task.FromResult((snapshot, false));
 			var roles = ConvertedRoles(snapshot).Select(item => item.Node.Id).ToHashSet();
 			var firstPerson = ManagedFirstPerson(snapshot);
-			var deploy = Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap || entry.NodeId == firstPerson || roles.Contains(entry.NodeId)) == true;
+			var deploy = StockEnabled(snapshot) || Active(snapshot)?.Entries.Any(entry => entry.NodeId == bootstrap || entry.NodeId == firstPerson || roles.Contains(entry.NodeId)) == true;
 			var next = tx.RemoveMods(snapshot, [bootstrap.Value]);
-			if (firstPerson is { } fp) next = DetachFirstPerson(next, fp);
+			if (firstPerson is { } fp) next = DetachComponent(next, fp);
+			if (ManagedStock(next) is { } stock) next = DetachComponent(next, stock);
 			foreach (var profile in next.Profiles.ToArray())
 			{
 				if (profile.Entries.Any(entry => roles.Contains(entry.NodeId)))

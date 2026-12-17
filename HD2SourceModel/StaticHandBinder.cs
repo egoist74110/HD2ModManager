@@ -11,6 +11,25 @@ internal static class StaticHandBinder
 	private sealed record Branch(int[] Sites, Vec3 Root, Vec3 Tip);
 	private sealed record HandRegion(int Component, int[] Sites, double Reach, Branch[] Branches);
 
+	internal static Vec3[][]? BindWithWristRecovery(
+		Vec3[] points, IReadOnlyList<SourceTriangle> triangles, SourceVertex[] skinned,
+		int handBone, int firstFingerBone, Vec3 elbow, Vec3 wrist, out Vec3 surfaceWrist, out bool recovered)
+	{
+		// Sleeves or extended nails can put the silhouette wrist inside the palm.
+		// Failed attempts leave skin unchanged. Always prefer the original fit.
+		foreach (var retreat in new[] { 0d, .16, .08, .24 })
+		{
+			var candidate = wrist + (elbow - wrist) * retreat;
+			var digits = Bind(points, triangles, skinned, handBone, firstFingerBone, elbow, candidate, out surfaceWrist);
+			if (digits is null) continue;
+			recovered = retreat > 0;
+			return digits;
+		}
+		surfaceWrist = wrist;
+		recovered = false;
+		return null;
+	}
+
 	internal static Vec3[][]? Bind(
 		Vec3[] points, IReadOnlyList<SourceTriangle> triangles, SourceVertex[] skinned,
 		int handBone, int firstFingerBone, Vec3 elbow, Vec3 wrist, out Vec3 surfaceWrist)
@@ -128,6 +147,38 @@ internal static class StaticHandBinder
 			var palmBlend = SmoothStep(samples[i].Along / (.34 * reach)) * cuffBlend;
 			var palmVertex = MixWeights(old, handBone, handBone, 1, palmBlend);
 			skinned[vertex] = Blend(palmVertex, progress, handBone, start, boundary * wristBlend * cuffBlend * shaftBlend);
+		}
+		// Separate nail shells cannot be reached along edges of the palm. Only
+		// transfer small, unambiguous islands attached to a single distal segment.
+		foreach (var island in Enumerable.Range(0, count)
+			.Where(i => component[i] >= 0 && component[i] != handComponent)
+			.GroupBy(i => component[i]))
+		{
+			var region = island.ToArray();
+			var center = Centre(region, sites);
+			var nearest = chains.Select((chain, finger) => (finger, gap: Vec3.Distance(center, chain[^1])))
+				.OrderBy(pair => pair.gap).ToArray();
+			var (digit, gap) = nearest[0];
+			if (gap > .14 * reach || nearest[1].gap < gap * 1.15 ||
+				region.Any(i => Vec3.Distance(sites[i], center) > .15 * reach)) continue;
+			var chain = chains[digit];
+			// A long nail can extend beyond the tip. Require contact at its base,
+			// then test the overhang against the distal axis, not the endpoint.
+			var axis = (chain[^1] - chain[^2]).Normalized();
+			if (!region.Any(i => Vec3.Distance(sites[i], chain[^1]) < .08 * reach) ||
+				region.Any(i => FingerProgress(sites[i], chain, out _) < .55 ||
+					Vec3.Cross(sites[i] - chain[^1], axis).Length > .105 * reach))
+				continue;
+			foreach (var i in region) assignments[i] = (digit, double.PositiveInfinity);
+		}
+		for (var i = 0; i < samples.Count; i++)
+		{
+			var site = ids[i];
+			if (component[site] == handComponent || assignments[site].Finger < 0) continue;
+			var digit = assignments[site].Finger;
+			var index = samples[i].Vertex;
+			var distal = firstFingerBone + digit * JointsPerFinger + 2;
+			skinned[index] = skinned[index] with { Weight0 = new(distal, 1), Weight1 = default, Weight2 = default };
 		}
 		return chains;
 

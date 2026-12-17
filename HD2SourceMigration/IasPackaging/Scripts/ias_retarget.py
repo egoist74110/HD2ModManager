@@ -271,6 +271,8 @@ class Pair:
         self.catalog = catalog
         self.main = source / 'main'
         self.companion = source / 'companion'
+        require(not (self.companion / 'ias_morph.json').exists(),
+                '角色包含形态键，换甲可能破坏表情绑定，已取消换甲。')
         manifest_path = self.main / 'manifest.json'
         self.manifest = load(manifest_path) if manifest_path.is_file() else None
         author = self.manifest.get('Author') if isinstance(self.manifest, dict) else None
@@ -288,8 +290,9 @@ class Pair:
             files = {}
             for entry in member['files']:
                 path = entry['path']
+                require(not path.lower().endswith('.hd2morph'), '角色包含形态键，换甲可能破坏表情绑定，已取消换甲。')
                 require(path.startswith(RIG) and runtime_group.LEAF.fullmatch(path[len(RIG):]) and
-                        path.lower() not in self.files and not path.endswith('.hd2morph'), '存在重复路径或不支持的 Morph 配套')
+                        path.lower() not in self.files, '配套路径无效或重复')
                 data = (self.companion / path).read_bytes()
                 require(sha(data) == entry['sha256'], '原配套组 SHA 不符')
                 files[path] = data

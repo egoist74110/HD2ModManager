@@ -46,7 +46,9 @@ def check_worker():
     sample = {(1, 2): (b"toc", b"gpu", b"stream"), (3, 2): (b"empty", b"", b"")}
     try:
         roundtrip = decode(*encode(sample))
-    except (ImportError, ValueError, TypeError) as error:
+    except ImportError as error:
+        raise ValueError(f"IAS Worker 的 Python 模块加载失败：{error}") from error
+    except (ValueError, TypeError) as error:
         raise ValueError(f"当前 IAS Worker 的 patch 接口不兼容：{error}") from error
     if roundtrip != sample:
         raise ValueError("当前 IAS Worker 不能回读写出的 TOC、GPU 或 stream")

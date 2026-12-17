@@ -84,6 +84,33 @@ public sealed class AutoPhysicsTests
 	}
 
 	[Fact]
+	public void SeparatedLeftAndRightLocksHaveIndependentRegions()
+	{
+		var left = Ring("left", 0, 6, 0.05f, 0.04f, 1.84f, 1.20f, across: -0.09f);
+		var right = Ring("right", 0, 6, 0.05f, 0.04f, 1.84f, 1.20f, across: 0.09f);
+		var parts = PartAnalysis.Analyze(Unit(left, right));
+		Assert.Equal(2, parts.Count(part => part.Category == PartCategory.LongHair));
+	}
+
+	[Fact]
+	public void HeadBoundTuftFollowsOnlyTheTouchingShaft()
+	{
+		var shaft = Ring("strand", 0, 6, .04f, .03f, 1.80f, 1.10f, .12f, -.20f);
+		foreach (var (bone, gap, expected) in new[] { (6, .01f, 96), (5, .01f, 48), (6, .10f, 48) })
+		{
+			var tuft = Ring("end", 0, bone, .04f, .03f, 1.10f - gap, .85f, .12f, -.20f);
+			var n = shaft.Vertices.Count;
+			var mesh = shaft with
+			{
+				Vertices = [.. shaft.Vertices, .. tuft.Vertices],
+				Triangles = [.. shaft.Triangles, .. tuft.Triangles.Select(t => new AnalysisTriangle(t.A+n, t.B+n, t.C+n))]
+			};
+			var part = Assert.Single(PartAnalysis.Analyze(Unit(mesh), detectMixedHair: true), p => p.Category == PartCategory.LongHair);
+			Assert.Equal(expected, Assert.Single(part.Lods).Vertices);
+		}
+	}
+
+	[Fact]
 	public void AdjacentDisconnectedStrandsIncludingSeamsMergeBeforeCoverage()
 	{
 		var a = Ring("a", 0, 6, 0.10f, 0.04f, 1.84f, 1.20f, across: -0.10f);

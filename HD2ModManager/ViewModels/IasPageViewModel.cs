@@ -178,6 +178,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RepairGraphicsCommand = new(_ => RunOperationAsync(_service.InstallOrUpdateAsync), _ => CanWrite && IsReady && ShowGraphicsRepair);
         RedeployLoaderCommand = new(_ => RedeployLoaderAsync(), _ => CanWrite && ShowRedeploy);
         ToggleFirstPersonCommand = new(_ => ToggleFirstPersonAsync(), _ => CanToggleFirstPerson);
+        ToggleStockCommand = new(_ => ToggleStockAsync(), _ => CanToggleStock);
         InstallGraphicsCommand = new(_ => InstallGraphicsAsync(), _ => CanEditGraphics && (!GfxInstalled || GfxDirty));
         ToggleGfxEnabledCommand = new(_ => SetGraphicsEnabledAsync(!GfxEnabled), _ => CanEditGraphics && GfxInstalled);
         UninstallGraphicsCommand = new(_ => UninstallGraphicsAsync(), _ => CanEditGraphics && (GfxInstalled || OfficialGraphics?.PackInLibrary == true));
@@ -223,6 +224,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand RepairGraphicsCommand { get; }
     public AsyncRelayCommand RedeployLoaderCommand { get; }
     public AsyncRelayCommand ToggleFirstPersonCommand { get; }
+    public AsyncRelayCommand ToggleStockCommand { get; }
     public AsyncRelayCommand InstallGraphicsCommand { get; }
     public AsyncRelayCommand ToggleGfxEnabledCommand { get; }
     public AsyncRelayCommand UninstallGraphicsCommand { get; }
@@ -263,9 +265,25 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public string? BootstrapWarning => _status.OfficialComponents?.BootstrapWarning;
     public bool ShowBootstrapWarning => BootstrapWarning is not null;
     public bool FirstPersonEnabled => _status.OfficialComponents?.FirstPersonEnabled == true;
-    public bool ShowFirstPerson => FirstPersonEnabled || _status.OfficialComponents?.FirstPersonAvailable == true;
+    public bool ShowFirstPerson => _status.OfficialComponents?.FirstPersonAvailable == true;
     private bool CanToggleFirstPerson => CanWrite && ShowFirstPerson &&
         (FirstPersonEnabled || (IsReady && !ShowBootstrapWarning));
+
+    public bool StockEnabled => _status.OfficialComponents?.StockEnabled == true;
+    public bool ShowStock => _status.OfficialComponents?.StockAvailable == true;
+    private bool CanToggleStock => CanWrite && ShowStock && (StockEnabled || (IsReady && !ShowBootstrapWarning));
+
+    internal Task ToggleStockAsync()
+    {
+        if (!CanToggleStock) return Task.CompletedTask;
+        var enable = !StockEnabled;
+        return RunExclusiveAsync(async () =>
+        {
+            if (enable && !_dialogs.Confirm(new("启用老 Mod 免转换幻化？",
+                "官方警告：此组件采用注入方式，可能导致游戏账号被封禁。\n\n将调用本机 IAS 客户端生成组件并部署到当前配置。普通护甲原包改在模组库启用，不再转换成 IAS 角色。已有角色保持不变。", "了解风险并启用")).HasValue) return;
+            if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetStockAsync(enable, progress, ct));
+        });
+    }
 
     internal Task ToggleFirstPersonAsync()
     {
@@ -410,9 +428,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public double DropHeight => Characters.Count == 0 ? 180 : 72;
     public bool IsWindowDropHighlighted => _windowDropHint is not null;
     public string DropText => _windowDropHint ?? DropStatusText;
+    public string DropHelp => StockEnabled && ShowStock
+        ? "在模组库启用原包并部署，重启游戏后按 F4 选择。切换到不支持幻化的版本后，原包保留，F4 外观不可用。"
+        : "IAS Mod 直接安装，普通护甲 Mod 和源模型先转成 IAS 再安装";
     private string DropStatusText => _status.Kind == IasStatusKind.Checking ? "正在检查 IAS 状态…"
         : GameRunning ? GameRunningNotice
-        : IsReady ? IsBusy ? "IAS 正在处理，可以继续拖入排队" : DropPrompt
+        : IsReady ? IsBusy ? "IAS 正在处理，可以继续拖入排队" : StockEnabled && ShowStock
+            ? "普通护甲拖入后只导入模组库，IAS 包和源模型照常处理"
+            : DropPrompt
         : IsDisabledInProfile ? "先打开 IAS" : _status.Kind switch
     {
         IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
@@ -585,7 +608,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var warning = release.Version == IasInstallerUpdateService.ReferenceVersion ? "" :
             $"管理器按 IAS {IasInstallerUpdateService.ReferenceVersion} 适配，所选版本的角色转换和游戏内表现可能有差异。";
         if (!_dialogs.Confirm(new($"切换至 IAS {release.Version}？",
-            $"将安装官方客户端并替换共用引导包。各配置中不兼容的 IAS 第一人称组件将停用。{warning}", "安装并部署")).HasValue ||
+            $"将安装官方客户端并替换共用引导包。各配置中不兼容的第一人称和老 Mod 幻化组件将停用。普通护甲原包仍在模组库，幻化停用后 F4 不再显示这些外观。{warning}", "安装并部署")).HasValue ||
             !CanSwitchVersion || SelectedRelease != release) return;
         VersionsOpen = false;
         NotifyState();
@@ -718,7 +741,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
         var accept = CanAcceptDrop && _hoverHasSupportedFile;
         SetWindowDropHint(!CanAcceptDrop ? DropStatusText
-            : !accept ? "不支持这些文件" : "松开后加入 IAS 队列");
+            : !accept ? "不支持这些文件" : StockEnabled && ShowStock
+                ? "松开后识别文件。普通护甲只导入模组库，不转为 IAS 角色。"
+                : "松开后加入 IAS 队列");
         return accept;
     }
 
@@ -1481,6 +1506,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RepairGraphicsCommand.RaiseCanExecuteChanged();
         RedeployLoaderCommand.RaiseCanExecuteChanged();
         ToggleFirstPersonCommand.RaiseCanExecuteChanged();
+        ToggleStockCommand.RaiseCanExecuteChanged();
         InstallGraphicsCommand.RaiseCanExecuteChanged();
         ToggleGfxEnabledCommand.RaiseCanExecuteChanged();
         UninstallGraphicsCommand.RaiseCanExecuteChanged();

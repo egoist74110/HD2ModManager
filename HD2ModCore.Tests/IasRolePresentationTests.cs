@@ -11,6 +11,31 @@ namespace HD2ModCore.Tests;
 public class IasRolePresentationTests(ITestOutputHelper output)
 {
 	[Fact]
+	public void MorphMetadataIsDistinctFromAnAppearanceName()
+	{
+		Assert.True(IasDeploymentService.HasMorphModel("local model={[\"schema\"]=1,[\"morph\"]={[\"version\"]=3}}"u8));
+		Assert.True(IasDeploymentService.HasMorphModel("local model={[\"backend\"]=\"native_vertex_morph_v1\"}"u8));
+		Assert.False(IasDeploymentService.HasMorphModel("local model={[\"name\"]=\"morph\"}"u8));
+	}
+
+	[Theory]
+	[InlineData("face.HD2MORPH")]
+	[InlineData("ias_morph.json")]
+	public void MorphSidecarsInvalidateLibraryRevision(string name)
+	{
+		var dir = Directory.CreateTempSubdirectory();
+		try
+		{
+			var file = Path.Combine(dir.FullName, name);
+			File.WriteAllText(file, "before");
+			var before = IasLibraryScan.Revision(dir.FullName, [file], default);
+			File.WriteAllText(file, "after");
+			Assert.NotEqual(before, IasLibraryScan.Revision(dir.FullName, [file], default));
+		}
+		finally { dir.Delete(true); }
+	}
+
+	[Fact]
 	public void OrdinaryOwnerRequiresNativeReplacementAndLegacyRig()
 	{
 		Assert.True(IasDeploymentService.HasOrdinaryModel("local model={[\"schema\"]=1,[\"rig\"]=\"legacy\",[\"model\"]={[\"id\"]=\"ordinary_0123\",[\"ordinaryReplacement\"]=true}}"u8));

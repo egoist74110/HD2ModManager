@@ -65,7 +65,7 @@ public sealed class IasPackagingService
 		IProgress<string>? progress, CancellationToken ct)
 	{
 		var warnings = new List<string>();
-		string? staging = null;
+		IasPackagingWorkspace? workspace = null;
 		string? output = null;
 		string? name = null;
 		Guid? id = null;
@@ -155,7 +155,8 @@ public sealed class IasPackagingService
 			// 同卷暂存，整目录发布。并发创建同名目标时，Directory.Move 会保留已有目录。
 			var parent = Path.GetDirectoryName(destination)
 				?? throw new ArgumentException("输出目录必须有父目录。");
-			staging = Directory.CreateDirectory(Path.Combine(parent, ".ias-pack-" + Guid.NewGuid().ToString("N"))).FullName;
+			workspace = new IasPackagingWorkspace(parent, warnings);
+			var staging = workspace.Staging;
 			var raw = Path.Combine(staging, "raw");
 			var packaged = Path.Combine(staging, "output");
 			Func<string, IasBudgetPass, Task<IReadOnlyList<string>>> extractSource;
@@ -221,7 +222,7 @@ public sealed class IasPackagingService
 							() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
 					progress?.Report("正在生成 IAS 主包与配套包。");
 					warnings.AddRange(await timing.MeasureAsync("Python 打包",
-						() => PackageAsync(tools, script, attemptDirectory, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
+						() => PackageAsync(tools, workspace, script, attemptDirectory, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
 						.ConfigureAwait(false));
 					break;
 				}
@@ -231,7 +232,7 @@ public sealed class IasPackagingService
 					pass = pass == IasBudgetPass.Original && error.RuntimeOverflow
 						? IasBudgetPass.Runtime : IasBudgetPass.Conservative;
 					progress?.Report(pass == IasBudgetPass.Runtime ? "正在按各部位的运行时骨骼需求重新打包。" : "正在按保守骨骼预算重新打包。");
-					attemptDirectory = Directory.CreateDirectory(Path.Combine(staging, $"bone-budget-{pass}")).FullName;
+					attemptDirectory = workspace.Attempt(pass);
 					raw = Path.Combine(attemptDirectory, "raw");
 					packaged = Path.Combine(attemptDirectory, "output");
 					warnings.RemoveRange(sourceWarningStart, warnings.Count - sourceWarningStart);
@@ -254,14 +255,7 @@ public sealed class IasPackagingService
 		}
 		finally
 		{
-			if (staging is not null)
-			{
-				try { Directory.Delete(staging, recursive: true); }
-				catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-				{
-					warnings.Add($"清理 IAS 暂存目录失败：{staging}。{error.Message}");
-				}
-			}
+			workspace?.Dispose();
 		}
 
 		return new(output is null ? null : Path.Combine(output, MainFileName),
@@ -287,7 +281,7 @@ public sealed class IasPackagingService
 		}
 	}
 
-	private static async Task<IReadOnlyList<string>> PackageAsync(IasPackagingDependencies tools, string script,
+	private static async Task<IReadOnlyList<string>> PackageAsync(IasPackagingDependencies tools, IasPackagingWorkspace workspace, string script,
 		string staging, string raw, string output, Guid id, string name, IasPackagingOptions options,
 		PackagingTiming timing, Action<JsonElement> readCapacity, CancellationToken ct)
 	{
@@ -297,8 +291,7 @@ public sealed class IasPackagingService
 		var python = tools.PythonPath;
 		if (tools.WorkerArchive is { } worker)
 		{
-			generator = Path.Combine(staging, "worker");
-			System.IO.Compression.ZipFile.ExtractToDirectory(worker, generator);
+			generator = workspace.ExtractWorkerOnce(worker);
 			python = Path.Combine(generator, "runtime", "python.exe");
 		}
         python = await IasPreviewPython.ResolveAsync(false,ct,python).ConfigureAwait(false);

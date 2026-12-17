@@ -268,6 +268,12 @@
                                    Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     </WrapPanel>
 
+                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
+                        <CheckBox Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                  IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
+                        <TextBlock Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
+                                   Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </WrapPanel>
                     <Grid Margin="20,8,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -430,7 +436,7 @@
                         </Grid>
                         <StackPanel VerticalAlignment="Center" Margin="16">
                             <TextBlock Text="{Binding DropText}" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
-                            <TextBlock Text="IAS Mod 直接安装，普通护甲 Mod 和源模型先转成 IAS 再安装" Style="{StaticResource AppSupportingText}"
+                            <TextBlock Text="{Binding DropHelp}" Style="{StaticResource AppSupportingText}"
                                        TextAlignment="Center" TextWrapping="Wrap" Margin="0,3,0,0"
                                        Visibility="{Binding IsReady, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>

@@ -102,6 +102,13 @@ public static class PartAnalysis
 				if (used[j]) continue;
 				var separation = pieces[p].FreeBounds.Gap(regions[j].FreeBounds);
 				if (separation.Y > frame.Scale * MergeFreeHeightGap || separation.LengthSquared() > gap * gap) continue;
+				// 身体中线两侧有明确空隙的发束分别摆动。相接或跨中线的发片仍按原规则合并。
+				if (category == PartCategory.LongHair && separation.X > frame.NeckLength * 0.2f)
+				{
+					var a = pieces[p].FreeBounds;
+					var b = regions[j].FreeBounds;
+					if ((a.Max.X < 0 && b.Min.X > 0) || (b.Max.X < 0 && a.Min.X > 0)) continue;
+				}
 				used[j] = true;
 				pieces.Add(regions[j]);
 			}
@@ -398,14 +405,28 @@ public static class PartAnalysis
 				.Where(w => frame.Semantic[w.Bone] != w.Bone)
 				.GroupBy(w => w.Bone).Where(g => g.Sum(w => w.Weight) >= 0.08f * lower.Length)
 				.Select(g => g.Key).ToHashSet();
-			if (auxiliary.Count == 0) return area;
+			// Static meshes may have a disconnected tie and tuft. Require a narrow
+			// continuation at the distal seam, on the same side and fully head-bound.
+			var shaft = Bounds.Of(area, positions);
+			var headOnly = auxiliary.Count == 0;
+			if (headOnly && (shaft.Height < HairHighFall * neck ||
+				!area.All(i => Has(i, frame.Head)) || shaft.Min.X * shaft.Max.X <= 0)) return area;
+			bool MatchesEnd(int[] piece)
+			{
+				if (!headOnly)
+					return piece.Average(i => mesh.Vertices[i].Weights.Where(w => auxiliary.Contains(w.Bone)).Sum(w => w.Weight)) >= 0.16f;
+				var tip = Bounds.Of(piece, positions);
+				return MathF.Abs(tip.Max.Y - shaft.Min.Y) < .35f * neck &&
+					tip.Height <= 2 * neck && Math.Max(tip.Width, tip.Depth) < neck &&
+					piece.All(i => Has(i, frame.Head) && positions[i].X * shaft.Center.X > 0);
+			}
 			var radius = 0.18f * neck;
 			var nearby = new SeamLookup<int>(radius);
 			var connected = area.ToList();
 			foreach (var i in lower) nearby.Add(positions[i], i);
 			var pending = components.Where(piece => piece != area && !extensions.Contains(piece[0]) &&
 				piece.All(i => positions[i].Y < head.Y - HairRootBand * neck && positions[i].Z < head.Z - HairRootBand * neck) &&
-				piece.Average(i => mesh.Vertices[i].Weights.Where(w => auxiliary.Contains(w.Bone)).Sum(w => w.Weight)) >= 0.16f).ToList();
+				MatchesEnd(piece)).ToList();
 			for (var prior = 0; prior != connected.Count;)
 			{
 				prior = connected.Count;

@@ -26,6 +26,19 @@ public static class StaticHumanoidBinder
 		var center = (legs.Left.Middle + legs.Right.Middle) * .5;
 		var waist = Torso(sections, center, .57);
 		var layered = shinLegs is null || waist.Width > .46;
+		// A rear layer can overlap the skirt in projection without covering the legs.
+		// Follow the central contour up to the waist instead of measuring the combined silhouette.
+		HumanoidSections.Section Core(double z) => sections.ContoursAtHeight(z)
+			.Where(s => s.Low < center && s.High > center && s.Width is >= .08 and <= .46
+				&& s.Back - s.Front >= .045 && Math.Abs(s.Middle - center) < .025)
+			.OrderBy(s => s.Width).FirstOrDefault();
+		var lowerCore = layered ? default : Core(.57);
+		var upperCore = layered ? default : Core(.68);
+		var overlapping = lowerCore.Width > 0 && (waist.Back - lowerCore.Back > .04 ||
+			upperCore.Width > 0 && lowerCore.Width > 1.5 * upperCore.Width);
+		if (overlapping)
+			waist = new[] { lowerCore, Core(.61), Core(.65), upperCore }
+				.Where(s => s.Width > 0).MinBy(s => s.Width);
 		HumanoidDepthSlice[] planes = [];
 		if (layered)
 		{
@@ -61,8 +74,9 @@ public static class StaticHumanoidBinder
 		double hipZ = Math.Clamp(crotch + .075, .44, .59);
 		var kneeZ = layered ? FindKneeHeight(LegsAt, hipZ) : hipZ * .52;
 		double shoulderX = layered ? Math.Clamp(waist.Width * .35, .060, .16) : Math.Clamp(waist.Width * .50, .065, .16);
+		if (overlapping) shoulderX = Math.Clamp(waist.Width * .60, .065, .12);
 		ArmJoints LocateArm(int side) => layered ? LayeredArm(planes, center, shoulderX, side)
-			: Arm(points, sections, center, shoulderX, side);
+			: Arm(points, sections, center, shoulderX, side, overlapping);
 		var left = LocateArm(1);
 		var right = LocateArm(-1);
 		if (Math.Abs(left.Shoulder.Z - right.Shoulder.Z) > .09)
@@ -71,7 +85,8 @@ public static class StaticHumanoidBinder
 		var shoulderZ = (left.Shoulder.Z + right.Shoulder.Z) * .5;
 		var neckZ = Math.Clamp(shoulderZ + .045, .73, .89);
 		var headZ = Math.Min(.92, neckZ + .04);
-		Vec3 Trunk(double z) => new(center, layered && z < neckZ ? waist.Depth : Torso(sections, center, z).Depth, z);
+		Vec3 Trunk(double z) => new(center, layered && z < neckZ ? waist.Depth :
+			overlapping && Core(z) is { Width: > 0 } core ? core.Depth : Torso(sections, center, z).Depth, z);
 		var hip = Trunk(hipZ);
 		var lower = Trunk(hipZ + (shoulderZ - hipZ) * .25);
 		var middle = Trunk(hipZ + (shoulderZ - hipZ) * .53);
@@ -90,7 +105,7 @@ public static class StaticHumanoidBinder
 		var spine2 = Add("Spine2", spine, middle, chest);
 		var spine4 = Add("Spine4", spine2, chest, neck);
 		var cervical = Add("Neck1", spine4, neck, head);
-		Add("Head1", cervical, head, Trunk(.96));
+		var skull = Add("Head1", cervical, head, Trunk(.96));
 		var hands = new List<(int Side, int Bone, ArmJoints Arm)>();
 		foreach (var side in new[] { 1, -1 })
 		{
@@ -125,16 +140,18 @@ public static class StaticHumanoidBinder
 
 		var skinned = new SourceVertex[points.Length];
 		for (int i = 0; i < skinned.Length; i++)
-			skinned[i] = Skin(geometry.Vertices[i], points[i], center, bones);
+			skinned[i] = Skin(geometry.Vertices[i], points[i], center, bones, overlapping);
 		if (layered)
 			SurfaceSkinWeights.Apply(points, geometry.Triangles, skinned, bones.Select(b =>
 				new SurfaceSkinWeights.SurfaceBone(b.Name, b.Start, b.End)).ToArray());
 		LimitUpperLegCalfWeights(points, skinned, bones);
+		BindSeparateLayers(points, geometry, skinned, bones, skull, head, left, right, overlapping);
 		var diagnostics = new List<SourceModelDiagnostic>();
 		foreach (var (side, hand, arm) in hands)
 		{
-			var fingers = StaticHandBinder.Bind(points, geometry.Triangles, skinned, hand, bones.Count, arm.Elbow, arm.Wrist, out var wrist);
-			if (layered)
+			var fingers = StaticHandBinder.BindWithWristRecovery(points, geometry.Triangles, skinned,
+				hand, bones.Count, arm.Elbow, arm.Wrist, out var wrist, out var recovered);
+			if (layered || recovered)
 			{
 				// Keep surface ownership from the silhouette. Moving its seed bones can
 				// attach overlapping hair or ribbons to the arm during weight propagation.
@@ -393,6 +410,21 @@ public static class StaticHumanoidBinder
 		}
 	}
 
+	private static bool IsRearStrand(IGrouping<int, int> group, Vec3[] sites, Vec3 head)
+	{
+		// Normalized coordinates. Only disconnected narrow panels rooted behind the
+		// skull qualify. The nearest body bone at the free end is often a thigh.
+		if (group.Count() < 32) return false;
+		var delta = group.Select(i => sites[i] - head).ToArray();
+		var top = delta.Max(p => p.Z);
+		var length = top - delta.Min(p => p.Z);
+		if (top is < -.05 or > .035 || length < .14 || delta.Any(p => p.Y < .015 || p.Z < -.58) ||
+			delta.Max(p => p.X) - delta.Min(p => p.X) > Math.Min(.12, length * .42)) return false;
+		var roots = delta.Where(p => p.Z >= top - .018).ToArray();
+		return roots.Length >= 3 && roots.Average(p => p.Length) <= .105 &&
+			roots.Max(p => p.X) - roots.Min(p => p.X) <= .07;
+	}
+
 	// A frontal slice locates the limb but its fixed depth can pass along the
 	// front of the sleeve. Recover the axis from transverse mesh contours before
 	// supplying source joints to the shared arm fit.
@@ -469,7 +501,7 @@ public static class StaticHumanoidBinder
 		return chains.FirstOrDefault() ?? throw Unsupported("手臂角度超出 A/T 站姿范围");
 	}
 
-	private static ArmJoints Arm(Vec3[] points, HumanoidSections sections, double center, double shoulderX, int side)
+	private static ArmJoints Arm(Vec3[] points, HumanoidSections sections, double center, double shoulderX, int side, bool overlapping)
 	{
 		var extent = points.Where(p => p.Z is > .36 and < .93)
 			.Select(p => side * (p.X - center)).DefaultIfEmpty().Max();
@@ -485,6 +517,19 @@ public static class StaticHumanoidBinder
 		}
 
 		var span = extent - shoulderX;
+		if (overlapping)
+		{
+			// Extrapolate the sleeve axis from outside the rear layer. The cuff
+			// can flare, so keep it out of the shoulder estimate.
+			var inner = Section(shoulderX + span * .35, .76);
+			var outer = Section(shoulderX + span * .55, inner.Z);
+			var start = inner + (inner - outer) * (.35 / .20);
+			var mid = Section(shoulderX + span * .375, inner.Z);
+			var end = Section(shoulderX + span * .75, outer.Z);
+			var distal = Section(shoulderX + span * .95, end.Z);
+			if (start.Z is >= .64 and <= .90 && distal.Z <= start.Z + .1 && distal.Z >= start.Z - .40)
+				return new(start, mid, end, distal);
+		}
 		var upper = Section(shoulderX + span * .24, .76);
 		var elbow = Section(shoulderX + span * .45, upper.Z);
 		var wrist = Section(shoulderX + span * .75, elbow.Z);
@@ -497,13 +542,73 @@ public static class StaticHumanoidBinder
 
 
 
-	private static SourceVertex Skin(SourceVertex vertex, Vec3 point, double center, List<Segment> bones)
+	// Long, disconnected head ornaments can run behind both arms and across the waist.
+	// Keep the surface with its root for subsequent chain generation.
+	private static void BindSeparateLayers(Vec3[] points, SourceGeometry geometry,
+		SourceVertex[] skin, List<Segment> bones, int skull, Vec3 head, ArmJoints left, ArmJoints right, bool overlapping)
+	{
+		var (ids, sites, _, count) = SurfaceSkinWeights.Weld(points);
+		var (offsets, neighbors) = SurfaceSkinWeights.BuildGraph(geometry.Triangles, ids, sites, count);
+		var (component, _) = SurfaceSkinWeights.FindComponents(offsets, neighbors);
+		var attached = new bool[count];
+		var torso = new bool[count];
+		foreach (var group in Enumerable.Range(0, count).Where(i => component[i] >= 0).GroupBy(i => component[i]))
+		{
+			var top = group.MaxBy(i => sites[i].Z);
+			var root = sites[top];
+			attached[group.Key] = IsRearStrand(group, sites, head) ||
+				overlapping && root.Z >= head.Z && Vec3.Distance(root, head) <= .15 &&
+				!group.Any(i => sites[i].Z < .34 || Math.Abs(sites[i].X - head.X) > .20) &&
+				group.Any(i => sites[i].Z < head.Z - .12);
+			// A separate bodice or strap inside both upper arms doesn't follow the
+			// elbow. Restrict it to the trunk only when it stays clear of both shafts.
+			torso[group.Key] = overlapping && root.Z < head.Z && group.All(i =>
+			{
+				var p = sites[i];
+				var arm = p.X > head.X ? left : right;
+				var axis = arm.Elbow - arm.Shoulder;
+				return Math.Abs(p.X - head.X) < Math.Abs(arm.Elbow.X - head.X) &&
+					(Vec3.Dot(p - arm.Shoulder, axis) < .22 * Vec3.Dot(axis, axis) ||
+					Vec3.Cross(p - arm.Shoulder, axis).Length > .038 * axis.Length);
+			});
+		}
+		// A hair tie and the tuft below it may be disconnected from the shaft.
+		// Require the same primitive and contact with the bottom of a head-bound strand.
+		foreach (var part in geometry.Parts)
+		{
+			var groups = Enumerable.Range(part.VertexStart, part.VertexCount)
+				.Select(i => ids[i]).Distinct().Where(i => component[i] >= 0)
+				.GroupBy(i => component[i]).ToArray();
+			var ends = groups.Where(g => attached[g.Key]).Select(g => sites[g.MinBy(i => sites[i].Z)]).ToArray();
+			foreach (var group in groups)
+			{
+				if (attached[group.Key]) continue;
+				var tip = sites[group.MaxBy(i => sites[i].Z)];
+				if (ends.Any(end => Vec3.Distance(end, tip) < .025) &&
+					group.All(i => Vec3.Distance(sites[i], tip) < .10))
+					attached[group.Key] = true;
+			}
+		}
+		for (var i = 0; i < skin.Length; i++)
+		{
+			var group = component[ids[i]];
+			if (group < 0) continue;
+			if (attached[group])
+				skin[i] = skin[i] with { Weight0 = new(skull, 1), Weight1 = default, Weight2 = default };
+			else if (torso[group])
+				skin[i] = Skin(skin[i], points[i], head.X, bones, true, excludeArms: true);
+		}
+	}
+
+	private static SourceVertex Skin(SourceVertex vertex, Vec3 point, double center, List<Segment> bones, bool overlapping,
+		bool excludeArms = false)
 	{
 		Span<double> best = stackalloc double[3] { double.MaxValue, double.MaxValue, double.MaxValue };
 		Span<int> indices = stackalloc int[3];
 		for (int i = 0; i < bones.Count; i++)
 		{
 			var bone = bones[i];
+			if (excludeArms && bone.Side != 0 && !bone.Leg) continue;
 			var lateral = bone.Side * (point.X - center);
 			if (bone.Side != 0 && lateral < (bone.Leg ? -.002 : -.015)) continue;
 			var axis = bone.End - bone.Start;
@@ -512,6 +617,13 @@ public static class StaticHumanoidBinder
 			// The arm and torso may overlap in depth. Measure mostly in the frontal plane;
 			// the depth term still distinguishes a protruding foot from a shin.
 			var distance = delta.X * delta.X + .50 * delta.Y * delta.Y + delta.Z * delta.Z;
+			if (overlapping && bone.Side != 0 && !bone.Leg)
+			{
+				// A chest panel or a trailing layer can be close in projection but
+				// lie well outside the sleeve. Penalize excess radial distance smoothly.
+				var excess = Math.Max(0, delta.Length - .038);
+				distance += 6 * excess * excess;
+			}
 			for (int rank = 0; rank < 3; rank++)
 			{
 				if (distance >= best[rank]) continue;

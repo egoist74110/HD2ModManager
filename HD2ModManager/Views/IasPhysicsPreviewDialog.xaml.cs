@@ -253,7 +253,7 @@ public partial class IasPhysicsPreviewDialog : Window
             SkinPeak.ToolTip = result.SkinStep is { Mm: >= .05 } step
                 ? $"每 1/15 秒比较各链驱动的表面。定位第 {step.Frame-2}–{step.Frame} 帧，黄线标记峰值区域内位移最大的同一顶点，实心点为终点。"
                 : "未测到明显的蒙皮跳变。";
-            Scope.Text = (part.LayoutIssue ?? (part.IsOutfit ? "默认外观，分件同步离线求解。" : "单件测试。"))
+            Scope.Text = (part.LayoutIssue ?? (part.IsOutfit ? part.Label + "，分件同步离线求解。" : "单件测试。"))
                 + (motion == 3 ? "步行关节已扣除主动动作，蒙皮包含主动动作。" : "关节跳变从 1.5 秒起算，蒙皮跳变覆盖全段。")
                 + " 交线包含背面及透明区域，长度不代表穿入深度。";
             if (result.PreviewOnlyReason != null)

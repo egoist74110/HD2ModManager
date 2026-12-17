@@ -1310,6 +1310,57 @@ public sealed class IasDeploymentTests
 		Assert.NotNull((await Read()).BootstrapWarning);
 	}
 
+#if WINDOWS
+	[Fact]
+	public async Task StockDropKeepsOriginalOutOfConversionAndDetachesOnDowngrade()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (module, _) = await OfficialAsync(fixture);
+		var game = Path.Combine(fixture.Root, "Game.zip");
+		using (var zip = ZipFile.Open(game, ZipArchiveMode.Update))
+		{
+			zip.GetEntry("9ba626afa44a3aa3.patch_0")!.Delete();
+			WriteEmptyPatch(zip, "9ba626afa44a3aa3.patch_0");
+		}
+		var service = fixture.Service;
+		File.WriteAllText(Path.Combine(fixture.Root, "Stock.lua"), "test");
+		File.WriteAllText(Path.Combine(fixture.Root, "IASStock.dll"), "test");
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		Assert.False(IasDeploymentService.StockEnabled(await service.LoadModsAsync(default)));
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetStockAsync(game, true, default));
+		Assert.Single(await ActiveEntriesAsync(fixture));
+		fixture.FailProfileDeploy = false;
+		await service.SetStockAsync(game, true, default);
+		Assert.True(IasDeploymentService.StockEnabled(await service.LoadModsAsync(default)));
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(true), default);
+		Assert.True(IasDeploymentService.StockEnabled(await service.LoadModsAsync(default)));
+		var path = WriteOrdinaryMod(fixture, "armor.zip");
+		var result = await module.AddInOfficialModeAsync(service, fixture.Paths, [path],
+			new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
+		Assert.True(result.Success, result.Message);
+		Assert.Contains("原包导入模组库", result.Message);
+		Assert.Contains("F4", result.Message);
+		Assert.Contains("不支持", result.Message);
+		Assert.Empty(fixture.Worker.Conversions);
+		Assert.Empty(fixture.Packaged);
+		var snapshot = await service.LoadModsAsync(default);
+		Assert.Empty(service.ReadOfficialRoles(snapshot, default));
+		Assert.Equal(3, snapshot.Nodes.Count);
+		await service.SetStockAsync(null, false, default);
+		Assert.Single(await ActiveEntriesAsync(fixture));
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		await service.SetStockAsync(game, true, default);
+		var older = WriteBootstrap(Directory.CreateDirectory(Path.Combine(fixture.Root, "older")).FullName);
+		var warnings = new List<string>();
+		await service.DeployOfficialBootstrapAsync(older, (_, _, _) => Task.FromResult(false), default, warnings);
+		Assert.Contains("F4", Assert.Single(warnings));
+		Assert.Single(await ActiveEntriesAsync(fixture));
+		Assert.Equal(3, (await service.LoadModsAsync(default)).Nodes.Count);
+	}
+
+#endif
+
 	[Fact]
 	public async Task FirstPersonIsOptInAndRollsBackWithProfile()
 	{
@@ -1373,6 +1424,18 @@ public sealed class IasDeploymentTests
 		foreach (var path in Directory.EnumerateFiles(installed).Where(IasPackageDetector.IsPatchPayload))
 			if (await IasBootSource.ReadMatchingStarterAsync(zip, File.ReadAllBytes(path), new(), default) is not null) matched++;
 		Assert.Equal(1, matched);
+		if (Environment.GetEnvironmentVariable("HD2_IAS_STOCK_FIXTURE") is { } stock)
+		{
+			fixture.Worker.StockPackage = stock;
+			await fixture.Service.SetStockAsync(game, true, default);
+			await fixture.Service.SetFirstPersonAsync(game, true, default);
+			Assert.Equal(3, (await ActiveEntriesAsync(fixture)).Length);
+			await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+			Assert.Equal(3, (await ActiveEntriesAsync(fixture)).Length);
+			await fixture.Service.SetStockAsync(null, false, default);
+			Assert.Equal(2, (await ActiveEntriesAsync(fixture)).Length);
+			await fixture.Service.SetFirstPersonAsync(null, false, default);
+		}
 		await VerifyFirstPersonAsync(fixture, game);
 	}
 
@@ -1382,7 +1445,10 @@ public sealed class IasDeploymentTests
 		async Task<IasOfficialComponents> Read() =>
 			await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default);
 		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
-		Assert.Equal(new IasOfficialComponents(null, true, false), await Read());
+		var status = await Read();
+		Assert.Null(status.BootstrapWarning);
+		Assert.True(status.FirstPersonAvailable);
+		Assert.False(status.FirstPersonEnabled);
 		fixture.FailProfileDeploy = true;
 		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetFirstPersonAsync(game, true, default));
 		Assert.Single(await ActiveEntriesAsync(fixture));
@@ -2868,6 +2934,8 @@ public sealed class IasDeploymentTests
 
 	private sealed class FakeWorker(string runtime) : IIasWorker
 	{
+		internal string? StockPackage { get; set; }
+		private readonly Guid stockId = Guid.NewGuid();
 		internal List<IasWorkerRequest> Requests { get; } = [];
 		internal bool FailRegenerate { get; set; }
 		internal Action? BeforeRegenerateFailure { get; set; }
@@ -2895,6 +2963,15 @@ public sealed class IasDeploymentTests
 			Requests.Add(request);
 			switch (request.Command)
 			{
+				case "export-official-stock":
+					if (StockPackage != null) File.Copy(StockPackage, request.Export);
+					else
+					{
+						using var stock = ZipFile.Open(request.Export, ZipArchiveMode.Create);
+						Write(stock, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = stockId, Name = "Stock" }));
+						WriteEmptyPatch(stock, "9ba626afa44a3aa3.patch_2");
+					}
+					return Task.FromResult(new IasWorkerResponse(true));
 				case "inspect-official-inputs":
 					Inspected.Add(request.InspectPaths!);
 					return Task.FromResult(new IasWorkerResponse(true, JsonSerializer.Serialize(request.InspectPaths!.Select(path =>

@@ -77,7 +77,16 @@ public sealed partial class IasDeploymentService
 
 	private bool IsOrdinaryOwner(LibrarySnapshot snapshot, ModNode root, CancellationToken token)
 	{
-		bool matched = false;
+		var scripts = ReadOwnerScripts(snapshot, root, token).Take(2).ToArray();
+		return scripts.Length == 1 && HasOrdinaryModel(scripts[0]);
+	}
+
+	internal static bool HasMorphModel(ReadOnlySpan<byte> script) =>
+		script.IndexOf("local model="u8) >= 0 &&
+		(script.IndexOf("[\"morph\"]={"u8) >= 0 || script.IndexOf("native_vertex_morph_v1"u8) >= 0);
+
+	private IEnumerable<byte[]> ReadOwnerScripts(LibrarySnapshot snapshot, ModNode root, CancellationToken token)
+	{
 		foreach (var id in IasLibraryScan.PackagedOptions(snapshot, root).Prepend(root.Id))
 		{
 			if (ModDirectory(snapshot, id.Value) is not { } directory) continue;
@@ -102,12 +111,10 @@ public sealed partial class IasDeploymentService
 					var script = new byte[entry.TocDataSize - 8];
 					stream.ReadExactly(script);
 					if (!script.AsSpan().StartsWith("-- HD2-Addon: mods/ias_port/"u8)) continue;
-					if (matched || !HasOrdinaryModel(script)) return false;
-					matched = true;
+					yield return script;
 				}
 			}
 		}
-		return matched;
 	}
 
 	internal static bool HasOrdinaryModel(ReadOnlySpan<byte> script) =>

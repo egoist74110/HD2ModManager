@@ -21,7 +21,17 @@ internal sealed class PatchFileNormalizer
 			return;
 		}
 
-		var files = Directory.EnumerateFiles(directoryPath, "*", SearchOption.TopDirectoryOnly)
+		foreach (var (source, target) in NormalizedNames(Directory.EnumerateFiles(directoryPath), cancellationToken))
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			if (!string.Equals(Path.GetFileName(source), target, StringComparison.OrdinalIgnoreCase))
+				MoveViaTemp(source, Path.Combine(directoryPath, target));
+		}
+	}
+
+	internal IEnumerable<(string Source, string Target)> NormalizedNames(IEnumerable<string> paths, CancellationToken cancellationToken)
+	{
+		var files = paths
 			.Select(path => new { Path = path, Name = Path.GetFileName(path), Parsed = TryParse(path) })
 			.Where(x => x.Parsed is not null)
 			.Select(x => (x.Path, x.Name, Info: x.Parsed!))
@@ -50,13 +60,7 @@ internal sealed class PatchFileNormalizer
 				}
 
 				var desiredName = BuildFileName(file.Info.ArchiveHex16, normalizedIndex, file.Info.SidecarKind);
-				if (string.Equals(file.Name, desiredName, StringComparison.OrdinalIgnoreCase))
-				{
-					continue;
-				}
-
-				var desiredPath = Path.Combine(directoryPath, desiredName);
-				MoveViaTemp(file.Path, desiredPath);
+				yield return (file.Path, desiredName);
 			}
 		}
 	}

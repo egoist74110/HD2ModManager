@@ -99,6 +99,8 @@ public sealed partial class IasDeploymentService
 			var files = PhysicsFiles(snapshot, role.Mod, ct);
 			if (role.Mod.Id.Value != expected.Product || PhysicsRevision(files) != expected.Revision)
 				throw new InvalidOperationException("角色已变化，请重新打开模型编辑器。");
+			if (writer != null && ReadOwnerScripts(snapshot, role.Mod, ct).Any(script => HasMorphModel(script)))
+				throw new InvalidOperationException("该角色带有形态键，当前编辑器无法验证表情绑定。已取消保存，原角色未修改。");
 			if (copyName is not null)
 			{
 				ArgumentNullException.ThrowIfNull(writer);

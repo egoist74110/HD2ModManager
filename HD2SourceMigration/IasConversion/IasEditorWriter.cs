@@ -108,13 +108,81 @@ public sealed partial class IasStandardConverter
         return outputs;
     }
 
+    // Slot ids can be regenerated independently for each LOD, including shadows.
+    // Identical per-section face order and bind-space positions preserve face numbers.
+    internal static int MatchEditorLod(UnitRawMeshData source, IReadOnlyList<UnitRawMeshData> candidates,
+        Func<UnitRawMeshData, int, Vec3> point)
+    {
+        bool SameGeometry(UnitRawMeshData other)
+        {
+            if (source.Vertices.Count == 0 || source.Vertices.Count != other.Vertices.Count ||
+                source.Sections.Count != other.Sections.Count ||
+                !source.Sections.Zip(other.Sections).All(pair => pair.First.Triangles.SequenceEqual(pair.Second.Triangles)))
+                return false;
+            for (var i = 0; i < source.Vertices.Count; i++)
+                if (!((point(source, i) - point(other, i)).Length <= 1e-6)) return false;
+            return true;
+        }
+
+        var exact = candidates.Where(SameGeometry).ToArray();
+        if (exact.Length == 1) return exact[0].MeshInfoIndex;
+        // Preserve material-based matching for simplified LODs. For duplicate
+        // geometry, only allow the original slots to disambiguate those copies.
+        var matches = (exact.Length == 0 ? candidates : exact).Where(other =>
+            other.Sections.Select(s => s.MaterialSlotId).SequenceEqual(source.Sections.Select(s => s.MaterialSlotId))).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidDataException("无法唯一确定对应的远景或阴影网格，已取消隐藏以免影响其他部件。");
+        return matches[0].MeshInfoIndex;
+    }
+
+    private static Dictionary<(int Mesh, int Section), HashSet<int>?> ExpandEditorLods(
+        UnitMeshModel model, Dictionary<(int Mesh, int Section), HashSet<int>?> hide, CancellationToken ct)
+    {
+        if (hide.Count == 0) return hide;
+        var result = new Dictionary<(int, int), HashSet<int>?>(hide);
+        var meshes = model.Meshes.Where(m => m.LodIndex >= 0 && !m.SemanticInfo.IsCullingBody && m.Sections.Count > 0)
+            .ToDictionary(m => m.Index);
+        var worlds = meshes.Values.ToDictionary(m => m.Index, m =>
+            Hd2RigReader.FromHd2RowVector(model.TransformInfo.Matrices[(int)m.TransformIndex].Values));
+        Vec3 Point(UnitRawMeshData mesh, int index)
+        {
+            var pos = IasNativeMesh.Component(mesh.Vertices[index], 0).FloatValues;
+            if (pos.Length < 3) throw new InvalidDataException("网格坐标解码失败，无法核对远景部件。");
+            return worlds[mesh.MeshInfoIndex].TransformPoint(new(pos[0], pos[1], pos[2]));
+        }
+
+        var levels = model.RawMeshData.Where(m => meshes.ContainsKey(m.MeshInfoIndex))
+            .GroupBy(m => m.LodIndex).ToDictionary(g => g.Key, g => g.ToArray());
+        foreach (var group in hide.GroupBy(entry => entry.Key.Mesh))
+        {
+            var source = levels[0].Single(m => m.MeshInfoIndex == group.Key);
+            foreach (var (level, candidates) in levels)
+            {
+                if (level == 0) continue;
+                ct.ThrowIfCancellationRequested();
+                var target = MatchEditorLod(source, candidates, Point);
+                var far = candidates.Single(m => m.MeshInfoIndex == target);
+                if (MatchEditorLod(far, levels[0], Point) != group.Key)
+                    throw new InvalidDataException("多个近景网格共用远景，无法安全隐藏。");
+                foreach (var entry in group)
+                {
+                    var section = entry.Key.Section;
+                    if (entry.Value != null && !source.Sections[section].Triangles.SequenceEqual(far.Sections[section].Triangles))
+                        throw new InvalidDataException("远景分区拓扑不同，无法安全隐藏小件。");
+                    result.Add((target, section), entry.Value);
+                }
+            }
+        }
+        return result;
+    }
+
     private static void EditUnit(UnitMeshModel model, byte[] buffer, FileStream header, long toc,
         Dictionary<(int Mesh,int Section), HashSet<int>?> hide, Func<Vec3,double,Vec3> move, ChestPair pair, CancellationToken ct)
     {
         var writes = new Dictionary<int,Vec3>();
         var hiddenIndices = new HashSet<int>();
         var visibleIndices = new HashSet<int>();
-        var primary = model.Meshes.Where(m=>m.LodIndex==0 && !m.SemanticInfo.IsCullingBody).ToArray();
+        var targets = ExpandEditorLods(model, hide, ct);
         foreach (var raw in model.RawMeshData.Where(m=>m.LodIndex>=0))
         {
             ct.ThrowIfCancellationRequested();
@@ -125,30 +193,11 @@ public sealed partial class IasStandardConverter
             var inverse = world.Inverse();
             var start = info.Sections.Min(s=>s.VertexOffset);
             var size = stream.IndexBufferType == 1 ? 4 : 2;
-            var targets = new Dictionary<int,HashSet<int>?>();
-            foreach (var (mesh,index) in hide.Keys)
-            {
-                var src = primary.Single(m=>m.Index==mesh);
-                if (info.LodIndex==0) { if (info.Index==mesh) targets.Add(index,hide[(mesh,index)]); continue; }
-                var matches = model.Meshes.Where(m=>m.LodIndex==info.LodIndex && !m.SemanticInfo.IsCullingBody &&
-                    m.Sections.Select(s=>s.MaterialSlotId).SequenceEqual(src.Sections.Select(s=>s.MaterialSlotId))).ToArray();
-                if (matches.Length!=1) throw new InvalidDataException("远景分区无法唯一匹配，无法隐藏。");
-                if (matches[0].Index != info.Index) continue;
-                var removed = hide[(mesh,index)];
-                if (removed != null)
-                {
-                    var near = model.RawMeshData.Single(m=>m.MeshInfoIndex==mesh).Sections[index].Triangles;
-                    var far = raw.Sections[index].Triangles;
-                    if (!near.SequenceEqual(far))
-                        throw new InvalidDataException($"远景分区拓扑不同（{near.Count}/{far.Count}），无法安全隐藏小件。");
-                }
-                targets.Add(index,removed);
-            }
             for (int i=0;hide.Count>0 && i<info.Sections.Count;i++)
             {
                 var s = info.Sections[i];
                 var offset = checked((int)(stream.IndexBufferOffset+s.IndexOffset*size));
-                bool target = targets.TryGetValue(i, out var subset);
+                bool target = targets.TryGetValue((info.Index, i), out var subset);
                 var indices = buffer.AsSpan(offset,checked((int)s.NumIndices*size));
                 for (int j=0;j+3*size<=indices.Length;j+=3*size)
                 {

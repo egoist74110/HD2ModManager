@@ -7,6 +7,41 @@ public sealed class IasPackagingServiceTests : IDisposable
 {
 	private readonly string root = Directory.CreateTempSubdirectory("ias-pack-tests-").FullName;
 
+	[Fact]
+	public void DeepDestinationKeepsOneShortWorkerAcrossBudgetRetries()
+	{
+		// Exercise separate volumes when the checkout and TEMP are on different drives.
+		var warnings = new List<string>();
+		using var destination = new IasPackagingWorkspace(AppContext.BaseDirectory, warnings);
+		var parent = Path.Combine(destination.Staging, new string('a', 90), new string('b', 85));
+		var archive = Path.Combine(root, "worker.zip");
+		const string module = "runtime/site-packages/numpy/_core/_multiarray_umath.cp312-win_amd64.pyd";
+		using (var zip = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+			zip.CreateEntry(module);
+		string worker, staging;
+		using (var workspace = new IasPackagingWorkspace(parent, warnings))
+		{
+			staging = workspace.Staging;
+			Assert.Equal(parent, Path.GetDirectoryName(staging));
+			Assert.True(Path.Combine(staging, "worker", module).Length >= 260);
+			worker = workspace.ExtractWorkerOnce(archive);
+			Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Path.GetDirectoryName(worker));
+			Assert.True(Path.Combine(worker, module).Length < 260);
+			File.Delete(archive);
+			var runtime = workspace.Attempt(IasBudgetPass.Runtime);
+			var conservative = workspace.Attempt(IasBudgetPass.Conservative);
+			Assert.NotEqual(runtime, conservative);
+			Assert.Equal(worker, workspace.ExtractWorkerOnce(archive));
+			Assert.True(File.Exists(Path.Combine(worker, module)));
+			var output = Directory.CreateDirectory(Path.Combine(conservative, "output"));
+			output.MoveTo(Path.Combine(parent, "published"));
+		}
+		Assert.Empty(warnings);
+		Assert.False(Directory.Exists(worker));
+		Assert.False(Directory.Exists(staging));
+		Assert.True(Directory.Exists(Path.Combine(parent, "published")));
+	}
+
 	[Theory]
 	[InlineData("avatar.PMX.ZIP", "PMX")]
 	[InlineData("avatar.vpk", "求生 VPK")]

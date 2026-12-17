@@ -3,9 +3,10 @@ namespace HD2SourceModel.Tests;
 public sealed class StaticHandBinderTests
 {
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void DistalCutsFindTheThumbBeyondAWideCuff(bool denseSleeve)
+	[InlineData(false, 0)]
+	[InlineData(true, 0)]
+	[InlineData(true, .30)]
+	public void DistalCutsFindTheThumbBeyondAWideCuff(bool denseSleeve, double displacement)
 	{
 		Vec3[] tips = [new(.41, -.73, 0), new(.82, -.56, 0), new(.96, -.38, 0), new(.99, -.116, 0), new(.80, .14, 0)];
 		Vec3[] roots = [new(.38, -.25, 0), new(.55, -.39, 0), new(.56, -.30, 0), new(.58, -.18, 0), new(.53, -.04, 0)];
@@ -49,12 +50,25 @@ public sealed class StaticHandBinderTests
 					triangles.Add(new(i - 72, i, i - 1, 0));
 				}
 		}
+		var nail = points.Count;
+		foreach (var tip in tips.Skip(1))
+		{
+			var start = points.Count;
+			points.Add(tip + new Vec3(0, 0, .015));
+			var extension = denseSleeve ? (tip - roots[Array.IndexOf(tips, tip)]).Normalized() * .14 : new Vec3(.01, 0, 0);
+			points.Add(tip + extension + new Vec3(0, 0, .015));
+			points.Add(tip + new Vec3(0, .01, .015));
+			triangles.Add(new(start, start + 1, start + 2, 0));
+		}
 		var skin = points.Select(p => new SourceVertex(p, new(0, 0, 1), 0, 0, new(0, 1), default, default)).ToArray();
-		var hands = StaticHandBinder.Bind(points.ToArray(), triangles, skin, handBone: 0, firstFingerBone: 1,
-			elbow: new(-1, 0, 0), wrist: Vec3.Zero, out var wrist);
+		var hands = StaticHandBinder.BindWithWristRecovery(points.ToArray(), triangles, skin, handBone: 0, firstFingerBone: 1,
+			elbow: new(-1, 0, 0), wrist: new(displacement, 0, 0), out var wrist, out var recovered);
 
 		Assert.NotNull(hands);
-		Assert.All(skin.Skip(handCount), vertex => Assert.Equal(new SourceVertexWeight(0, 1), vertex.Weight0));
+		Assert.Equal(displacement > 0, recovered);
+		Assert.All(skin[handCount..nail], vertex => Assert.Equal(new SourceVertexWeight(0, 1), vertex.Weight0));
+		for (var i = nail; i < skin.Length; i++)
+			Assert.Equal(new SourceVertexWeight(6 + (i - nail) / 3 * 3, 1), skin[i].Weight0);
 		Assert.Equal(tips.Length, hands.Length);
 		var thumb = hands[0];
 		Assert.True(Vec3.Distance(wrist, thumb[0]) < Vec3.Distance(wrist, thumb[1]));

@@ -12,7 +12,7 @@ from typing import NamedTuple
 TOKEN = re.compile(r'\s*("(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[a-zA-Z_]\w*|[{}=,\[\]])')
 
 
-def literal(text):
+def literal(text, *, declaration=False):
     pos = 0
 
     def token():
@@ -65,6 +65,10 @@ def literal(text):
 
     expect("return")
     obj = parse(token(), 0)
+    if declaration:
+        if not isinstance(obj, dict) or not re.match(r"[ \t]*;?[ \t]*(?:--[^\r\n]*)?(?:\r?\n|$)", text[pos:]):
+            raise ValueError("外观表结尾不明确")
+        return obj
     if text[pos:].strip():
         raise ValueError("物理表包含额外指令")
     return obj
@@ -175,15 +179,18 @@ def replay(request, d, motion, lua, solver):
 
 def default_units(owner, variants=False):
     """Resolve a single default outfit. Never evaluate the owner's code."""
-    def declaration(key):
-        rows = re.findall(r"(?m)^local " + key + r"\s*=\s*(\{.*\})\s*$", owner)
+    def declaration(key, optional=False):
+        # Use the same bounded data-only parser as physics profiles. A brace
+        # inside a quoted label must not terminate a multiline declaration.
+        rows = list(re.finditer(r"(?m)^[ \t]*local[ \t]+" + key + r"\s*=\s*", owner))
+        if optional and not rows:
+            return None
         if len(rows) != 1:
-            raise ValueError("无法识别唯一的外观表")
-        return literal("return " + rows[0])
-
+            raise ValueError("无法识别唯一的外观表 " + key)
+        return literal("return " + owner[rows[0].end():], declaration=True)
     model = declaration("model")
     appearance = model["model"]
-    layouts = declaration("layouts") if re.search(r"(?m)^local layouts\s*=", owner) else None
+    layouts = declaration("layouts", optional=True)
     def resolve(scope=None, field=None, choice=None, shape_key=None):
         ids = []
         for domain, shapes in (layouts or appearance["shapes"]).items():
@@ -204,8 +211,13 @@ def default_units(owner, variants=False):
                 routes = {k: v[1] for k, v in model["routes"].items()}
                 for option in choices.values():
                     routes.update(option.get("routes", {}))
-                ids.extend(routes[key] for key in shape.values() if key in routes)
-        return list(dict.fromkeys(ids))
+                for key in shape.values():
+                    if key not in routes:
+                        raise ValueError(f"{domain} 外观缺少路由 {key}")
+                    ids.append(routes[key])
+        if any(not isinstance(unit, str) or not unit for unit in ids):
+            raise ValueError("外观分件标识无效")
+        return list(dict.fromkeys(unit.lower() if re.fullmatch(r"[0-9a-fA-F]{16}", unit) else unit for unit in ids))
 
     base = resolve()
     if not variants:

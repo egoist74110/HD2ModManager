@@ -42,6 +42,8 @@ public interface IIasModuleService
     IasOptionChooser? OptionChooser { get => null; set { } }
     bool IsGameRunning();
     Task<bool> RecoverPendingAsync(CancellationToken ct);
+    Task<IasOperationResult> SetStockAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
     Task<IasPageStatus> GetStatusAsync(CancellationToken ct);
     Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         throw new NotSupportedException();

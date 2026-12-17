@@ -16,6 +16,18 @@ class SolverSourceTests(unittest.TestCase):
         solver = lua.execute(solver_source(os.environ["HD2_IAS_COMPONENT_FIXTURE"]))
         for name in ("new", "prepareSnapshots", "step", "display"):
             self.assertTrue(callable(solver[name]), name)
+        with zipfile.ZipFile(os.environ["HD2_IAS_COMPONENT_FIXTURE"]) as z:
+            if "MDL/manifest.json" not in z.namelist():
+                return
+            selected = io.BytesIO()
+            with zipfile.ZipFile(selected, "w") as mdl:
+                for entry in z.namelist():
+                    if not entry.startswith("MDL/"):
+                        override = "MDL/" + entry
+                        mdl.writestr(entry, z.read(override if override in z.namelist() else entry))
+            solver = lua.execute(solver_source(selected))
+            for name in ("new", "prepareSnapshots", "step", "display"):
+                self.assertTrue(callable(solver[name]), name)
 
     @staticmethod
     def archive(*names):
@@ -182,8 +194,17 @@ class PhysicsPreviewDataTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 literal(text)
 
+    def test_multiline_layouts_and_missing_routes(self):
+        owner = '  local  model = \n{model={domains={},\nshapes={body={{"a","b"}}}},routes={a={"ABCDEF0123456789"},b={"two"}}};\n'
+        self.assertEqual(default_units(owner), ["abcdef0123456789", "two"])
+        self.assertEqual(default_units(owner+'  local layouts = {\nbody={{base={"a}b"}}}}'), ["a}b"])
+        for invalid in (owner.replace(',b={"two"}', ''), owner + owner,
+                        owner.replace(";", " or run()"), owner + "local layouts = run()"):
+            with self.assertRaises(ValueError):
+                default_units(invalid)
+
     def test_routes_and_layout_select_one_outfit(self):
-        model = 'local model = {model={domains={head={{id="style",default="a",options={{id="a",routes={hair="chosen"}},{id="b"}}}}},shapes={head={{"hair","face"},{"other"}}}},routes={hair={"old"},face={"face1"}}}'
+        model = 'local model = {model={domains={head={{id="style",default="a",options={{id="a",routes={hair="chosen"}},{id="b"}}}}},shapes={head={{"hair","face"},{"other"}}}},routes={hair={"old"},face={"face1"},other={"extra"}}}'
         self.assertEqual(default_units(model), ["chosen", "face1"])
         routes = default_units(model, variants=True)
         self.assertIn(["old", "face1"], [a["Units"] for a in routes])

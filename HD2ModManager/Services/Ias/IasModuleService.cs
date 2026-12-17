@@ -531,6 +531,7 @@ public sealed class IasModuleService(
         }
         var managed = service.ManagedModId;
         var active = IasDeploymentService.Active(snapshot)?.Entries.Select(entry => entry.NodeId.Value).ToHashSet() ?? [];
+        var stock = official && IasDeploymentService.StockEnabled(snapshot);
         // 护甲名从护甲映射页同一份目录里取；目录还没建好就不显示名字，不影响候选。
         IasEquipmentCatalog? catalog = null;
         try { catalog = await IasEquipmentCatalog.ReadAsync(paths, ct).ConfigureAwait(false); }
@@ -544,6 +545,7 @@ public sealed class IasModuleService(
             ct.ThrowIfCancellationRequested();
             var dir = IasFileTree.Under(paths.ModsDirectory, node.RelativePath);
             var facts = await IasLibraryCandidateReader.InspectAsync(dir, ct).ConfigureAwait(false);
+            if (stock && facts.Source == IasLibrarySource.Standard) continue;
             var reason = node.Id.Value == managed ? IasLibraryCandidateReader.ManagedModReason
                 : roleMods.Contains(node.Id.Value) ? IasLibraryCandidateReader.AlreadyRoleReason
                 : IasLibraryCandidateReader.UnavailableReason(facts);
@@ -677,9 +679,10 @@ public sealed class IasModuleService(
     internal Task<IasOperationResult> DeployOfficialBootstrapAsync(string package, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         ExecuteAsync("部署 IAS", progress, ct, async (service, paths) =>
         {
+            var warnings = new List<string>();
             await service.DeployOfficialBootstrapAsync(package,
-                (snapshot, profile, token) => HasMdl3Async(paths, snapshot, profile, token), ct).ConfigureAwait(false);
-            return new(true, "IAS 已安装并部署到当前配置。", []);
+                (snapshot, profile, token) => HasMdl3Async(paths, snapshot, profile, token), ct, warnings).ConfigureAwait(false);
+            return new(true, "IAS 已安装并部署到当前配置。", warnings);
         });
 
     public Task<IasOperationResult> InstallAsync(string? offline, IProgress<IasPageProgress> progress, CancellationToken ct) =>
@@ -764,7 +767,7 @@ public sealed class IasModuleService(
                     void Report(string text) => progress.Report(new("复检重构后的角色 · " + text, null, null, true));
                     Report("回读成品");
                     var parts = await IasStandardConverter.ReadOutfitAsync(files, token).ConfigureAwait(false);
-                    var outfit = parts.SingleOrDefault(p => p.IsOutfit);
+                    var outfit = parts.FirstOrDefault(p => p.IsOutfit);
                     if (outfit == null || !parts.Any(p => !p.IsOutfit))
                     {
                         physicsNote = "没有可验证的完整物理定义，保留转换器原参数。";
@@ -839,9 +842,21 @@ public sealed class IasModuleService(
             var directory = RequireOfficialDirectory();
             var package = IasOfficialClient.GamePackage(directory);
             if (!File.Exists(package)) throw new FileNotFoundException("IAS 客户端目录里没有官方引导包 Assets/Patch/Game.zip。");
-            await service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(useMdl), ct).ConfigureAwait(false);
-            return new(true, useMdl ? "已用 MDL3 前置重新部署 IAS。" : "已用 IAS 自带前置重新部署 IAS。", []);
+            var warnings = new List<string>();
+            await service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(useMdl), ct, warnings).ConfigureAwait(false);
+            return new(true, useMdl ? "已用 MDL3 前置重新部署 IAS。" : "已用 IAS 自带前置重新部署 IAS。", warnings);
         }, keepErrorMessage: true);
+
+    public Task<IasOperationResult> SetStockAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("老 Mod 免转换幻化", progress, ct, async (service, _) =>
+        {
+            var package = enabled ? IasOfficialClient.GamePackage(RequireOfficialDirectory()) : null;
+            await service.SetStockAsync(package, enabled, ct).ConfigureAwait(false);
+            return new(true, enabled ? "已启用。请在模组库启用普通护甲原包，部署后重启游戏，按 F4 选择「Mod ·」外观。"
+                : "当前配置已停用免转换幻化，原包保持不变。", []);
+        }, keepErrorMessage: true);
+
+    private const string StockHint = "已启用免转换幻化。请在模组库导入并启用普通护甲原包，部署后重启游戏，按 F4 选择「Mod ·」外观。";
 
     public Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         ExecuteAsync("手动第一人称", progress, ct, async (service, _) =>
@@ -1020,6 +1035,17 @@ public sealed class IasModuleService(
             conversions[conversions.IndexOf(ready[0])] = ready[0] with { ReadyBatch = batch };
             foreach (var other in ready.Skip(1)) conversions.Remove(other);
         }
+        if (verifyLibrary is null && conversions.Any(c => c.Kind == IasDropItemKind.PatchMod) &&
+            IasDeploymentService.StockEnabled(await service.LoadModsAsync(ct).ConfigureAwait(false)))
+        {
+            for (var i = 0; i < conversions.Count; i++)
+            {
+                var input = conversions[i];
+                if (input.Kind == IasDropItemKind.PatchMod && input.ReadyBatch is null &&
+                    inspected.GetValueOrDefault(input.Path)?.Kind is "ordinary" or "options")
+                    conversions[i] = input with { StockOriginal = true };
+            }
+        }
         var reserved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var result = await AddDropConversionsAsync(conversions, count, warnings, noModels, async (conversion, token) =>
         {
@@ -1035,6 +1061,17 @@ public sealed class IasModuleService(
                     IasVpkAllocation.VerifyAvailable(allocated, service.ReadOfficialArchiveOwners(current, commitToken));
             }
 
+            if (conversion.StockOriginal)
+            {
+                progress.Report(new($"正在把「{name}」原包导入模组库，不转换角色…", null, null, true));
+                await service.ImportLibraryModAsync(conversion.Path, name, token, async (current, commitToken) =>
+                {
+                    if (!IasDeploymentService.StockEnabled(current))
+                        throw new InvalidOperationException("免转换幻化已停用，请重新拖入。");
+                    await Verify(current, commitToken).ConfigureAwait(false);
+                }).ConfigureAwait(false);
+                return [];
+            }
             if (conversion.ReadyBatch is { } batch)
             {
                 await service.ImportOfficialReadyBatchAsync(batch, token, Verify).ConfigureAwait(false);
@@ -1161,6 +1198,9 @@ public sealed class IasModuleService(
         IProgress<IasPageProgress> progress, Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct,
         ModNodeId? librarySource = null)
     {
+        if (librarySource is null && inspection?.Kind is not ("ready" or "rig" or "model") &&
+            IasDeploymentService.StockEnabled(await service.LoadModsAsync(ct).ConfigureAwait(false)))
+            throw new InvalidOperationException(StockHint);
         if (!rootPatchesOnly && inspection?.Kind is not ("ready" or "rig") && IasPatchManifest.Read(input, ct) is { } manifest)
         {
             var stage = ConversionStage(storage);
@@ -1657,6 +1697,7 @@ public sealed class IasModuleService(
         public (string Source, string Model)? VariantGroup { get; init; }
         public string? ModelStem { get; init; }
         public IasReadyInput[]? ReadyBatch { get; init; }
+        public bool StockOriginal { get; init; }
         public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
     }
 
@@ -1756,6 +1797,7 @@ public sealed class IasModuleService(
         IasOptionChooser? optionChooser = null, bool selectPmxAccessories = false)
     {
         string? firstFailure = null;
+        var originals = 0;
         var downloadFailed = false;
         var skipped = 0;
         // Same-named VPKs in sibling folders can be different versions of one model.
@@ -1799,7 +1841,8 @@ public sealed class IasModuleService(
                     continue;
                 }
                 warnings.AddRange(await convert(selected, ct).ConfigureAwait(false));
-                count += selected.ReadyBatch?.Length ?? 1;
+                if (selected.StockOriginal) originals++;
+                else count += selected.ReadyBatch?.Length ?? 1;
             }
             catch (PreviewSkippedException)
             {
@@ -1816,6 +1859,11 @@ public sealed class IasModuleService(
                 firstFailure ??= failure;
                 warnings.Add(failure);
             }
+        }
+        if (originals > 0)
+        {
+            var roles = count > 0 ? $"另添加 {count} 个 IAS 角色。" : "";
+            return new(true, $"已将 {originals} 个普通护甲原包导入模组库，未转换。{roles}请在模组库启用原包并部署，重启游戏后按 F4 选择「Mod ·」外观。切换到不支持免转换幻化的版本或关闭组件后，原包仍保留，F4 幻化不可用。", warnings);
         }
         if (count == 0 && skipped != 0 && firstFailure is null && noModels is null)
             throw new OperationCanceledException("已跳过来源模型转换。", ct);
@@ -1910,6 +1958,8 @@ public sealed class IasModuleService(
             var input = IasFileTree.Under(paths.ModsDirectory, node.RelativePath);
             var facts = await IasLibraryCandidateReader.InspectAsync(input, ct).ConfigureAwait(false);
             expected.Verify(facts);
+            if (facts.Source == IasLibrarySource.Standard && IasDeploymentService.StockEnabled(snapshot))
+                throw new InvalidOperationException(StockHint);
             if (!facts.UsesOriginal)
             {
                 await using var reader = CoreServices.CreateModInformationReader();

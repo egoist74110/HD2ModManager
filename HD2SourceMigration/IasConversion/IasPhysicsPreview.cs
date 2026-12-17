@@ -17,6 +17,7 @@ public sealed class IasPreviewPart
 {
 	public IasAppearance[] Appearances { get; internal init; } = [];
 	internal PartData Data { get; }
+	internal IReadOnlyList<IasPreviewPart> PhysicsLooks { get; init; } = [];
 	internal IReadOnlyList<IasPreviewPart>? Ensemble { get; init; }
 	internal IReadOnlyList<string> Profiles { get; init; } = [];
 	internal int ProfileIndex { get; init; }
@@ -114,9 +115,7 @@ public sealed partial class IasStandardConverter
 		{
 			if (owners.Count != 1) throw new InvalidDataException("无法确认唯一的外观清单。");
 			var owner = owners.Single();
-            IasAppearance[] appearances = variants
-                ? await RunPhysicsWorkerAsync<IasAppearance[]>(new { owner, variants }, ct).ConfigureAwait(false)
-                : [new("默认外观", await RunPhysicsWorkerAsync<string[]>(new { owner }, ct).ConfigureAwait(false))];
+			var appearances = await RunPhysicsWorkerAsync<IasAppearance[]>(new { owner, variants = true }, ct).ConfigureAwait(false);
             var ids = appearances.SelectMany(a => a.Units).Distinct().ToArray();
 			if (ids.Length == 0) throw new InvalidDataException("默认外观没有可见分件。");
 			var selected = new List<IasPreviewPart>();
@@ -124,10 +123,29 @@ public sealed partial class IasStandardConverter
 			{
 				var matches = parts.Where(p => p.Id == id).ToArray();
 				if (matches.Length > 1 || !models.TryGetValue(id, out var model))
-					throw new InvalidDataException($"默认外观分件 {id} 缺失或不唯一。");
+					throw new InvalidDataException($"外观分件 {id} 缺失或不唯一。");
 				selected.Add(matches.SingleOrDefault() ?? model);
 			}
-			parts.Insert(0, new(selected[0].Data) { Label = $"完整角色 · 默认外观（{selected.Count} 件）", Ensemble = selected, Appearances = appearances });
+			if (variants)
+			{
+				// Only the editor needs the union of mutually exclusive pieces.
+				parts.Insert(0, new(selected[0].Data) { Label = "完整角色", Ensemble = selected, Appearances = appearances });
+			}
+			else
+			{
+				var byId = selected.ToDictionary(p => p.Id);
+				var looks = new List<IasPreviewPart>();
+				foreach (var look in appearances.DistinctBy(a => string.Join(",", a.Units.Order(StringComparer.Ordinal))))
+				{
+					var members = look.Units.Select(id => byId[id]).ToArray();
+					looks.Add(new(members[0].Data)
+					{
+						Label = $"完整角色 · {look.Label}（{members.Length} 件）",
+						Ensemble = members, Appearances = [look], PhysicsLooks = looks
+					});
+				}
+				parts.InsertRange(0, looks);
+			}
 		}
 		catch (InvalidDataException ex) when (parts.Count > 0)
 		{
@@ -168,8 +186,9 @@ public sealed partial class IasStandardConverter
 				stream.Position = checked((long)e.TocDataOffset + 8);
 				var prefix = new byte[Math.Min(128, e.TocDataSize - 8)];
 				stream.ReadExactly(prefix);
-				var owner = prefix.AsSpan().StartsWith("-- HD2-Addon: mods/ias_port/"u8);
-				if (!owner && !prefix.AsSpan().StartsWith("return {"u8)) continue;
+				var start = Encoding.ASCII.GetString(prefix).TrimStart();
+				var owner = start.StartsWith("-- HD2-Addon: mods/ias_port/", StringComparison.Ordinal);
+				if (!owner && !Regex.IsMatch(start, @"^return\s*\{")) continue;
 				if (e.TocDataSize > 4 * 1024 * 1024) throw new InvalidDataException("成品数据表过大，无法安全预览。");
 				stream.Position -= prefix.Length;
 				var bytes = new byte[e.TocDataSize - 8];

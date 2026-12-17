@@ -192,12 +192,12 @@ public sealed class IasPageViewModelTests
             });
         }
 
-        using (var installer = new InstallerFixture { InstalledVersion = new(2, 1, 0) })
+        using (var installer = new InstallerFixture { InstalledVersion = new(2, 1, 1) })
         using (var componentPage = CreatePage(new ServiceStub(IasStatusKind.Installed)
-            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) }, installerUpdates: installer.Updates))
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true } }, installerUpdates: installer.Updates))
         {
             componentPage.EnterAsync().GetAwaiter().GetResult();
-            Save("official-components", "手动第一人称", componentPage, interact: canvas =>
+            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化"], interact: canvas =>
             {
                 var pickers = VisibleElements(canvas).OfType<HD2ModManager.Views.IasTargetPicker>().ToArray();
                 Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkArmor);
@@ -2093,6 +2093,45 @@ public sealed class IasPageViewModelTests
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task OptionalComponentsFollowClientAssetsEvenWithStaleProfileEntries(bool camera, bool stock)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed)
+        {
+            UsesOfficialBootstrap = true,
+            OfficialComponents = new(null, camera, true) { StockAvailable = stock, StockEnabled = true }
+        };
+        using var page = CreatePage(module);
+        await page.EnterAsync();
+        Assert.Equal(camera, page.ShowFirstPerson);
+        Assert.Equal(stock, page.ShowStock);
+        Assert.Equal(camera, page.ToggleFirstPersonCommand.CanExecute(null));
+        Assert.Equal(stock, page.ToggleStockCommand.CanExecute(null));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StockRequiresExplicitRiskConfirmation(bool approve)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed)
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, false, false) { StockAvailable = true } };
+        using var page = CreatePage(module, new DialogStub(approve ? false : null));
+        await page.EnterAsync();
+        await page.ToggleStockAsync();
+        Assert.Equal(approve, page.StockEnabled);
+        if (!approve) return;
+        Assert.Contains("模组库", page.DropText);
+        Assert.Contains("切换到不支持幻化", page.DropHelp);
+        await page.ToggleStockAsync();
+        Assert.False(page.StockEnabled);
+        Assert.Contains("转成 IAS", page.DropHelp);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task FirstPersonRequiresExplicitConfirmation(bool approve)
@@ -2380,6 +2419,11 @@ public sealed class IasPageViewModelTests
         public bool? RemoveCharacters { get; private set; }
 
         public IasOfficialComponents? OfficialComponents { get; set; }
+        public Task<IasOperationResult> SetStockAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
+        {
+            OfficialComponents = OfficialComponents! with { StockEnabled = enabled };
+            return Task.FromResult(new IasOperationResult(true, "已更新", []));
+        }
         public Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
         {
             OfficialComponents = new(null, true, enabled);

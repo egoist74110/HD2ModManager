@@ -117,9 +117,14 @@ public sealed partial class IasStandardConverter
 		return [m.M14,m.M24,m.M34,q.X,q.Y,q.Z,q.W];
 	}
 
-	public static async Task<IasPhysicsScene> TestPhysicsAsync(IasPreviewPart part, int motion, string game,
+	public static Task<IasPhysicsScene> TestPhysicsAsync(IasPreviewPart part, int motion, string game,
 		CancellationToken ct, bool optimize = false, bool fill = false, string? gameData = null,
 		IProgress<string>? progress = null, IasPhysicsScene? compare = null)
+		=> SolveLookAsync(part, motion, game, ct, optimize, fill, gameData, progress, compare, null);
+
+	private static async Task<IasPhysicsScene> SolveLookAsync(IasPreviewPart part, int motion, string game,
+		CancellationToken ct, bool optimize, bool fill, string? gameData, IProgress<string>? progress,
+		IasPhysicsScene? compare, Dictionary<IasPreviewPart, IasPhysicsScene.Layer?>? replayCache)
 	{
 		if (motion is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(motion));
 		if (compare != null && (optimize || fill || !ReferenceEquals(part, compare.Subject) || !compare.HasComparison))
@@ -143,12 +148,23 @@ public sealed partial class IasStandardConverter
 			ct.ThrowIfCancellationRequested();
 			var member = parts[i];
 			progress?.Report($"{(optimize ? "比较候选" : "读取成品")}  {i + 1} / {parts.Count}    {member.Label}");
+			if (replayCache != null)
+			{
+				if (replayCache.TryGetValue(member, out var cached))
+				{
+					if (cached != null) layers.Add(cached);
+					continue;
+				}
+				replayCache.Add(member, null); // an invisible member stays absent
+			}
 			var data = member.Data;
 			var unit = await new PatchUnitMeshReader().ReadPreviewAsync(data.Unit, data.Entries, ct).ConfigureAwait(false);
-			if (UnitSourceVisibilityClassifier.Classify(unit).IsHidden && member.PhysicsEntry is null) continue;
+			if (UnitSourceVisibilityClassifier.Classify(unit).IsHidden) continue;
 			var surfaces = new List<IasFitMesh>();
 			AddSurface(unit.Model, surfaces, ct);
-			if (surfaces.Count == 0 && member.PhysicsEntry is null) continue;
+			// Editor hides faces with degenerate triangles. A profile can remain
+			// in the archive after every renderable face has been hidden.
+			if (surfaces.Count == 0) continue;
 			var mesh = IasFitModel.Create(member.Label, surfaces);
 			var bind = unit.Model.TransformInfo.Matrices.Select(m => Hd2RigReader.FromHd2RowVector(m.Values)).ToArray();
 			var rest = bind.Select(PreviewPose).ToArray();
@@ -210,6 +226,9 @@ public sealed partial class IasStandardConverter
 					new ProbeOption(new(mesh, bind, option.Candidate), option)).ToArray(), output.Attempts, output.Rounds));
 			}
 		}
+		if (replayCache != null)
+			foreach (var layer in layers) replayCache[layer.Part] = layer;
+		if (layers.Count == 0) throw new InvalidDataException("当前外观没有可见网格，请切换外观或恢复隐藏部件。");
 		var scene = new IasPhysicsScene(layers)
 		{
 			Subject = part, Motion = motion, IsOutfit = part.IsOutfit,
@@ -225,6 +244,40 @@ public sealed partial class IasStandardConverter
 		{
 			DiscardChanges(scene, "当前动作复检未通过，保留原版");
 			scene.InspectMotion(ct, progress);
+		}
+		if (optimize && scene.CanApply && part.PhysicsLooks.Count > 1)
+		{
+			// Only check looks consuming a changed profile. Reuse its exact payload;
+			// never optimize another look independently or merge incompatible choices.
+			var changed = layers.Where(l => l.Payload != null).Select(l => l.Part).ToHashSet();
+			var affected = part.PhysicsLooks.Where(l => l != part && l.Ensemble!.Any(changed.Contains)).ToArray();
+			for (int action = 0; action < scene.Actions && scene.Improved; action++)
+			{
+				// Per-action and per-candidate only. The solver inputs of a shared Unit
+				// are identical; contacts must still be measured for each outfit.
+				var cache = new Dictionary<IasPreviewPart, IasPhysicsScene.Layer?>();
+				if (action == motion)
+					foreach (var layer in layers) cache.Add(layer.Part, layer);
+				foreach (var look in affected)
+				{
+					ct.ThrowIfCancellationRequested();
+					progress?.Report($"差分复检 · {look.Label} · {IasMotionReview.ActionName(action)}");
+					try
+					{
+						var comparison = new IasPhysicsScene(layers) { Subject = look };
+						var replay = await SolveLookAsync(look, action, game, ct, false, false, gameData,
+							null, comparison, cache).ConfigureAwait(false);
+						if (!replay.Improved || replay.CandidateSurface?.Complete != true)
+							throw new InvalidDataException($"{IasMotionReview.ActionName(action)}未通过网格检查");
+					}
+					catch (InvalidDataException error)
+					{
+						DiscardChanges(scene, $"{look.Label}复检失败，保留原版 · {error.Message}");
+						scene.InspectMotion(ct, progress);
+						break;
+					}
+				}
+			}
 		}
 		return scene;
 	}
