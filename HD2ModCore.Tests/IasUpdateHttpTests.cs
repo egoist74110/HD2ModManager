@@ -138,7 +138,7 @@ public sealed class IasUpdateHttpTests
 		using var ms = new MemoryStream();
 		using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
 		{
-			var entry = zip.CreateEntry("HD2SDK-AQ-Edition-86b7252abcdef/hd2_system/resource_binding_targets.json");
+			var entry = zip.CreateEntry($"HD2SDK-AQ-Edition-{IasAqSdk.Revision}abcdef/hd2_system/resource_binding_targets.json");
 			using var writer = new StreamWriter(entry.Open());
 			writer.Write("{}");
 		}

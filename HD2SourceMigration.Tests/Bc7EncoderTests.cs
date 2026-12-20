@@ -14,6 +14,27 @@ namespace HD2SourceMigration.Tests;
 /// </summary>
 public sealed class Bc7EncoderTests
 {
+	[Theory]
+	[InlineData(true, 29u)]
+	[InlineData(false, 28u)]
+	public void Bc7InputPreservesEncodedBytesAndColorSpace(bool srgb, uint expected)
+	{
+		var pixels = Enumerable.Repeat(new byte[] { 248, 217, 217, 76 }, 64).SelectMany(x => x).ToArray();
+		var input = SourceMaterialConverter.BuildBc7Input(pixels, 8, 8, srgb);
+		Assert.Equal(expected, BinaryPrimitives.ReadUInt32LittleEndian(input.AsSpan(128)));
+		Assert.Equal(pixels, input[148..]);
+		var path = Bc7Encoder.Locate(Environment.GetEnvironmentVariable("HD2_TEXCONV"));
+		if (path is null) return;
+		var encoder = new Bc7Encoder(path);
+		var encoded = encoder.EncodeToBc7(input, srgb);
+		// Inspect the stored bytes without applying an sRGB decoding curve.
+		BinaryPrimitives.WriteUInt32LittleEndian(encoded.AsSpan(128), 98u);
+		var actual = encoder.DecodeToRgba(encoded);
+		Assert.Equal(pixels.Length, actual.Length);
+		for (int i = 0; i < pixels.Length; i++)
+			Assert.InRange(Math.Abs(actual[i] - pixels[i]), 0, 2);
+	}
+
 	/// <summary>造一份 8×8、未压缩 R8G8B8A8 的 DDS（texconv 认得的输入）。</summary>
 	private static byte[] BuildUncompressedDds(int size)
 	{

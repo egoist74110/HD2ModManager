@@ -22,7 +22,7 @@ public sealed partial class IasStandardConverter
             foreach (var mesh in sections)
             {
                 var mask = mesh.SkinData!.Weights.Select(pair.Influence).ToArray();
-                meshes.Add(mesh with { UnitId = part.Id, SkinData = null, Pair = pair, ChestMask = mask });
+                meshes.Add(mesh with { UnitId = part.Id, Pair = pair, ChestMask = mask });
             }
         }
         // A rigid F4 replacement may reuse a surface from a skinned outfit.

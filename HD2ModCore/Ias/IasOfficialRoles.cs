@@ -17,6 +17,37 @@ public sealed record IasPackagingTools(string Version, string Generator, string?
 
 public sealed partial class IasDeploymentService
 {
+	// Runs only on freshly converted products, before the import transaction sees them.
+	public IasPhysicsWriter? FitConvertedEquipment { get; set; }
+
+	internal static async Task<(string Input,string? Warning)> PrepareEquipmentAsync(string archive,string work,
+		IasPhysicsWriter writer,CancellationToken ct)
+	{
+		try
+		{
+			var root = Path.Combine(work,Guid.NewGuid().ToString("N"));
+			var input = Path.Combine(root,Path.GetFileNameWithoutExtension(archive));
+			var stage = Directory.CreateDirectory(Path.Combine(root,"socket-edits")).FullName;
+			IasFileTree.Extract(archive,input,ct);
+			var files = IasLibraryScan.ReadFiles(input,ct);
+			var changes = await writer(files.Where(IasPackageDetector.IsPatchPayload).ToArray(),stage,ct).ConfigureAwait(false);
+			ct.ThrowIfCancellationRequested();
+			foreach (var (target,path) in changes)
+			{
+				if (!files.Contains(target,StringComparer.OrdinalIgnoreCase) || !IasPackageDetector.IsPatch(target))
+					throw new InvalidDataException("挂点输出不属于本次转换。");
+				var staged = IasFileTree.Under(stage,Path.GetRelativePath(stage,path));
+				File.Copy(staged,target,true);
+			}
+			return (input,null);
+		}
+		catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+		{
+			ct.ThrowIfCancellationRequested();
+			return (archive,$"装备自动适配未完成，保留官方转换结果。{ex.Message}");
+		}
+	}
+
 	private const string OfficialRoleTag = "IAS 2.0 角色 ";
 	internal const string OfficialBootstrapPackageGuid = "283aeb81-d5aa-43e7-b4bc-b870a6fe5e76";
 
@@ -372,6 +403,13 @@ public sealed partial class IasDeploymentService
 					var model = await exporter.ExportForIasAsync(original.Id, snapshot, tx.Work, token).ConfigureAwait(false);
 					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
 						companion, token).ConfigureAwait(false);
+				}
+				if (companion != null && FitConvertedEquipment is { } fit)
+				{
+					var prepared = await PrepareEquipmentAsync(output,tx.Work,fit,token).ConfigureAwait(false);
+					output = prepared.Input;
+					if (prepared.Warning != null)
+						conversionWarning = conversionWarning == null ? prepared.Warning : conversionWarning+"；"+prepared.Warning;
 				}
 				if (verifySelection is not null) await verifySelection(snapshot, token).ConfigureAwait(false);
 				var imported = await tx.ImportAsync(snapshot, output, original.Metadata.Name,

@@ -40,7 +40,8 @@ internal static class VpkExtractor
 		IReadOnlyList<string> materialVpks, bool withIasPhysics, string? textureEncodingDevice,
 		PackagingTiming timing, CancellationToken cancellationToken, IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Automatic,
 		IasBudgetPass budgetPass = IasBudgetPass.Original, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null,
-		IReadOnlySet<int>? includedVisibilityChoices = null, Dictionary<int, string>? availableChoices = null)
+		IReadOnlySet<int>? includedVisibilityChoices = null, Dictionary<int, string>? availableChoices = null,
+		bool autoFitEquipment = true)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -486,6 +487,7 @@ internal static class VpkExtractor
 			materialVisibility: materialVisibility,
 			includedVisibilityChoices: includedVisibilityChoices,
 			availableChoices: availableChoices,
+			autoFitEquipment: autoFitEquipment,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
@@ -517,6 +519,7 @@ internal static class VpkExtractor
 			materialVisibility: materialVisibility,
 			includedVisibilityChoices: includedVisibilityChoices,
 			availableChoices: availableChoices,
+			autoFitEquipment: false,
 			accessories: accessories,
 			materialIdsBySourceMaterial: materialIdsBySourceMaterial,
 			unitMeshReader: unitMeshReader,
@@ -858,6 +861,7 @@ internal static class VpkExtractor
 		IasBodygroups bodygroups,
 		IReadOnlySet<int>? includedVisibilityChoices,
 		Dictionary<int, string>? availableChoices,
+		bool autoFitEquipment,
 		IasPmxAccessories accessories,
 		IReadOnlyDictionary<int, ulong> materialIdsBySourceMaterial,
 		GameDataUnitMeshReader unitMeshReader,
@@ -1066,6 +1070,8 @@ internal static class VpkExtractor
 						.Where(influence => influence.Weight > 0).Select(influence => influence.BoneHash).Distinct().Count(),
 					extraBones = hiddenSlot ? [] : rigForDonor.ExtraBones,
 					weightedBones = weightedNames,
+					socketSurface = autoFitEquipment && !isHelmet && !hiddenSlot && region is (BodyRegion.Chest or BodyRegion.Hips or BodyRegion.TorsoArmor)
+						? SampleTorso(variantMesh) : null,
 					sourceBody = sourceJiggle && !hiddenSlot ? SourceJiggleContacts.Fit(variantMesh, reReadModel.TransformInfo) : null,
 					snapshotNodes,
 					previewModelPath,
@@ -1199,6 +1205,36 @@ internal static class VpkExtractor
 	}
 
 	// 将回读的 Unit 表映射到 AQSDK 预览编译器读取的字段，无需 Blender。
+	// One sample per centimetre cell. Ignore hidden triangles, hair, arms and loose physics chains.
+	internal static List<float[]> SampleTorso(RetargetedMesh mesh)
+	{
+		var torso = new[] { "boss", "hips", "spine", "spine1", "spine2", "chest" }.Select(Hd2NameHash.Of).ToHashSet();
+		var used = new HashSet<int>();
+		foreach (var section in mesh.Sections.Where(section => !section.DefaultDisabled))
+		foreach (var (a, b, c) in section.Triangles)
+		{
+			used.Add(a);
+			used.Add(b);
+			used.Add(c);
+		}
+		var cells = new HashSet<(int, int, int)>();
+		var samples = new List<float[]>();
+		foreach (var index in used)
+		{
+			var vertex = mesh.Vertices[index];
+			float weight = 0;
+			foreach (var influence in vertex.Influences)
+				if (torso.Contains(influence.BoneHash)) weight += influence.Weight;
+			if (!(weight >= .8f && weight <= 1.001f)) continue;
+			var p = vertex.Position;
+			float x = (float)p.X, y = (float)p.Y, z = (float)p.Z;
+			if (!float.IsFinite(x + y + z)) continue;
+			if (cells.Add(((int)MathF.Floor(x * 100), (int)MathF.Floor(y * 100), (int)MathF.Floor(z * 100))))
+				samples.Add([x, y, z]);
+		}
+		return samples;
+	}
+
 	internal static object BuildPreviewModel(UnitMeshModel model) => new
 	{
 		TransformInfo = new

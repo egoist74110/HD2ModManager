@@ -38,9 +38,36 @@ public sealed class IasModuleService(
         if (!TryOfficialId(id, out var source))
             throw new InvalidOperationException("物理预览目前支持 IAS 2.0 成品。");
         var input = await Open(getPaths(), requireGame: false).ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false);
-        var parts = await IasStandardConverter.ReadOutfitAsync(input.Files, ct, variants).ConfigureAwait(false);
-        foreach (var part in parts) physicsSources.Add(part, input);
-        return parts;
+        IReadOnlyList<IasPreviewPart> parts;
+        try
+        {
+            parts = await IasStandardConverter.ReadOutfitAsync(input.Files, ct, variants).ConfigureAwait(false);
+        }
+        catch (InvalidDataException) when (variants)
+        {
+            var material = await AnimeTone.BindAsync(input.Files,ct).ConfigureAwait(false);
+            if (material == null) throw;
+            return Register([material]);
+        }
+        if (variants && !parts.Any(p=>p.IsOutfit))
+        {
+            var bound = await AnimeTone.BindAsync(input.Files,ct).ConfigureAwait(false);
+            if (bound is { MaterialOnly: true }) parts = [bound];
+        }
+        return Register(parts);
+
+        IReadOnlyList<IasPreviewPart> Register(IReadOnlyList<IasPreviewPart> items)
+        {
+            foreach (var part in items)
+            {
+                part.OriginalGpu = input.OriginalGpu;
+                if (input.Hair is { } hair)
+                    part.Hair = new(hair.Front,hair.Back,hair.FrontTextures.ToHashSet(),hair.BackTextures.ToHashSet());
+                part.ToneGameData = PreviewGameData;
+                physicsSources.Add(part, input);
+            }
+            return items;
+        }
     }, ct);
 
     public bool CanRestoreModel(IasPreviewPart part) =>
@@ -53,7 +80,8 @@ public sealed class IasModuleService(
             if (!physicsSources.TryGetValue(part, out var input))
                 throw new InvalidOperationException("编辑来源已失效，请重新打开角色。");
             await service.ChangeModelAsync(input, edit is null ? null :
-                (_, stage, token) => IasStandardConverter.WriteEditorAsync(part, edit, stage, token), copyName, ct).ConfigureAwait(false);
+                (_, stage, token) => IasStandardConverter.WriteEditorAsync(part, edit, stage, token), copyName, ct,
+                edit?.Hair is { } hair ? new IasHairSettings(hair.Front,hair.Back,hair.FrontTextures.ToArray(),hair.BackTextures.ToArray()) : null).ConfigureAwait(false);
             return new(true, edit is null ? "已恢复首次编辑前的模型。" : copyName is null
                 ? "模型已保存，角色启用状态保持不变。" : $"已另存为「{copyName}」。副本默认停用，请勿与原角色同时启用。", []);
         });
@@ -200,6 +228,7 @@ public sealed class IasModuleService(
     }
 
     public IasOptionChooser? OptionChooser { get; set; }
+    public bool AutoFitEquipment { get; set; }
 
     private IasDeploymentService Open(StoragePaths paths, bool requireGame = true)
     {
@@ -2072,6 +2101,7 @@ public sealed class IasModuleService(
         var output = Path.Combine(stage, "output");
         var options = new IasPackagingOptions(output, Probe?.GameData ?? service.GameData)
         {
+            AutoFitEquipment = service.FitConvertedEquipment is not null,
             GeneratorDirectory = generator,
             AqSdkDirectory = sdk ?? await IasAqSdk.GetAsync(paths, stage, ct, http).ConfigureAwait(false),
             BodyArchive = vpk ? vpkTargets?.Body : null,
@@ -2339,6 +2369,28 @@ public sealed class IasModuleService(
         uint.TryParse(name, NumberStyles.None, CultureInfo.InvariantCulture, out var hash)
             ? hash : (uint)(StingrayHash.Murmur64A(name) >> 32);
 
+    internal static IasPhysicsWriter EquipmentWriter(string gameData,Action<string> report,Action<GearBatchResult> completed) =>
+        async (files,stage,token) =>
+        {
+            report("读取官方成品与身体骨架…");
+            var outfit = (await IasStandardConverter.ReadOutfitAsync(files,token,true).ConfigureAwait(false))
+                .FirstOrDefault(p=>p.IsOutfit) ?? throw new InvalidDataException("无法确认可编辑的角色外观。");
+            var body = await IasStandardConverter.ReadEditorModelAsync(outfit,token).ConfigureAwait(false);
+            var editor = await IasStandardConverter.OpenEquipmentAsync(outfit,body,gameData,token).ConfigureAwait(false);
+            var batch = await editor.FitCatalogAsync(new GearProgress(report),token).ConfigureAwait(false);
+            IasTiming.Diagnostic("装备挂点 · "+batch+" · "+string.Join("；",batch.Notes));
+            var outputs = editor.Changes.Count==0 ? new Dictionary<string,string>() :
+                await IasStandardConverter.WriteEditorAsync(outfit,new(0,0,0,[]){Sockets=editor.Changes},stage,token)
+                    .ConfigureAwait(false);
+            completed(batch);
+            return outputs;
+        };
+
+    private sealed class GearProgress(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
+    }
+
     private Task<IasOperationResult> ExecuteAsync(string title, IProgress<IasPageProgress> progress, CancellationToken ct,
         Func<IasDeploymentService, StoragePaths, Task<IasOperationResult>> operation, bool keepErrorMessage = false) => Task.Run(async () =>
     {
@@ -2354,6 +2406,11 @@ public sealed class IasModuleService(
             paths = getPaths();
             var service = Open(paths);
             await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
+            if (AutoFitEquipment && getOfficialDirectory?.Invoke() is { } client &&
+                service.SupportsEquipmentSockets(await service.LoadModsAsync(ct).ConfigureAwait(false), IasOfficialClient.GamePackage(client)))
+                service.FitConvertedEquipment = EquipmentWriter(service.GameData,
+                    s=>progress.Report(new("自动适配装备挂点",null,s,true)),
+                    batch=>progress.Report(new("装备适配完成",null,batch.ToString(),true)));
             result = await operation(service, paths).ConfigureAwait(false);
         }
         catch (IasGameRunningException error) { return new(false, error.Message, []); }

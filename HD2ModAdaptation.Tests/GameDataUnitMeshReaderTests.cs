@@ -8,6 +8,68 @@ namespace HD2ModAdaptation.Tests;
 // Purpose: Verifies explicit vanilla archive Unit loading without global archive guessing.
 public sealed class GameDataUnitMeshReaderTests
 {
+	[Theory]
+	[InlineData(0x1234, 0, true)]
+	[InlineData(0x4567, 0, true)]
+	[InlineData(0x1234, 1, true)]
+	[InlineData(0x1234, 0, false)]
+	public async Task BlankNameRequiresTypedCompositeIdentityForBothReaders(int id, int name, bool typed)
+	{
+		var key = new AssetKey(PatchUnitMeshReader.UnitTypeId, (ulong)id);
+		var compositeKey = new AssetKey(PatchUnitMeshReader.CompositeUnitTypeId, 0x5678);
+		var unit = CreateMinimalUnitToc(compositeKey.FileId);
+		WriteUInt64(unit, 0, (ulong)name);
+		var composite = CreateMinimalCompositeToc();
+		WriteUInt64(composite, 16, typed ? PatchUnitMeshReader.UnitTypeId : 0);
+		WriteUInt64(composite, 24, key.FileId);
+		var resolver = new FakePackageResolver();
+		resolver.AddPackage("units", new Dictionary<AssetKey, byte[]> { [key] = unit, [compositeKey] = composite });
+		var entry = new PatchTocEntry(key, "test.patch", "test.patch");
+		var dependency = new PatchTocEntry(compositeKey, "test.patch", "test.patch");
+		var patch = new PatchUnitMeshReader(new Members(new(entry,unit,[],[]),new(dependency,composite,[],[])));
+		Task ReadGame() => new GameDataUnitMeshReader(resolver).ReadAsync("units", key).AsTask();
+		Task ReadPatch() => patch.ReadAsync(entry, [entry,dependency]).AsTask();
+		if (typed && name == 0)
+		{
+			await ReadGame();
+			await ReadPatch();
+		}
+		else
+		{
+			await Assert.ThrowsAsync<InvalidDataException>(ReadGame);
+			await Assert.ThrowsAsync<InvalidDataException>(ReadPatch);
+		}
+	}
+
+	private sealed class Members(params PatchEntryPayload[] payloads) : IPatchEntryPayloadReader
+	{
+		public ValueTask<PatchEntryPayload> ReadPayloadAsync(PatchTocEntry entry, CancellationToken cancellationToken = default)
+			=> ValueTask.FromResult(payloads.Single(x=>x.Entry==entry));
+	}
+
+	[Fact]
+	public void AmbiguousCompositeIdentityCannotUseBlankHeader()
+	{
+		var composite = new byte[60];
+		WriteUInt32(composite, 8, 2);
+		for (int i = 0; i < 2; i++)
+		{
+			WriteUInt64(composite, 16 + 16*i, PatchUnitMeshReader.UnitTypeId);
+			WriteUInt64(composite, 24 + 16*i, 0x1234);
+			WriteUInt32(composite, 48 + 4*i, 56);
+		}
+		Assert.Throws<InvalidDataException>(() => new UnitMeshReader().Read(CreateMinimalUnitToc(123), [], composite, unitFileId: 0x1234));
+	}
+
+	[Fact]
+	public void ScalarWeightOnlyAllowedForStructurallyValidPreview()
+	{
+		UnitStreamAbiRawStream stream = new(0,16,[new(0,2,0,0),new(7,0,0,0)]);
+		Assert.False(UnitStreamAbiProfiles.Resolve(0,[stream]).IsResolved);
+		Assert.True(UnitStreamAbiProfiles.ResolvePreviewStream(0,stream).IsResolved);
+		Assert.False(UnitStreamAbiProfiles.ResolvePreviewStream(0,stream with {VertexStride=12}).IsResolved);
+	}
+
 	[Fact]
 	public async Task ReadAsync_InlineUnit_ReadsOnlyTheSelectedArchive()
 	{

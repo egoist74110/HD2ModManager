@@ -960,8 +960,13 @@ public sealed class SourceMaterialConverter
 		return bc7ByContent.GetOrAdd(
 			key,
 			_ => new Lazy<byte[]>(() => encoder.EncodeToBc7(
-				Hd2TextureAsset.BuildDds(width, height, Rgba8Unorm, [rgba]), srgb))).Value;
+				BuildBc7Input(rgba, width, height, srgb), srgb))).Value;
 	}
+
+	// 底色字节已是 sRGB。若标为线性，texconv 写 BC7_SRGB 时会再次提亮 RGB。
+	// 法线、粗糙度和遮罩始终按线性数据输入，alpha 不参与颜色转换。
+	internal static byte[] BuildBc7Input(byte[] rgba, int width, int height, bool srgb) =>
+		Hd2TextureAsset.BuildDds(width, height, srgb ? Rgba8UnormSrgb : Rgba8Unorm, [rgba]);
 
 	/// <summary>与内容绑定的解码缓存：同一张 VTF 只解一次（texconv 解 2048² 约 0.1 s）。</summary>
 	private readonly System.Collections.Concurrent.ConcurrentDictionary<
@@ -1674,7 +1679,9 @@ public sealed class SourceMaterialConverter
 	/// </summary>
 	internal static byte[] BuildSourceDds(VtfFile vtf)
 	{
-		var dxgi = VtfFile.ToDxgi(vtf.HighResFormat);
+		// 解压到 RGBA8_UNORM 时保留源字节，避免 DXT 底色在此被提前转成线性值。
+		// 这样压缩和非压缩 VTF 进入调色与 BC7 编码时采用相同约定。
+		var dxgi = VtfFile.ToDxgi(vtf.HighResFormat, linear: true);
 		return dxgi is not null
 			? Hd2TextureAsset.BuildDds(vtf.Width, vtf.Height, dxgi.Value, [vtf.Mips[0]])
 			: Hd2TextureAsset.BuildDds(vtf.Width, vtf.Height, Rgba8Unorm, [ExpandToRgba(vtf)]);
@@ -4276,6 +4283,7 @@ public sealed class SourceMaterialConverter
 
 	/// <summary><c>R8G8B8A8_UNORM</c> 的 DXGI 号；非压缩源统一扩成它。</summary>
 	private const uint Rgba8Unorm = 28;
+	private const uint Rgba8UnormSrgb = 29;
 
 	/// <summary>
 	/// 非压缩 VTF 的 mip0 → <c>R8G8B8A8</c>。

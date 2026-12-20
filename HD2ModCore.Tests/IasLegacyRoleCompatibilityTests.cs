@@ -52,10 +52,25 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 		Assert.Equal(expected, await IsReadySelectionAsync(_root, options, keys =>
 		{
 			calls.Add(keys);
-			return Task.FromResult(keys.Length == 1 ? host : combined);
+			return Task.FromResult<string?>((keys.Length == 1 ? host : combined) ? "ready" : "ordinary");
 		}, Assert.Fail));
 		Assert.Equal(first == second ? 0 : host ? 2 : 1, calls.Count);
 		if (calls.Count == 2) Assert.Equal(new[] { first, second }, calls[1]);
+	}
+
+	[Theory]
+	[InlineData("0", "1", "ready", "ready", true)]
+	[InlineData("shared", "body", "ready", "ready", true)]
+	[InlineData("a", "b", "ordinary", "ready", false)]
+	[InlineData("a", "b", "ready", "unsupported", false)]
+	[InlineData("a", "b", null, "ready", false)]
+	public async Task PrerequisiteBeforeModelRequiresBothConfirmations(string first, string second,
+		string? model, string combined, bool expected)
+	{
+		IasConversionOption[] options = [new(first, "A", []), new(second, "B", [])];
+		Assert.Equal(expected, await IsReadySelectionAsync(_root, options, keys =>
+			Task.FromResult<string?>(keys.SequenceEqual([first, second]) ? combined :
+				keys.SequenceEqual([second]) ? model : "unsupported"), Assert.Fail));
 	}
 
 	[Fact]

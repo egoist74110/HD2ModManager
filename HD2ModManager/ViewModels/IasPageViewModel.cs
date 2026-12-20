@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using HD2ModCore.Ias;
 using HD2ModManager.Services;
 using HD2ModManager.Services.Ias;
+using HD2SourceMigration.IasConversion;
 
 namespace HD2ModManager.ViewModels;
 
@@ -128,6 +129,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                 _dialogs.PreviewPhysics(preview, row.Id, row.Name);
         }, value => _service is IIasPhysicsPreviewService && value is IasCharacterRow { IsRegistered: true } row
             && Characters.Contains(row) && _active);
+        FillSocketsCommand = new(_=>FillSocketsAsync(), _=> CanWrite && IsReady && _service is IIasPhysicsPreviewService { PreviewGameData:not null }
+            && Characters.Any(r=>r.IsRegistered));
         EditModelCommand = new(value =>
         {
             if (value is IasCharacterRow row && _service is IIasPhysicsPreviewService service)
@@ -198,6 +201,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand StartConversionCommand { get; }
     public AsyncRelayCommand RebuildCharacterCommand { get; }
     public RelayCommand EditModelCommand { get; }
+    public AsyncRelayCommand FillSocketsCommand { get; }
     public RelayCommand PhysicsPreviewCommand { get; }
     public AsyncRelayCommand RetargetCharacterCommand { get; }
     public RelayCommand CloseArmorCommand { get; }
@@ -264,6 +268,19 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool UsesOfficialBootstrap => _status.UsesOfficialBootstrap;
     public string? BootstrapWarning => _status.OfficialComponents?.BootstrapWarning;
     public bool ShowBootstrapWarning => BootstrapWarning is not null;
+    public bool ShowAutoFitEquipment => UsesOfficialBootstrap && !ShowBootstrapWarning &&
+        _status.OfficialComponents?.EquipmentSocketsAvailable == true;
+    public bool CanAutoFitEquipment => ShowAutoFitEquipment && CanWrite && IsReady;
+    public bool AutoFitEquipment
+    {
+        get => ShowAutoFitEquipment && _service.AutoFitEquipment;
+        set
+        {
+            if (value && !CanAutoFitEquipment) return;
+            _service.AutoFitEquipment = value;
+            OnPropertyChanged(nameof(AutoFitEquipment));
+        }
+    }
     public bool FirstPersonEnabled => _status.OfficialComponents?.FirstPersonEnabled == true;
     public bool ShowFirstPerson => _status.OfficialComponents?.FirstPersonAvailable == true;
     private bool CanToggleFirstPerson => CanWrite && ShowFirstPerson &&
@@ -1085,6 +1102,46 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                 await ExecuteOperationAsync((progress, ct) => execute(answer, progress, ct));
         });
 
+    private Task FillSocketsAsync()
+    {
+        if (_service is not IIasPhysicsPreviewService service || service.PreviewGameData is not { } game)
+            return Task.CompletedTask;
+        var roles=Characters.Where(r=>r.IsRegistered).DistinctBy(r=>r.Id).ToArray();
+        return ConfirmAndRunAsync(new("批量补齐装备挂点",
+            $"检查 {roles.Length} 个角色，逐件适配缺失槽位的装备，可能需要几分钟。仅为有变化的角色创建停用副本，保留原角色和作者设置。取消时已完成的副本会保留。",
+            "生成副本"),async (_,progress,ct)=>
+        {
+            var notes=new List<string>();
+            int created=0;
+            foreach (var role in roles)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress.Report(new("拟合装备挂点",null,role.Name,true));
+                try
+                {
+                    var outfit=(await service.ReadEditorPartsAsync(role.Id,ct)).FirstOrDefault(p=>p.IsOutfit)
+                        ?? throw new InvalidDataException("缺少可编辑的角色外观");
+                    var session=await Task.Run(async ()=>
+                    {
+                        var body=await IasStandardConverter.ReadEditorModelAsync(outfit,ct);
+                        var editor=await IasStandardConverter.OpenEquipmentAsync(outfit,body,game,ct);
+                        var skipped=await editor.FillMissingAsync(ct);
+                        if (skipped.Count>0) notes.Add(role.Name+" · "+string.Join("；",skipped));
+                        return editor;
+                    },ct);
+                    if (session.Changes.Count==0) continue;
+                    var result=await service.ChangeModelAsync(outfit,new(0,0,0,[]) { Sockets=session.Changes },
+                        role.Name+" · 装备挂点",progress,ct);
+                    if (result.Success) created++;
+                    else notes.Add(role.Name+" · "+result.Message);
+                    notes.AddRange(result.Warnings);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add(role.Name+" · "+ex.Message); }
+            }
+            return new(created>0 || notes.Count==0,$"已检查 {roles.Length} 个角色，生成 {created} 个停用副本。",notes);
+        });
+    }
+
     private async Task ChooseLibraryModAsync()
     {
         if (!CanChooseLibraryMod) return;
@@ -1345,6 +1402,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                         var status = await _service.GetStatusAsync(cancellation.Token);
                         cancellation.Token.ThrowIfCancellationRequested();
                         _status = status;
+                        if (!ShowAutoFitEquipment) _service.AutoFitEquipment = false;
                     }
                     await ScanCharactersAsync(reportScan, requestedScan, cancellation.Token);
                     if (readStatus)
@@ -1493,6 +1551,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         StartConversionCommand.RaiseCanExecuteChanged();
         PhysicsPreviewCommand.RaiseCanExecuteChanged();
         EditModelCommand.RaiseCanExecuteChanged();
+        FillSocketsCommand.RaiseCanExecuteChanged();
         RebuildCharacterCommand.RaiseCanExecuteChanged();
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();

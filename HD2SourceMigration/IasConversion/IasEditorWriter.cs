@@ -7,7 +7,10 @@ namespace HD2SourceMigration.IasConversion;
 
 public sealed record IasModelEdit(double Thigh, double Round, double Chest, int[] Hidden, ChestTuning Tuning = default, IasLocalSculpt? Sculpt = null)
 {
-    public bool HasChanges => HasBodyChanges || Sculpt is { Strength: not 0 } || Hidden.Length != 0;
+    public AnimeTone? Tone { get; init; }
+    public HairTone? Hair { get; init; }
+    public IReadOnlyDictionary<string,IasSocketFrame?>? Sockets { get; init; }
+    public bool HasChanges => Sockets?.Count > 0 || Tone != null || HasBodyChanges || Sculpt is { Strength: not 0 } || Hidden.Length != 0;
     internal bool HasBodyChanges => Thigh != 0 || Round != 0 || Chest != 0 || Tuning != default;
 
     public Vec3 Transform(Vec3 p, double weight, IasFitMesh mesh, out double coverage)
@@ -25,8 +28,27 @@ public sealed partial class IasStandardConverter
     public static async Task<IReadOnlyDictionary<string,string>> WriteEditorAsync(
         IasPreviewPart outfit, IasModelEdit edit, string stage, CancellationToken ct)
     {
+        if (edit.Sockets is { Count: > 0 } sockets)
+        {
+            var other = edit with { Sockets = null };
+            var staged = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            if (other.HasChanges)
+                foreach (var pair in await WriteEditorAsync(outfit, other, stage, ct).ConfigureAwait(false))
+                    staged.Add(pair.Key, pair.Value);
+            await WriteSocketsAsync(outfit, sockets, staged, stage, ct).ConfigureAwait(false);
+            return staged;
+        }
         if (!edit.HasChanges || edit.Sculpt is { Valid: false } || !edit.Tuning.Valid || new[]{edit.Thigh,edit.Round,edit.Chest}.Any(v => !double.IsFinite(v) || Math.Abs(v)>1))
             throw new InvalidDataException("请先调整模型。");
+        if (edit.Tone != null && !(edit with { Tone = null }).HasChanges)
+        {
+            var files = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+            if (AnimeTone.Process(outfit,edit.Tone,files,stage,ct) == null || files.Count == 0)
+                throw new InvalidDataException("未找到可调整的动漫材质。");
+            await IasMaterialResolver.BakeToneAsync(outfit,edit.Tone,files,ct,edit.Hair ?? outfit.Hair).ConfigureAwait(false);
+            return files;
+        }
+        if (outfit.MaterialOnly) throw new InvalidDataException("当前仅支持材质调整。");
         var original = await ReadEditorModelAsync(outfit, ct).ConfigureAwait(false);
         var hidden = edit.Hidden.SelectMany(original.LinkedPieces).ToHashSet();
         if (hidden.Any(i => i<0 || i>=original.Meshes.Count) || hidden.Count == original.Meshes.Count)
@@ -105,6 +127,10 @@ public sealed partial class IasStandardConverter
                 a.Points.Where((v,j)=>(v-edit.Transform(b.Points[j], b.ChestInfluence(j),b,out _)).Length > .00001).Any())
                 throw new InvalidDataException($"成品分区 {i+1} 与预览不符。");
         }
+        if (edit.Tone != null && AnimeTone.Process(outfit, edit.Tone, outputs, stage, ct) == null)
+            throw new InvalidDataException("未找到匹配的动漫材质，请重新打开角色。");
+        if (edit.Tone != null)
+            await IasMaterialResolver.BakeToneAsync(outfit,edit.Tone,outputs,ct,edit.Hair ?? outfit.Hair).ConfigureAwait(false);
         return outputs;
     }
 

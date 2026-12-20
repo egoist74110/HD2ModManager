@@ -11,6 +11,77 @@ namespace HD2ModCore.Tests;
 
 public sealed class IasDeploymentTests
 {
+	[Theory]
+	[InlineData(true, true, true)]
+	[InlineData(false, true, false)]
+	[InlineData(true, false, false)]
+	public async Task EquipmentRequiresWorkerBindingAndBootstrapSupport(bool bind, bool runtime, bool expected)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var worker = Path.Combine(fixture.Root, "Worker.zip");
+		var patch = Path.Combine(fixture.Root, "bootstrap.patch_0");
+		await File.WriteAllTextAsync(patch, runtime ? "equipmentSockets" : "legacy");
+		Assert.False(IasDeploymentService.HasSocketInterfaces(worker, [patch]));
+		using (var zip = ZipFile.Open(worker, ZipArchiveMode.Create))
+		{
+			void Module(string name, string code)
+			{
+				using var writer = new StreamWriter(zip.CreateEntry("converter/" + name + ".py").Open());
+				writer.Write(code);
+			}
+			Module("equipment_sockets", "HD2EquipmentSockets1 .hd2sockets def validate_frames( def read_equipment_sockets( def bind_equipment_sockets(");
+			Module("export_appearance", "read_equipment_sockets(side, private, body)");
+			Module("rc64_model", bind ? "descriptor['equipmentSockets'] = bind_equipment_sockets(data)" : "descriptor = {}");
+			Module("unrelated", "other changes");
+		}
+		Assert.Equal(expected, IasDeploymentService.HasSocketInterfaces(worker, [patch]));
+	}
+
+	[Fact]
+	public async Task LocalSocketComponentsSupportBothBootstrapLayouts()
+	{
+		if (Environment.GetEnvironmentVariable("HD2_IAS_SOCKET_GAME") is not { } game) return;
+		using var fixture = await Fixture.CreateAsync();
+		foreach (var mdl in new[] { false, true })
+		{
+			await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(mdl), default);
+			var snapshot = await fixture.Service.LoadModsAsync(default);
+			var status = await fixture.Service.ReadOfficialComponentsAsync(snapshot, game, default);
+			Assert.True(status.EquipmentSocketsAvailable, status.BootstrapWarning);
+		}
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task FitsOnlyFreshOfficialProductAndFallsBackToOriginal(bool fail)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var (_, client) = await OfficialAsync(fixture);
+		fixture.Worker.OfficialLayout = true;
+		var service = fixture.Service;
+		int calls = 0;
+		string? original = null;
+		service.FitConvertedEquipment = async (files,stage,ct) =>
+		{
+			calls++;
+			original = await File.ReadAllTextAsync(files[0],ct);
+			if (fail) throw new InvalidDataException("unsupported socket");
+			var modified = Path.Combine(stage,"socket");
+			await File.WriteAllTextAsync(modified,"fitted",ct);
+			return new Dictionary<string,string> { [files[0]] = modified };
+		};
+		var source = (await service.RegisterOfficialLibraryRoleAsync(fixture.Pair,"Gear",default,origin:"PMX")).ModId;
+		var (_, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(source,true,client,default);
+		Assert.Equal(1,calls);
+		if(fail) Assert.Contains("unsupported socket",warning);
+		var stored = await service.ReadPhysicsSourceAsync(source,default);
+		Assert.Equal(fail ? original : "fitted",await File.ReadAllTextAsync(stored.Files[0]));
+		await service.SetOfficialRoleEnabledAsync(source,false,client,default);
+		await service.SetOfficialRoleEnabledAsync(source,true,client,default);
+		Assert.Equal(1,calls);
+	}
+
 #if WINDOWS
 	[Fact]
 	public void SnapshotMoveRetriesTransientLocksButNeverReplacesAnExistingSnapshot()
@@ -96,6 +167,22 @@ public sealed class IasDeploymentTests
 	public async Task LocalSplitReadyPackages()
 	{
 		if (Environment.GetEnvironmentVariable("HD2_SPLIT_READY_ROOT") is not { } root) return;
+		var airi = Path.Combine(root, "Airi初代战斗员");
+		var parts = Path.Combine(root, "ramune幽灵换b08");
+		await VerifyReadyDeploymentAsync([Directory.GetFiles(airi, "*IAS*.zip").Single(), airi, airi,
+			Directory.GetFiles(parts, "*头盔*.zip").Single(), parts, parts], 3,
+			Directory.GetFiles(airi).Concat(Directory.GetFiles(parts)));
+	}
+
+	[Fact]
+	public async Task LocalReadyWithPrerequisiteFirst()
+	{
+		if (Environment.GetEnvironmentVariable("HD2_READY_PREREQUISITE_ZIP") is not { } zip) return;
+		await VerifyReadyDeploymentAsync([zip, zip], 1, [zip]);
+	}
+
+	private static async Task VerifyReadyDeploymentAsync(string[] inputs, int expectedRoles, IEnumerable<string> archives)
+	{
 		using var fixture = await Fixture.CreateAsync();
 		var bootstrap = WriteBootstrap(fixture.Root);
 		using (var zip = ZipFile.Open(bootstrap, ZipArchiveMode.Update))
@@ -104,24 +191,22 @@ public sealed class IasDeploymentTests
 			WriteEmptyPatch(zip, "9ba626afa44a3aa3.patch_0");
 		}
 		await fixture.Service.DeployOfficialBootstrapAsync(bootstrap, (_, _, _) => Task.FromResult(false), default);
-		var client = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HD2 IAS");
+		var client = Environment.GetEnvironmentVariable("HD2_READY_CLIENT") ??
+			Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HD2 IAS");
 		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http,
 			getOfficialDirectory: () => client);
 		var worker = new IasProcessWorker(Environment.GetEnvironmentVariable("HD2_SPLIT_WORKER")!, fixture.Root);
 		var service = new IasDeploymentService(fixture.Paths, fixture.Game, fixture.Http, worker, () => false);
-		var airi = Path.Combine(root, "Airi初代战斗员");
-		var parts = Path.Combine(root, "ramune幽灵换b08");
-		foreach (var path in new[] { Directory.GetFiles(airi, "*IAS*.zip").Single(), airi, airi,
-			Directory.GetFiles(parts, "*头盔*.zip").Single(), parts, parts })
+		foreach (var path in inputs)
 		{
 			var result = await module.AddInOfficialModeAsync(service, fixture.Paths, [path],
 				new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default, null);
 			Assert.True(result.Success && result.Warnings.Count == 0, path + result.Message + string.Join(";", result.Warnings));
 		}
 		var roles = service.ReadOfficialRoles(await service.LoadModsAsync(default), default);
-		Assert.Equal(3, roles.Count);
+		Assert.Equal(expectedRoles, roles.Count);
 		Assert.All(roles, role => Assert.True(role.Enabled));
-		foreach (var zipPath in Directory.GetFiles(airi).Concat(Directory.GetFiles(parts)))
+		foreach (var zipPath in archives)
 		{
 			using var zip = ZipFile.OpenRead(zipPath);
 			foreach (var file in zip.Entries.Where(entry => entry.Length > 0 && IasPackageDetector.IsPatch(entry.Name)))
@@ -184,7 +269,7 @@ public sealed class IasDeploymentTests
 	{
 		using var fixture = await Fixture.CreateAsync();
 		// 空的缓存 SDK：底子查询失败，说明源模型走了和求生 VPK 一样的“先找底子”流程，没有被当作不支持的文件跳过。
-		Directory.CreateDirectory(Path.Combine(fixture.Ias, "dependencies", "aqsdk-86b7252"));
+		Directory.CreateDirectory(Path.Combine(fixture.Ias, "dependencies", $"aqsdk-{IasAqSdk.Revision}"));
 		var path = Path.Combine(fixture.Root, name);
 		if (name.EndsWith(".zip", StringComparison.Ordinal))
 		{
@@ -210,7 +295,7 @@ public sealed class IasDeploymentTests
 	{
 		using var fixture = await Fixture.CreateAsync();
 		// 空的缓存 SDK 让普通转换在读取目标时失败，不下载依赖或启动生成器。
-		Directory.CreateDirectory(Path.Combine(fixture.Ias, "dependencies", "aqsdk-86b7252"));
+		Directory.CreateDirectory(Path.Combine(fixture.Ias, "dependencies", $"aqsdk-{IasAqSdk.Revision}"));
 		var path = Path.Combine(fixture.Root, name);
 		if (name.EndsWith(".zip", StringComparison.Ordinal))
 			File.Copy(fixture.Pair[0], path);
@@ -436,8 +521,13 @@ public sealed class IasDeploymentTests
 			return new Dictionary<string,string> { [files[0]] = output };
 		};
 		var original = File.ReadAllBytes(first.Files[0]);
-		await service.ChangeModelAsync(first, Change("edit"), null, default);
+		await service.ChangeModelAsync(first, Change("edit"), null, default,
+			new IasHairSettings(.65f,.24f,[123,456],[789]));
 		var edited = await Read();
+		Assert.NotNull(edited.Hair);
+		Assert.Equal(.65f,edited.Hair.Front);
+		Assert.Equal(new ulong[]{123,456},edited.Hair.FrontTextures);
+		Assert.Equal(new ulong[]{789},edited.Hair.BackTextures);
 		Assert.True(edited.CanRestoreModel);
 		Assert.False(edited.CanRestore);
 		Assert.Equal("edit", File.ReadAllText(first.Files[0]));
@@ -449,6 +539,7 @@ public sealed class IasDeploymentTests
 		await service.ChangeModelAsync(edited, null, null, default);
 		Assert.Equal(original, File.ReadAllBytes(first.Files[0]));
 		Assert.False((await Read()).CanRestoreModel);
+		Assert.Null((await Read()).Hair);
 		await service.ChangeModelAsync(await Read(), Change("copy"), "Edited", default);
 		var roles = service.ReadOfficialRoles(await service.LoadModsAsync(default), default);
 		var copy = Assert.Single(roles, r=>r.SourceId!=source && r.Converted);

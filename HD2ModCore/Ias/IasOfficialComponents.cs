@@ -9,6 +9,7 @@ namespace HD2ModCore.Ias;
 public sealed record IasOfficialComponents(string? BootstrapWarning, bool FirstPersonAvailable, bool FirstPersonEnabled)
 {
 	public bool StockAvailable { get; init; }
+	public bool EquipmentSocketsAvailable { get; init; }
 	public bool StockEnabled { get; init; }
 }
 
@@ -56,13 +57,55 @@ public sealed partial class IasDeploymentService
 		{
 			if (FindOfficialBootstrap(snapshot) is { } bootstrap &&
 				await MatchesPackageAsync(snapshot, bootstrap, gamePackage, token).ConfigureAwait(false))
-				return Status(null, available, enabled);
+				return Status(null, available, enabled) with
+				{
+					EquipmentSocketsAvailable = SupportsEquipmentSockets(snapshot, gamePackage)
+				};
 			return Status("模组库引导包与当前客户端不一致，请重新部署 IAS。", available, enabled);
 		}
 		catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
 		{
 			return Status($"无法核对 IAS 引导包，{e.Message}", available, enabled);
 		}
+	}
+
+	public bool SupportsEquipmentSockets(LibrarySnapshot snapshot, string gamePackage)
+	{
+		if (FindOfficialBootstrap(snapshot) is not { } bootstrap) return false;
+		var root = ModDirectory(snapshot, bootstrap.Value);
+		if (!Directory.Exists(root)) return false;
+		try
+		{
+			var files = ModNodePayloadLayout.EnumerateEffectiveFilesByName(root)
+				.Where(p => IasPackageDetector.IsPatch(p.Key)).Select(p => p.Value);
+			return HasSocketInterfaces(Path.Combine(Path.GetDirectoryName(gamePackage)!, "Worker.zip"), files);
+		}
+		catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+		{
+			IasTiming.Diagnostic($"跳过自动适配挂点，无法读取组件：{error.Message}");
+			return false;
+		}
+	}
+
+	internal static bool HasSocketInterfaces(string worker, IEnumerable<string> bootstrapFiles)
+	{
+		if (!File.Exists(worker)) return false;
+		using var zip = ZipFile.OpenRead(worker);
+		bool Contains(string module, params string[] markers)
+		{
+			var entries = zip.Entries.Where(e => e.FullName == "converter/" + module + ".py").Take(2).ToArray();
+			if (entries.Length != 1 || entries[0].Length > 4 * 1024 * 1024) return false;
+			using var reader = new StreamReader(entries[0].Open());
+			var source = reader.ReadToEnd();
+			return markers.All(m => source.Contains(m, StringComparison.Ordinal));
+		}
+		// Check both ends of the protocol, including the actual native or MDL bootstrap in the library.
+		return Contains("equipment_sockets", "HD2EquipmentSockets1", ".hd2sockets", "def validate_frames(",
+				"def read_equipment_sockets(", "def bind_equipment_sockets(")
+			&& Contains("export_appearance", "read_equipment_sockets(")
+			&& Contains("rc64_model", "equipmentSockets", "bind_equipment_sockets(")
+			&& bootstrapFiles.Any(path => new FileInfo(path).Length <= 32 * 1024 * 1024 &&
+				File.ReadAllBytes(path).AsSpan().IndexOf("equipmentSockets"u8) >= 0);
 	}
 
 	private async Task<bool> MatchesPackageAsync(LibrarySnapshot snapshot, ModNodeId node, string package, CancellationToken token)

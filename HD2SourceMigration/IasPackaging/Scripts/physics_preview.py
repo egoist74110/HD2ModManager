@@ -12,7 +12,7 @@ from typing import NamedTuple
 TOKEN = re.compile(r'\s*("(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[a-zA-Z_]\w*|[{}=,\[\]])')
 
 
-def literal(text, *, declaration=False):
+def literal(text, *, declaration=False, spans=None):
     pos = 0
 
     def token():
@@ -49,12 +49,17 @@ def literal(text, *, declaration=False):
                     index += 1
                 if key in result:
                     raise ValueError("物理表键重复")
+                start = pos - len(t)
                 result[key] = parse(t, depth + 1)
+                if depth == 0 and spans is not None:
+                    spans[key] = (start, pos)
                 t = token()
                 if t == ",":
                     t = token()
                 elif t != "}":
                     raise ValueError("物理表缺少分隔符")
+            if depth == 0 and spans is not None:
+                spans[None] = pos - 1
             return result
         if t == "nil":
             return None
@@ -1077,7 +1082,12 @@ if __name__ == "__main__":
         def progress(message):
             sys.stderr.buffer.write(("@progress " + message + "\n").encode("utf8", "replace"))
             sys.stderr.buffer.flush()
-        if "owner" in request:
+        if "equipmentOwner" in request:
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from ias_equipment_edit import process
+            result = process(request, literal, encode)
+        elif "owner" in request:
             result = default_units(request["owner"], request.get("variants", False))
         elif "profiles" in request:
             result = linked_slots([literal(p)["definition"] for p in request["profiles"]])

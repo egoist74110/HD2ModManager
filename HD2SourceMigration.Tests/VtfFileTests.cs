@@ -16,6 +16,24 @@ public sealed class VtfFileTests
 {
 	private const int HeaderSize = 80;   // VTF 7.2
 
+	[Theory]
+	[InlineData(13u, 71u)]
+	[InlineData(14u, 74u)]
+	[InlineData(15u, 77u)]
+	[InlineData(20u, 71u)]
+	[InlineData(37u, 83u)]
+	[InlineData(38u, 80u)]
+	public void UnpackBlocksWithoutApplyingColorTransfer(uint format, uint dxgi)
+	{
+		var bytes = BuildSyntheticVtf();
+		Array.Resize(ref bytes, HeaderSize + VtfFile.MipSize(4, 4, format));
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(52), format);
+		bytes[56] = 1;
+		var dds = SourceMaterialConverter.BuildSourceDds(VtfFile.Read(bytes));
+		Assert.Equal(dxgi, BinaryPrimitives.ReadUInt32LittleEndian(dds.AsSpan(128)));
+		Assert.Equal(bytes[HeaderSize..], dds[148..]);
+	}
+
 	/// <summary>
 	/// 造一个 4×4 / DXT1（每层恰好一个 8 字节块）/ 3 层的 VTF。
 	/// 每层填满可区分的字节，这样"取错层"一眼可见。

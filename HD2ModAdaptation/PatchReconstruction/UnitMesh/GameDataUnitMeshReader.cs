@@ -81,7 +81,7 @@ public sealed class GameDataUnitMeshReader
 		var boneNames = bonePayload is null ? UnitBoneNames.Empty : new UnitBoneNamesReader().Read(bonePayload.TocData);
 		var model = compositePayload is null
 			? unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, boneNames: boneNames, options: options)
-			: unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames, options);
+			: unitMeshReader.Read(unitPayload.TocData, unitPayload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames, options, unitAssetKey.FileId);
 		return new GameDataUnitMesh(unitAssetKey, archiveName, unitPayload, model, compositePayload);
 	}
 

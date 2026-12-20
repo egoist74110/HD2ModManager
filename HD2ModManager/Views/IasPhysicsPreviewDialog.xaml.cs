@@ -38,6 +38,11 @@ public partial class IasPhysicsPreviewDialog : Window
     private double playbackRate = 1;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<int[], Int32Collection> Triangles = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<float[], PointCollection> Heat = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<(float U,float V)[], PointCollection> Uvs = new();
+    internal sealed record TextureSet(Dictionary<ulong,Material> Materials, HashSet<ulong> Masked);
+    private TextureSet? textures;
+    private IasPreviewPart? textureSubject;
+    private CancellationTokenSource? textureJob;
 
     public IasPhysicsPreviewDialog(IIasPhysicsPreviewService service, string id, string name)
     {
@@ -62,6 +67,7 @@ public partial class IasPhysicsPreviewDialog : Window
     {
         var token = lifetime.Token;
         comparison = clip = null;
+        ClearTextures();
         Parts.IsEnabled = false;
         Parts.ItemsSource = null;
         Activity.Visibility = MessageBox.Visibility = Visibility.Visible;
@@ -190,6 +196,7 @@ public partial class IasPhysicsPreviewDialog : Window
         pending = work;
         var ct = work.Token;
         var sameSubject = clip?.Subject == part;
+        if (textureSubject != part) ClearTextures();
         focusEdge = null;
         extraMarker = null;
         stepMarker = null;
@@ -263,6 +270,7 @@ public partial class IasPhysicsPreviewDialog : Window
                     : part.IsOutfit ? "未核验步行 · 可另存，暂不能应用" : "单件试算 · 请选择完整角色复检后再应用";
             else if (attemptedComparison) Status.Text = "保留原版 · 未找到通过检查的候选";
             MessageBox.Visibility = Visibility.Collapsed;
+            if (textureSubject != part) LoadTextures(part,result.Model,gameData);
             DrawFrame();
             Start();
         }
@@ -350,12 +358,65 @@ public partial class IasPhysicsPreviewDialog : Window
         UpdateOverlay(SkinPeak, step.Frame);
     }
 
-    private static Model3D Draw(IasFitModel model, bool dynamicView, CancellationToken ct, IReadOnlyList<float[]>? weights)
+    private void ClearTextures()
+    {
+        textureJob?.Cancel();
+        textureSubject = null;
+        textures = null;
+        ShowTextures.Content = "底色贴图";
+    }
+
+    private async void LoadTextures(IasPreviewPart part, IasFitModel model, string? gameData)
+    {
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        textureJob = job;
+        textureSubject = part;
+        ShowTextures.ToolTip = "两侧使用相同的底色贴图。显示物理权重时临时隐藏底色。";
+        ShowTextures.Content = "底色贴图（读取中）";
+        var ct = job.Token;
+        try
+        {
+            var loaded = await Task.Run(async () =>
+            {
+                var maps = await IasStandardConverter.ReadPreviewTexturesAsync(part,model,gameData,ct);
+                AnimeTone? tone = null;
+                try { tone = AnimeTone.Read(part,ct); }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"物理预览使用未调色底图：{ex.Message}");
+                }
+                return new TextureSet(IasPreviewMaterials.Create(maps,tone,part.Hair,ct),
+                    maps.Where(p=>!p.Value.Flat).Select(p=>p.Key).ToHashSet());
+            },ct);
+            if (ct.IsCancellationRequested || textureJob != job) return;
+            textures = loaded.Materials.Count == 0 ? null : loaded;
+            ShowTextures.Content = textures == null ? "底色贴图（无可用贴图）" : $"底色贴图（{loaded.Materials.Count} 组）";
+            displayRevision++;
+            DrawFrame();
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested || textureJob != job) return;
+            ShowTextures.Content = "底色贴图（读取失败）";
+            ShowTextures.ToolTip = ex.Message;
+            textureSubject = null;
+        }
+        finally { if (textureJob == job) textureJob = null; }
+    }
+
+    internal static Model3DGroup Draw(IasFitModel model, bool dynamicView, CancellationToken ct, IReadOnlyList<float[]>? weights,
+        TextureSet? textures, Vector3D direction)
     {
         var group = new Model3DGroup();
-        group.Children.Add(new AmbientLight(Color.FromRgb(94, 105, 122)));
-        group.Children.Add(new DirectionalLight(Colors.White, new(0.5, -0.7, -0.8)));
-        group.Children.Add(new DirectionalLight(Color.FromRgb(136, 162, 193), new(-0.5, 0.8, -0.25)));
+        if (weights != null) textures = null;
+        if (textures != null) group.Children.Add(new AmbientLight(Colors.White));
+        else
+        {
+            group.Children.Add(new AmbientLight(Color.FromRgb(94, 105, 122)));
+            group.Children.Add(new DirectionalLight(Colors.White, new(0.5, -0.7, -0.8)));
+            group.Children.Add(new DirectionalLight(Color.FromRgb(136, 162, 193), new(-0.5, 0.8, -0.25)));
+        }
+        var transparent = new List<(double Depth,GeometryModel3D Surface)>();
         var material = new DiffuseMaterial(new SolidColorBrush(dynamicView ? Color.FromRgb(106, 222, 205) : Color.FromRgb(180, 199, 222)));
         var gradient = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(1,0), MappingMode = BrushMappingMode.Absolute };
         gradient.GradientStops.Add(new(Color.FromRgb(45, 67, 110), 0));
@@ -366,16 +427,33 @@ public partial class IasPhysicsPreviewDialog : Window
         {
             ct.ThrowIfCancellationRequested();
             var mesh = model.Meshes[i];
-            var geometry = new MeshGeometry3D
+            var positions = new Point3DCollection(mesh.Points.Select(p => new Point3D(p.X, p.Y, p.Z)));
+            static Int32Collection Faces(int[] triangles) => Triangles.GetValue(triangles, indices =>
             {
-                Positions = new Point3DCollection(mesh.Points.Select(p => new Point3D(p.X, p.Y, p.Z))),
-                TriangleIndices = Triangles.GetValue(mesh.Indices, indices =>
+                var faces = new Int32Collection(indices);
+                faces.Freeze();
+                return faces;
+            });
+            if (textures != null && mesh.PreviewSections.Length > 0 && mesh.TextureCoordinates.Length == mesh.Points.Length)
+            {
+                var uv = Uvs.GetValue(mesh.TextureCoordinates,IasPreviewMaterials.Coordinates);
+                foreach (var section in mesh.PreviewSections)
                 {
-                    var faces = new Int32Collection(indices);
-                    faces.Freeze();
-                    return faces;
-                })
-            };
+                    var paint = textures.Materials.GetValueOrDefault(section.MaterialId) ?? material;
+                    var piece = new MeshGeometry3D { Positions=positions, TriangleIndices=Faces(section.Indices), TextureCoordinates=uv };
+                    var surfaceModel = new GeometryModel3D(piece,paint) { BackMaterial=paint };
+                    if (!textures.Masked.Contains(section.MaterialId)) group.Children.Add(surfaceModel);
+                    else
+                    {
+                        double depth = 0;
+                        foreach (int vertex in section.Indices)
+                            depth += Vector3D.DotProduct(direction,(Vector3D)positions[vertex]);
+                        transparent.Add((depth/section.Indices.Length,surfaceModel));
+                    }
+                }
+                continue;
+            }
+            var geometry = new MeshGeometry3D { Positions=positions, TriangleIndices=Faces(mesh.Indices) };
             if (weights != null) geometry.TextureCoordinates = Heat.GetValue(weights[i], channels =>
             {
                 var coordinates = new PointCollection(channels.Select(w => new Point(w, .5)));
@@ -385,6 +463,7 @@ public partial class IasPhysicsPreviewDialog : Window
             var surface = weights == null ? material : heatMaterial;
             group.Children.Add(new GeometryModel3D(geometry, surface) { BackMaterial = surface });
         }
+        foreach (var item in transparent.OrderByDescending(x=>x.Depth)) group.Children.Add(item.Surface);
         group.Freeze();
         return group;
     }
@@ -422,6 +501,8 @@ public partial class IasPhysicsPreviewDialog : Window
         bool levers = ShowLevers.IsChecked == true;
         var weights = ShowWeights.IsChecked == true ? current.Weights : null;
         var originalWeights = weights == null ? null : current.OriginalWeights;
+        var paint = ShowTextures.IsChecked == true ? textures : null;
+        var direction = camera.LookDirection;
         var marker = stepMarker?.Frame == index ? stepMarker : null;
         Rendered Render(bool candidate, bool walkOnly = false)
         {
@@ -437,7 +518,7 @@ public partial class IasPhysicsPreviewDialog : Window
                 step = new(prior.Meshes[marker.Mesh].Points[marker.Vertex],
                     pose.Meshes[marker.Mesh].Points[marker.Vertex], 0);
             }
-            return new(Draw(pose, candidate, token, candidate ? weights : originalWeights), guides, intersections, pose, step);
+            return new(Draw(pose, candidate, token, candidate ? weights : originalWeights, paint, direction), guides, intersections, pose, step);
         }
         string ContactLabel(IasContactFrame? frame, IasMeshEdge? edge)
         {
@@ -453,7 +534,7 @@ public partial class IasPhysicsPreviewDialog : Window
             var (scene, baseline) = await Task.Run(() =>
             {
                 var reference = current.HasComparison ? Render(false) : current.HasWalkReference ? Render(false, walkOnly: true) : renderBind
-                    ? new Rendered(Draw(current.Model, false, token, originalWeights), [], null, current.Model) : null;
+                    ? new Rendered(Draw(current.Model, false, token, originalWeights, paint, direction), [], null, current.Model) : null;
                 return (Render(true), reference);
             }, token);
             if (!token.IsCancellationRequested && clip == current && revision == displayRevision)
@@ -577,11 +658,17 @@ public partial class IasPhysicsPreviewDialog : Window
         var direction = new Vector3D(Math.Cos(pitch) * Math.Sin(yaw), Math.Cos(pitch) * Math.Cos(yaw), -Math.Sin(pitch));
         camera.Position = new Point3D(center.X, center.Y, center.Z) - direction * (radius * 3 + 1);
         camera.Position += new Vector3D(Math.Cos(yaw)*pan.X, -Math.Sin(yaw)*pan.X, pan.Y);
+        bool rotated = camera.LookDirection != direction;
         camera.LookDirection = direction;
         camera.UpDirection = new(0, 0, 1);
         camera.Width = radius * 1.1 * scale * Math.Max(1, Before.ActualWidth / Before.ActualHeight);
         LeftOverlay.InvalidateVisual();
         RightOverlay.InvalidateVisual();
+        if (rotated && textures?.Masked.Count > 0 && ShowTextures.IsChecked == true && ShowWeights.IsChecked != true)
+        {
+            displayRevision++;
+            DrawFrame();
+        }
     }
 
     private void BeginDrag(object sender, MouseButtonEventArgs args)

@@ -5,11 +5,16 @@ using System.Text.Json;
 
 namespace HD2SourceMigration.IasConversion;
 
+public sealed record IasPreviewSection(ulong MaterialId, int[] Indices);
+
 public sealed record IasFitMesh(Vec3[] Points, int[] Indices)
 {
+    public IasPreviewSection[] PreviewSections { get; internal init; } = [];
 	public string UnitId { get; internal init; } = "";
     public IasBodyPreview.ChestRegion Region { get; internal init; }
     public uint MaterialSlot { get; internal init; }
+    public ulong MaterialId { get; internal init; }
+    public (float U, float V)[] TextureCoordinates { get; internal init; } = [];
     internal int MeshIndex { get; init; }
     internal int SectionIndex { get; init; }
     internal int[] Faces { get; init; } = [];
@@ -148,22 +153,30 @@ public sealed partial class IasStandardConverter
 	}
 
 	private static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
-		IasRigProfile? profile = null, bool includeSkin = true, bool splitSections = false)
+		IasRigProfile? profile = null, bool includeSkin = true, bool splitSections = false, bool equipment = false,
+        bool previewMaterials = false)
 	{
 		var rig = includeSkin ? new IasFitRig(model.TransformInfo, profile) : null;
-		foreach (var mesh in model.RawMeshData.Where(raw => raw.LodIndex == 0))
+		var selected = model.RawMeshData.Where(raw => raw.LodIndex == 0);
+		if (equipment && !selected.Any())
+			selected = model.RawMeshData.Where(raw=>raw.LodIndex < 0).OrderByDescending(raw=>raw.Vertices.Count).Take(1);
+		foreach (var mesh in selected)
 		{
 			ct.ThrowIfCancellationRequested();
 			var info = model.Meshes.Single(item => item.Index == mesh.MeshInfoIndex);
 			if (info.SemanticInfo.IsCullingBody) continue;
 			var world = Hd2RigReader.FromHd2RowVector(model.TransformInfo.Matrices[(int)info.TransformIndex].Values);
 			var points = new List<Vec3>();
+            var uv = new List<(float U,float V)>();
 			var skin = new List<IReadOnlyList<(int Slot, float Weight)>>();
 			var indices = new List<int>();
+            var sections = new List<IasPreviewSection>();
+            ulong MaterialId(uint slot) => model.Materials.FirstOrDefault(m => m.SectionId == slot)?.MaterialId ?? 0;
 			var hasWeights = includeSkin && mesh.Vertices.FirstOrDefault()?.Components.Any(c => c.Type == 7) == true;
 			var rigid = new[] { ((int)info.TransformIndex, 1f) };
 			foreach (var group in mesh.Sections.Zip(info.Sections).Select((s,i) => (s.First,s.Second,Section: splitSections ? i : 0)).GroupBy(s => (s.Second.GroupIndex,s.Section)))
 			{
+                int start = indices.Count;
                 var triangles = group.SelectMany(s => s.First.Triangles).ToArray();
                 var live = Enumerable.Range(0, triangles.Length).Where(i =>
                 {
@@ -189,12 +202,31 @@ public sealed partial class IasStandardConverter
                     {
                         SkinData = rig is null ? null : new(rig, skin.ToArray()),
                         MaterialSlot = info.Sections[group.Key.Section].MaterialSlotId,
+                        MaterialId = MaterialId(info.Sections[group.Key.Section].MaterialSlotId),
+                        TextureCoordinates = uv.Count == points.Count ? uv.ToArray() : [],
                         MeshIndex = mesh.MeshInfoIndex, SectionIndex = group.Key.Section, Faces = piece
                     });
                     points.Clear();
+                    uv.Clear();
                     indices.Clear();
                     skin.Clear();
                     remap.Clear();
+                }
+
+                // Keep the solver's shared vertices and face order intact. Only the draw
+                // calls need to know which of these triangles belong to each material.
+                if (previewMaterials)
+                {
+                    int end = 0, next = 0;
+                    foreach (var section in group)
+                    {
+                        end += section.First.Triangles.Count;
+                        int first = next;
+                        while (next < live.Length && live[next] < end) next++;
+                        if (next > first)
+                            sections.Add(new(MaterialId(section.Second.MaterialSlotId),
+                                indices.GetRange(start+3*first,3*(next-first)).ToArray()));
+                    }
                 }
 
 				int Vertex(uint i)
@@ -209,11 +241,19 @@ public sealed partial class IasStandardConverter
 						throw new InvalidDataException("模型包含无效的顶点坐标。");
 					remap.Add(i, index = points.Count);
 					points.Add(point);
+                    if ((splitSections || previewMaterials) && mesh.Vertices[(int)i].Components.FirstOrDefault(c=>c.Type==4 && c.Index==0)?.FloatValues
+                        is [var u,var v,..] && float.IsFinite(u) && float.IsFinite(v))
+                        uv.Add((u,v)); // Final GPU UVs already use the same top-left origin as the DDS.
 					if (includeSkin) skin.Add(weights is null ? rigid : weights[i]);
 					return index;
 				}
 			}
-			if (indices.Count > 0) surfaces.Add(new(points.ToArray(), indices.ToArray()) { SkinData = rig is null ? null : new(rig, skin.ToArray()) });
+            if (indices.Count > 0) surfaces.Add(new(points.ToArray(), indices.ToArray())
+            {
+                SkinData = rig is null ? null : new(rig, skin.ToArray()),
+                TextureCoordinates = uv.Count == points.Count ? uv.ToArray() : [],
+                PreviewSections = sections.ToArray()
+            });
 		}
 	}
 

@@ -5,7 +5,7 @@ namespace HD2ModCore.Ias;
 // 自动下载使用可复现的 SDK 快照，用户指定的 SDK 由打包器按接口与表结构检查。
 public static class IasAqSdk
 {
-	private const string Revision = "86b7252";
+	internal const string Revision = "f999f33";
 	internal static readonly Uri ArchiveUri = new($"https://codeload.github.com/Estecsky/HD2SDK-AQ-Edition/zip/{Revision}");
 	internal static readonly Uri MirrorArchiveUri = new($"https://github.com/Estecsky/HD2SDK-AQ-Edition/archive/{Revision}.zip");
 	private const long MaxDownload = 128 * 1024 * 1024;

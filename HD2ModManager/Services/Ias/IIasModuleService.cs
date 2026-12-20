@@ -38,6 +38,7 @@ public interface IIasModelFitService
 
 public interface IIasModuleService
 {
+    bool AutoFitEquipment { get => false; set { } }
     /// <summary>转换前官方要求用户选外观时的回调（页面设置）；默认实现忽略。</summary>
     IasOptionChooser? OptionChooser { get => null; set { } }
     bool IsGameRunning();

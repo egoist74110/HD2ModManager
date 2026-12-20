@@ -37,11 +37,11 @@ public sealed class UnitMeshReader
 	private const int StreamInfoComponentBlockSize = 320;
 	private const uint UnsupportedOffset = 0;
 
-	public UnitMeshModel Read(ReadOnlySpan<byte> tocData, ReadOnlySpan<byte> gpuData, ReadOnlySpan<byte> compositeTocData = default, ReadOnlySpan<byte> compositeGpuData = default, UnitBoneNames? boneNames = null, UnitMeshReadOptions? options = null)
+	public UnitMeshModel Read(ReadOnlySpan<byte> tocData, ReadOnlySpan<byte> gpuData, ReadOnlySpan<byte> compositeTocData = default, ReadOnlySpan<byte> compositeGpuData = default, UnitBoneNames? boneNames = null, UnitMeshReadOptions? options = null, ulong unitFileId = 0)
 	{
 		try
 		{
-			return ReadCore(tocData, gpuData, compositeTocData, compositeGpuData, boneNames ?? UnitBoneNames.Empty, options ?? new UnitMeshReadOptions());
+			return ReadCore(tocData, gpuData, compositeTocData, compositeGpuData, boneNames ?? UnitBoneNames.Empty, options ?? new UnitMeshReadOptions(), unitFileId);
 		}
 		catch (OverflowException ex)
 		{
@@ -49,7 +49,7 @@ public sealed class UnitMeshReader
 		}
 	}
 
-	private static UnitMeshModel ReadCore(ReadOnlySpan<byte> tocData, ReadOnlySpan<byte> gpuData, ReadOnlySpan<byte> compositeTocData, ReadOnlySpan<byte> compositeGpuData, UnitBoneNames boneNames, UnitMeshReadOptions options)
+	private static UnitMeshModel ReadCore(ReadOnlySpan<byte> tocData, ReadOnlySpan<byte> gpuData, ReadOnlySpan<byte> compositeTocData, ReadOnlySpan<byte> compositeGpuData, UnitBoneNames boneNames, UnitMeshReadOptions options, ulong unitFileId)
 	{
 		if (tocData.Length < 96)
 		{
@@ -102,7 +102,7 @@ public sealed class UnitMeshReader
 		var effectiveGpuData = gpuData;
 		if (isCompositeBacked)
 		{
-			var composite = ReadComposite(compositeTocData, nameHash);
+			var composite = ReadComposite(compositeTocData, nameHash, unitFileId, options == UnitMeshReadOptions.Preview);
 			streams = composite.Streams;
 			streamAbiResolution = composite.StreamAbiResolution;
 			meshes = ApplyCompositeMeshInfo(meshes, composite.Meshes);
@@ -326,7 +326,7 @@ public sealed class UnitMeshReader
 		UnitStreamAbiResolution StreamAbiResolution,
 		IReadOnlyDictionary<uint, CompositeMeshInfoItem> Meshes);
 
-	private static CompositeUnitMeshInfo ReadComposite(ReadOnlySpan<byte> data, ulong unitNameHash)
+	private static CompositeUnitMeshInfo ReadComposite(ReadOnlySpan<byte> data, ulong unitNameHash, ulong unitFileId, bool preview)
 	{
 		EnsureRange(data, 0, 16, "composite header");
 		var unitCount = checked((int)ReadUInt32(data, 8));
@@ -349,6 +349,17 @@ public sealed class UnitMeshReader
 		}
 
 		var unitIndex = Array.IndexOf(unitHashes, unitNameHash);
+		// Some streamed Units leave NameHash blank. Only accept a unique, typed table entry.
+		if (unitNameHash == 0 && unitFileId != 0 && (unitCount > 1 || unitIndex < 0))
+		{
+			unitIndex = -1;
+			for (int i = 0; i < unitCount; i++)
+			{
+				if (unitHashes[i] != unitFileId || ReadUInt64(data, unitTableOffset + 16*i) != PatchUnitMeshReader.UnitTypeId) continue;
+				if (unitIndex >= 0) throw new InvalidDataException("Composite contains duplicate Unit IDs.");
+				unitIndex = i;
+			}
+		}
 		if (unitIndex < 0)
 		{
 			throw new InvalidDataException("Composite Unit payload does not contain the requested Unit name hash.");
@@ -356,7 +367,7 @@ public sealed class UnitMeshReader
 
 		var streamRead = streamInfoOffset == UnsupportedOffset
 			? UnitStreamReadResult.Empty(0)
-			: ReadStreams(data, streamInfoOffset, 0);
+			: ReadStreams(data, streamInfoOffset, 0, preview);
 		var meshes = ReadCompositeUnitMeshes(data, meshInfoOffsets[unitIndex]);
 		return new CompositeUnitMeshInfo(streamRead.Streams, streamRead.Resolution, meshes);
 	}
@@ -557,7 +568,7 @@ public sealed class UnitMeshReader
 		// Composite outfits can mix stream layouts. Keep the Unit unresolved for writers.
 		return new UnitStreamReadResult(rawStreams.Select(stream => stream.Resolve(
 			preview && !resolution.IsResolved
-				? UnitStreamAbiProfiles.Resolve(unitVersion, [stream.ToAbiStream()])
+				? UnitStreamAbiProfiles.ResolvePreviewStream(unitVersion, stream.ToAbiStream())
 				: resolution)).ToArray(), resolution);
 	}
 

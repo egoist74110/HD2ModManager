@@ -8,6 +8,24 @@ namespace HD2SourceMigration.Tests;
 public class EditorLodTests(Xunit.Abstractions.ITestOutputHelper log)
 {
     [Fact]
+    public async Task LocalEditorTextureCoverage()
+    {
+        if (Environment.GetEnvironmentVariable("IAS_TEXTURE_SAMPLE") is not { } root) return;
+        var files = Directory.GetFiles(root).Where(p => System.Text.RegularExpressions.Regex.IsMatch(p, @"\.patch_\d+$")).ToArray();
+        var outfit = (await ReadOutfitAsync(files,default,true)).First(p=>p.IsOutfit);
+        await AnimeTone.BindAsync(files,default,outfit);
+        var model = await ReadEditorModelAsync(outfit,default);
+        var maps = await ReadEditorTexturesAsync(outfit,model,Environment.GetEnvironmentVariable("IAS_TEXTURE_GAME"),default);
+        var ids = model.Meshes.Select(m=>m.MaterialId).Distinct().ToArray();
+        var covered = model.Meshes.Count(m=>maps.ContainsKey(m.MaterialId) && m.TextureCoordinates.Length==m.Points.Length);
+        log.WriteLine($"Materials {maps.Count}/{ids.Length}, textured meshes {covered}/{model.Meshes.Count}, masked {maps.Values.Count(m=>!m.Flat)}");
+        var active = model.Meshes.Where(m=>outfit.Appearances[0].Units.Contains(m.UnitId)).ToArray();
+        log.WriteLine($"Default: {active.Select(m=>(m.UnitId,m.MaterialSlot)).Distinct().Count()} slots, {active.Count(m=>maps.ContainsKey(m.MaterialId))}/{active.Length} meshes");
+        Assert.NotEmpty(maps);
+        Assert.Equal(model.Meshes.Count,covered);
+    }
+
+    [Fact]
     public void MatchesRenumberedGeometryAndRejectsAmbiguousOrChangedCopies()
     {
         static UnitRawMeshData Mesh(int id, uint slot, uint last = 2) =>

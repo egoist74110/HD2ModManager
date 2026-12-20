@@ -10,6 +10,10 @@ namespace HD2SourceModel;
 /// <summary>Self-contained MMD ZIP. Only entries referenced by the selected PMX are decoded.</summary>
 public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 {
+	internal static HashSet<string> WarmMaterials(string? selection) =>
+		new((selection ?? "").Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+			StringComparer.OrdinalIgnoreCase);
+
 	private const int MaxEncodedTextureBytes = 1040 * 1024 * 1024;
 	private readonly SourceCharacter character;
 	private readonly string archivePath;
@@ -103,7 +107,10 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 		}
 	}
 
-	public static PmxAssetArchive Open(string path, string? entryPath = null, bool iasVariants = false)
+	public static PmxAssetArchive Open(string path, string? entryPath = null, bool iasVariants = false) =>
+		Open(path, entryPath, iasVariants, Environment.GetEnvironmentVariable("HD2_PMX_WARM_MATERIALS"));
+
+	internal static PmxAssetArchive Open(string path, string? entryPath, bool iasVariants, string? warmMaterials)
 	{
 		using var archive = ZipFile.OpenRead(path);
 		var (gbk, shiftJis) = ReadZipItems(path, archive);
@@ -197,6 +204,7 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			images.Add(index, image);
 		}
 		var geometry = BakeHighlightLayers(pmx, images, out var bakedLayers);
+		var warm = WarmMaterials(warmMaterials);
 		var prefix = "pmx_" + Convert.ToHexString(hash.GetHashAndReset().AsSpan(0, 8)).ToLowerInvariant();
 		var assets = new Dictionary<string, MaterialEntry>(StringComparer.OrdinalIgnoreCase);
 		void Add(string stem, string ext, byte[] bytes)
@@ -233,6 +241,12 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			var name = $"{prefix}_m{names.Count}";
 			var vmt = new StringBuilder().AppendLine("VertexLitGeneric").AppendLine("{")
 				.AppendLine($"\t\"$basetexture\" \"{variant.Name}\"");
+			if (image is not null && warm.Contains(material.Name.Trim()))
+			{
+				// C 组的线性倍率。按材质派生，保留共享底图和原始透明度。
+				vmt.AppendLine("\t\"$color2\" \"[0.6225 0.54 0.51]\"");
+				diagnostics.Add(new("PMX_WARM_TINT", $"{name} / {material.Name} 已应用暖肤调色。"));
+			}
 			var alpha = MaterialAlpha.Measure(variant.Vtf.AsSpan(64), variant.Width, variant.Height,
 				geometry.Vertices, trianglesByMaterial[names.Count]);
 			if (alpha.Mode == MaterialAlphaMode.Cutout) vmt.AppendLine("\t\"$alphatest\" \"1\"");

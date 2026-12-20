@@ -214,15 +214,15 @@ static class OfficialRoleConverter
 					if (input.Kind == "options" && arguments.Length == 4 && input.Manifest is string fingerprint &&
 						input.Options is { Length: > 0 } options)
 					{
-						async Task<bool> Ready(string[] keys)
+						async Task<string?> InspectSelection(string[] keys)
 						{
 							var selection = Activator.CreateInstance(read.GetParameters()[3].ParameterType, fingerprint, keys);
 							var selected = (await ReadAsync([new[] { input.Path }, arguments[1], arguments[2], selection])).Cast<object>().ToArray();
 							var kind = selected.Length == 1 ? itemType.GetProperty("Kind")!.GetValue(selected[0]) as string : null;
 							Console.Error.WriteLine($"IAS 选项检查 {string.Join(",", keys)}: {kind}");
-							return kind == "ready";
+							return kind;
 						}
-						if (await IasLegacyRoleCompatibility.IsReadySelectionAsync(input.Path, options, Ready, Console.Error.WriteLine))
+						if (await IasLegacyRoleCompatibility.IsReadySelectionAsync(input.Path, options, InspectSelection, Console.Error.WriteLine))
 							input = input with { Kind = "ready", Detail = null };
 					}
 					result.Add(input);

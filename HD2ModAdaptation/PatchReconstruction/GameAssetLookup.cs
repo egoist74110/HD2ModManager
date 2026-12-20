@@ -81,6 +81,26 @@ public sealed class GameAssetLookup(IGameDataPackageResolver game, IReadOnlySet<
 		return source == null ? null : (source, result!);
 	}
 
+	// Keep the header and GPU bytes from the same archive, including duplicate candidates.
+	public async ValueTask<(byte[] Toc, byte[] Gpu)?> ReadWithGpuAsync(AssetKey key, uint tocSize,
+		uint maxGpuSize, CancellationToken ct, IReadOnlyList<string>? preferred = null)
+	{
+		(byte[] Toc, byte[] Gpu)? result = null;
+		await LocateAsync(key, preferred, async entry =>
+		{
+			if (entry.TocDataSize != tocSize || entry.GpuResourceSize == 0 ||
+				entry.GpuResourceSize > maxGpuSize || entry.StreamSize != 0) return false;
+			var toc = await game.GetPackageResourceAsync(entry.SourceFileName, entry.TocDataOffset, tocSize, ct).ConfigureAwait(false);
+			if (toc?.Length != tocSize) return false;
+			var gpu = await game.GetPackageResourceAsync(entry.SourceFileName + ".gpu_resources",
+				entry.GpuResourceOffset, entry.GpuResourceSize, ct).ConfigureAwait(false);
+			if (gpu?.Length != entry.GpuResourceSize) return false;
+			result = (toc, gpu);
+			return true;
+		}, ct).ConfigureAwait(false);
+		return result;
+	}
+
 	public async ValueTask<PatchTocEntry?> LocateAsync(AssetKey key, IReadOnlyList<string>? preferred,
 		Func<PatchTocEntry, ValueTask<bool>>? accept, CancellationToken ct)
 	{

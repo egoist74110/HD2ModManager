@@ -69,6 +69,79 @@ internal sealed partial class IasEditorWindow : Window
         top.Children.Add(status);
         var appearance = new ComboBox { ToolTip = "切换预览不会更改游戏中的 F4 默认选择", Margin = new Thickness(0,6,0,6), DisplayMemberPath = "Label" };
         top.Children.Add(appearance);
+        var sockets = new Button { Content="装备挂点…", IsEnabled=false, Margin=new Thickness(0,2,0,8), Padding=new Thickness(6) };
+        top.Children.Add(sockets);
+        var showColor = new CheckBox { Content="显示底色贴图", IsChecked=true, IsEnabled=false };
+        var colorStatus = new TextBlock { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,4,0,6) };
+        top.Children.Add(showColor);
+        top.Children.Add(colorStatus);
+        AnimeTone? initialTone = null;
+        var tones = new StackPanel { Visibility = Visibility.Collapsed };
+        top.Children.Add(tones);
+        tones.Children.Add(new TextBlock { Text = "动漫材质", Margin = new Thickness(0,8,0,6) });
+        Slider Parameter(string label, double min, double max, StackPanel? parent=null)
+        {
+            var caption = new TextBlock();
+            var slider = new Slider { Minimum=min, Maximum=max, TickFrequency=.01,
+                IsSnapToTickEnabled=true, Margin=new Thickness(0,3,0,6) };
+            void Refresh() => caption.Text = $"{label}   {slider.Value:F2}";
+            slider.ValueChanged += (_,_) => Refresh();
+            Refresh();
+            (parent ?? tones).Children.Add(caption);
+            (parent ?? tones).Children.Add(slider);
+            return slider;
+        }
+        var gain = Parameter("亮度",.05,1);
+        var chroma = Parameter("饱和度",0,2);
+        var hairPanel = new StackPanel { Margin=new Thickness(0,6,0,0) };
+        var hairSection = new Expander { Header="头发亮度", Content=hairPanel, IsEnabled=false };
+        tones.Children.Add(hairSection);
+        var assign = new ComboBox { ItemsSource=new[]{"普通选区","点选刘海","点选后发","点选移出分组"},SelectedIndex=0 };
+        hairPanel.Children.Add(assign);
+        hairPanel.Children.Add(new TextBlock { Text="选择分组后左键点发束，共用底图的部件一起调整。右键旋转查看背面。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,6) });
+        var front=Parameter("刘海亮度",.05,1,hairPanel);
+        var back=Parameter("后发亮度",.05,1,hairPanel);
+        var frontIds=new HashSet<ulong>();
+        var backIds=new HashSet<ulong>();
+        var clearHair=new Button { Content="清空分组，跟随整体亮度" };
+        hairPanel.Children.Add(clearHair);
+        HairTone Hair() => new((float)front.Value,(float)back.Value,frontIds.ToHashSet(),backIds.ToHashSet());
+        void UpdateHair()
+        {
+            hairSection.Header=$"头发亮度 · 刘海 {frontIds.Count} / 后发 {backIds.Count}";
+            front.IsEnabled=frontIds.Count!=0;
+            back.IsEnabled=backIds.Count!=0;
+            Recolor();
+        }
+        void ClearHair()
+        {
+            frontIds.Clear();
+            backIds.Clear();
+            assign.SelectedIndex=0;
+            UpdateHair();
+        }
+        clearHair.Click+=(_,_)=>ClearHair();
+        hairSection.Collapsed+=(_,_)=>assign.SelectedIndex=0;
+        assign.SelectionChanged+=(_,_)=> { if (assign.SelectedIndex>0) SelectPart(null); };
+        var exposure = new CheckBox { Content="自动曝光补偿" };
+        tones.Children.Add(exposure);
+        void SetTone(AnimeTone tone)
+        {
+            gain.Value = tone.Brightness;
+            chroma.Value = tone.Saturation;
+            exposure.IsChecked = tone.AutoExposure;
+        }
+        var defaults = new Button { Content="恢复动漫材质默认值", Margin=new Thickness(0,6,0,0) };
+        defaults.Click += (_,_) => { SetTone(new AnimeTone()); ClearHair(); };
+        tones.Children.Add(defaults);
+        void Recolor() => RefreshTexturesAsync(showColor.IsChecked == true,
+            initialTone == null ? null : new AnimeTone((float)gain.Value,(float)chroma.Value), colorStatus, Hair());
+        front.ValueChanged += (_,_) => Recolor();
+        back.ValueChanged += (_,_) => Recolor();
+        gain.ValueChanged += (_,_) => Recolor();
+        chroma.ValueChanged += (_,_) => Recolor();
+        showColor.Checked += (_,_) => Recolor();
+        showColor.Unchecked += (_,_) => Recolor();
         top.Children.Add(new TextBlock { Text = "左键选区 · 右键旋转 · 滚轮缩放\n同款体型匹配成功时联动隐藏", Margin = new Thickness(0,12,0,10) });
 #if DEBUG || HD2_DEVELOPMENT
         top.Children.Add(new TextBlock { Text = "自动身材调整 · 应用到所有差分", Margin = new Thickness(0,0,0,8) });
@@ -157,14 +230,14 @@ internal sealed partial class IasEditorWindow : Window
             hidden.Clear();
             scene.Children.Clear();
             foreach (var row in rows) scene.Children.Add(row.Model);
+            QueueDrawOrder();
             SelectPart(null);
         };
         var background = new Border { Background = new SolidColorBrush(Color.FromRgb(34,42,54)), Child = view };
         panel.Children.Add(background);
         view.Camera = camera;
-        view.Children.Add(new ModelVisual3D { Content = new AmbientLight(Color.FromRgb(95,95,95)) });
-        view.Children.Add(new ModelVisual3D { Content = new DirectionalLight(Colors.White, new Vector3D(-1,-2,-3)) });
-        view.Children.Add(new ModelVisual3D { Content = new DirectionalLight(Colors.Gray, new Vector3D(1,2,0)) });
+        foreach (var light in new Light[] { ambient,keyLight,fillLight })
+            view.Children.Add(new ModelVisual3D { Content = light });
         background.MouseRightButtonDown += (_, e) => { last = e.GetPosition(background); background.CaptureMouse(); };
         background.MouseRightButtonUp += (_, _) => background.ReleaseMouseCapture();
         background.LostMouseCapture += (_, _) => last = null;
@@ -179,8 +252,40 @@ internal sealed partial class IasEditorWindow : Window
         };
         background.MouseWheel += (_, e) => camera.Width = Math.Clamp(camera.Width * Math.Pow(.85,e.Delta / 120d), .25, 8);
         background.MouseLeftButtonDown += (_, e) =>
-            PickSurface(VisualTreeHelper.HitTest(view, e.GetPosition(view)) as RayMeshGeometry3DHitTestResult);
+        {
+            var hit=VisualTreeHelper.HitTest(view,e.GetPosition(view)) as RayMeshGeometry3DHitTestResult;
+            if (assign.SelectedIndex<=0 || pick.IsChecked==true) { PickSurface(hit); return; }
+            int index=rows.FindIndex(r=>r.Model==hit?.ModelHit);
+            if (index<0 || !maps.TryGetValue(rows[index].Mesh.MaterialId,out var map)) return;
+            if (assign.SelectedIndex==1 && frontIds.Count==0) front.Value=gain.Value;
+            if (assign.SelectedIndex==2 && backIds.Count==0) back.Value=gain.Value;
+            frontIds.Remove(map.ColorId);
+            backIds.Remove(map.ColorId);
+            if (assign.SelectedIndex==1) frontIds.Add(map.ColorId);
+            if (assign.SelectedIndex==2) backIds.Add(map.ColorId);
+            UpdateHair();
+        };
         IasPreviewPart? selected = null;
+        IasEquipmentSession? equipment = null;
+        sockets.Click += async (_,_) =>
+        {
+            if (source == null || selected == null || service.PreviewGameData is not { } game) return;
+            panel.IsEnabled=false;
+            var token=lifetime.Token;
+            try
+            {
+                status.Text="正在读取装备挂点…";
+                equipment ??= await Task.Run(()=>IasStandardConverter.OpenEquipmentAsync(selected,source,game,token),token);
+                token.ThrowIfCancellationRequested();
+                if (pending) RenderPreview();
+                equipment.PreviewEdits(previewed with { Hidden=hidden.ToArray() });
+                new IasEquipmentWindow(equipment,appearance.SelectedIndex) { Owner=this }.ShowDialog();
+                sockets.Content=equipment.Changes.Count==0 ? "装备挂点…" : $"装备挂点 · {equipment.Changes.Count} 处待保存";
+                status.Text=equipment.Changes.Count==0 ? "装备挂点未修改。" : "挂点已暂存，可保存或另存为新角色。";
+            }
+            catch (Exception ex) { status.Text=ex.Message; }
+            finally { panel.IsEnabled=true; }
+        };
         bool saving = false;
         Closing += (_, e) => e.Cancel = saving;
         Closed += (_, _) => lifetime.Cancel();
@@ -197,7 +302,15 @@ internal sealed partial class IasEditorWindow : Window
             // Commit the slider snapshot used to render the viewport, including a
             // last drag event that may still be queued at Render priority.
             if (!revert && pending) RenderPreview();
-            var edit = previewed with { Hidden = hidden.Order().ToArray() };
+            var edit = previewed with { Hidden = hidden.Order().ToArray(), Sockets=equipment?.Changes };
+            var tone = new AnimeTone((float)gain.Value,(float)chroma.Value,exposure.IsChecked == true);
+            var hair=Hair();
+            bool changed=selected.Hair is { } old
+                ? !frontIds.SetEquals(old.FrontTextures) || !backIds.SetEquals(old.BackTextures) ||
+                  (frontIds.Count>0 && hair.Front!=old.Front) || (backIds.Count>0 && hair.Back!=old.Back)
+                : frontIds.Count+backIds.Count>0;
+            if (initialTone != null && (changed || tone != initialTone || (!edit.HasChanges && tone != new AnimeTone())))
+                edit = edit with { Tone = tone, Hair=hair };
             if (!revert && !edit.HasChanges) { status.Text = "请先调整滑块或隐藏分区。"; return; }
             if (revert && MessageBox.Show(this, "恢复首次编辑前的模型？本次调整将丢弃。", "恢复原版",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
@@ -206,7 +319,7 @@ internal sealed partial class IasEditorWindow : Window
             bool done = false;
             try
             {
-                status.Text = "正在处理角色，请稍候…";
+                status.Text = edit.Tone != null && !revert ? "正在从原始底图重新调色并压缩，请稍候…" : "正在处理角色，请稍候…";
                 var progress = new Progress<IasPageProgress>(p => { if (saving) status.Text = p.Title + "…"; });
                 var result = await service.ChangeModelAsync(selected, revert ? null : edit, copyName, progress, lifetime.Token);
                 done = result.Success;
@@ -235,7 +348,29 @@ internal sealed partial class IasEditorWindow : Window
                 var parts = await service.ReadEditorPartsAsync(id, token);
                 var outfit = parts.FirstOrDefault(p => p.IsOutfit) ?? throw new InvalidOperationException(parts.FirstOrDefault()?.LayoutIssue ?? "无法确认默认外观");
                 selected = outfit;
+                initialTone = await Task.Run(() => AnimeTone.Read(outfit, token), token);
+                if (initialTone != null)
+                {
+                    SetTone(initialTone);
+                    front.Value=outfit.Hair?.Front ?? initialTone.Brightness;
+                    back.Value=outfit.Hair?.Back ?? initialTone.Brightness;
+                    if (outfit.Hair is { } hair)
+                    {
+                        frontIds.UnionWith(hair.FrontTextures);
+                        backIds.UnionWith(hair.BackTextures);
+                    }
+                    UpdateHair();
+                    tones.Visibility = Visibility.Visible;
+                }
                 restore.IsEnabled = service.CanRestoreModel(outfit);
+                if (outfit.MaterialOnly)
+                {
+                    status.Text = "无法读取完整外观，仅可调整动漫材质。";
+                    apply.IsEnabled = true;
+                    foreach (UIElement element in top.Children)
+                        if (element != tones && element != status) element.Visibility = Visibility.Collapsed;
+                    return;
+                }
                 source = await Task.Run(() => IasStandardConverter.ReadEditorModelAsync(outfit, token), token);
                 token.ThrowIfCancellationRequested();
 #if DEBUG || HD2_DEVELOPMENT
@@ -253,7 +388,24 @@ internal sealed partial class IasEditorWindow : Window
                 appearance.ItemsSource = outfit.Appearances;
                 appearance.SelectedIndex = 0;
                 apply.IsEnabled = copy.IsEnabled = true;
+                sockets.IsEnabled = service.PreviewGameData != null;
                 Schedule();
+                var game = service.PreviewGameData;
+                colorStatus.Text = "正在读取底色贴图…";
+                try
+                {
+                    var loaded = source;
+                    maps = await Task.Run(() => IasStandardConverter.ReadEditorTexturesAsync(outfit,loaded,game,token),token);
+                    token.ThrowIfCancellationRequested();
+                    showColor.IsEnabled = maps.Count > 0;
+                    hairSection.IsEnabled = maps.Count > 0;
+                    if (maps.Count > 0) Recolor();
+                    else colorStatus.Text = "未找到支持的底色贴图，显示素模。";
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    colorStatus.Text = $"底色读取失败，保留素模。{ex.Message}";
+                }
             }
             catch (Exception ex) when (!token.IsCancellationRequested) { status.Text = ex.Message; }
             catch (OperationCanceledException) { }
@@ -267,6 +419,7 @@ internal sealed partial class IasEditorWindow : Window
         camera.Position = new Point3D(0,0,(source.Min.Z + source.Max.Z)/2) - direction * 4;
         camera.LookDirection = direction;
         camera.UpDirection = new Vector3D(0,0,1);
+        QueueDrawOrder();
     }
 
     private void ShowAppearance(IasAppearance option)
@@ -283,6 +436,7 @@ internal sealed partial class IasEditorWindow : Window
             var geometry = new MeshGeometry3D { TriangleIndices = new Int32Collection(mesh.Indices) };
             var model = new GeometryModel3D(geometry, normal) { BackMaterial = normal };
             rows.Add((model, geometry, mesh, index));
+            RestoreTexture(rows.Count-1);
             if (!hidden.Contains(index)) scene.Children.Add(model);
         }
         var slots = Enumerable.Range(0, rows.Count)
@@ -292,8 +446,11 @@ internal sealed partial class IasEditorWindow : Window
         Schedule();
     }
 
-    private void Paint(int i, Material material) =>
-        rows[i].Model.Material = rows[i].Model.BackMaterial = material;
+    private void Paint(int i, Material material)
+    {
+        if (material == normal) RestoreTexture(i);
+        else rows[i].Model.Material = rows[i].Model.BackMaterial = material;
+    }
 
     private void UpdateAction()
     {
@@ -316,6 +473,7 @@ internal sealed partial class IasEditorWindow : Window
         }
         if (hide) scene.Children.Remove(row.Model);
         else if (!scene.Children.Contains(row.Model)) scene.Children.Add(row.Model);
+        QueueDrawOrder();
         if (anchor != null) Schedule();
     }
 
@@ -342,8 +500,9 @@ internal sealed partial class IasEditorWindow : Window
         var edit = new IasModelEdit(thigh.Value, round.Value, chest.Value, [], Tuning, CurrentSculpt());
         int affected = 0;
         bool tint = edit.Sculpt != null && heat.IsChecked == true;
-        foreach (var row in rows)
+        for (int rowIndex=0;rowIndex<rows.Count;rowIndex++)
         {
+            var row = rows[rowIndex];
             var points = new Point3DCollection(row.Mesh.Points.Length);
             var colors = tint ? new PointCollection(row.Mesh.Points.Length) : null;
             for (int i=0;i<row.Mesh.Points.Length;i++)
@@ -363,11 +522,11 @@ internal sealed partial class IasEditorWindow : Window
             }
             else if (row.Model.Material == heatMaterial)
             {
-                row.Geometry.ClearValue(MeshGeometry3D.TextureCoordinatesProperty);
-                row.Model.Material = row.Model.BackMaterial = normal;
+                RestoreTexture(rowIndex);
             }
         }
         coverageText.Text = edit.Sculpt == null ? "尚未选点" : $"当前外观范围内有 {affected:N0} 个可见顶点";
         previewed = edit;
+        QueueDrawOrder();
     }
 }

@@ -15,6 +15,12 @@ public sealed record IasAppearance(string Label, string[] Units, string? Family 
 
 public sealed class IasPreviewPart
 {
+    internal (string Text, PatchTocEntry Entry)? Owner { get; init; }
+	public bool MaterialOnly { get; internal init; }
+	internal IReadOnlyList<PatchTocEntry> ToneEntries { get; set; } = [];
+	public IReadOnlyDictionary<string,string> OriginalGpu { get; set; } = new Dictionary<string,string>();
+	public string? ToneGameData { get; set; }
+	public HairTone? Hair { get; set; }
 	public IasAppearance[] Appearances { get; internal init; } = [];
 	internal PartData Data { get; }
 	internal IReadOnlyList<IasPreviewPart> PhysicsLooks { get; init; } = [];
@@ -110,11 +116,12 @@ public sealed partial class IasStandardConverter
 
 	public static async Task<IReadOnlyList<IasPreviewPart>> ReadOutfitAsync(IEnumerable<string> files, CancellationToken ct, bool variants = false)
 	{
-		var parts = ReadParts(files, ct, out var owners, out var models, allowStatic: true);
+		var resources = new List<PatchTocEntry>();
+		var parts = ReadParts(files, ct, out var owners, out var models, allowStatic: true, resources: resources);
 		try
 		{
 			if (owners.Count != 1) throw new InvalidDataException("无法确认唯一的外观清单。");
-			var owner = owners.Single();
+			var owner = owners.Single().Text;
 			var appearances = await RunPhysicsWorkerAsync<IasAppearance[]>(new { owner, variants = true }, ct).ConfigureAwait(false);
             var ids = appearances.SelectMany(a => a.Units).Distinct().ToArray();
 			if (ids.Length == 0) throw new InvalidDataException("默认外观没有可见分件。");
@@ -129,7 +136,7 @@ public sealed partial class IasStandardConverter
 			if (variants)
 			{
 				// Only the editor needs the union of mutually exclusive pieces.
-				parts.Insert(0, new(selected[0].Data) { Label = "完整角色", Ensemble = selected, Appearances = appearances });
+				parts.Insert(0, new(selected[0].Data) { Label = "完整角色", Ensemble = selected, Appearances = appearances, Owner = owners.Single() });
 			}
 			else
 			{
@@ -151,11 +158,13 @@ public sealed partial class IasStandardConverter
 		{
 			foreach (var part in parts) part.LayoutIssue = ex.Message;
 		}
+		foreach (var part in parts) part.ToneEntries = resources;
 		return parts;
 	}
 
 	private static List<IasPreviewPart> ReadParts(IEnumerable<string> files, CancellationToken ct,
-		out List<string> owners, out Dictionary<string, IasPreviewPart> models, bool allowStatic = false)
+		out List<(string Text, PatchTocEntry Entry)> owners, out Dictionary<string, IasPreviewPart> models,
+		bool allowStatic = false, List<PatchTocEntry>? resources = null)
 	{
 		owners = [];
 		models = [];
@@ -174,6 +183,19 @@ public sealed partial class IasStandardConverter
 			var table = new byte[size];
 			stream.ReadExactly(table);
 			var entries = scanner.ScanEntries(table, file);
+			if (resources != null)
+			{
+				var preview = entries;
+				if (entries.Any(e => e.StreamSize != 0 && AnimeTone.IsPreviewResource(e)))
+				{
+					try { preview = PatchStreamCompatibility.NormalizeKnownEmptyStreamSentinel(file,entries); }
+					catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+					{
+						Trace.TraceWarning($"无法检查预览贴图侧车，保留原始声明：{ex.Message}");
+					}
+				}
+				resources.AddRange(preview.Where(AnimeTone.IsPreviewResource));
+			}
 			foreach (var e in entries)
 			{
 				ct.ThrowIfCancellationRequested();
@@ -194,7 +216,7 @@ public sealed partial class IasStandardConverter
 				var bytes = new byte[e.TocDataSize - 8];
 				stream.ReadExactly(bytes);
 				var text = new UTF8Encoding(false, true).GetString(bytes).TrimEnd('\0');
-				if (owner) { owners.Add(text); continue; }
+				if (owner) { owners.Add((text, e)); continue; }
 				if (!text.Contains("definition", StringComparison.Ordinal) || !text.Contains("chains", StringComparison.Ordinal)) continue;
 				var id = Regex.Match(text, "(?:\\[\"unit\"\\]|\\bunit)\\s*=\\s*\"([0-9a-fA-F]{16})\"");
 				if (!id.Success) throw new InvalidDataException("物理定义缺少 Unit 标识。");

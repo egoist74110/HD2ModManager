@@ -16,6 +16,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
 	public bool AutoIasPhysics { get; init; }
+	// Standalone packaging keeps its existing behavior. The desktop app opts in per conversion.
+	public bool AutoFitEquipment { get; init; } = true;
 	/// <summary>实验：仅在配套护甲和头盔一起使用时，将刚性眼饰移至空闲胸甲。</summary>
 	public bool UseSpareEyeSlot { get; init; }
 	/// <summary>实验：为光翼复用没有差分的右臂，每个选项都保留右臂基础网格。</summary>

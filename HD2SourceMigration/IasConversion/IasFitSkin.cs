@@ -13,6 +13,11 @@ internal sealed class IasFitRig
 	private readonly int[] order;
 	private readonly bool independent;
 
+	internal int Slot(string name) => Array.IndexOf(hashes, Hd2NameHash.Of(name));
+	internal Mat4 Bind(int slot) => bind[slot];
+	internal uint Hash(int slot) => hashes[slot];
+	internal int Parent(int slot) => parents[slot];
+
 	internal IasFitRig(UnitTransformInfo info, IasRigProfile? profile)
 	{
 		bind = info.Matrices.Select(m => Hd2RigReader.FromHd2RowVector(m.Values)).ToArray();

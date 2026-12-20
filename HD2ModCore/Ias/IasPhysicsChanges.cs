@@ -6,7 +6,13 @@ using HD2ModCore.Infrastructure;
 
 namespace HD2ModCore.Ias;
 
-public sealed record IasPhysicsRevision(Guid Source, Guid Product, string Revision, string[] Files, bool CanUndo, bool CanRestore, bool CanRestoreModel = false);
+public sealed record IasHairSettings(float Front, float Back, ulong[] FrontTextures, ulong[] BackTextures);
+
+public sealed record IasPhysicsRevision(Guid Source, Guid Product, string Revision, string[] Files, bool CanUndo, bool CanRestore, bool CanRestoreModel = false)
+{
+    public IasHairSettings? Hair { get; init; }
+    public IReadOnlyDictionary<string,string> OriginalGpu { get; init; } = new Dictionary<string,string>();
+}
 public enum IasPhysicsEdit { Apply, Undo, Restore }
 public delegate Task<IReadOnlyDictionary<string,string>> IasPhysicsWriter(
 	IReadOnlyList<string> patches, string stage, CancellationToken token);
@@ -14,7 +20,7 @@ public delegate Task<IReadOnlyDictionary<string,string>> IasPhysicsWriter(
 public sealed partial class IasDeploymentService
 {
 	private sealed record PhysicsFile(ModNodeId Node, string Path, string Key, string Digest);
-	private sealed record PhysicsHistory(string Revision, Dictionary<string,string> Original, Dictionary<string,string> Last, Dictionary<string,string>? Model = null);
+	private sealed record PhysicsHistory(string Revision, Dictionary<string,string> Original, Dictionary<string,string> Last, Dictionary<string,string>? Model = null, IasHairSettings? Hair = null);
 	private string HistoryPath(Guid source) => IasFileTree.Under(_root, $"physics-history/{source:N}");
 
 	private static string Digest(string file, CancellationToken ct)
@@ -78,7 +84,15 @@ public sealed partial class IasDeploymentService
 		var files = PhysicsFiles(snapshot, role.Mod, ct);
 		var revision = PhysicsRevision(files);
 		var history = CurrentHistory(source, revision);
-		return new(source, role.Mod.Id.Value, revision, PhysicsTocs(files), history?.Last.Count > 0, history?.Original.Count > 0, history?.Model?.Count > 0);
+		var originals = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+		foreach (var file in files.Where(f => f.Path.EndsWith(".gpu_resources",StringComparison.OrdinalIgnoreCase)))
+		{
+			if (history?.Model?.GetValueOrDefault(file.Key) is not { Length:64 } digest || !digest.All(char.IsAsciiHexDigit)) continue;
+			var backup = IasFileTree.Under(HistoryPath(source),digest+".bin");
+			if (File.Exists(backup) && Digest(backup,ct)==digest) originals.Add(file.Path,backup);
+		}
+		return new(source, role.Mod.Id.Value, revision, PhysicsTocs(files), history?.Last.Count > 0, history?.Original.Count > 0, history?.Model?.Count > 0)
+		{ OriginalGpu = originals, Hair = history?.Hair };
 	}
 
 	public Task ChangePhysicsAsync(IasPhysicsRevision expected, IasPhysicsEdit edit, IasPhysicsWriter? writer, CancellationToken ct) =>
@@ -92,7 +106,7 @@ public sealed partial class IasDeploymentService
 			return (next, role.Enabled);
 		}, ct, captureRuntime: false);
 
-	public Task ChangeModelAsync(IasPhysicsRevision expected, IasPhysicsWriter? writer, string? copyName, CancellationToken ct) =>
+	public Task ChangeModelAsync(IasPhysicsRevision expected, IasPhysicsWriter? writer, string? copyName, CancellationToken ct, IasHairSettings? hair = null) =>
 		ChangeAsync(async (tx, snapshot) =>
 		{
 			var role = PhysicsRole(snapshot, expected.Source, ct);
@@ -116,12 +130,12 @@ public sealed partial class IasDeploymentService
 				return (copy.Snapshot, false);
 			}
 			var next = await StagePhysicsAsync(tx, snapshot, expected.Source, files,
-				writer == null ? IasPhysicsEdit.Restore : IasPhysicsEdit.Apply, writer, false, ct, modelEdit:true).ConfigureAwait(false);
+				writer == null ? IasPhysicsEdit.Restore : IasPhysicsEdit.Apply, writer, false, ct, modelEdit:true, hair:hair).ConfigureAwait(false);
 			return (next, role.Enabled);
 		}, ct, captureRuntime:false);
 
 	private async Task<LibrarySnapshot> StagePhysicsAsync(IasModTransaction tx, LibrarySnapshot snapshot,
-		Guid source, PhysicsFile[] files, IasPhysicsEdit edit, IasPhysicsWriter? writer, bool rebuilding, CancellationToken ct, bool modelEdit = false)
+		Guid source, PhysicsFile[] files, IasPhysicsEdit edit, IasPhysicsWriter? writer, bool rebuilding, CancellationToken ct, bool modelEdit = false, IasHairSettings? hair = null)
 	{
 		var previous = rebuilding ? null : CurrentHistory(source, PhysicsRevision(files));
 		var byKey = files.ToDictionary(f => f.Key, StringComparer.Ordinal);
@@ -173,7 +187,9 @@ public sealed partial class IasDeploymentService
 				changes.Add(key, local);
 			}
 		}
-		if (changes.Count == 0)
+		var nextHair = modelEdit && edit == IasPhysicsEdit.Restore ? null : hair ?? previous?.Hair;
+		if (nextHair is { FrontTextures.Length:0, BackTextures.Length:0 }) nextHair=null;
+		if (changes.Count == 0 && (hair == null || nextHair==null && previous?.Hair==null))
 		{
 			if (rebuilding) { tx.SetPhysicsHistory(source, null); return snapshot; }
 			throw new InvalidOperationException(modelEdit ? "没有可应用的模型改动。" : "没有可应用的物理改动。");
@@ -183,7 +199,7 @@ public sealed partial class IasDeploymentService
 		foreach (var f in updated)
 			if (originals.GetValueOrDefault(f.Key) == f.Digest) originals.Remove(f.Key);
 		string? history = null;
-		if (models.Count > 0 || physics.Count > 0 || last.Count > 0)
+		if (models.Count > 0 || physics.Count > 0 || last.Count > 0 || nextHair!=null)
 		{
 			history = Directory.CreateDirectory(Path.Combine(stage, "history")).FullName;
 			foreach (var digest in models.Values.Concat(physics.Values).Concat(last.Values).Distinct())
@@ -194,7 +210,7 @@ public sealed partial class IasDeploymentService
 				if (Digest(backup, ct) != digest) throw new IOException("备份角色时成品发生变化。");
 			}
 			File.WriteAllText(Path.Combine(history, "index.json"),
-				JsonSerializer.Serialize(new PhysicsHistory(PhysicsRevision(updated), physics, last, models)));
+				JsonSerializer.Serialize(new PhysicsHistory(PhysicsRevision(updated), physics, last, models,nextHair)));
 		}
 		var nodes = snapshot.Nodes.ToDictionary();
 		foreach (var (key, replacement) in changes)

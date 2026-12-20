@@ -82,7 +82,7 @@ public sealed class PatchUnitMeshReader
 		var boneNames = bonePayload is null ? UnitBoneNames.Empty : new UnitBoneNamesReader().Read(bonePayload.TocData);
 		var model = compositePayload is null
 			? unitMeshReader.Read(payload.TocData, payload.GpuResourceData, boneNames: boneNames, options: options)
-			: unitMeshReader.Read(payload.TocData, payload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames, options);
+			: unitMeshReader.Read(payload.TocData, payload.GpuResourceData, compositePayload.TocData, compositePayload.GpuResourceData, boneNames, options, entry.AssetKey.FileId);
 		return new PatchUnitMesh(
 			entry,
 			retainPayloads ? payload : EmptyPayload(entry),

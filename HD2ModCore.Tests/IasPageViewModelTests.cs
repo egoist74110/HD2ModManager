@@ -21,6 +21,32 @@ namespace HD2ModCore.Tests;
 public sealed class IasPageViewModelTests
 {
     [Fact]
+    public async Task AutoFitEquipmentRequiresOptInAndResetsWhenSupportDisappears()
+    {
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true };
+        using var page = CreatePage(service);
+        await page.EnterAsync();
+        Assert.False(page.ShowAutoFitEquipment);
+        page.AutoFitEquipment = true;
+        Assert.False(service.AutoFitEquipment);
+        page.Leave();
+        service.OfficialComponents = new(null, false, false) { EquipmentSocketsAvailable = true };
+        await page.EnterAsync();
+        Assert.True(page.ShowAutoFitEquipment);
+        Assert.False(page.AutoFitEquipment);
+        page.AutoFitEquipment = true;
+        Assert.True(service.AutoFitEquipment);
+        page.AutoFitEquipment = false;
+        Assert.False(service.AutoFitEquipment);
+        page.AutoFitEquipment = true;
+        page.Leave();
+        service.OfficialComponents = new(null, false, false);
+        await page.EnterAsync();
+        Assert.False(page.ShowAutoFitEquipment);
+        Assert.False(service.AutoFitEquipment);
+    }
+
+    [Fact]
     public async Task GroupsKeepLibraryCandidatesBelowRegisteredRolesAndManualScanReportsDifferences()
     {
         var shots = RoleSamples();
@@ -165,6 +191,7 @@ public sealed class IasPageViewModelTests
             officialPage.EnterAsync().GetAwaiter().GetResult();
             Save("official-deployed", "IAS 已部署到当前配置", officialPage, interact: canvas =>
             {
+                Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "自动适配挂点"));
                 var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
                 Assert.True(Assert.Single(buttons, button => Equals(button.Content, "卸载 IAS")).IsEnabled);
                 Assert.DoesNotContain(buttons, button => Equals(button.Content, "下载 IAS"));
@@ -194,11 +221,15 @@ public sealed class IasPageViewModelTests
 
         using (var installer = new InstallerFixture { InstalledVersion = new(2, 1, 1) })
         using (var componentPage = CreatePage(new ServiceStub(IasStatusKind.Installed)
-            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true } }, installerUpdates: installer.Updates))
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true, EquipmentSocketsAvailable = true } }, installerUpdates: installer.Updates))
         {
             componentPage.EnterAsync().GetAwaiter().GetResult();
             Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化"], interact: canvas =>
             {
+                var toggle = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "自动适配挂点"));
+                Assert.False(toggle.IsChecked);
+                toggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                Assert.True(componentPage.AutoFitEquipment);
                 var pickers = VisibleElements(canvas).OfType<HD2ModManager.Views.IasTargetPicker>().ToArray();
                 Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkArmor);
                 Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkHelmet);
@@ -2374,6 +2405,7 @@ public sealed class IasPageViewModelTests
             kind == IasStatusKind.FeedUnavailable && version is not null;
         public bool PhysicsOn { get; set; }
         public bool UsesOfficialBootstrap { get; init; }
+        public bool AutoFitEquipment { get; set; }
         public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
         public bool Mdl3Enabled { get; init; }
         public List<bool> RedeployCalls { get; } = [];

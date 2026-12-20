@@ -14,6 +14,7 @@ from uuid import UUID
 
 from ias_patch_payloads import decode, encode
 import preview_capacity
+import ias_socket_fit
 from hd2_system import (  # type: ignore
     armor_cleanup,
     author_credit,
@@ -669,8 +670,11 @@ def build_domain_package(
     member_rigonly_zip = staging_dir / f"_member_rigonly_{archive_hex}.zip"
     rigbin_name = f"HD2IndependentRig/{project_filename(project_id, archive_hex, 'rigbin')}"
     iso_name = f"HD2IndependentRig/{isolation_doc['file_name']}"
+    sockets = ias_socket_fit.generate(project_id, archive_hex, rig_doc, authored_units, warnings) if domain_kind == "BODY" else {}
     with zipfile.ZipFile(member_rigonly_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(rigbin_name, rigbin_bytes)
+        for name, data in sockets.items():
+            zf.writestr(f"HD2IndependentRig/{name}", data)
         if diff_doc is not None:
             zf.writestr(f"HD2IndependentRig/{diff_doc['file_name']}", diff_doc["text"].encode("utf-8"))
         zf.writestr(iso_name, isolation_doc["text"].encode("utf-8"))
@@ -812,6 +816,8 @@ def build_domain_package(
                 if preview is None or preview[0] != project_filename(project_id, archive_hex, "hd2preview"):
                     raise ValueError(f"IAS 共享物理无法生成项目预览配套：{archive_hex}")
                 compiled_phys["files"][preview[0]] = preview[1]
+            if sockets and not any(name.endswith(".hd2sockets") for name in compiled_phys["files"]):
+                compiled_phys["files"].update(sockets)
             runtime_payloads = {
                 fname: fbytes
                 for fname, fbytes in compiled_phys["files"].items()

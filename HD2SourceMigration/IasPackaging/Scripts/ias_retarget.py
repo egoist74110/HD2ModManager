@@ -491,6 +491,15 @@ class Pair:
                 new_name = f'{new_base}.{slot}.{uid}.hd2phys'
                 renamed[name] = new_name
                 files[new_name] = blob
+        socket_name = base + '.hd2sockets'
+        if socket_name in self.body:
+            from hd2_system.ias_pure.equipment_sockets import decode
+            doc = decode(self.body[socket_name], socket_name)
+            require(all(int(uid, 16) in profiles for uid in doc['unit_ids']), '装备挂点缺少身体 Rig profile')
+            doc['archive_id'] = target
+            new_name = new_base + '.hd2sockets'
+            renamed[socket_name] = new_name
+            files[new_name] = json.dumps(doc, allow_nan=False, sort_keys=True, separators=(',', ':')).encode()
         preview_name = base + '.hd2preview'
         if preview_name in self.body:
             new_name = new_base + '.hd2preview'

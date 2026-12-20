@@ -268,6 +268,12 @@
                                    Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     </WrapPanel>
 
+                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
+                        <CheckBox Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                  IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
+                        <TextBlock Text="开启后，新转换的角色会逐件适配装备，转换耗时会增加。重启管理器后关闭。"
+                                   Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </WrapPanel>
                     <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
                         <CheckBox Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                   IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
@@ -424,6 +430,8 @@
                                     </TextBlock>
                                 </StackPanel>
                             </Button>
+                            <Button Content="批量补挂点" ToolTip="分析已登记角色，为缺少挂点的角色另存停用副本" Margin="0,0,8,0"
+                                    Style="{StaticResource AppSecondaryButton}" Command="{Binding FillSocketsCommand}"/>
                             <Button Content="从库里选 Mod 转 IAS" Style="{StaticResource AppSecondaryButton}" Command="{Binding ChooseLibraryModCommand}"/>
                         </StackPanel>
                     </Grid>
@@ -565,7 +573,7 @@
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
                                             <Button Content="模型编辑" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
-                                                    ToolTip="调整默认外观，保存并应用或另存为新角色"
+                                                    ToolTip="调整外观、装备挂点，保存并应用或另存为新角色"
                                                     Command="{Binding DataContext.EditModelCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="物理预览" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="测试成品的摆动和回弹，不修改角色"

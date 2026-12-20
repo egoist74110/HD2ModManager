@@ -77,6 +77,7 @@
         </DockPanel>
         <StackPanel Grid.Row="4">
             <WrapPanel x:Name="DisplayOptions" Margin="0,0,0,12">
+                <CheckBox x:Name="ShowTextures" Content="底色贴图" IsChecked="True" Margin="0,0,16,0" Click="ToggleOverlay"/>
                 <CheckBox x:Name="ShowContacts" Content="新增交线" ToolTip="红色为该帧新增三角形交线，包含背面及透明区域。长度不代表穿入深度。" Click="ToggleOverlay"/>
                 <CheckBox x:Name="ShowSeams" Content="绑定接缝" Margin="16,0,0,0" ToolTip="橙色为绑定姿势就有交线的三角形对。" Click="ToggleOverlay"/>
                 <CheckBox x:Name="ShowStretch" Content="形变边" Margin="16,0,0,0" Click="ToggleOverlay"

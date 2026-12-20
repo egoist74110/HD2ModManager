@@ -69,6 +69,9 @@ public sealed class IasFitMotion
 	internal static Task<IasFitMotion> ReadAsync(GameDataPackageResolver game, CancellationToken ct) =>
 		ReadClipsAsync(game, ClipIds, null, ct);
 
+	internal static Task<IasFitMotion> ReadTravelAsync(GameDataPackageResolver game, CancellationToken ct) =>
+		ReadClipsAsync(game, [0xafb70a7c048986b0], null, ct);
+
 	internal static async Task<IReadOnlyList<IReadOnlyDictionary<uint, Mat4>>> ReadSkinReviewAsync(
 		GameDataPackageResolver game, UnitTransformInfo avatar, CancellationToken ct)
 	{

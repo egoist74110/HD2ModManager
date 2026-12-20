@@ -16,6 +16,14 @@ namespace HD2SourceMigration.Tests;
 /// </summary>
 public sealed class VertexLitGenericFidelityTests : IDisposable
 {
+	private static byte[] ReadStoredColor(Bc7Encoder encoder, SynthesizedTexture texture)
+	{
+		Assert.Equal("BC7_UNORM_SRGB", texture.FormatName);
+		// 比较源 VTF 的 sRGB 字节。仅在解压副本上用 UNORM，避免 texconv 将 200 解成线性 147。
+		return encoder.DecodeToRgba(Hd2TextureAsset.BuildDds(
+			texture.Width, texture.Height, Hd2TextureAsset.Bc7Unorm, [texture.GpuData]));
+	}
+
 	private readonly List<string> temporaryFiles = [];
 
 	public void Dispose()
@@ -116,7 +124,7 @@ public sealed class VertexLitGenericFidelityTests : IDisposable
 		Assert.True(result.IsValid, string.Join(" / ", result.Diagnostics));
 
 		var texture = result.Textures[0];
-		var rgba = encoder.DecodeToRgba(Hd2TextureAsset.BuildDds(texture.Width, texture.Height, Hd2TextureAsset.Bc7UnormSrgb, [texture.GpuData]));
+		var rgba = ReadStoredColor(encoder, texture);
 		Assert.InRange(rgba[0], 196, 204);
 		Assert.InRange(rgba[1], 156, 164);
 		Assert.InRange(rgba[2], 116, 124);
@@ -175,8 +183,7 @@ public sealed class VertexLitGenericFidelityTests : IDisposable
 		var metalTex = metal.Textures[0];
 		Assert.NotEqual(hairTex.Id, metalTex.Id);
 
-		var hairPixels = encoder.DecodeToRgba(
-			Hd2TextureAsset.BuildDds(hairTex.Width, hairTex.Height, Hd2TextureAsset.Bc7UnormSrgb, [hairTex.GpuData]));
+		var hairPixels = ReadStoredColor(encoder, hairTex);
 		// 紫发：蓝通道显著高于红绿通道，且蓝通道保持原明度附近（~200）。
 		Assert.InRange(hairPixels[2], 195, 205);
 		Assert.True(hairPixels[2] - hairPixels[0] >= 25, $"期望明显偏蓝紫，实际 RGB=({hairPixels[0]},{hairPixels[1]},{hairPixels[2]})");

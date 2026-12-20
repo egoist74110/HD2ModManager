@@ -4,7 +4,7 @@ using HD2ModAdaptation.PatchReconstruction;
 namespace HD2SourceMigration.IasConversion;
 
 /// <summary>Resolve a single active group. No input buffers or files are modified.</summary>
-internal static class IasMaterialResolver
+internal static partial class IasMaterialResolver
 {
 	internal const uint MaterialLutSlot = 0x7e662968;
 	internal static GameAssetLookup CreateLookup(IGameDataPackageResolver game) =>

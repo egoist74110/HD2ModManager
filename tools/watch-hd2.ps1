@@ -87,10 +87,17 @@ function Build-And-Start {
     Write-Host "[$(Get-Date -Format HH:mm:ss)] started app (PID $($script:app.Id))" -ForegroundColor Green
 }
 
-$watcher = New-Object System.IO.FileSystemWatcher $repo
-$watcher.IncludeSubdirectories = $true
-$watcher.NotifyFilter = [System.IO.NotifyFilters]'LastWrite, FileName, DirectoryName, Size'
-$watcher.EnableRaisingEvents = $true
+# Cover the initial build and the restart gap, when there is no manager process
+# for Get-Process to find. Keep just the handle, without taking thread ownership.
+$repoKey = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+    [Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($repo).ToUpperInvariant())))
+$created = $false
+$instance = [Threading.Mutex]::new($false, "Local\HD2ModManager.Watch.$repoKey", [ref]$created)
+if (-not $created) {
+    $instance.Dispose()
+    Write-Host "A dev watcher for this checkout is already running. Close the previous watcher first." -ForegroundColor Yellow
+    exit 2
+}
 
 $action = {
     $path = $Event.SourceEventArgs.FullPath
@@ -103,14 +110,16 @@ $action = {
         $s.Reason = $path
     }
 }
-$subs = @(
-    Register-ObjectEvent $watcher Changed -Action $action -MessageData $state
-    Register-ObjectEvent $watcher Created -Action $action -MessageData $state
-    Register-ObjectEvent $watcher Deleted -Action $action -MessageData $state
-    Register-ObjectEvent $watcher Renamed -Action $action -MessageData $state
-)
-
+$watcher = $null
+$subs = @()
 try {
+    $watcher = [System.IO.FileSystemWatcher]::new($repo)
+    $watcher.IncludeSubdirectories = $true
+    $watcher.NotifyFilter = [System.IO.NotifyFilters]'LastWrite, FileName, DirectoryName, Size'
+    foreach ($eventName in 'Changed', 'Created', 'Deleted', 'Renamed') {
+        $subs += Register-ObjectEvent $watcher $eventName -Action $action -MessageData $state
+    }
+    $watcher.EnableRaisingEvents = $true
     Write-Host "Watching $repo  (settle ${SettleSeconds}s, Ctrl+C to stop)"
     $script:built = Get-Snapshot
     Build-And-Start
@@ -132,7 +141,10 @@ try {
     }
 }
 finally {
-    $subs | ForEach-Object { Unregister-Event -SubscriptionId $_.Id -ErrorAction SilentlyContinue }
-    $watcher.Dispose()
-    Stop-App
+    try {
+        $subs | ForEach-Object { Unregister-Event -SourceIdentifier $_.Name -ErrorAction SilentlyContinue }
+        if ($watcher) { $watcher.Dispose() }
+        Stop-App
+    }
+    finally { $instance.Dispose() }
 }

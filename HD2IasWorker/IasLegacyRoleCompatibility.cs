@@ -565,18 +565,24 @@ internal static class IasLegacyRoleCompatibility
 		return JsonNode.Parse(input) as JsonObject;
 	}
 
-	// A finished role may contain a separate material option. Preserve the
-	// original manifest only if IAS accepts both the default and the full set.
+	// A finished role can put its prerequisite before the actual model.
+	// Require official confirmation of the model alone and the full selection.
 	internal static async Task<bool> IsReadySelectionAsync(string path, IasConversionOption[] options,
-		Func<string[], Task<bool>> ready, Action<string> log)
+		Func<string[], Task<string?>> inspect, Action<string> log)
 	{
 		if (options.Length == 0 || options.Any(o => string.IsNullOrWhiteSpace(o.Key)) ||
 			options.Select(o => o.Key).Distinct().Count() != options.Length) return false;
 		try
 		{
-			if (IsPaletteOutput(path)) return await ready([options[0].Key]);
+			if (IsPaletteOutput(path)) return await inspect([options[0].Key]) == "ready";
 			if (options.Length < 2 || options.Any(o => o.Conflicts is not { Length: 0 })) return false;
-			return await ready([options[0].Key]) && await ready(options.Select(o => o.Key).ToArray());
+			var first = await inspect([options[0].Key]);
+			if (first == "unsupported" && options.Length == 2)
+			{
+				if (await inspect([options[1].Key]) != "ready") return false;
+			}
+			else if (first != "ready") return false;
+			return await inspect(options.Select(o => o.Key).ToArray()) == "ready";
 		}
 		catch (Exception ex) when (ex is not OperationCanceledException && ex is not OutOfMemoryException)
 		{

@@ -1,0 +1,180 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Security.Cryptography;
+using HD2ModAdaptation.PatchReconstruction;
+
+namespace HD2SourceMigration.IasConversion;
+
+public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f, bool AutoExposure = true)
+{
+    // Our flat pixel shader. Only the immediate operands below are editable.
+    // Match its full instruction sequence through RET, excluding trailing NOP padding.
+    private const int Size = 12164, Width = 2156, Chroma = 2532, Gain = 2580;
+    private static readonly byte[] ProgramDigest = Convert.FromHexString(
+        "7381A3304D4F13AA9AD69EBEF077F351193E27FE16EB53873DE6EFD34BD9F710");
+
+    internal static bool IsPreviewResource(PatchTocEntry entry) =>
+        entry.AssetKey.TypeId is MaterialDependencyResolver.MaterialTypeId or MaterialDependencyResolver.TextureTypeId;
+
+    public static async Task<IasPreviewPart?> BindAsync(IEnumerable<string> files, CancellationToken ct, IasPreviewPart? outfit = null)
+    {
+        var parts = new List<IasPreviewPart>();
+        var materials = new List<PatchTocEntry>();
+        var scanner = new PatchTocScanner();
+        foreach (var file in files)
+        {
+            var entries = await scanner.ScanEntriesAsync(file,ct).ConfigureAwait(false);
+            materials.AddRange(entries.Where(IsPreviewResource));
+            var unit = entries.FirstOrDefault(e => e.AssetKey.TypeId ==
+                HD2ModAdaptation.PatchReconstruction.UnitMesh.PatchUnitMeshReader.UnitTypeId);
+            if (unit != null) parts.Add(new(new("",unit,entries)));
+        }
+        if (outfit == null && parts.Count == 0) return null;
+        outfit ??= new IasPreviewPart(parts[0].Data) { Ensemble = parts, MaterialOnly = true };
+        outfit.ToneEntries = materials;
+        return outfit.MaterialOnly && Read(outfit,ct) == null ? null : outfit;
+    }
+
+    public static AnimeTone? Read(IasPreviewPart outfit, CancellationToken ct) =>
+        Process(outfit, null, null, null, ct);
+
+    internal static AnimeTone? Process(IasPreviewPart outfit, AnimeTone? change,
+        Dictionary<string,string>? outputs, string? stage, CancellationToken ct)
+    {
+        AnimeTone? found = null;
+        var materials = outfit.ToneEntries
+            .Where(e => e.AssetKey.TypeId == MaterialDependencyResolver.MaterialTypeId && e.GpuResourceSize >= Size)
+            .DistinctBy(e => (e.SourceFilePath, e.GpuResourceOffset));
+        foreach (var entry in materials)
+        {
+            ct.ThrowIfCancellationRequested();
+            var gpu = entry.SourceFilePath + ".gpu_resources";
+            using var input = File.OpenRead(gpu);
+            var offset = checked((long)entry.GpuResourceOffset);
+            input.Position = offset;
+            if (entry.GpuResourceSize > 64*1024*1024 || entry.GpuResourceSize > input.Length-offset) continue;
+            var bytes = new byte[checked((int)entry.GpuResourceSize)];
+            input.ReadExactly(bytes);
+            var tone = Adjust(bytes, change, out bool baked);
+            if (tone == null) continue;
+            if (found != null && found != tone) throw new InvalidDataException("动漫材质参数不一致。");
+            found = tone;
+            if (change == null) continue;
+            if (baked && !outfit.OriginalGpu.ContainsKey(gpu))
+                throw new InvalidDataException("找不到调色前的底图备份，已停止以避免重复调色。");
+            if (!outputs!.TryGetValue(gpu, out var dest))
+            {
+                dest = Path.Combine(stage!, Guid.NewGuid().ToString("N")+".gpu_resources");
+                File.Copy(gpu, dest);
+                File.SetAttributes(dest, FileAttributes.Normal);
+                outputs.Add(gpu, dest);
+            }
+            using var output = File.Open(dest,FileMode.Open,FileAccess.ReadWrite);
+            output.Position = offset;
+            output.Write(bytes);
+            output.Position = offset;
+            output.ReadExactly(bytes);
+            if (Adjust(bytes,null) != change) throw new InvalidDataException("动漫材质回读失败。");
+        }
+        return found;
+    }
+
+    private bool Valid => Brightness is >= .05f and <= 1f && Saturation is >= 0 and <= 2f;
+
+    internal static AnimeTone? Adjust(Span<byte> data, AnimeTone? change) => Adjust(data,change,out _);
+
+    private static AnimeTone? Adjust(Span<byte> data, AnimeTone? change,out bool baked)
+    {
+        baked = false;
+        if (change is { Valid: false }) throw new InvalidDataException("动漫材质参数超出范围。");
+        AnimeTone? found = null;
+        int count = 0;
+        while (data.Length >= Size)
+        {
+            int pos = data.IndexOf("DXBC"u8);
+            if (pos < 0 || data.Length-pos < Size) break;
+            var blob = data.Slice(pos,Size);
+            data = data[(pos+4)..];
+            if (BinaryPrimitives.ReadInt32LittleEndian(blob[24..]) != Size ||
+                !blob[1936..1940].SequenceEqual("SHEX"u8)) continue;
+            bool marked = BinaryPrimitives.ReadSingleLittleEndian(blob[(Gain+12)..]) < 0;
+            int shift = marked ? 12 : 0;
+            var tone = new AnimeTone(BinaryPrimitives.ReadSingleLittleEndian(blob[(Gain+shift)..])*(marked?-1:1),
+                BinaryPrimitives.ReadSingleLittleEndian(blob[(Chroma+shift)..]),blob[Width]==1);
+            var normalized = blob[..2648].ToArray();
+            new AnimeTone().Write(normalized);
+            if (!SHA256.HashData(normalized.AsSpan(1936)).AsSpan().SequenceEqual(ProgramDigest)) continue;
+            tone.Write(normalized,marked);
+            if (!tone.Valid || !blob[..2648].SequenceEqual(normalized) ||
+                !Checksum(blob[20..]).AsSpan().SequenceEqual(blob[4..20]) || (found != null && found != tone))
+                return null;
+            found = tone;
+            baked |= marked;
+            count++;
+            if (change != null)
+            {
+                change.Write(blob,change.Brightness != .38f || change.Saturation != 1.15f);
+                Checksum(blob[20..]).CopyTo(blob[4..20]);
+            }
+            data = data[(Size-4)..];
+        }
+        return count == 9 ? found : null;
+    }
+
+    private void Write(Span<byte> blob,bool baked=false)
+    {
+        // A texture cannot be zero pixels wide and one pixel high. Force the fallback exposure of 1.
+        BinaryPrimitives.WriteInt32LittleEndian(blob[Width..], AutoExposure ? 1 : 0);
+        for (int i=0;i<12;i+=4)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(blob[(Chroma+i)..],baked ? 1.15f : Saturation);
+            BinaryPrimitives.WriteSingleLittleEndian(blob[(Gain+i)..],baked ? .38f : Brightness);
+        }
+        // MAD and MUL write XYZ only. Keep editor values in the unused fourth literals.
+        BinaryPrimitives.WriteSingleLittleEndian(blob[(Gain+12)..],baked ? -Brightness : 0);
+        BinaryPrimitives.WriteSingleLittleEndian(blob[(Chroma+12)..],baked ? Saturation : 0);
+    }
+
+    // DXBC uses MD5 compression with a nonstandard length block (tools/build_signed_ps.py).
+    private static readonly int[] Shifts = [7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21];
+    private static readonly uint[] Constants = Enumerable.Range(1,64)
+        .Select(i => (uint)(Math.Abs(Math.Sin(i))*4294967296d)).ToArray();
+
+    private static byte[] Checksum(ReadOnlySpan<byte> src)
+    {
+        var padded = new byte[((src.Length+8)/64+1)*64];
+        int end = padded.Length-64;
+        int split = src.Length/64*64;
+        src[..split].CopyTo(padded);
+        int tail = split == end ? split+4 : split;
+        src[split..].CopyTo(padded.AsSpan(tail));
+        padded[tail+src.Length-split] = 128;
+        BinaryPrimitives.WriteInt32LittleEndian(padded.AsSpan(end),src.Length*8);
+        BinaryPrimitives.WriteInt32LittleEndian(padded.AsSpan(end+60),src.Length*2+1);
+        uint[] state = [0x67452301,0xefcdab89,0x98badcfe,0x10325476];
+        unchecked
+        {
+            for (int block=0;block<padded.Length;block+=64)
+            {
+                uint a=state[0], b=state[1], c=state[2], d=state[3];
+                for (int i=0;i<64;i++)
+                {
+                    var (f,k) = i switch
+                    {
+                        <16 => ((b&c)|(~b&d),i),
+                        <32 => ((d&b)|(~d&c),5*i+1),
+                        <48 => (b^c^d,3*i+5),
+                        _ => (c^(b|~d),7*i)
+                    };
+                    uint word = BinaryPrimitives.ReadUInt32LittleEndian(padded.AsSpan(block+4*(k%16)));
+                    uint next = b+BitOperations.RotateLeft(a+f+Constants[i]+word,Shifts[i/16*4+i%4]);
+                    (a,b,c,d)=(d,next,b,c);
+                }
+                state[0]+=a; state[1]+=b; state[2]+=c; state[3]+=d;
+            }
+        }
+        var result = new byte[16];
+        for (int i=0;i<4;i++) BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(i*4),state[i]);
+        return result;
+    }
+}

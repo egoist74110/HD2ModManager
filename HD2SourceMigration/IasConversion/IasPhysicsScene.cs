@@ -161,7 +161,7 @@ public sealed partial class IasStandardConverter
 			var unit = await new PatchUnitMeshReader().ReadPreviewAsync(data.Unit, data.Entries, ct).ConfigureAwait(false);
 			if (UnitSourceVisibilityClassifier.Classify(unit).IsHidden) continue;
 			var surfaces = new List<IasFitMesh>();
-			AddSurface(unit.Model, surfaces, ct);
+			AddSurface(unit.Model, surfaces, ct, previewMaterials: true);
 			// Editor hides faces with degenerate triangles. A profile can remain
 			// in the archive after every renderable face has been hidden.
 			if (surfaces.Count == 0) continue;

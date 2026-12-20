@@ -100,6 +100,12 @@ public static class UnitStreamAbiProfiles
 	private static readonly Profile[] Profiles = [Legacy, Current];
 
 	public static UnitStreamAbiResolution Resolve(uint unitVersion, IReadOnlyList<UnitStreamAbiRawStream> streams)
+		=> Resolve(unitVersion, streams, false);
+
+	public static UnitStreamAbiResolution ResolvePreviewStream(uint unitVersion, UnitStreamAbiRawStream stream)
+		=> Resolve(unitVersion, [stream], true);
+
+	private static UnitStreamAbiResolution Resolve(uint unitVersion, IReadOnlyList<UnitStreamAbiRawStream> streams, bool preview)
 	{
 		ArgumentNullException.ThrowIfNull(streams);
 		if (streams.Count == 0)
@@ -132,7 +138,7 @@ public static class UnitStreamAbiProfiles
 		var rejected = new List<string>();
 		foreach (var profile in Profiles)
 		{
-			if (TryEvaluate(profile, streams, enforceSemanticCompatibility: true, out var candidate, out var rejection))
+			if (TryEvaluate(profile, streams, enforceSemanticCompatibility: true, out var candidate, out var rejection, preview))
 				candidates.Add(candidate!);
 			else
 				rejected.Add($"{profile.Kind}={rejection}");
@@ -209,7 +215,7 @@ public static class UnitStreamAbiProfiles
 		IReadOnlyList<UnitStreamAbiRawStream> streams,
 		bool enforceSemanticCompatibility,
 		out Candidate? candidate,
-		out string rejection)
+		out string rejection, bool preview = false)
 	{
 		var evidence = new List<string>();
 		var signature = new List<string>();
@@ -242,7 +248,9 @@ public static class UnitStreamAbiProfiles
 					rejection = $"Stream {stream.Index} 的 Format={component.Format} 不在 {profile.Kind}";
 					return false;
 				}
-				if (enforceSemanticCompatibility && !IsSemanticCompatible(component.Type, format))
+				// Rigid props can store one scalar weight. Only preview can ignore its skinning semantics.
+				if (enforceSemanticCompatibility && !IsSemanticCompatible(component.Type, format)
+					&& !(preview && component.Type == 7 && format.Name == "float"))
 				{
 					candidate = null;
 					rejection = $"Stream {stream.Index} 的 Type={component.Type}/Format={component.Format} ({format.Name}) 语义不兼容";

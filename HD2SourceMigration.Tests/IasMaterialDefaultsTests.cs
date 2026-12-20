@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using HD2ModAdaptation.PatchReconstruction;
 using HD2SourceMigration.IasConversion;
+using HD2SourceMigration.VpkConversion;
 
 namespace HD2SourceMigration.Tests;
 
@@ -189,7 +190,68 @@ public sealed class IasMaterialDefaultsTests
 		finally { dir.Delete(true); }
 	}
 
-	private sealed class SplitGame(byte[] data) : IGameDataPackageResolver
+	[Theory]
+	[InlineData(1408, 0xe67ac0c7u)]
+	[InlineData(2548, 0xe67ac0c7u)]
+	[InlineData(1248, 0xff2c91ccu)]
+	[InlineData(512, 0x848ba63bu)]
+	public void PreviewUsesSemanticSlotsWithoutExpandingBakeEligibility(int size, uint key)
+	{
+		var bytes = Material(Parent, (0x4c567810, 12), (key, 81));
+		Array.Resize(ref bytes, size);
+		Assert.Equal(81UL, IasMaterialResolver.PreviewSlots(bytes)!.Value.Color);
+		Assert.Null(IasMaterialResolver.EditorSlots(bytes));
+		Assert.Null(IasMaterialResolver.PreviewSlots(Material(Parent, (key, 0))));
+		Assert.Null(IasMaterialResolver.PreviewSlots(Material(Parent, (0xe67ac0c7, 1), (0x848ba63b, 2))));
+	}
+
+	[Fact]
+	public async Task PreviewReadsSplitAndGameTexturesAndIsolatesBrokenInputs()
+	{
+		var dir = Directory.CreateTempSubdirectory("ias-preview-");
+		try
+		{
+			var path = Path.Combine(dir.FullName, "0000000000000001.patch_0");
+			var header = new byte[72];
+			BinaryPrimitives.WriteUInt32LittleEndian(header, 4026531857u);
+			File.WriteAllBytes(path, header);
+			var writer = new PatchArchiveWriter();
+			var color = new Hd2TextureAsset();
+			color.FromDds(Hd2TextureAsset.BuildDds(2,1,29,[[10,20,30,0,40,50,60,1],[0,0,0,0]]));
+			var mask = new Hd2TextureAsset();
+			mask.FromDds(Hd2TextureAsset.BuildDds(1,1,87,[[12,34,56,78]]));
+			const ulong mat = MaterialDependencyResolver.MaterialTypeId, tex = MaterialDependencyResolver.TextureTypeId;
+			await writer.WriteAsync(path, Path.Combine(dir.FullName,"main"), [], [
+				new(new(mat,1),Material(Parent,(0xe67ac0c7,10),(0x4c567810,999)),[],[]),
+				new(new(mat,2),Material(Parent,(0x848ba63b,10),(0xcbde381b,11)),[],[]),
+				new(new(mat,3),Material(Parent,(0xff2c91cc,12)),[],[]),
+				new(new(mat,4),new byte[2],[],[]),
+				new(new(mat,5),Material(Parent,(0x848ba63b,10),(0xcbde381b,12)),[],[])]);
+			await writer.WriteAsync(path, Path.Combine(dir.FullName,"split"), [], [
+				new(new(tex,10),color.WriteToc(),[],color.Pixels),
+				new(new(tex,12),color.WriteToc(),[],[1])]);
+			await writer.WriteAsync(path, Path.Combine(dir.FullName,"game"), [], [
+				new(new(tex,11),mask.WriteToc(),[],mask.Pixels)]);
+			string FileIn(string name) => Path.Combine(dir.FullName,name,Path.GetFileName(path));
+			var scanner = new PatchTocScanner();
+			var entries = (await scanner.ScanEntriesAsync(FileIn("main"))).Concat(await scanner.ScanEntriesAsync(FileIn("split"))).ToArray();
+			var game = IasMaterialResolver.CreateLookup(new SplitGame(File.ReadAllBytes(FileIn("game")),
+				File.ReadAllBytes(FileIn("game")+".gpu_resources")));
+			var originals = new Dictionary<string,string>();
+			var maps = await IasMaterialResolver.ReadPreviewAsync(entries,[1,2,3,4,5],game,default,originals);
+			Assert.Equal(3,maps.Count);
+			Assert.Equal(new byte[]{30,20,10,255,60,50,40,255},maps[1].Bgra);
+			Assert.Equal(new byte[]{30,20,10,56,60,50,40,56},maps[2].Bgra);
+			Assert.Equal(maps[1].Bgra,maps[5].Bgra);
+			Assert.Single(await IasMaterialResolver.ReadPreviewAsync(entries,[1],null,default,originals));
+			Assert.Empty(await IasMaterialResolver.ReadPreviewAsync([..entries,..entries],[1],game,default,originals));
+			await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+				IasMaterialResolver.ReadPreviewAsync(entries,[1],game,new CancellationToken(true),originals));
+		}
+		finally { dir.Delete(true); }
+	}
+
+	private sealed class SplitGame(byte[] data, byte[]? gpu = null) : IGameDataPackageResolver
 	{
 		public ValueTask<IReadOnlyList<string>> GetPackageNamesAsync(CancellationToken cancellationToken = default) =>
 			ValueTask.FromResult<IReadOnlyList<string>>(["0000000000000001"]);
@@ -197,7 +259,8 @@ public sealed class IasMaterialDefaultsTests
 			ValueTask.FromResult<GameDataPackageToc?>(new(data, false));
 		public ValueTask<byte[]?> GetPackageResourceAsync(string packageName, ulong resourceOffset, uint resourceSize,
 			CancellationToken cancellationToken = default) =>
-			ValueTask.FromResult<byte[]?>(data.AsSpan((int)resourceOffset, (int)resourceSize).ToArray());
+			ValueTask.FromResult<byte[]?>((packageName.EndsWith(".gpu_resources", StringComparison.Ordinal) ? gpu! : data)
+				.AsSpan((int)resourceOffset, (int)resourceSize).ToArray());
 	}
 
 	private static byte[] Material(ulong parent, params (uint Slot, ulong Texture)[] slots)
