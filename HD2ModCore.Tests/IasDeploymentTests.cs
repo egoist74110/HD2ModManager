@@ -688,17 +688,27 @@ public sealed class IasDeploymentTests
 		Marker("0123456789abcdef", "wrong");
 		Assert.Contains("护甲", (await Record.ExceptionAsync(Replace))?.Message);
 		Marker(original, "fresh");
+		var applied = new List<string>();
+		fixture.Service.ApplyAnimeRendering = (_,_,_) => RecordSetting(applied,"anime");
+		fixture.Service.FitConvertedEquipment = (_,_,_) => RecordSetting(applied,"gear");
 		fixture.Worker.ConvertFailure = _ => "转换失败";
 		Assert.NotNull(await Record.ExceptionAsync(Replace));
 		Assert.Equal(before.Mod.Id, (await Role()).Mod.Id);
 		fixture.Worker.ConvertFailure = null;
 		await Replace();
+		Assert.Equal(new[]{"anime","gear"},applied);
 		var after = await Role();
 		Assert.Equal(before.SourceId, after.SourceId);
 		Assert.True(after.Enabled);
 		var stage = Path.Combine(fixture.Root, "verify-raw");
 		await fixture.Service.StageOfficialSourceAsync(after.SourceId, stage, default);
 		Assert.Contains("fresh", File.ReadAllText(Path.Combine(stage, "companion", "mod_group.json")));
+	}
+
+	private static Task<IReadOnlyDictionary<string,string>> RecordSetting(List<string> calls,string name)
+	{
+		calls.Add(name);
+		return Task.FromResult<IReadOnlyDictionary<string,string>>(new Dictionary<string,string>());
 	}
 
 	[Fact]
@@ -715,6 +725,9 @@ public sealed class IasDeploymentTests
 		await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(
 			first.SourceId, true, client, default, rebuildProduct: Guid.NewGuid()));
 		Assert.Single(fixture.Worker.Conversions);
+		var applied = new List<string>();
+		fixture.Service.ApplyAnimeRendering = (_,_,_) => RecordSetting(applied,"anime");
+		fixture.Service.FitConvertedEquipment = (_,_,_) => RecordSetting(applied,"gear");
 		foreach (var enabled in new[] { true, false })
 		{
 			if (!enabled) await fixture.Service.SetOfficialRoleEnabledAsync(first.SourceId, false, client, default);
@@ -722,6 +735,8 @@ public sealed class IasDeploymentTests
 			var result = await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(current.SourceId, true,
 				client, default, rebuildProduct: current.Mod.Id.Value);
 			Assert.Contains("重构", result.Message);
+			Assert.Equal(new[]{"anime","gear"},applied);
+			applied.Clear();
 			var after = await Role();
 			Assert.Equal(first.SourceId, after.SourceId);
 			Assert.Equal(enabled, after.Enabled);

@@ -51,6 +51,7 @@ namespace HD2ModManager.Services
         // 物理骨骼模式（PhysicsMode 的整数值）。null 表示尚未设置 ⇒ 默认关闭。
         public int? PhysicsMode { get; set; }
             public Ias.IasVpkTargets? IasVpkTargets { get; set; }
+            public bool IasAnimeRendering { get; set; }
             public string? DefaultExportPath { get; set; }
             public string? TextureEncodingDevice { get; set; }
             // VPK 构建时的角色头部缩放比例。null = 从没设过 ⇒ 用 DefaultHeadScale。
@@ -69,6 +70,8 @@ namespace HD2ModManager.Services
         public const string DefaultExportPath = "Output";
 
         internal static Ias.IasVpkTargets? GetIasVpkTargets() => LoadAll()?.IasVpkTargets;
+        internal static bool GetIasAnimeRendering() => LoadAll()?.IasAnimeRendering == true;
+        internal static void SetIasAnimeRendering(bool value) => Update(model => model.IasAnimeRendering = value);
 
         internal static void SetIasVpkTargets(Ias.IasVpkTargets targets) =>
             Update(model => model.IasVpkTargets = targets);

@@ -74,6 +74,9 @@ public sealed class IasLibraryPickerRenderTests
 
         try
         {
+            // Modal interaction needs a live Application, before the shared host shuts down.
+            IasToolThemeTests.VerifyFileSelection();
+            IasToolThemeTests.VerifyChoiceSearch();
             // WPF 每个 AppDomain 只允许一个 Application；两页共用同一次离屏宿主。
             IasPageViewModelTests.RenderRoleStates(app, Path.Combine(root, "w52", "screens"), retargetOutput);
         }

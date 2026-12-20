@@ -19,32 +19,58 @@ public sealed partial class IasDeploymentService
 {
 	// Runs only on freshly converted products, before the import transaction sees them.
 	public IasPhysicsWriter? FitConvertedEquipment { get; set; }
+	public IasPhysicsWriter? ApplyAnimeRendering { get; set; }
 
-	internal static async Task<(string Input,string? Warning)> PrepareEquipmentAsync(string archive,string work,
-		IasPhysicsWriter writer,CancellationToken ct)
+	internal static bool ShouldApplyAnime(bool reconverted, Guid? rebuildProduct) =>
+		!reconverted || rebuildProduct.HasValue;
+
+	internal static async Task<(string Input,string? Warning)> PrepareConvertedProductAsync(string archive,string work,
+		IasPhysicsWriter? writer,CancellationToken ct, IasPhysicsWriter? anime = null)
 	{
+		var warnings = new List<string>();
+		var root = Path.Combine(work,Guid.NewGuid().ToString("N"));
+		var input = Path.Combine(root,Path.GetFileNameWithoutExtension(archive));
+		bool applied = false;
 		try
 		{
-			var root = Path.Combine(work,Guid.NewGuid().ToString("N"));
-			var input = Path.Combine(root,Path.GetFileNameWithoutExtension(archive));
-			var stage = Directory.CreateDirectory(Path.Combine(root,"socket-edits")).FullName;
 			IasFileTree.Extract(archive,input,ct);
 			var files = IasLibraryScan.ReadFiles(input,ct);
-			var changes = await writer(files.Where(IasPackageDetector.IsPatchPayload).ToArray(),stage,ct).ConfigureAwait(false);
-			ct.ThrowIfCancellationRequested();
-			foreach (var (target,path) in changes)
+			var patches = files.Where(IasPackageDetector.IsPatchPayload).ToArray();
+			foreach (var (operation,label) in new[] { (anime,"动漫渲染"), (writer,"装备自动适配") })
 			{
-				if (!files.Contains(target,StringComparer.OrdinalIgnoreCase) || !IasPackageDetector.IsPatch(target))
-					throw new InvalidDataException("挂点输出不属于本次转换。");
-				var staged = IasFileTree.Under(stage,Path.GetRelativePath(stage,path));
-				File.Copy(staged,target,true);
+				if (operation == null) continue;
+				var stage = Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
+				var copies = new List<(string Path,string Target)>();
+				try
+				{
+					var changes = await operation(patches,stage,ct).ConfigureAwait(false);
+					ct.ThrowIfCancellationRequested();
+					foreach (var (target,path) in changes)
+					{
+						if (!files.Contains(target,StringComparer.OrdinalIgnoreCase) || !IasPackageDetector.IsPatch(target))
+							throw new InvalidDataException("输出不属于本次转换。");
+						var staged = IasFileTree.Under(stage,Path.GetRelativePath(stage,path));
+						if (!File.Exists(staged)) throw new InvalidDataException("找不到临时输出。");
+						copies.Add((staged,target));
+					}
+				}
+				catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+				{
+					ct.ThrowIfCancellationRequested();
+					warnings.Add($"{label}未完成。{ex.Message}");
+					continue;
+				}
+				// A failed copy invalidates the whole staging tree. Never import a partial patch.
+				foreach (var copy in copies) File.Copy(copy.Path,copy.Target,true);
+				applied |= copies.Count > 0;
 			}
-			return (input,null);
+			ct.ThrowIfCancellationRequested();
+			return (applied ? input : archive,warnings.Count==0 ? null : string.Join("；",warnings));
 		}
 		catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
 		{
 			ct.ThrowIfCancellationRequested();
-			return (archive,$"装备自动适配未完成，保留官方转换结果。{ex.Message}");
+			return (archive,$"附加功能未完成，保留官方转换结果。{ex.Message}");
 		}
 	}
 
@@ -404,9 +430,11 @@ public sealed partial class IasDeploymentService
 					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory, tx.Backup, output, model,
 						companion, token).ConfigureAwait(false);
 				}
-				if (companion != null && FitConvertedEquipment is { } fit)
+				var fit = companion != null ? FitConvertedEquipment : null;
+				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? ApplyAnimeRendering : null;
+				if (fit != null || anime != null)
 				{
-					var prepared = await PrepareEquipmentAsync(output,tx.Work,fit,token).ConfigureAwait(false);
+					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime).ConfigureAwait(false);
 					output = prepared.Input;
 					if (prepared.Warning != null)
 						conversionWarning = conversionWarning == null ? prepared.Warning : conversionWarning+"；"+prepared.Warning;

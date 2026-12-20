@@ -33,6 +33,8 @@ public partial class IasPageDialog : Window
 
     private IasPageDialog()
     {
+        ResizeMode = ResizeMode.NoResize;
+        Themes.IasTools.Apply(this);
         InitializeComponent();
         if (Application.Current?.MainWindow is { IsLoaded: true } owner) Owner = owner;
         else WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -52,12 +54,8 @@ internal sealed class IasPageDialogs : IIasPageDialogs
 
     public string[]? ChooseRebuildFiles(string format)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog
-        {
-            Title = $"选择原始 {format} 包和配套材质",
-            Multiselect = format == "求生 VPK",
-            Filter = format == "PMX" ? "含 PMX 和贴图的压缩包|*.zip" : "求生模型、材质或压缩包|*.vpk;*.zip;*.7z;*.rar"
-        };
+        var dialog = new IasFilePicker(Application.Current?.MainWindow, $"选择原始 {format} 包和配套材质",
+            format == "PMX" ? [".zip"] : [".vpk", ".zip", ".7z", ".rar"], multiple: format == "求生 VPK");
         return dialog.ShowDialog() == true ? dialog.FileNames : null;
     }
 

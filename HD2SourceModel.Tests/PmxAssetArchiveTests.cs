@@ -6,7 +6,7 @@ namespace HD2SourceModel.Tests;
 public sealed class PmxAssetArchiveTests
 {
 	[Fact]
-	public void OptionalWarmTintOnlyChangesSelectedMaterialAndLeavesSourcePixelsIntact()
+	public void SharedAtlasImportsWithoutImplicitTint()
 	{
 		WithZip(zip =>
 		{
@@ -15,27 +15,11 @@ public sealed class PmxAssetArchiveTests
 			AddTexture(zip, "atlas.tga", 12);
 		}, path =>
 		{
-			using var original = PmxAssetArchive.Open(path, null, false, null);
-			using var warm = PmxAssetArchive.Open(path, null, false, "肤");
-			var vmts = warm.WithExtension("vmt").OrderBy(e => e.FileName).ToArray();
-			Assert.Contains("$color2", Encoding.UTF8.GetString(warm.Read(vmts[0])));
-			Assert.DoesNotContain("$color2", Encoding.UTF8.GetString(warm.Read(vmts[1])));
-			Assert.All(original.WithExtension("vmt"), e => Assert.DoesNotContain("$color2", Encoding.UTF8.GetString(original.Read(e))));
-			foreach (var e in original.WithExtension("vtf"))
-				Assert.Equal(original.Read(e), warm.Read(warm.WithExtension("vtf").Single(w => w.FileName == e.FileName)));
+			using var original = PmxAssetArchive.Open(path);
+			var materials = original.WithExtension("vmt").ToArray();
+			Assert.Equal(2, materials.Length);
+			Assert.All(materials, e => Assert.DoesNotContain("$color2", Encoding.UTF8.GetString(original.Read(e))));
 		});
-	}
-
-	[Fact]
-	public void WarmTintRequiresExplicitWholeMaterialNames()
-	{
-		Assert.Empty(PmxAssetArchive.WarmMaterials(null));
-		var selected = PmxAssetArchive.WarmMaterials(" 颜 ; 肌 ; Face ; ;");
-		Assert.Contains("颜", selected);
-		Assert.Contains("face", selected, selected.Comparer);
-		Assert.DoesNotContain("颜2", selected);
-		Assert.DoesNotContain("肌着", selected);
-		Assert.DoesNotContain("睫眉", selected);
 	}
 
 	[Fact]

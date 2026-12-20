@@ -21,6 +21,7 @@ public sealed partial class IasEquipmentSession
     private readonly string game;
     private readonly GameAssetLookup lookup;
     private readonly GameDataUnitMeshReader reader;
+    private readonly GameAssetLookup materialLookup;
     private readonly Dictionary<string,IasSocketFrame?> changes = [];
     private readonly Dictionary<string,(IasFitRig Rig,int Slot)> mounts = [];
     private readonly IasFitModel model;
@@ -40,6 +41,7 @@ public sealed partial class IasEquipmentSession
         var packages = new GameDataPackageResolver(game);
         lookup = new(packages,new HashSet<ulong> { PatchUnitMeshReader.UnitTypeId });
         reader = new(packages);
+        materialLookup = IasMaterialResolver.CreateLookup(packages);
         this.model = model;
         Looks = looks;
         Body = model;
@@ -70,6 +72,12 @@ public sealed partial class IasEquipmentSession
             if (candidates.All(c => Values(c.Rig.Bind(c.Slot)).Zip(reference).All(pair=>Math.Abs(pair.First-pair.Second)<.003)))
                 mounts[name] = first;
         }
+    }
+
+    public async Task<IasFitModel> LoadPreviewAsync(IasGearItem item, CancellationToken ct)
+    {
+        var gear = await LoadAsync(item,ct).ConfigureAwait(false);
+        return await IasStandardConverter.WithPreviewTexturesAsync(gear,[],materialLookup,ct).ConfigureAwait(false);
     }
 
     public Task<IasFitModel> LoadAsync(IasGearItem item, CancellationToken ct) =>

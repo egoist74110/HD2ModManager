@@ -1,0 +1,193 @@
+<ResourceDictionary x:Class="HD2ModManager.Themes.IasTools"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style x:Key="ToolWindow" TargetType="Window">
+        <Setter Property="WindowStyle" Value="None"/>
+        <Setter Property="Background" Value="{StaticResource SurfaceCard}"/>
+        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="UseLayoutRounding" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Window">
+                    <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="{StaticResource StrokeControl}">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" Height="40" Background="{StaticResource SurfaceCard}"
+                                    BorderThickness="0,0,0,1" BorderBrush="{StaticResource StrokeSubtle}" Padding="16,0,6,0">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" WindowChrome.IsHitTestVisibleInChrome="True">
+                                        <Button x:Name="MinButton" Style="{StaticResource AppIconButton}" Click="Minimize" ToolTip="最小化" AutomationProperties.Name="最小化">
+                                            <Path Data="M1,6 H11" Stroke="{StaticResource TextSecondary}"/>
+                                        </Button>
+                                        <Button x:Name="SizeButton" Style="{StaticResource AppIconButton}" Click="Maximize" ToolTip="最大化" AutomationProperties.Name="最大化或还原">
+                                            <Path x:Name="SizeIcon" Data="M1,1 H11 V11 H1 Z" Stroke="{StaticResource TextSecondary}"/>
+                                        </Button>
+                                        <Button x:Name="CloseButton" Style="{StaticResource AppIconButton}" Click="Close" ToolTip="关闭" AutomationProperties.Name="关闭">
+                                            <Path Data="M1,1 L11,11 M11,1 L1,11" StrokeThickness="1.4" Stroke="{StaticResource TextSecondary}"/>
+                                        </Button>
+                                    </StackPanel>
+                                    <TextBlock Text="{TemplateBinding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"/>
+                                </DockPanel>
+                            </Border>
+                            <AdornerDecorator><ContentPresenter/></AdornerDecorator>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="ResizeMode" Value="NoResize">
+                            <Setter TargetName="MinButton" Property="Visibility" Value="Collapsed"/>
+                            <Setter TargetName="SizeButton" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                        <Trigger Property="WindowState" Value="Maximized">
+                            <Setter TargetName="Frame" Property="Padding" Value="{x:Static SystemParameters.WindowResizeBorderThickness}"/>
+                            <Setter TargetName="SizeButton" Property="ToolTip" Value="还原"/>
+                            <Setter TargetName="SizeIcon" Property="Data" Value="M1,4 H9 V12 H1 Z M4,3 V1 H12 V9 H10"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="Button" BasedOn="{StaticResource AppSecondaryButton}"/>
+    <Style TargetType="ComboBox" BasedOn="{StaticResource AppComboBox}"/>
+    <Style TargetType="CheckBox" BasedOn="{StaticResource AppCheckBox}"/>
+    <Style TargetType="TextBox" BasedOn="{StaticResource AppTextBox}"/>
+    <Style TargetType="ProgressBar">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid x:Name="PART_Track" ClipToBounds="True">
+                        <Border Background="{StaticResource StrokeControl}" CornerRadius="3" Opacity=".5"/>
+                        <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{StaticResource Accent}" CornerRadius="3"/>
+                        <Border x:Name="Pulse" Background="{StaticResource Accent}" CornerRadius="3" Visibility="Collapsed"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsIndeterminate" Value="True">
+                            <Setter TargetName="PART_Indicator" Property="Opacity" Value="0"/>
+                            <Setter TargetName="Pulse" Property="Visibility" Value="Visible"/>
+                            <Trigger.EnterActions>
+                                <BeginStoryboard x:Name="Loading">
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Pulse" Storyboard.TargetProperty="Opacity"
+                                                         From=".25" To="1" Duration="0:0:0.75" AutoReverse="True" RepeatBehavior="Forever"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Loading"/></Trigger.ExitActions>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <ControlTemplate x:Key="Rail" TargetType="RepeatButton">
+        <Grid Background="Transparent">
+            <Border Background="{TemplateBinding Background}" CornerRadius="2" Height="4"/>
+        </Grid>
+    </ControlTemplate>
+    <Style TargetType="Slider">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <StackPanel x:Name="RailPanel" VerticalAlignment="Center">
+                        <Track x:Name="PART_Track" Height="22">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Template="{StaticResource Rail}" Background="{StaticResource Accent}" Focusable="False" Command="{x:Static Slider.DecreaseLarge}"/>
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Width="16" Cursor="Hand">
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Grid Background="Transparent">
+                                                <Ellipse Width="14" Height="14" Fill="White" Stroke="{StaticResource Accent}" StrokeThickness="2"/>
+                                                <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{StaticResource AccentHover}" Visibility="Collapsed"/>
+                                            </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Dot" Property="Visibility" Value="Visible"/></Trigger>
+                                                <Trigger Property="IsDragging" Value="True"><Setter TargetName="Dot" Property="Visibility" Value="Visible"/></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Template="{StaticResource Rail}" Background="{StaticResource StrokeControl}" Focusable="False" Command="{x:Static Slider.IncreaseLarge}"/>
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                        <TickBar x:Name="Ticks" Placement="Bottom" Height="5" Fill="{StaticResource TextSecondary}" ReservedSpace="16" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="TickPlacement" Value="BottomRight"><Setter TargetName="Ticks" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="RailPanel" Property="Opacity" Value=".45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="ToggleButton">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Tile" Padding="8,6" CornerRadius="6" Background="{StaticResource SurfaceMuted}" BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="1">
+                        <DockPanel>
+                            <Path x:Name="Arrow" DockPanel.Dock="Right" Data="M1,1 L5,5 L9,1" Stroke="{StaticResource TextSecondary}" StrokeThickness="1.5" VerticalAlignment="Center" Visibility="Collapsed"/>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="Section"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{StaticResource Accent}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Tile" Property="Background" Value="{StaticResource SurfaceSelected}"/>
+                            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="Arrow" Property="Data" Value="M1,5 L5,1 L9,5"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Tile" Property="Opacity" Value=".5"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="Expander">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Expander">
+                    <StackPanel>
+                        <ToggleButton Tag="Section" Content="{TemplateBinding Header}" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"/>
+                        <ContentPresenter x:Name="Body" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <DockPanel Background="Transparent">
+                        <Grid Width="16" Height="16" Margin="0,0,8,0">
+                            <Ellipse x:Name="Ring" Stroke="{StaticResource StrokeControl}"/>
+                            <Ellipse x:Name="Mark" Fill="{StaticResource Accent}" Margin="4" Visibility="Collapsed"/>
+                        </Grid>
+                        <ContentPresenter/>
+                    </DockPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{StaticResource Accent}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Ring" Property="Stroke" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".5"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

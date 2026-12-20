@@ -25,6 +25,7 @@ public sealed record IasFitMesh(Vec3[] Points, int[] Indices)
 }
 public sealed record IasFitModel(string Name, IReadOnlyList<IasFitMesh> Meshes, Vec3 Min, Vec3 Max)
 {
+    public IReadOnlyDictionary<ulong,IasPreviewTexture> PreviewTextures { get; internal init; } = new Dictionary<ulong,IasPreviewTexture>();
     internal Dictionary<int,int[]> ShapePeers { get; init; } = [];
     public IEnumerable<int> LinkedPieces(int index) =>
         ShapePeers.TryGetValue(index, out var peers) ? peers : new[] { index };
@@ -71,18 +72,20 @@ public sealed record IasModelFit(IasFitModel Source, IasFitModel Reference)
 
 public sealed partial class IasStandardConverter
 {
-	public static async Task<IasFitModel> ReadGeneratedFitAsync(string directory, IReadOnlySet<ulong> visibleSlots, CancellationToken ct)
+	public static async Task<IasFitModel> ReadGeneratedFitAsync(string directory, IReadOnlySet<ulong> visibleSlots, CancellationToken ct, string? gameData = null)
 	{
 		using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(directory, "manifest.json"), ct).ConfigureAwait(false));
 		var defaults = manifest.RootElement.GetProperty("options").EnumerateArray()
 			.SelectMany(group => group.GetProperty("include").EnumerateArray())
 			.Select(folder => Path.Combine(directory, folder.GetString()!)).Prepend(directory);
+		var active = new List<PatchTocEntry>();
 		var units = new Dictionary<AssetKey, (PatchTocEntry Entry, IReadOnlyList<PatchTocEntry> Entries)>();
 		foreach (var folder in defaults)
 		foreach (var path in Directory.EnumerateFiles(folder, "*.patch_*").Where(path =>
 			int.TryParse(Path.GetFileName(path).Split(".patch_").Last(), out _)).Order(StringComparer.Ordinal))
 		{
 			var entries = await scanner.ScanEntriesAsync(path, ct).ConfigureAwait(false);
+			active.AddRange(entries);
 			foreach (var entry in entries.Where(e => e.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId && visibleSlots.Contains(e.AssetKey.FileId)))
 				units[entry.AssetKey] = (entry, entries);
 		}
@@ -93,7 +96,8 @@ public sealed partial class IasStandardConverter
 			var unit = await reader.ReadPreviewAsync(entry, entries, ct).ConfigureAwait(false);
 			if (!UnitSourceVisibilityClassifier.Classify(unit).IsHidden) AddSurface(unit.Model, meshes, ct);
 		}
-		return IasFitModel.Create("生成后的普通 Mod", meshes);
+		return await WithPreviewTexturesAsync(IasFitModel.Create("生成后的普通 Mod", meshes), active,
+            gameData == null ? null : IasMaterialResolver.CreateLookup(new GameDataPackageResolver(gameData)), ct).ConfigureAwait(false);
 	}
 
 	public static async Task<IasModelFit> ReadFitAsync(string source, string gameData,
@@ -117,7 +121,7 @@ public sealed partial class IasStandardConverter
 			foreach (var (published, input) in inputs.Where(pair => !pair.Value.Hidden))
 			{
 				var unit = await units.ReadPreviewAsync(input.Entry, input.Patch.Entries, ct).ConfigureAwait(false);
-				AddSurface(unit.Model, left, ct, profiles?[published], includePoses);
+				AddSurface(unit.Model, left, ct, profiles?[published], includePoses, previewMaterials: includePoses);
 			}
 			var target = selection.Target;
 			names.Add(target.Name);
@@ -125,19 +129,25 @@ public sealed partial class IasStandardConverter
 			{
 				var model = await game.ReadAsync(target.Archive.ToString("x16"), new(PatchUnitMeshReader.UnitTypeId, id),
 					cancellationToken: ct, options: UnitMeshReadOptions.Preview).ConfigureAwait(false);
-				try { AddSurface(model.Model, right, ct, includeSkin: includePoses); }
+				try { AddSurface(model.Model, right, ct, includeSkin: includePoses, previewMaterials: includePoses); }
 				catch (InvalidDataException e) { throw new InvalidDataException($"原版 {target.Name}/{id:x16}: {e.Message}", e); }
 			}
 		}
 		var fit = new IasModelFit(IasFitModel.Create("IAS 默认外观", left), IasFitModel.Create(string.Join(" / ", names), right));
 		if (!includePoses) return fit;
+        var lookup = IasMaterialResolver.CreateLookup(resolver);
+        fit = fit with
+        {
+            Source = await WithPreviewTexturesAsync(fit.Source,patches.SelectMany(p=>p.Entries).ToArray(),lookup,ct).ConfigureAwait(false),
+            Reference = await WithPreviewTexturesAsync(fit.Reference,[],lookup,ct).ConfigureAwait(false)
+        };
 		try { return fit with { Motion = await IasFitMotion.ReadAsync(resolver, ct).ConfigureAwait(false) }; }
 		catch (Exception e) when (e is InvalidDataException or IOException or KeyNotFoundException)
 		{ return fit with { MotionError = $"动作读取失败，显示绑定姿势。{e.Message}" }; }
 	}
 
 	public static async Task<IasFitModel> ReadFitReferenceAsync(string patch,
-		Func<IReadOnlySet<ulong>, IReadOnlyList<IasFitKit>> select, CancellationToken ct)
+		Func<IReadOnlySet<ulong>, IReadOnlyList<IasFitKit>> select, CancellationToken ct, string? gameData = null)
 	{
 		var entries = await scanner.ScanEntriesAsync(patch, ct).ConfigureAwait(false);
 		var units = entries.Where(e => e.AssetKey.TypeId == PatchUnitMeshReader.UnitTypeId).ToDictionary(e => e.AssetKey.FileId);
@@ -149,12 +159,13 @@ public sealed partial class IasStandardConverter
 			var unit = await reader.ReadPreviewAsync(units[id], entries, ct).ConfigureAwait(false);
 			if (!UnitSourceVisibilityClassifier.Classify(unit).IsHidden) AddSurface(unit.Model, meshes, ct);
 		}
-		return IasFitModel.Create(string.Join(" / ", kits.Select(kit => kit.Name)), meshes);
+		return await WithPreviewTexturesAsync(IasFitModel.Create(string.Join(" / ", kits.Select(kit => kit.Name)), meshes), entries,
+            gameData == null ? null : IasMaterialResolver.CreateLookup(new GameDataPackageResolver(gameData)), ct).ConfigureAwait(false);
 	}
 
 	private static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
 		IasRigProfile? profile = null, bool includeSkin = true, bool splitSections = false, bool equipment = false,
-        bool previewMaterials = false)
+        bool previewMaterials = true)
 	{
 		var rig = includeSkin ? new IasFitRig(model.TransformInfo, profile) : null;
 		var selected = model.RawMeshData.Where(raw => raw.LodIndex == 0);
@@ -215,7 +226,7 @@ public sealed partial class IasStandardConverter
 
                 // Keep the solver's shared vertices and face order intact. Only the draw
                 // calls need to know which of these triangles belong to each material.
-                if (previewMaterials)
+                if (previewMaterials && !splitSections)
                 {
                     int end = 0, next = 0;
                     foreach (var section in group)

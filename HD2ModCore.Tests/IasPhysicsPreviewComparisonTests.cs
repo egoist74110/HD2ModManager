@@ -12,6 +12,32 @@ namespace HD2ModCore.Tests;
 public sealed class IasPhysicsPreviewComparisonTests
 {
     [Fact]
+    public void FitAndEquipmentKeepBodyTexturesWhenPosingAndOnlyFallbackOnInvalidPieces()
+    {
+        IasFitMesh body = new([new(0,0,0),new(1,0,0),new(0,1,0)],[0,1,2])
+        {
+            MaterialId=7, TextureCoordinates=[(0,0),(1,0),(0,1)]
+        };
+        var model = IasFitModel.Create("body",[body,body with { TextureCoordinates=[] },body with { MaterialId=8 }])
+            with { PreviewTextures=new Dictionary<ulong,IasPreviewTexture> { [7]=new(1,1,[3,2,1,255],true) } };
+        var paint = IasPreviewMaterials.ForModel(model,default)!;
+        var group = new Model3DGroup();
+        var surfaces = IasPreviewMaterials.Draw(group,model,new DiffuseMaterial(Brushes.Gray),paint,new(0,1,0),default);
+        surfaces.Pose(IasFitModel.Create("pose",[body with { Points=[new(0,0,2),new(1,0,2),new(0,1,2)] },body,body]));
+        Assert.Equal(2,surfaces.Pieces[0][0].Positions[0].Z);
+        foreach (var scene in new[]{group,IasModelFitDialog.Build(model,true,default,paint,new(0,1,0)),
+                     IasModelFitDialog.Build(model,false,default,paint,new(0,1,0))})
+        {
+            var pieces = scene.Children.OfType<GeometryModel3D>().ToArray();
+            Assert.Equal(3,pieces.Length);
+            Assert.Same(paint.Materials[7],pieces[0].Material);
+            Assert.Same(pieces[0].BackMaterial,pieces[0].Material);
+            Assert.Equal(new Point(0,1),((MeshGeometry3D)pieces[0].Geometry).TextureCoordinates[2]);
+            Assert.All(pieces.Skip(1),p=>Assert.IsType<SolidColorBrush>(((DiffuseMaterial)p.Material).Brush));
+        }
+    }
+
+    [Fact]
     public void PhysicsDrawSharesUvsAndKeepsWeightsOnOriginalTopology()
     {
         IasFitMesh mesh = new([new(0,0,0),new(1,0,0),new(1,1,0),new(0,1,0)],[0,1,2,0,2,3])
@@ -25,7 +51,7 @@ public sealed class IasPhysicsPreviewComparisonTests
             [1]=new(1,1,[10,20,30,255],true),
             [2]=new(1,1,[40,50,60,100],false)
         };
-        var paint = new IasPhysicsPreviewDialog.TextureSet(IasPreviewMaterials.Create(maps,null,null,default),[2]);
+        var paint = new IasPreviewMaterials.TextureSet(IasPreviewMaterials.Create(maps,null,null,default),[2]);
         foreach (bool right in new[]{false,true})
         {
             var scene = IasPhysicsPreviewDialog.Draw(model,right,default,null,paint,new(0,1,0));
@@ -58,7 +84,7 @@ public sealed class IasPhysicsPreviewComparisonTests
         var maps = await IasStandardConverter.ReadPreviewTexturesAsync(part,scene.Model,
             Environment.GetEnvironmentVariable("IAS_TEXTURE_GAME"),default);
         Assert.NotEmpty(maps);
-        var paint = new IasPhysicsPreviewDialog.TextureSet(IasPreviewMaterials.Create(maps,AnimeTone.Read(part,default),part.Hair,default),
+        var paint = new IasPreviewMaterials.TextureSet(IasPreviewMaterials.Create(maps,AnimeTone.Read(part,default),part.Hair,default),
             maps.Where(p=>!p.Value.Flat).Select(p=>p.Key).ToHashSet());
         var pose = scene.Frame(45,default);
         for (int i=0;i<pose.Meshes.Count;i++)

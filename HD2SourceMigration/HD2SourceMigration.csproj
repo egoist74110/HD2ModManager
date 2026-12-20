@@ -52,6 +52,7 @@
     <EmbeddedResource Include="Retarget\native_leg_surface.bin" LogicalName="HD2.NativeLegSurface" />
     <EmbeddedResource Include="Retarget\native_joint_skin.json" LogicalName="HD2.NativeJointSkin" />
     <EmbeddedResource Include="IasConversion\EquipmentCatalog.json" LogicalName="HD2.EquipmentCatalog" />
+    <EmbeddedResource Include="IasConversion\AnimeV3.gz" LogicalName="HD2.AnimeV3" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,0 +1,216 @@
+#if WINDOWS
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using HD2ModManager.Views;
+using HD2SourceMigration.IasConversion;
+
+namespace HD2ModCore.Tests;
+
+[Collection("WpfApplication")]
+public class IasToolThemeTests
+{
+    [Fact]
+    public void SettingsUseThemedWindowsAndDynamicControls()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { Verify(); }
+            catch (Exception e) { failure = e; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        Assert.Null(failure);
+    }
+
+    private static void Verify()
+    {
+        var mesh = new IasFitMesh([new(0,0,0), new(1,0,0), new(0,0,1)], [0,1,2]);
+        var session = new IasEquipmentSession(new([], [], ["chest"], []),
+            IasFitModel.Create("测试", [mesh]), [new("默认外观", [""])], AppContext.BaseDirectory);
+        var gear = new IasEquipmentWindow(session);
+        var fit = new IasModelFitDialog(null!, "", "尺寸", null, null, false, false);
+        var physics = new IasPhysicsPreviewDialog(null!, "", "物理");
+        var editor = new IasEditorWindow(null!, "", "编辑");
+        var confirm = new IasPageDialog(true);
+        var picker = new IasFilePicker(null, "选择补丁", [".patch_*"]);
+        Assert.True(picker.Matches("mod.PATCH_12"));
+        Assert.False(picker.Matches("mod.patch_12.gpu_resources"));
+        Assert.False(picker.Matches("mod.patch_"));
+        Assert.Equal("模型.zip", IasFilePicker.ZipName("模型"));
+        Assert.Equal("模型.ZIP", IasFilePicker.ZipName("模型.ZIP"));
+        Assert.Null(IasFilePicker.ZipName(@"..\模型.zip"));
+        Assert.Null(IasFilePicker.ZipName("nul.zip"));
+        var windows = new Window[] {gear, fit, physics, editor, confirm, picker};
+        // Layout only. Loaded starts game-data reads, so keep these windows off screen.
+        foreach (var window in windows)
+        {
+            Assert.Equal(WindowStyle.None, window.WindowStyle);
+            Assert.NotNull(WindowChrome.GetWindowChrome(window));
+            window.ApplyTemplate();
+            Assert.IsType<Button>(window.Template.FindName("CloseButton", window));
+            var root = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
+            var size = new Size(double.IsNaN(window.Width) ? 480 : window.Width, double.IsNaN(window.Height) ? 350 : window.Height);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+            Snapshot(root, window.GetType().Name);
+        }
+        foreach (Control control in new Control[] { gear.Item, gear.Single, gear.Phase, fit.PoseChoice, fit.HeadValue,
+            physics.ShowTextures, physics.Timeline, confirm.LoaderMdl })
+            Assert.NotNull(control.Style);
+        var slider = Assert.IsType<Slider>(((DockPanel)gear.Sliders.Children[0]).Children[1]);
+        var track = Assert.IsType<Track>(slider.Template.FindName("PART_Track", slider));
+        slider.Value = 15;
+        Assert.Equal(15, track.Value);
+        Assert.Equal(-50, track.Minimum);
+        Assert.Equal(50, track.Maximum);
+        slider.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+            System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+            { RoutedEvent = Control.MouseDoubleClickEvent });
+        Assert.Equal(0, track.Value);
+        foreach (var window in windows) window.Close();
+    }
+
+    private static void Snapshot(FrameworkElement root, string name)
+    {
+        if (Environment.GetEnvironmentVariable("HD2_TOOL_THEME_DIR") is not { } output) return;
+        root.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)Math.Ceiling(root.ActualWidth), (int)Math.Ceiling(root.ActualHeight),
+            96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(Path.Combine(output, name + ".png"));
+        encoder.Save(stream);
+    }
+
+    internal static void VerifyChoiceSearch()
+    {
+        var category = new ComboBox();
+        var item = new ComboBox();
+        var search = new IasChoiceSearch();
+        var catalog = GearCatalog.Data.Items["secondary"].Select(g => g with { Category = "手枪" })
+            .Concat(GearCatalog.Data.Items["primary"].Select(g => g with { Category = "主武器" })).ToArray();
+        search.AttachGear(category, item, catalog);
+        category.SelectedIndex = 0;
+        var original = item.SelectedItem;
+        var selections = new List<object>();
+        item.SelectionChanged += (_, e) => selections.AddRange(e.AddedItems.Cast<object>());
+        var materials = new ComboBox { ItemsSource = new[] { "材质 1", "材质 2", "材质 3" }, SelectedIndex = 0 };
+        var row = IasChoiceSearch.Wrap(materials, "搜索材质");
+        var host = new Window
+        {
+            Left = -20000, Top = -20000, Width = 360, Height = 250, ShowActivated = false, ShowInTaskbar = false,
+            Content = new StackPanel { Children = { category, item, search, row } }
+        };
+        HD2ModManager.Themes.IasTools.Apply(host);
+        void Press(IasChoiceSearch picker, Key key) => picker.Query.RaiseEvent(new KeyEventArgs(
+            Keyboard.PrimaryDevice, PresentationSource.FromVisual(picker.Query)!, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        try
+        {
+            host.Show();
+            var plain = new TextBox();
+            HD2ModManager.Controls.TextBoxHint.SetText(plain, "搜索外观");
+            ((StackPanel)host.Content).Children.Add(plain);
+            foreach (var padding in new[] { 6, 10, 2 })
+            {
+                plain.Padding = new Thickness(padding, 0, padding, 0);
+                if (padding == 2) plain.BorderThickness = new Thickness(0);
+                plain.Focus();
+                VerifyHint(plain);
+            }
+            search.Open();
+            VerifyHint(search.Query);
+            Snapshot((FrameworkElement)search.Flyout.Child, "IasSearchHint");
+            search.Query.Text = "ar23";
+            Assert.True(search.Results.Items.Count >= 3);
+            Snapshot((FrameworkElement)search.Flyout.Child, "IasChoiceSearch");
+            Press(search, Key.Down);
+            Assert.Equal(1, search.Results.SelectedIndex);
+            search.Clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Equal(catalog.Length, search.Results.Items.Count);
+            search.Query.Text = "不存在的武器";
+            Assert.Empty(search.Results.Items);
+            Press(search, Key.Enter);
+            Assert.True(search.Flyout.IsOpen);
+            Press(search, Key.Escape);
+            Assert.Same(original, item.SelectedItem);
+            search.Open();
+            search.Query.Text = "穿甲 23 主武器";
+            Assert.Single(search.Results.Items.Cast<object>());
+            Assert.Empty(selections);
+            Press(search, Key.Enter);
+            Assert.Equal("主武器", category.SelectedItem);
+            Assert.Equal("AR-23P 穿甲解放者", Assert.IsType<IasGearItem>(Assert.Single(selections)).Label);
+            var materialSearch = (IasChoiceSearch)row.Children[0];
+            materialSearch.Open();
+            VerifyHint(materialSearch.Query);
+            materialSearch.Query.Text = "3";
+            Assert.Equal(0, materials.SelectedIndex);
+            Press(materialSearch, Key.Enter);
+            Assert.Equal(2, materials.SelectedIndex);
+        }
+        finally { host.Close(); }
+    }
+
+    private static void VerifyHint(TextBox box)
+    {
+        box.UpdateLayout();
+        var hint = Assert.IsType<TextBlock>(box.Template.FindName("Hint", box));
+        Assert.False(string.IsNullOrWhiteSpace(hint.Text));
+        Assert.True(hint.IsVisible);
+        var x = hint.TranslatePoint(new Point(hint.Padding.Left, 0), box).X;
+        var caret = box.GetRectFromCharacterIndex(0).Left;
+        Assert.True(Math.Abs(caret - x) <= 1, $"Caret {caret}, hint {x}, padding {box.Padding.Left}");
+        box.Text = "搜";
+        box.UpdateLayout();
+        Assert.False(hint.IsVisible);
+        Assert.InRange(Math.Abs(box.GetRectFromCharacterIndex(0).Left - x), 0, 1);
+        box.Clear();
+        box.UpdateLayout();
+        Assert.True(hint.IsVisible);
+    }
+
+    internal static void VerifyFileSelection()
+    {
+        var picker = new IasFilePicker(null, "选择文件", [".dll"], AppContext.BaseDirectory, multiple: true)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false
+        };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        int attempts = 0;
+        timer.Tick += (_, _) =>
+        {
+            if (++attempts > 100) { picker.Close(); return; }
+            if (!picker.Accept.IsEnabled || picker.Entries.Items.Count == 0) return;
+            foreach (var entry in picker.Entries.Items.Cast<object>()
+                .Where(i => i.ToString()!.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)).Take(2))
+                picker.Entries.SelectedItems.Add(entry);
+            picker.Accept.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        };
+        timer.Start();
+        try { Assert.True(picker.ShowDialog()); }
+        finally { timer.Stop(); }
+        Assert.Equal(2, picker.FileNames.Length);
+        Assert.All(picker.FileNames, path => Assert.True(File.Exists(path)));
+
+        var cancel = new IasFilePicker(null, "导出", [".zip"], AppContext.BaseDirectory, saveAs: "测试.zip")
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false
+        };
+        cancel.Loaded += (_, _) =>
+            ((Button)cancel.Template.FindName("CloseButton", cancel)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.False(cancel.ShowDialog());
+        Assert.Empty(cancel.FileNames);
+    }
+}
+#endif

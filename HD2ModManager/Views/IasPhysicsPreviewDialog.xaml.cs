@@ -1,3 +1,4 @@
+using TextureSet = HD2ModManager.Views.IasPreviewMaterials.TextureSet;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -36,10 +37,7 @@ public partial class IasPhysicsPreviewDialog : Window
     private readonly System.Diagnostics.Stopwatch clock = new();
     private double startFrame;
     private double playbackRate = 1;
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<int[], Int32Collection> Triangles = new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<float[], PointCollection> Heat = new();
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<(float U,float V)[], PointCollection> Uvs = new();
-    internal sealed record TextureSet(Dictionary<ulong,Material> Materials, HashSet<ulong> Masked);
     private TextureSet? textures;
     private IasPreviewPart? textureSubject;
     private CancellationTokenSource? textureJob;
@@ -48,7 +46,9 @@ public partial class IasPhysicsPreviewDialog : Window
     {
         this.service = service;
         this.id = id;
+        Themes.IasTools.Apply(this);
         InitializeComponent();
+        PartSearch.Attach(Parts, "搜索分件名称或 ID");
         if (Application.Current?.MainWindow is { IsLoaded: true } owner && owner != this) Owner = owner;
         Role.Text = name;
         Motion.SelectedIndex = 1;
@@ -127,8 +127,8 @@ public partial class IasPhysicsPreviewDialog : Window
             IasPhysicsEdit.Undo => "撤销上一次应用",
             _ => "恢复本次重构或首次优化前的物理配置"
         };
-        if (System.Windows.MessageBox.Show(this, $"为『{Role.Text}』{action}？\n已启用的角色会重新部署。保留原骨架、蒙皮和启停状态。",
-            "确认角色物理变更", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (AppDialog.Show(this, $"为『{Role.Text}』{action}？\n已启用的角色会重新部署。保留原骨架、蒙皮和启停状态。",
+            "确认角色物理变更", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         pending = job;
         Parts.IsEnabled = false;
@@ -159,11 +159,8 @@ public partial class IasPhysicsPreviewDialog : Window
     private async void ExportTest(object sender, RoutedEventArgs args)
     {
         if (clip is not { Improved: true } current || pending != null) return;
-        var dialog = new Microsoft.Win32.SaveFileDialog
-        {
-            FileName = "IAS-物理候选.zip", Filter = "IAS 角色包|*.zip", DefaultExt = ".zip"
-        };
-        if (dialog.ShowDialog(this) != true) return;
+        var dialog = new IasFilePicker(this, "另存候选包", [".zip"], saveAs: "IAS-物理候选.zip");
+        if (dialog.ShowDialog() != true) return;
         Stop();
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         pending = job;
@@ -385,8 +382,7 @@ public partial class IasPhysicsPreviewDialog : Window
                 {
                     System.Diagnostics.Trace.TraceWarning($"物理预览使用未调色底图：{ex.Message}");
                 }
-                return new TextureSet(IasPreviewMaterials.Create(maps,tone,part.Hair,ct),
-                    maps.Where(p=>!p.Value.Flat).Select(p=>p.Key).ToHashSet());
+                return IasPreviewMaterials.Prepare(maps,tone,part.Hair,ct);
             },ct);
             if (ct.IsCancellationRequested || textureJob != job) return;
             textures = loaded.Materials.Count == 0 ? null : loaded;
@@ -416,54 +412,19 @@ public partial class IasPhysicsPreviewDialog : Window
             group.Children.Add(new DirectionalLight(Colors.White, new(0.5, -0.7, -0.8)));
             group.Children.Add(new DirectionalLight(Color.FromRgb(136, 162, 193), new(-0.5, 0.8, -0.25)));
         }
-        var transparent = new List<(double Depth,GeometryModel3D Surface)>();
         var material = new DiffuseMaterial(new SolidColorBrush(dynamicView ? Color.FromRgb(106, 222, 205) : Color.FromRgb(180, 199, 222)));
         var gradient = new LinearGradientBrush { StartPoint = new(0,0), EndPoint = new(1,0), MappingMode = BrushMappingMode.Absolute };
         gradient.GradientStops.Add(new(Color.FromRgb(45, 67, 110), 0));
         gradient.GradientStops.Add(new(Color.FromRgb(54, 214, 200), .5));
         gradient.GradientStops.Add(new(Color.FromRgb(255, 211, 88), 1));
         var heatMaterial = new DiffuseMaterial(gradient);
-        for (var i = 0; i < model.Meshes.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var mesh = model.Meshes[i];
-            var positions = new Point3DCollection(mesh.Points.Select(p => new Point3D(p.X, p.Y, p.Z)));
-            static Int32Collection Faces(int[] triangles) => Triangles.GetValue(triangles, indices =>
-            {
-                var faces = new Int32Collection(indices);
-                faces.Freeze();
-                return faces;
-            });
-            if (textures != null && mesh.PreviewSections.Length > 0 && mesh.TextureCoordinates.Length == mesh.Points.Length)
-            {
-                var uv = Uvs.GetValue(mesh.TextureCoordinates,IasPreviewMaterials.Coordinates);
-                foreach (var section in mesh.PreviewSections)
-                {
-                    var paint = textures.Materials.GetValueOrDefault(section.MaterialId) ?? material;
-                    var piece = new MeshGeometry3D { Positions=positions, TriangleIndices=Faces(section.Indices), TextureCoordinates=uv };
-                    var surfaceModel = new GeometryModel3D(piece,paint) { BackMaterial=paint };
-                    if (!textures.Masked.Contains(section.MaterialId)) group.Children.Add(surfaceModel);
-                    else
-                    {
-                        double depth = 0;
-                        foreach (int vertex in section.Indices)
-                            depth += Vector3D.DotProduct(direction,(Vector3D)positions[vertex]);
-                        transparent.Add((depth/section.Indices.Length,surfaceModel));
-                    }
-                }
-                continue;
-            }
-            var geometry = new MeshGeometry3D { Positions=positions, TriangleIndices=Faces(mesh.Indices) };
-            if (weights != null) geometry.TextureCoordinates = Heat.GetValue(weights[i], channels =>
+        IasPreviewMaterials.Draw(group,model,weights == null ? material : heatMaterial,textures,direction,ct,
+            weights == null ? null : i => Heat.GetValue(weights[i], channels =>
             {
                 var coordinates = new PointCollection(channels.Select(w => new Point(w, .5)));
                 coordinates.Freeze();
                 return coordinates;
-            });
-            var surface = weights == null ? material : heatMaterial;
-            group.Children.Add(new GeometryModel3D(geometry, surface) { BackMaterial = surface });
-        }
-        foreach (var item in transparent.OrderByDescending(x=>x.Depth)) group.Children.Add(item.Surface);
+            }));
         group.Freeze();
         return group;
     }

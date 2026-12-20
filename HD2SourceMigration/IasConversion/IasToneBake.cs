@@ -1,10 +1,13 @@
 using HD2ModAdaptation.PatchReconstruction;
 using HD2SourceMigration.VpkConversion;
+using HD2SourceModel;
 
 namespace HD2SourceMigration.IasConversion;
 
 public sealed record HairTone(float Front,float Back,IReadOnlySet<ulong> FrontTextures,IReadOnlySet<ulong> BackTextures)
 {
+    public IReadOnlyDictionary<ulong,MaterialColor> Colors { get; init; } = new Dictionary<ulong,MaterialColor>();
+
     public AnimeTone ForTexture(ulong id,AnimeTone tone)
     {
         float brightness=FrontTextures.Contains(id) ? Front : BackTextures.Contains(id) ? Back : tone.Brightness;
@@ -24,6 +27,7 @@ internal static partial class IasMaterialResolver
         if (hair!=null && hair.FrontTextures.Overlaps(hair.BackTextures))
             throw new InvalidDataException("同一张底图不能同时分配给刘海和后发。");
         var assigned = hair?.FrontTextures.Concat(hair.BackTextures).ToHashSet() ?? [];
+        if (hair != null) assigned.UnionWith(hair.Colors.Keys);
         int written=0;
         foreach (var group in outfit.ToneEntries.GroupBy(e=>e.SourceFilePath))
         {
@@ -52,6 +56,7 @@ internal static partial class IasMaterialResolver
             {
                 assigned.Remove(id);
                 var localTone=hair?.ForTexture(id,tone) ?? tone;
+                var adjustment=hair?.Colors.GetValueOrDefault(id);
                 ct.ThrowIfCancellationRequested();
                 if (!textures.TryGetValue(id,out var entry)) throw new InvalidDataException("底色引用跨包，未改动共享贴图。");
                 var asset=Hd2TextureAsset.Read(Data(entry));
@@ -63,13 +68,14 @@ internal static partial class IasMaterialResolver
                 var pixels=new byte[entry.GpuResourceSize];
                 input.Position=offset;
                 input.ReadExactly(pixels);
-                if (localTone.Brightness!=.38f || localTone.Saturation!=1.15f)
+                if (localTone.Brightness!=.38f || localTone.Saturation!=1.15f ||
+                    adjustment != null && adjustment != MaterialColor.Neutral)
                 {
                     codec??=new Bc7Encoder(Bc7Encoder.Locate() ??
                         throw new FileNotFoundException("找不到 texconv，未保存调色。"));
                     var rgba=codec.DecodeToRgba(Hd2TextureAsset.BuildDds(w,h,98,[pixels]));
                     if (rgba.Length!=w*h*4) throw new InvalidDataException("底色解码失败。");
-                    ApplyColor(rgba,localTone);
+                    ApplyColor(rgba,localTone,adjustment);
                     var encoded=codec.EncodeToBc7(Hd2TextureAsset.BuildDds(w,h,28,[rgba]),false);
                     if (encoded.Length!=Hd2TextureAsset.DdsHeaderSize+pixels.Length)
                         throw new InvalidDataException("调色后的贴图尺寸不匹配。");
@@ -85,7 +91,7 @@ internal static partial class IasMaterialResolver
             }
         }
         if (written==0) throw new InvalidDataException("未找到可写入的动漫底图。");
-        if (assigned.Count>0) throw new InvalidDataException("头发底图与当前角色不符，请重新分组。");
+        if (assigned.Count>0) throw new InvalidDataException("所选底图与当前角色不符，请重新选择材质或头发分组。");
     }
 
     // The shared shader still applies its default gain and saturation. Precompensate in linear space.
@@ -94,8 +100,27 @@ internal static partial class IasMaterialResolver
     private static readonly byte[] EncodedRgb=Enumerable.Range(0,65536).Select(i=>
         (byte)Math.Round(255*(i<=205 ? 12.92*i/65535 : 1.055*Math.Pow(i/65535d,1/2.4)-.055))).ToArray();
 
-    internal static void ApplyColor(byte[] rgba,AnimeTone tone)
+    internal static void ApplyLocalColor(byte[] rgba,MaterialColor adjustment,bool bgra)
     {
+        if (adjustment == MaterialColor.Neutral) return;
+        var gains=adjustment.Gains();
+        int red=bgra ? 2 : 0, blue=2-red;
+        for(int i=0;i<rgba.Length;i+=4)
+        {
+            double r=LinearRgb[rgba[i+red]]*gains.Red, g=LinearRgb[rgba[i+1]]*gains.Green,
+                b=LinearRgb[rgba[i+blue]]*gains.Blue;
+            double l=r*.2126+g*.7152+b*.0722;
+            byte Channel(double c)=>EncodedRgb[(int)Math.Round(65535*Math.Clamp(l+(c-l)*adjustment.Saturation,0,1))];
+            rgba[i+red]=Channel(r);
+            rgba[i+1]=Channel(g);
+            rgba[i+blue]=Channel(b);
+        }
+    }
+
+    internal static void ApplyColor(byte[] rgba,AnimeTone tone,MaterialColor? adjustment=null)
+    {
+        if (adjustment!=null) ApplyLocalColor(rgba,adjustment,bgra:false);
+        if (tone.Brightness==.38f && tone.Saturation==1.15f) return;
         double scale=tone.Brightness/.38f, saturation=tone.Saturation/1.15f;
         for(int i=0;i<rgba.Length;i+=4)
         {

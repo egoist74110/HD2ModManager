@@ -1,5 +1,6 @@
 <UserControl x:Class="HD2ModManager.Views.VpkTargetPicker"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:input="clr-namespace:HD2ModManager.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              MinWidth="200">
     <!--
@@ -14,18 +15,24 @@
                 <Path DockPanel.Dock="Right" Width="10" Height="6" Margin="6,0,4,0" VerticalAlignment="Center"
                       Data="M1,1 L5,5 L9,1" Stroke="{StaticResource TextSecondary}" StrokeThickness="1.5"
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                <Grid VerticalAlignment="Center" MinWidth="90">
-                    <TextBlock Text="{Binding SingleText}" Foreground="{StaticResource TextPrimary}" IsHitTestVisible="False"
-                               Margin="2,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                               Visibility="{Binding ShowSingleText, Converter={StaticResource BoolToVis}}"/>
-                    <TextBlock Text="输入名字搜索…" Foreground="{StaticResource TextSecondary}" IsHitTestVisible="False"
-                               Margin="2,0" VerticalAlignment="Center"
-                               Visibility="{Binding ShowPlaceholder, Converter={StaticResource BoolToVis}}"/>
-                    <TextBox x:Name="Search" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                             Background="Transparent" BorderThickness="0" VerticalAlignment="Center" Padding="2,4"
-                             Foreground="{StaticResource TextPrimary}" TextChanged="Search_TextChanged"
-                             PreviewKeyDown="Search_PreviewKeyDown"/>
-                </Grid>
+                <TextBox x:Name="Search" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                         Background="Transparent" BorderThickness="0" VerticalAlignment="Center" Padding="2,4"
+                         Height="Auto" MinWidth="90" TextChanged="Search_TextChanged"
+                         PreviewKeyDown="Search_PreviewKeyDown">
+                    <TextBox.Style>
+                        <Style TargetType="TextBox" BasedOn="{StaticResource AppSearchBox}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowPlaceholder}" Value="True">
+                                    <Setter Property="input:TextBoxHint.Text" Value="输入名字搜索…"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding ShowSingleText}" Value="True">
+                                    <Setter Property="input:TextBoxHint.Text" Value="{Binding SingleText}"/>
+                                    <Setter Property="input:TextBoxHint.Foreground" Value="{StaticResource TextPrimary}"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBox.Style>
+                </TextBox>
             </DockPanel>
         </Border>
         <Popup x:Name="DropPopup" IsOpen="{Binding IsOpen, Mode=TwoWay}" StaysOpen="True" PlacementTarget="{Binding ElementName=Box}"

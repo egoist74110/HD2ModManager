@@ -18,11 +18,16 @@ public partial class IasEquipmentWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private readonly OrthographicCamera camera = new();
     private readonly Model3DGroup body = new(), equipment = new();
+    internal Model3DGroup BodyModel => body;
     private readonly Model3DGroup others = new(), highlights = new();
     private readonly Dictionary<string,(IasGearItem Item,IasFitModel Model,Model3DGroup View)> pinned = [];
     private CancellationTokenSource? heatWork;
     private readonly Slider[] sliders = new Slider[6];
-    private readonly List<MeshGeometry3D> surfaces = [];
+    private IasPreviewMaterials.Surfaces surfaces = new();
+    private readonly IasPreviewMaterials.TextureSet? bodyTextures;
+    private readonly AmbientLight ambient = new();
+    private readonly DirectionalLight key = new(Colors.White,new(-.4,.7,-.8));
+    private readonly DirectionalLight fill = new(Colors.White,new(.8,-.7,-.2));
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(52) };
     private readonly Stopwatch clock = new();
     private double yaw = .55, pitch = .3, startPhase;
@@ -34,16 +39,19 @@ public partial class IasEquipmentWindow : Window
     private IasGearItem? Selected => Item.SelectedItem as IasGearItem;
     private IasGearMotion Motion => (IasGearMotion)Math.Max(0,Action.SelectedIndex);
 
-    internal IasEquipmentWindow(IasEquipmentSession session, int lookIndex = 0)
+    internal IasEquipmentWindow(IasEquipmentSession session, int lookIndex = 0,
+        IasPreviewMaterials.TextureSet? textures = null)
     {
+        Themes.IasTools.Apply(this);
         InitializeComponent();
         this.session = session;
         Height = Math.Min(Height,SystemParameters.WorkArea.Height);
         Width = Math.Min(Width,SystemParameters.WorkArea.Width);
         View.Camera = camera;
-        View.Children.Add(new ModelVisual3D { Content=new AmbientLight(Color.FromRgb(119,128,146)) });
-        View.Children.Add(new ModelVisual3D { Content=new DirectionalLight(Colors.White,new(-.4,.7,-.8)) });
-        View.Children.Add(new ModelVisual3D { Content=new DirectionalLight(Color.FromRgb(160,181,209),new(.8,-.7,-.2)) });
+        bodyTextures = textures;
+        View.Children.Add(new ModelVisual3D { Content=ambient });
+        View.Children.Add(new ModelVisual3D { Content=key });
+        View.Children.Add(new ModelVisual3D { Content=fill });
         View.Children.Add(new ModelVisual3D { Content=body });
         View.Children.Add(new ModelVisual3D { Content=equipment });
         View.Children.Add(new ModelVisual3D { Content=others });
@@ -55,13 +63,9 @@ public partial class IasEquipmentWindow : Window
         session.SelectLook(session.Looks[Appearance.SelectedIndex]);
         Action.ItemsSource=new[]{"绑定姿势","站立","行走","移动","持枪"};
         Action.SelectedIndex=0;
-        Category.ItemsSource=session.Items.Select(i=>i.Category).Distinct().ToArray();
+        LookSearch.Attach(Appearance, "搜索外观");
+        GearSearch.AttachGear(Category, Item, session.Items);
         for (int i=0;i<6;i++) AddSlider(i);
-        Category.SelectionChanged+=(_,_) =>
-        {
-            Item.ItemsSource=session.Items.Where(i=>i.Category==(string)Category.SelectedItem).ToArray();
-            Item.SelectedIndex=0;
-        };
         Item.SelectionChanged+=async (_,_) =>
         {
             if (Selected is not { } item) return;
@@ -79,8 +83,9 @@ public partial class IasEquipmentWindow : Window
             Detail.Text="";
             await Busy("读取游戏装备…",async ct=>
             {
-                gear=await Task.Run(()=>session.LoadAsync(item,ct),ct);
+                gear=await Task.Run(()=>session.LoadPreviewAsync(item,ct),ct);
                 ct.ThrowIfCancellationRequested();
+                UpdateLighting();
                 Build(gear,equipment,Color.FromRgb(247,170,55));
                 yaw=item.Slot switch { "sling"=>Math.PI-.55, "pistol"=>1.15, "target_designator"=>-1.15, _=>.55 };
                 Sync();
@@ -145,33 +150,39 @@ public partial class IasEquipmentWindow : Window
     {
         focused=false;
         FocusGear.Content="聚焦 F";
-        surfaces.Clear();
-        surfaces.AddRange(Build(session.Body,body,Color.FromRgb(169,190,213)));
+        UpdateLighting();
+        surfaces=Build(session.Body,body,Color.FromRgb(169,190,213));
         center=(session.Body.Max+session.Body.Min)*.5;
         camera.Width=session.Body.Height*1.22;
         Aim();
     }
 
-    private static List<MeshGeometry3D> Build(IasFitModel model,Model3DGroup group,Color color)
+    private IasPreviewMaterials.Surfaces Build(IasFitModel model,Model3DGroup group,Color color)
     {
         group.Children.Clear();
-        var material=new DiffuseMaterial(new SolidColorBrush(color));
-        var result=new List<MeshGeometry3D>();
-        foreach (var mesh in model.Meshes)
-        {
-            var geometry=new MeshGeometry3D { TriangleIndices=new Int32Collection(mesh.Indices), Positions=Points(mesh) };
-            result.Add(geometry);
-            group.Children.Add(new GeometryModel3D(geometry,material){BackMaterial=material});
-        }
-        return result;
+        var paint = ShowTextures.IsChecked != true ? null :
+            group == body ? bodyTextures : IasPreviewMaterials.ForModel(model,lifetime.Token);
+        return IasPreviewMaterials.Draw(group,model,new DiffuseMaterial(new SolidColorBrush(color)),
+            paint,camera.LookDirection,lifetime.Token);
     }
 
-    private static Point3DCollection Points(IasFitMesh mesh)
+    private void UpdateLighting()
     {
-        var p=new Point3DCollection(mesh.Points.Length);
-        foreach (var v in mesh.Points) p.Add(new(v.X,v.Y,v.Z));
-        p.Freeze();
-        return p;
+        bool painted = ShowTextures.IsChecked == true &&
+            (bodyTextures?.Materials.Count > 0 || gear?.PreviewTextures.Count > 0 ||
+             pinned.Values.Any(p=>p.Model.PreviewTextures.Count > 0));
+        ambient.Color = painted ? Color.FromRgb(203,203,203) : Color.FromRgb(119,128,146);
+        key.Color = painted ? Color.FromRgb(164,164,164) : Colors.White;
+        fill.Color = painted ? Color.FromRgb(122,122,122) : Color.FromRgb(160,181,209);
+    }
+
+    private void ToggleTextures(object sender,RoutedEventArgs args)
+    {
+        UpdateLighting();
+        surfaces=Build(session.Body,body,Color.FromRgb(169,190,213));
+        if (gear!=null) Build(gear,equipment,Color.FromRgb(247,170,55));
+        foreach (var (_,model,view) in pinned.Values) Build(model,view,Color.FromRgb(53,211,196));
+        Draw();
     }
 
     private void AddSlider(int i)
@@ -224,7 +235,7 @@ public partial class IasEquipmentWindow : Window
             if (updateBody || posedBody==null)
             {
                 posedBody=session.Pose(item,placement,Motion,Phase.Value,lifetime.Token).Character;
-                for (int i=0;i<surfaces.Count;i++) surfaces[i].Positions=Points(posedBody.Meshes[i]);
+                surfaces.Pose(posedBody);
                 if(!focused) center=(posedBody.Max+posedBody.Min)*.5;
                 follow=session.Follow(item,Mat4.Identity,Motion,Phase.Value);
             }
@@ -271,6 +282,7 @@ public partial class IasEquipmentWindow : Window
     private void Unpin(object sender,RoutedEventArgs e)
     {
         pinned.Clear();
+        UpdateLighting();
         others.Children.Clear();
         PinnedLabel.Text="";
         Draw();

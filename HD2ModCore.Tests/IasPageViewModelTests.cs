@@ -21,6 +21,26 @@ namespace HD2ModCore.Tests;
 public sealed class IasPageViewModelTests
 {
     [Fact]
+    public async Task FeaturePanelKeepsAnimeAndEquipmentIndependent()
+    {
+        var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true };
+        using var page = CreatePage(service);
+        await page.EnterAsync();
+        Assert.False(page.FeaturesOpen);
+        Assert.False(page.AnimeRendering);
+        page.ToggleFeaturesCommand.Execute(null);
+        Assert.True(page.FeaturesOpen);
+        page.AnimeRendering = true;
+        page.ToggleFeaturesCommand.Execute(null);
+        Assert.False(page.FeaturesOpen);
+        Assert.True(service.AnimeRendering);
+        Assert.False(service.AutoFitEquipment);
+        Assert.True(IasDeploymentService.ShouldApplyAnime(false,null));
+        Assert.True(IasDeploymentService.ShouldApplyAnime(true,Guid.NewGuid()));
+        Assert.False(IasDeploymentService.ShouldApplyAnime(true,null));
+    }
+
+    [Fact]
     public async Task AutoFitEquipmentRequiresOptInAndResetsWhenSupportDisappears()
     {
         var service = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true };
@@ -224,8 +244,18 @@ public sealed class IasPageViewModelTests
             { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true, EquipmentSocketsAvailable = true } }, installerUpdates: installer.Updates))
         {
             componentPage.EnterAsync().GetAwaiter().GetResult();
-            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化"], interact: canvas =>
+            Save("official-features-closed", "功能设置 ▾", componentPage, interact: canvas =>
             {
+                Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"动漫渲染"));
+                Assert.Single(VisibleElements(canvas).OfType<Button>(), b=>b.Command==componentPage.ToggleFeaturesCommand);
+            });
+            componentPage.ToggleFeaturesCommand.Execute(null);
+            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化","动漫渲染"], interact: canvas =>
+            {
+                var anime = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"动漫渲染"));
+                Assert.False(anime.IsChecked);
+                anime.SetCurrentValue(CheckBox.IsCheckedProperty,true);
+                Assert.True(componentPage.AnimeRendering);
                 var toggle = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "自动适配挂点"));
                 Assert.False(toggle.IsChecked);
                 toggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
@@ -2406,6 +2436,7 @@ public sealed class IasPageViewModelTests
         public bool PhysicsOn { get; set; }
         public bool UsesOfficialBootstrap { get; init; }
         public bool AutoFitEquipment { get; set; }
+        public bool AnimeRendering { get; set; }
         public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
         public bool Mdl3Enabled { get; init; }
         public List<bool> RedeployCalls { get; } = [];

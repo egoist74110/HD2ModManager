@@ -7,10 +7,8 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
-using Microsoft.Win32;
 
 namespace HD2ModManager.Views;
 
@@ -31,7 +29,6 @@ public partial class IasModelFitDialog : Window
     private double? savedScale;
     private double angle = Math.PI;
     private double zoom = 1;
-    private static readonly ConditionalWeakTable<int[], Int32Collection> TriangleBuffers = new();
     private readonly DispatcherTimer playback = new() { Interval = TimeSpan.FromMilliseconds(90) };
     private readonly Stopwatch clock = new();
     private bool drawing;
@@ -48,6 +45,7 @@ public partial class IasModelFitDialog : Window
         (this.service, this.id, this.armor, this.helmet) = (service, id, armor, helmet);
         this.mergeHelmet = mergeHelmet;
         this.fullBodyOnHelmet = fullBodyOnHelmet;
+        Themes.IasTools.Apply(this);
         InitializeComponent();
         if (Application.Current?.MainWindow is { IsLoaded: true } owner) Owner = owner;
         RoleName.Text = name;
@@ -72,28 +70,20 @@ public partial class IasModelFitDialog : Window
         await DrawFrameAsync();
     });
 
-    private static Model3D Build(IasFitModel model, bool source, CancellationToken ct)
+    private async void ToggleTextures(object sender,RoutedEventArgs args) => await DrawFrameAsync();
+
+    internal static Model3DGroup Build(IasFitModel model, bool source, CancellationToken ct,
+        IasPreviewMaterials.TextureSet? textures, Vector3D direction)
     {
         var group = new Model3DGroup();
-        group.Children.Add(new AmbientLight(Color.FromRgb(100, 105, 115)));
-        group.Children.Add(new DirectionalLight(Colors.White, new Vector3D(0.45, -0.7, -0.8)));
-        var brush = new SolidColorBrush(source ? Color.FromRgb(75, 185, 207) : Color.FromRgb(226, 170, 98));
-        var material = new DiffuseMaterial(brush);
-        foreach (var mesh in model.Meshes)
+        if (textures != null) group.Children.Add(new AmbientLight(Colors.White));
+        else
         {
-            ct.ThrowIfCancellationRequested();
-            var geometry = new MeshGeometry3D
-            {
-                Positions = new Point3DCollection(mesh.Points.Select(p => new Point3D(p.X, p.Y, p.Z))),
-                TriangleIndices = TriangleBuffers.GetValue(mesh.Indices, static indices =>
-                {
-                    var buffer = new Int32Collection(indices);
-                    buffer.Freeze();
-                    return buffer;
-                }),
-            };
-            group.Children.Add(new GeometryModel3D(geometry, material) { BackMaterial = material });
+            group.Children.Add(new AmbientLight(Color.FromRgb(100, 105, 115)));
+            group.Children.Add(new DirectionalLight(Colors.White, new Vector3D(0.45, -0.7, -0.8)));
         }
+        var brush = new SolidColorBrush(source ? Color.FromRgb(75, 185, 207) : Color.FromRgb(226, 170, 98));
+        IasPreviewMaterials.Draw(group,model,new DiffuseMaterial(brush),textures,direction,ct);
         group.Freeze();
         return group;
     }
@@ -144,9 +134,8 @@ public partial class IasModelFitDialog : Window
     private async void PickReference(object sender, RoutedEventArgs args)
     {
         if (settings is null) return;
-        var picker = new OpenFileDialog { Title = "选择普通潜兵 Mod 的编号补丁", InitialDirectory = settings.LibraryPath,
-            Filter = "普通 Mod 补丁 (*.patch_*)|*.patch_*" };
-        if (picker.ShowDialog(this) != true) return;
+        var picker = new IasFilePicker(this, "选择普通潜兵 Mod 的编号补丁", [".patch_*"], settings.LibraryPath);
+        if (picker.ShowDialog() != true) return;
         await RunAsync("正在读取普通 Mod 参考…", async ct =>
         {
             if (!int.TryParse(Path.GetExtension(picker.FileName).Replace(".patch_", "", StringComparison.OrdinalIgnoreCase), out _))
@@ -273,6 +262,7 @@ public partial class IasModelFitDialog : Window
         angle += (previous.X - point.X) * 0.012;
         drag = point;
         UpdateCamera();
+        if (ShowTextures.IsChecked == true && !playback.IsEnabled) _ = DrawFrameAsync();
     }
     private void EndRotate(object sender, MouseButtonEventArgs args) { drag = null; Stage.ReleaseMouseCapture(); }
     private void Dismiss(object sender, RoutedEventArgs args) => Close();
@@ -319,11 +309,15 @@ public partial class IasModelFitDialog : Window
                 var action = (IasFitMotion.Action)PoseChoice.SelectedIndex;
                 var phase = Phase.Value;
                 var ct = lifetime.Token;
+                var textured = ShowTextures.IsChecked == true;
+                var direction = new Vector3D(-Math.Sin(angle), Math.Cos(angle), 0);
                 var frame = await Task.Run(() =>
                 {
                     var a = motion?.Pose(source, action, phase, ct) ?? source;
                     var b = motion?.Pose(target, action, phase, ct) ?? target;
-                    return (a, b, leftVisual: Build(a, true, ct), rightVisual: Build(b, false, ct));
+                    var l = textured ? IasPreviewMaterials.ForModel(source,ct) : null;
+                    var r = textured ? IasPreviewMaterials.ForModel(target,ct) : null;
+                    return (a, b, leftVisual: Build(a,true,ct,l,direction), rightVisual: Build(b,false,ct,r,direction));
                 }, ct);
                 if (closed) return;
                 if (version != frameVersion) continue;

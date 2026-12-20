@@ -6,16 +6,19 @@ namespace HD2SourceMigration.IasConversion;
 public sealed record IasPreviewTexture(int Width, int Height, byte[] Bgra, bool Flat)
 {
     public ulong ColorId { get; init; }
+    public bool Editable { get; init; }
     private static readonly double[] Linear = Enumerable.Range(0,256).Select(i =>
         i <= 10 ? i/3294.6 : Math.Pow((i/255d+.055)/1.055,2.4)).ToArray();
     private static readonly byte[] Srgb = Enumerable.Range(0,65536).Select(i =>
         (byte)Math.Round(255*(i<=205 ? 12.92*i/65535 : 1.055*Math.Pow(i/65535d,1/2.4)-.055))).ToArray();
 
     // Fixed neutral exposure. Scene lighting and post-processing are game-only.
-    public byte[] Render(AnimeTone? tone)
+    public byte[] Render(AnimeTone? tone, HD2SourceModel.MaterialColor? adjustment=null)
     {
         if (tone == null) return Bgra;
         var pixels = (byte[])Bgra.Clone();
+        if (adjustment != null)
+            IasMaterialResolver.ApplyLocalColor(pixels,adjustment,bgra:true);
         for (int i=0;i<pixels.Length;i+=4)
         {
             double b=Linear[pixels[i]], g=Linear[pixels[i+1]], r=Linear[pixels[i+2]];
@@ -37,10 +40,33 @@ public sealed partial class IasStandardConverter
 
     public static Task<Dictionary<ulong,IasPreviewTexture>> ReadPreviewTexturesAsync(IasPreviewPart outfit,
         IasFitModel model,string? gameData,CancellationToken ct) =>
-        IasMaterialResolver.ReadPreviewAsync(outfit.ToneEntries,model.Meshes.Select(m=>m.MaterialId)
-            .Concat(model.Meshes.SelectMany(m=>m.PreviewSections).Select(s=>s.MaterialId)).Where(id=>id!=0).ToHashSet(),
+        ReadPreviewTexturesAsync(model,outfit.ToneEntries,
             string.IsNullOrWhiteSpace(gameData) ? null : IasMaterialResolver.CreateLookup(new GameDataPackageResolver(gameData)),
             ct,outfit.OriginalGpu);
+
+    internal static Task<Dictionary<ulong,IasPreviewTexture>> ReadPreviewTexturesAsync(
+        IasFitModel model, IReadOnlyList<PatchTocEntry> entries, GameAssetLookup? game, CancellationToken ct,
+        IReadOnlyDictionary<string,string>? originals = null) =>
+        IasMaterialResolver.ReadPreviewAsync(entries,model.Meshes.Select(m=>m.MaterialId)
+            .Concat(model.Meshes.SelectMany(m=>m.PreviewSections).Select(s=>s.MaterialId)).Where(id=>id!=0).ToHashSet(),
+            game,ct,originals ?? new Dictionary<string,string>());
+
+    // Resolve before the caller releases a temporary conversion directory.
+    internal static async Task<IasFitModel> WithPreviewTexturesAsync(IasFitModel model,
+        IReadOnlyList<PatchTocEntry> entries, GameAssetLookup? game, CancellationToken ct)
+    {
+        try
+        {
+            var maps = await ReadPreviewTexturesAsync(model,entries,game,ct).ConfigureAwait(false);
+            return model with { PreviewTextures = maps };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ct.ThrowIfCancellationRequested();
+            System.Diagnostics.Trace.TraceWarning($"{model.Name} 底色预览失败：{ex.Message}");
+            return model;
+        }
+    }
 }
 
 internal static partial class IasMaterialResolver
@@ -63,10 +89,15 @@ internal static partial class IasMaterialResolver
     internal static (ulong Color,ulong? Mask)? PreviewSlots(byte[] material)
     {
         var slots = IasMaterialDefaults.ReadSlots(material);
+        // Layered materials can repeat the main albedo in a second input
+        // alongside a separate iridescence layer. Do not guess between unrelated maps.
+        var primary = slots.GetValueOrDefault(AlbedoEmissive);
+        bool layered = primary != 0 && slots.GetValueOrDefault(0xc364cf09u) == primary;
         ulong color = 0;
         foreach (var (key,id) in slots)
         {
             if (id == 0 || key is not (AlbedoEmissive or BaseColorMetal or AlbedoIridescence)) continue;
+            if (layered && key == AlbedoIridescence) continue;
             if (color != 0 && color != id) return null;
             color = id;
         }
@@ -74,7 +105,7 @@ internal static partial class IasMaterialResolver
         return color == 0 ? null : (color, mask == 0 || mask == color ? null : mask);
     }
 
-    private sealed record PreviewPixels(int Width,int Height,byte[] Rgba);
+    private sealed record PreviewPixels(int Width,int Height,byte[] Rgba,bool Editable);
 
     internal static async Task<Dictionary<ulong,IasPreviewTexture>> ReadPreviewAsync(
         IReadOnlyList<PatchTocEntry> entries, HashSet<ulong> wanted, GameAssetLookup? game, CancellationToken ct,
@@ -137,7 +168,14 @@ internal static partial class IasMaterialResolver
                 // Albedo alpha can encode metalness or emission, never assume opacity.
                 bgra[i+3]=mask is { } a ? a.Rgba[4*((y*a.Height/map.Height)*a.Width+x*a.Width/map.Width)] : (byte)255;
             }
-            output[id]=new(map.Width,map.Height,bgra,mask==null) { ColorId=slots.Color };
+            output[id]=new(map.Width,map.Height,bgra,mask==null)
+            {
+                ColorId=slots.Color,
+                Editable=map.Editable && EditorSlots(material)?.Color==slots.Color &&
+                    local.GetValueOrDefault(new(MaterialDependencyResolver.MaterialTypeId,id)) is { } mat &&
+                    local.GetValueOrDefault(new(MaterialDependencyResolver.TextureTypeId,slots.Color)) is { } tex &&
+                    mat.SourceFilePath==tex.SourceFilePath
+            };
         }
         ct.ThrowIfCancellationRequested();
         return output;
@@ -233,6 +271,6 @@ internal static partial class IasMaterialResolver
             rgba[dst+2]=source[src+(format==61 ? 0 : 2-red)];
             rgba[dst+3]=255;
         }
-        return new(w,h,rgba);
+        return new(w,h,rgba,asset.DxgiFormat==99 && asset.MipCount==1);
     }
 }

@@ -10,6 +10,7 @@
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" x:Name="ViewTools" IsEnabled="False">
+                <CheckBox x:Name="ShowTextures" Content="底色贴图" IsChecked="True" VerticalAlignment="Center" Margin="0,0,10,0" Click="ToggleTextures"/>
                 <Button x:Name="Overlay" Content="叠加对比" Click="ToggleOverlay" Style="{StaticResource AppSecondaryButton}"/>
                 <Button Content="选普通 Mod…" Margin="6,0" Click="PickReference" Style="{StaticResource AppSecondaryButton}"/>
                 <Button Content="原版潜兵" Click="UseVanilla" Style="{StaticResource AppSecondaryButton}"/>

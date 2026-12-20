@@ -84,6 +84,7 @@ public partial class IasEquipmentWindow
         var look=new Vector3D(-Math.Sin(yaw),Math.Cos(yaw),-Math.Tan(pitch));
         camera.Position=new Point3D(center.X,center.Y,center.Z)-look*4;
         camera.LookDirection=look;
+        surfaces.Sort(body,look);
         camera.UpDirection=new(0,0,1);
         Axes.Visibility=gear!=null && !timer.IsEnabled?Visibility.Visible:Visibility.Hidden;
         if(gear==null || Surface.ActualWidth<=0) return;
@@ -116,7 +117,7 @@ public partial class IasEquipmentWindow
     private void UpdateHint()
     {
         Hint.Text=drag!=null?"Shift 精调   ·   Ctrl 吸附（1 cm / 15°）   ·   Esc 取消":
-            (Axes.Rotate?"拖彩环绕轴旋转，白环沿屏幕旋转":"拖金色装备自由移动，拖箭头沿轴移动")+
+            (Axes.Rotate?"拖彩环绕轴旋转，白环沿屏幕旋转":"拖当前装备自由移动，拖箭头沿轴移动")+
             "   ·   右键转视角   ·   滚轮缩放";
     }
 
@@ -237,7 +238,15 @@ public partial class IasEquipmentWindow
                 e.Handled=true;
                 return;
             }
-            if(working || e.IsRepeat || last!=null || new[]{Item,Category,Appearance,Action}.Any(c=>c.IsDropDownOpen)) return;
+            if(working || e.IsRepeat || last!=null || GearSearch.Flyout.IsOpen || LookSearch.Flyout.IsOpen ||
+               new[]{Item,Category,Appearance,Action}.Any(c=>c.IsDropDownOpen)) return;
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
+            {
+                e.Handled = true;
+                GearSearch.BringIntoView();
+                GearSearch.Open();
+                return;
+            }
             var target=(Keyboard.Modifiers,e.Key) switch
             {
                 (ModifierKeys.None,Key.W)=>MoveMode,

@@ -1,0 +1,54 @@
+<UserControl x:Class="HD2ModManager.Views.IasChoiceSearch"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False" VerticalAlignment="Center" Margin="4,0,0,0">
+    <Grid>
+        <Button x:Name="SearchButton" Style="{DynamicResource AppSearchToggleButton}" Click="OpenSearch"/>
+        <Popup x:Name="Flyout" Placement="Bottom" AllowsTransparency="True" StaysOpen="False"
+               Opened="FocusQuery" Closed="ResetSearch">
+            <Border Background="{DynamicResource SurfaceCard}" BorderBrush="{DynamicResource StrokeControl}"
+                    BorderThickness="1" CornerRadius="8" Padding="8" Width="342" Margin="0,2,0,0"
+                    PreviewKeyDown="Navigate" KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel>
+                    <Grid>
+                        <TextBox x:Name="Query" Style="{DynamicResource AppSearchBox}" TextChanged="Filter" Padding="8,0,32,0"/>
+                        <Button x:Name="Clear" Style="{DynamicResource AppIconButton}" HorizontalAlignment="Right" Margin="0,0,2,0"
+                                Content="×" ToolTip="清空搜索" AutomationProperties.Name="清空搜索" Click="ClearQuery"/>
+                    </Grid>
+                    <TextBlock x:Name="Count" Style="{DynamicResource AppSupportingText}" Margin="6,7,0,4"/>
+                    <ListBox x:Name="Results" MaxHeight="280" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             IsTextSearchEnabled="False" PreviewMouseLeftButtonUp="ChooseRow">
+                        <ListBox.Template>
+                            <ControlTemplate TargetType="ListBox">
+                                <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
+                            </ControlTemplate>
+                        </ListBox.Template>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Row" CornerRadius="5" Background="Transparent" Padding="8,7" Cursor="Hand">
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Group}" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}"/>
+                                                    <TextBlock Text="{Binding Label}" ToolTip="{Binding Label}" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceRowHover}"/></Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceSelected}"/>
+                                                    <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

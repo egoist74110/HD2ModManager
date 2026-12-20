@@ -6,7 +6,8 @@ using HD2ModCore.Infrastructure;
 
 namespace HD2ModCore.Ias;
 
-public sealed record IasHairSettings(float Front, float Back, ulong[] FrontTextures, ulong[] BackTextures);
+public sealed record IasHairSettings(float Front, float Back, ulong[] FrontTextures, ulong[] BackTextures,
+    Dictionary<ulong,HD2SourceModel.MaterialColor>? Colors = null);
 
 public sealed record IasPhysicsRevision(Guid Source, Guid Product, string Revision, string[] Files, bool CanUndo, bool CanRestore, bool CanRestoreModel = false)
 {
@@ -188,7 +189,7 @@ public sealed partial class IasDeploymentService
 			}
 		}
 		var nextHair = modelEdit && edit == IasPhysicsEdit.Restore ? null : hair ?? previous?.Hair;
-		if (nextHair is { FrontTextures.Length:0, BackTextures.Length:0 }) nextHair=null;
+		if (nextHair is { FrontTextures.Length:0, BackTextures.Length:0 } && nextHair.Colors?.Count is null or 0) nextHair=null;
 		if (changes.Count == 0 && (hair == null || nextHair==null && previous?.Hair==null))
 		{
 			if (rebuilding) { tx.SetPhysicsHistory(source, null); return snapshot; }

@@ -26,7 +26,8 @@ public sealed class IasModuleService(
     OptionActivationStore? optionActivations = null,
     Func<IReadOnlyList<RuntimeArmorCatalogEntry>, CancellationToken, Task<IReadOnlyDictionary<string, string?>>>? readArmorIcons = null,
     Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null,
-    Func<string?>? getTextureEncodingDevice = null) : IIasModuleService, IIasModelFitService, IIasPhysicsPreviewService, IIasRebuildService
+    Func<string?>? getTextureEncodingDevice = null, bool animeRendering = false, Action<bool>? saveAnimeRendering = null)
+    : IIasModuleService, IIasModelFitService, IIasPhysicsPreviewService, IIasRebuildService
 {
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<IasPreviewPart, IasPhysicsRevision> physicsSources = new();
@@ -62,7 +63,8 @@ public sealed class IasModuleService(
             {
                 part.OriginalGpu = input.OriginalGpu;
                 if (input.Hair is { } hair)
-                    part.Hair = new(hair.Front,hair.Back,hair.FrontTextures.ToHashSet(),hair.BackTextures.ToHashSet());
+                    part.Hair = new(hair.Front,hair.Back,hair.FrontTextures.ToHashSet(),hair.BackTextures.ToHashSet())
+                        { Colors=hair.Colors ?? [] };
                 part.ToneGameData = PreviewGameData;
                 physicsSources.Add(part, input);
             }
@@ -81,7 +83,8 @@ public sealed class IasModuleService(
                 throw new InvalidOperationException("编辑来源已失效，请重新打开角色。");
             await service.ChangeModelAsync(input, edit is null ? null :
                 (_, stage, token) => IasStandardConverter.WriteEditorAsync(part, edit, stage, token), copyName, ct,
-                edit?.Hair is { } hair ? new IasHairSettings(hair.Front,hair.Back,hair.FrontTextures.ToArray(),hair.BackTextures.ToArray()) : null).ConfigureAwait(false);
+                edit?.Hair is { } hair ? new IasHairSettings(hair.Front,hair.Back,hair.FrontTextures.ToArray(),
+                    hair.BackTextures.ToArray(),new(hair.Colors)) : null).ConfigureAwait(false);
             return new(true, edit is null ? "已恢复首次编辑前的模型。" : copyName is null
                 ? "模型已保存，角色启用状态保持不变。" : $"已另存为「{copyName}」。副本默认停用，请勿与原角色同时启用。", []);
         });
@@ -149,13 +152,14 @@ public sealed class IasModuleService(
 
     public Task<IasFitModel> ReadFitReferenceAsync(string patch, CancellationToken ct) => Task.Run(async () =>
     {
-        var authority = await IasSlotAuthority.ReadAsync(Open(getPaths()).GameData, ct).ConfigureAwait(false);
+        var gameData = Open(getPaths()).GameData;
+        var authority = await IasSlotAuthority.ReadAsync(gameData, ct).ConfigureAwait(false);
         return await IasStandardConverter.ReadFitReferenceAsync(patch, units =>
         {
             var body = authority.FindPreviewKit(false, units);
             var head = authority.FindPreviewKit(true, units, body?.SetId);
             return new[] { body, head }.OfType<GameItemAssetRecord>().Select(kit => PreviewKit(kit, units)).ToArray();
-        }, ct).ConfigureAwait(false);
+        }, ct, gameData).ConfigureAwait(false);
     }, ct);
 
     private static IasFitSelection SelectFit(IasSlotAuthority authority, IasEquipment equipment, IReadOnlyCollection<ulong> units,
@@ -203,7 +207,7 @@ public sealed class IasModuleService(
                     armor, helmet, mergeHelmet, storage: paths, modelScale: scale, headScale: headScale,
                     fullBodyOnHelmet: fullBodyOnHelmet,
                     assetsDirectory: await ConversionAssetsAsync(service, null, ct).ConfigureAwait(false)).ConfigureAwait(false);
-                return await IasStandardConverter.ReadGeneratedFitAsync(folder, slots, ct).ConfigureAwait(false);
+                return await IasStandardConverter.ReadGeneratedFitAsync(folder, slots, ct, service.GameData).ConfigureAwait(false);
             }, ct).ConfigureAwait(false);
         }
         finally { IasFileTree.Delete(stage); }
@@ -229,6 +233,16 @@ public sealed class IasModuleService(
 
     public IasOptionChooser? OptionChooser { get; set; }
     public bool AutoFitEquipment { get; set; }
+    public bool AnimeRendering
+    {
+        get => animeRendering;
+        set
+        {
+            if (value == animeRendering) return;
+            saveAnimeRendering?.Invoke(value);
+            animeRendering = value;
+        }
+    }
 
     private IasDeploymentService Open(StoragePaths paths, bool requireGame = true)
     {
@@ -2406,6 +2420,12 @@ public sealed class IasModuleService(
             paths = getPaths();
             var service = Open(paths);
             await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
+            if (AnimeRendering)
+                service.ApplyAnimeRendering = (files,stage,token) =>
+                {
+                    progress.Report(new("应用动漫渲染",null,"正在检查材质和底图",true));
+                    return IasStandardConverter.ApplyAnimeRenderingAsync(files,service.GameData,stage,token);
+                };
             if (AutoFitEquipment && getOfficialDirectory?.Invoke() is { } client &&
                 service.SupportsEquipmentSockets(await service.LoadModsAsync(ct).ConfigureAwait(false), IasOfficialClient.GamePackage(client)))
                 service.FitConvertedEquipment = EquipmentWriter(service.GameData,

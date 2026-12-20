@@ -10,7 +10,6 @@ internal sealed partial class IasEditorWindow
 {
     private Dictionary<ulong,IasPreviewTexture> maps = [];
     private Dictionary<ulong,Material> painted = [];
-    private readonly Dictionary<int,PointCollection> coordinates = [];
     private CancellationTokenSource? repaint;
     private bool sortQueued;
 
@@ -44,22 +43,7 @@ internal sealed partial class IasEditorWindow
     private void RestoreTexture(int index)
     {
         var row = rows[index];
-        if (painted.TryGetValue(row.Mesh.MaterialId,out var material) &&
-            row.Mesh.TextureCoordinates.Length == row.Mesh.Points.Length)
-        {
-            if (!coordinates.TryGetValue(row.Index,out var points))
-            {
-                points = IasPreviewMaterials.Coordinates(row.Mesh.TextureCoordinates);
-                coordinates.Add(row.Index,points);
-            }
-            row.Geometry.TextureCoordinates = points;
-            row.Model.Material = row.Model.BackMaterial = material;
-        }
-        else
-        {
-            row.Geometry.ClearValue(MeshGeometry3D.TextureCoordinatesProperty);
-            row.Model.Material = row.Model.BackMaterial = normal;
-        }
+        IasPreviewMaterials.Bind(row.Model,row.Mesh,row.Mesh.MaterialId,painted,normal);
     }
 
     private async void RefreshTexturesAsync(bool enabled, AnimeTone? tone, TextBlock label, HairTone hair)

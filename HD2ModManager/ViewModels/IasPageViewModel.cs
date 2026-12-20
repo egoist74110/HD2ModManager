@@ -152,6 +152,12 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         });
         DownloadInstallerCommand = new(_ => DownloadInstallerAsync(), _ => CanDownloadInstaller);
         ToggleVersionsCommand = new(_ => ToggleVersionsAsync(), _ => CanChooseVersion && !_loadingVersions);
+        ToggleFeaturesCommand = new(_ =>
+        {
+            FeaturesOpen = !FeaturesOpen;
+            OnPropertyChanged(nameof(FeaturesOpen));
+            OnPropertyChanged(nameof(FeaturesLabel));
+        });
         SwitchVersionCommand = new(_ => SwitchVersionAsync(), _ => CanSwitchVersion);
         CheckInstallerUpdateCommand = new(async _ =>
         {
@@ -219,6 +225,21 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand CancelWaitingCommand { get; }
     public AsyncRelayCommand DownloadInstallerCommand { get; }
     public AsyncRelayCommand ToggleVersionsCommand { get; }
+    public RelayCommand ToggleFeaturesCommand { get; }
+    public bool FeaturesOpen { get; private set; }
+    public bool ShowFeatures => UsesOfficialBootstrap || ShowFirstPerson || ShowStock;
+    public string FeaturesLabel => FeaturesOpen ? "收起功能设置 ▴" : "功能设置 ▾";
+    public bool CanSetAnimeRendering => UsesOfficialBootstrap && CanWrite;
+    public bool AnimeRendering
+    {
+        get => _service.AnimeRendering;
+        set
+        {
+            if (!CanSetAnimeRendering) return;
+            _service.AnimeRendering = value;
+            OnPropertyChanged(nameof(AnimeRendering));
+        }
+    }
     public AsyncRelayCommand SwitchVersionCommand { get; }
     public AsyncRelayCommand CheckInstallerUpdateCommand { get; }
     public AsyncRelayCommand OpenOfficialPageCommand { get; }
@@ -903,6 +924,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var choice = _dialogs.Confirm(new($"重构『{row.Name}』？",
             (raw ? $"选择原始 {format} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。" :
                 $"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。") +
+            (AnimeRendering ? "本次将为支持的材质应用动漫渲染。" : "") +
+            (AutoFitEquipment ? "将自动适配支持的装备挂点。" : "") +
             "自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。",
             raw ? "继续" : "重构", raw ? "使用库中的 IAS 包重新转换和调参，保留原骨链与蒙皮" : null));
         if (choice is null) return Task.CompletedTask;

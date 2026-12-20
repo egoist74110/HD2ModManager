@@ -206,7 +206,16 @@ public sealed class IasMaterialDefaultsTests
 	}
 
 	[Fact]
-	public async Task PreviewReadsSplitAndGameTexturesAndIsolatesBrokenInputs()
+	public void LayeredPreviewRequiresMatchingMainColorInputs()
+    {
+        var material = Material(Parent,(0xff2c91cc,11),(0xe67ac0c7,22),(0xc364cf09,22));
+        Assert.Equal(22UL,IasMaterialResolver.PreviewSlots(material)!.Value.Color);
+        Assert.Null(IasMaterialResolver.EditorSlots(material));
+        Assert.Null(IasMaterialResolver.PreviewSlots(Material(Parent,(0xff2c91cc,11),(0xe67ac0c7,22),(0xc364cf09,33))));
+    }
+
+    [Fact]
+    public async Task PreviewReadsSplitAndGameTexturesAndIsolatesBrokenInputs()
 	{
 		var dir = Directory.CreateTempSubdirectory("ias-preview-");
 		try

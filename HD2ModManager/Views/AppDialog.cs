@@ -96,6 +96,8 @@ namespace HD2ModManager.Views
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Background = Brush("SurfaceCard", Brushes.White),
             };
+            bool toolDialog = owner?.Resources.MergedDictionaries.Any(d => d is Themes.IasTools) == true;
+            if (toolDialog) Themes.IasTools.Apply(window);
             var parent = owner ?? Application.Current?.MainWindow;
             if (parent is { IsLoaded: true } && !ReferenceEquals(parent, window)) window.Owner = parent;
             else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -147,7 +149,7 @@ namespace HD2ModManager.Views
             Grid.SetRow(bar, 1);
             void AddButton(string label, MessageBoxResult value, bool primary, bool cancel)
             {
-                var item = new Button { Content = label, MinWidth = 84, Margin = new Thickness(8, 0, 0, 0), IsDefault = primary, IsCancel = cancel };
+                var item = new Button { Content = label, MinWidth = 84, Margin = new Thickness(8, 0, 0, 0), IsDefault = toolDialog && buttons == MessageBoxButton.YesNo ? cancel : primary, IsCancel = cancel };
                 if (Application.Current?.TryFindResource(primary ? "AppPrimaryButton" : "AppSecondaryButton") is Style style) item.Style = style;
                 item.Click += (_, _) => { result = value; window.Close(); };
                 bar.Children.Add(item);

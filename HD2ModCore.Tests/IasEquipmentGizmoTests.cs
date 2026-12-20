@@ -1,5 +1,6 @@
 #if WINDOWS
 using System.IO;
+using System.Windows.Media.Media3D;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,6 +16,40 @@ namespace HD2ModCore.Tests;
 [Collection("WpfApplication")]
 public sealed class IasEquipmentGizmoTests
 {
+    [Fact]
+    public void PaletteTracksSharedMapsAndRestoresSavedColors()=>Sta(()=>
+    {
+        var sliders=new List<Slider>();
+        var palette=new IasEditorWindow.MaterialPalette((_,min,max,parent)=>
+        {
+            var slider=new Slider { Minimum=min, Maximum=max };
+            parent.Children.Add(slider);
+            sliders.Add(slider);
+            return slider;
+        });
+        var map=new IasPreviewTexture(1,1,[10,20,30,255],true){ColorId=17,Editable=true};
+        palette.Load([(1,41,1),(2,42,2),(3,43,3),(4,44,4)],new Dictionary<ulong,IasPreviewTexture>
+            { [41]=map,[42]=map,[43]=map with {ColorId=18},[44]=map with {Editable=false} });
+        palette.Pick(1);
+        sliders[0].Value=.5;
+        palette.Pick(2);
+        Assert.Equal(.5,sliders[0].Value);
+        palette.Pick(3);
+        Assert.Equal(0,sliders[0].Value);
+        Assert.Equal(1,sliders[2].Value);
+        palette.Pick(4);
+        Assert.False(sliders[0].IsEnabled);
+        Assert.True(palette.IsChanged);
+        var state=new HD2ModCore.Ias.IasHairSettings(1,1,[],[],palette.Snapshot());
+        var json=System.Text.Json.JsonSerializer.Serialize(state);
+        palette.Restore(System.Text.Json.JsonSerializer.Deserialize<HD2ModCore.Ias.IasHairSettings>(json)!.Colors!);
+        Assert.False(palette.IsChanged);
+        Assert.Equal(new MaterialColor(.5f),Assert.Single(palette.Snapshot()).Value);
+        palette.ResetAll();
+        Assert.True(palette.IsChanged);
+        Assert.Empty(palette.Snapshot());
+    });
+
     [Fact]
     public void RotationKeepsAsymmetricEquipmentCentered()
     {
@@ -58,19 +93,28 @@ public sealed class IasEquipmentGizmoTests
     }
 
     [Fact]
-    public async Task InstalledGearManualRoundTrip()
+    public Task InstalledGearManualRoundTrip() => ExerciseWindow("HD2_GIZMO_OUT",false);
+
+    [Fact]
+    public Task InstalledGearBodyTextures() => ExerciseWindow("HD2_GEAR_TEXTURE_OUT",true);
+
+    private static async Task ExerciseWindow(string outputVariable,bool checkTextures)
     {
-        if(Environment.GetEnvironmentVariable("HD2_GIZMO_OUT") is not { } root) return;
+        if(Environment.GetEnvironmentVariable(outputVariable) is not { } root) return;
         var dir=Environment.GetEnvironmentVariable("HD2_GEAR_ROLE")!;
         var game=Environment.GetEnvironmentVariable("HD2_IAS_GAME_DATA")!;
-        var files=Directory.GetFiles(dir).Where(p=>System.Text.RegularExpressions.Regex.IsMatch(p,@"\.patch_\d+$")).ToArray();
+        var files=new[]{dir,Environment.GetEnvironmentVariable("HD2_GEAR_MATERIALS")}
+            .OfType<string>().SelectMany(d=>Directory.GetFiles(d))
+            .Where(p=>System.Text.RegularExpressions.Regex.IsMatch(p,@"\.patch_\d+$")).ToArray();
         var outfit=(await IasStandardConverter.ReadOutfitAsync(files,default,true)).First(o=>o.IsOutfit);
         var model=await IasStandardConverter.ReadEditorModelAsync(outfit,default);
         var session=await IasStandardConverter.OpenEquipmentAsync(outfit,model,game,default);
+        var maps=await IasStandardConverter.ReadPreviewTexturesAsync(outfit,model,game,default);
+        var textures=IasPreviewMaterials.Prepare(maps,AnimeTone.Read(outfit,default),outfit.Hair,default);
         IasGearItem? selected=null;
         Sta(()=>
         {
-            var w=new IasEquipmentWindow(session) { WindowStartupLocation=WindowStartupLocation.Manual,
+            var w=new IasEquipmentWindow(session,textures:textures) { WindowStartupLocation=WindowStartupLocation.Manual,
                 Left=-5000,Top=-5000,ShowActivated=false };
             void Pump()
             {
@@ -107,6 +151,23 @@ public sealed class IasEquipmentGizmoTests
                 w.Show();
                 Pump();
                 Save("move");
+                if (checkTextures)
+                {
+                    var body=w.BodyModel;
+                    bool Painted() => body.Children.OfType<GeometryModel3D>()
+                        .All(g=>g.Material is DiffuseMaterial { Brush: ImageBrush });
+                    Assert.NotEmpty(body.Children);
+                    Assert.True(Painted(),"角色未完整显示底色");
+                    w.ShowTextures.IsChecked=false;
+                    w.ShowTextures.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Assert.False(Painted());
+                    w.ShowTextures.IsChecked=true;
+                    w.ShowTextures.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Assert.True(Painted());
+                    Assert.True(w.BeginDrag(w.Axes.Pivot));
+                    w.EndDrag(false);
+                    return;
+                }
                 Click(w.FocusGear);
                 var direct=Enumerable.Range(-5,11).SelectMany(x=>Enumerable.Range(-4,9)
                     .Select(y=>w.Axes.Pivot+new Vector(x*20,y*20)))
@@ -182,6 +243,7 @@ public sealed class IasEquipmentGizmoTests
             }
             finally { w.Close(); }
         });
+        if (checkTextures) return;
         var outputs=await IasStandardConverter.WriteEditorAsync(outfit,new(0,0,0,[]){Sockets=session.Changes},root,default);
         var reread=(await IasStandardConverter.ReadOutfitAsync(files.Select(f=>outputs.GetValueOrDefault(f)??f),default,true)).First(o=>o.IsOutfit);
         var reopened=await IasStandardConverter.OpenEquipmentAsync(reread,model,game,default);

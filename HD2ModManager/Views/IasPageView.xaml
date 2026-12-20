@@ -1,10 +1,15 @@
 <UserControl x:Class="HD2ModManager.Views.IasPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:input="clr-namespace:HD2ModManager.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:HD2ModManager.Views"
              xmlns:ias="clr-namespace:HD2ModCore.Ias;assembly=HD2ModCore"
              xmlns:scroll="clr-namespace:HD2ModManager.Controls.Scrolling">
     <UserControl.Resources>
+        <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="../Themes/IasTools.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
         <local:ImagePlaceholderConverter x:Key="IasImagePlaceholder"/>
         <SolidColorBrush x:Key="IasStatusGray" Color="#8B949E"/>
         <Style x:Key="IasOptionCard" TargetType="Button">
@@ -106,6 +111,7 @@
                 </Path.Triggers>
             </Path>
         </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
     <ScrollViewer x:Name="PageScroll" Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
@@ -244,6 +250,9 @@
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button Content="{Binding VersionButtonText}" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleVersionsCommand}" Margin="6,0,0,0"/>
+                        <Button Content="{Binding FeaturesLabel}" Style="{StaticResource AppQuietButton}"
+                                Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleFeaturesCommand}"
+                                Margin="6,0,0,0" Visibility="{Binding ShowFeatures, Converter={StaticResource BoolToVis}}"/>
                     </WrapPanel>
                     <StackPanel Margin="20,6,0,6" Visibility="{Binding VersionsOpen, Converter={StaticResource BoolToVis}}">
                         <WrapPanel Visibility="{Binding HasReleases, Converter={StaticResource BoolToVis}}">
@@ -261,25 +270,33 @@
                     <TextBlock Text="{Binding BootstrapWarning}" Foreground="{StaticResource StatusWarning}"
                                TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
-                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
-                        <CheckBox Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                  IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
-                        <TextBlock Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
-                                   Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </WrapPanel>
+                    <StackPanel Visibility="{Binding FeaturesOpen, Converter={StaticResource BoolToVis}}">
+                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
+                            <CheckBox Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
+                            <TextBlock Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
+                                       Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
 
-                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
-                        <CheckBox Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                  IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
-                        <TextBlock Text="开启后，新转换的角色会逐件适配装备，转换耗时会增加。重启管理器后关闭。"
-                                   Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </WrapPanel>
-                    <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
-                        <CheckBox Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                  IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
-                        <TextBlock Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
-                                   Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </WrapPanel>
+                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
+                            <CheckBox Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
+                            <TextBlock Text="新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
+                            <CheckBox Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
+                            <TextBlock Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
+                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
+                            <CheckBox Content="动漫渲染" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
+                            <TextBlock Text="新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
+                    </StackPanel>
                     <Grid Margin="20,8,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -676,28 +693,9 @@
                                             <TextBlock Text="换到哪件护甲" FontSize="15" FontWeight="SemiBold"/>
                                             <TextBlock Text="只换身体，头盔保持原样。可按名字或编号搜索。" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
 
-                                            <Grid Margin="0,12,0,0">
-                                            <TextBox x:Name="ArmorSearchBox" Style="{StaticResource AppSearchBox}" Padding="10,0"
+                                            <TextBox x:Name="ArmorSearchBox" Style="{StaticResource AppSearchBox}" Padding="10,0" Margin="0,12,0,0" input:TextBoxHint.Text="搜索护甲名字或编号"
                                                      Text="{Binding ArmorPanel.Query, UpdateSourceTrigger=PropertyChanged}"
                                                      AutomationProperties.Name="搜索护甲名字或编号"/>
-                                            <TextBlock Text="搜索护甲名字或编号" VerticalAlignment="Center"
-                                                       IsHitTestVisible="False" Margin="11,0,0,0">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource AppSupportingText}">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding ArmorPanel.Query}" Value=""/>
-                                                                    <Condition Binding="{Binding IsKeyboardFocused, ElementName=ArmorSearchBox}" Value="False"/>
-                                                                </MultiDataTrigger.Conditions>
-                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                            </MultiDataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                            </Grid>
 
                                             <Border Margin="0,10,0,0" Padding="10,7" CornerRadius="6" Background="{StaticResource SurfaceMuted}"
                                                     BorderBrush="{StaticResource StatusWarning}" BorderThickness="3,0,0,0">

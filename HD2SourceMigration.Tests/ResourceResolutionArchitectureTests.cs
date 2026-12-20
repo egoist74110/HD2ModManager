@@ -4,6 +4,25 @@ namespace HD2SourceMigration.Tests;
 
 public sealed class ResourceResolutionArchitectureTests
 {
+    [Fact]
+    public void ModelViewportsUseSharedTextureRenderer()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName,"WpfApp1.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var app = Path.Combine(root.FullName,"HD2ModManager");
+        var files = Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories)
+            .Where(f=>Path.GetExtension(f) is ".cs" or ".xaml")
+            .Where(f=>!Path.GetRelativePath(app,f).Split(Path.DirectorySeparatorChar).Any(d=>d is "bin" or "obj"));
+        var views = files.GroupBy(f=>Path.Combine(Path.GetDirectoryName(f)!,Path.GetFileName(f).Split('.')[0]))
+            .Select(g=>(g.Key,Code:string.Join("\n",g.Select(File.ReadAllText))))
+            .Where(v=>Regex.IsMatch(v.Code,@"\bViewport3D\b")).ToArray();
+        Assert.NotEmpty(views);
+        foreach (var view in views)
+            Assert.True(Regex.IsMatch(view.Code,@"\bIasPreviewMaterials\.(Draw|Bind)\s*\("),
+                $"{view.Key} 应通过公共渲染入口显示模型贴图。");
+    }
+
 	[Fact]
 	public void ResourceConsumersMustUseSharedResolution()
 	{

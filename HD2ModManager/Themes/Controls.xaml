@@ -1,4 +1,5 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:controls="clr-namespace:HD2ModManager.Controls"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!-- 作用：集中定义 Manager 的颜色、间距与基础交互控件样式。 -->
     <SolidColorBrush x:Key="SurfaceCanvas" Color="#F5F6F8"/>
@@ -117,6 +118,7 @@
     </Style>
 
     <Style x:Key="AppTextBox" TargetType="TextBox">
+        <Setter Property="controls:TextBoxHint.Foreground" Value="{StaticResource TextSecondary}"/>
         <Setter Property="Padding" Value="6,0"/>
         <Setter Property="Height" Value="32"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
@@ -128,9 +130,17 @@
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
                     <Border x:Name="Border" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{StaticResource AppControlCornerRadius}">
-                        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+                        <Grid>
+                            <!-- TextBoxBase 把 Padding 传给宿主，提示只需补齐文本视图两侧的 2 DIP。 -->
+                            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="Hint" Text="{TemplateBinding controls:TextBoxHint.Text}"
+                                       Margin="{TemplateBinding Padding}" Padding="2,0" VerticalAlignment="Center"
+                                       Foreground="{TemplateBinding controls:TextBoxHint.Foreground}" TextTrimming="CharacterEllipsis"
+                                       Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="Text" Value=""><Setter TargetName="Hint" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Border" Property="BorderBrush" Value="{StaticResource StrokeFocus}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Border" Property="Background" Value="#F1F3F6"/><Setter Property="Foreground" Value="#8A919E"/></Trigger>
                     </ControlTemplate.Triggers>

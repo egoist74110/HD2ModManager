@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
-using Microsoft.Win32;
 
 namespace HD2ModManager.Views;
 
@@ -22,6 +21,7 @@ internal sealed class IasPythonGuide : Window
 
     private IasPythonGuide()
     {
+        Themes.IasTools.Apply(this);
         Title="IAS · Python 环境";
         Width=610;
         MaxHeight=Math.Min(720,SystemParameters.WorkArea.Height);
@@ -66,7 +66,7 @@ internal sealed class IasPythonGuide : Window
         var manual=Line();
         manual.Text="也可使用自装的 64 位 Python 3.12。安装时将 Python 加入 PATH，打开终端运行下面的命令，验证通过后重启管理器。";
         more.Children.Add(manual);
-        more.Children.Add(new TextBox { IsReadOnly=true, TextWrapping=TextWrapping.Wrap,
+        more.Children.Add(new TextBox { Height=double.NaN, IsReadOnly=true, TextWrapping=TextWrapping.Wrap,
             Text="python -m pip install --only-binary=:all: lupa==2.8\r\npython -I -c \"from lupa.luajit21 import LuaRuntime; print(LuaRuntime().eval('6*7'))\"" });
         panel.Children.Add(new Expander { Header="离线下载和系统安装说明",Content=more });
         Loaded += async (_,_) => await Run(null);
@@ -74,13 +74,13 @@ internal sealed class IasPythonGuide : Window
         install.Click += async (_,_) => await Run("install");
         remove.Click += async (_,_) =>
         {
-            if (MessageBox.Show(this,"卸载管理器内置的 Python 和下载缓存？系统 Python、IAS 及模型会保留。",
+            if (AppDialog.Show(this,"卸载管理器内置的 Python 和下载缓存？系统 Python、IAS 及模型会保留。",
                 Title,MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK) await Run("remove");
         };
         import.Click += async (_,_) =>
         {
-            var dialog = new OpenFileDialog { Filter="Python 与 lupa 组件|*.whl;*.zip",Multiselect=true };
-            if (dialog.ShowDialog(this)==true) await Run("import",dialog.FileNames);
+            var dialog = new IasFilePicker(this, "选择 Python 与 lupa 组件", [".whl", ".zip"], multiple: true);
+            if (dialog.ShowDialog()==true) await Run("import",dialog.FileNames);
         };
         cancel.Click += (_,_) => pending?.Cancel();
         Closing += (_,e) => { if (pending != null) { pending.Cancel(); e.Cancel=true; } };

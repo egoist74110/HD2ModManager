@@ -1,10 +1,26 @@
 using System.IO.Compression;
 using HD2SourceMigration.IasConversion;
+using HD2SourceModel;
 
 namespace HD2SourceMigration.Tests;
 
 public class AnimeToneTests
 {
+    [Fact]
+    public void LocalColorUsesTheSameChannelsInPreviewAndBake()
+    {
+        var map=new IasPreviewTexture(1,1,[90,105,120,77],true);
+        var color=new MaterialColor(.6f,-.1f,.8f,1.1f);
+        byte[] rgba=[120,105,90,77];
+        IasMaterialResolver.ApplyColor(rgba,new AnimeTone(),color);
+        Assert.True(rgba[0]>120 && rgba[2]<90);
+        Assert.Equal(77,rgba[3]);
+        Assert.Equal(new byte[]{rgba[2],rgba[1],rgba[0],77},map.Render(new AnimeTone(1,1),color));
+        Assert.Equal(map.Bgra,map.Render(new AnimeTone(1,1),MaterialColor.Neutral));
+        Assert.Throws<InvalidDataException>(()=>map.Render(new AnimeTone(),new MaterialColor(float.NaN)));
+        Assert.Throws<InvalidDataException>(()=>map.Render(new AnimeTone(),new MaterialColor(Tint:2)));
+    }
+
     [Fact]
     public void HairGroupsOverrideOnlyTheirOwnBrightness()
     {
@@ -82,6 +98,24 @@ public class AnimeToneTests
                         return !before.AsSpan(start,size).SequenceEqual(after.AsSpan(start,size));
                     });
                 Assert.Equal(slots.Color,Assert.Single(differences).AssetKey.FileId);
+                var colors=new HairTone(.38f,.38f,new HashSet<ulong>(),new HashSet<ulong>())
+                {
+                    Colors=new Dictionary<ulong,MaterialColor>{{slots.Color,new(.4f,.1f,.85f,1.05f)}}
+                };
+                var local=new IasModelEdit(0,0,0,[]){Tone=new AnimeTone(),Hair=colors};
+                var recolored=Assert.Single(await IasStandardConverter.WriteEditorAsync(outfit,local,temp.Path,default));
+                after=File.ReadAllBytes(recolored.Value);
+                Assert.Equal(slots.Color,Assert.Single(differences).AssetKey.FileId);
+                var backup=recolored.Key+".untinted";
+                File.Copy(recolored.Key,backup);
+                File.Copy(recolored.Value,recolored.Key,true);
+                outfit.OriginalGpu=new Dictionary<string,string>{{recolored.Key,backup}};
+                var repeat=Assert.Single(await IasStandardConverter.WriteEditorAsync(outfit,local,temp.Path,default));
+                Assert.True(after.AsSpan().SequenceEqual(File.ReadAllBytes(repeat.Value)));
+                var restored=Assert.Single(await IasStandardConverter.WriteEditorAsync(outfit,
+                    local with { Hair=null },temp.Path,default));
+                Assert.True(before.AsSpan().SequenceEqual(File.ReadAllBytes(restored.Value)));
+                File.Copy(restored.Value,recolored.Key,true);
             }
             var changed = new AnimeTone(.26f,1.32f,false);
             var outputs = await IasStandardConverter.WriteEditorAsync(outfit,
