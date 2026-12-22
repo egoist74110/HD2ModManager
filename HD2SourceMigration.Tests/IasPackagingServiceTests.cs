@@ -290,7 +290,7 @@ public sealed class IasPackagingServiceTests : IDisposable
 	}
 
 	[Fact]
-	public async Task ConversionFailureClearsStagingAndLeavesNoPartialPackage()
+	public async Task MissingPackagingDependenciesFailBeforeExtractionAndClearStaging()
 	{
 		var patch = Directory.CreateDirectory(Path.Combine(root, "patch")).FullName;
 		var gameData = Directory.CreateDirectory(Path.Combine(root, "game")).FullName;
@@ -300,11 +300,22 @@ public sealed class IasPackagingServiceTests : IDisposable
 		var result = await service.ConvertPatchModAsync(patch, options);
 
 		Assert.False(result.IsSuccess);
-		Assert.Equal("No Unit entries found in mod patches.", Assert.Single(result.Errors));
+		Assert.Contains("IAS 打包环境检查失败", Assert.Single(result.Errors));
 		Assert.Null(result.MainModZip);
 		Assert.Null(result.CompanionZip);
 		Assert.False(Directory.Exists(options.OutputDirectory));
 		Assert.Empty(Directory.EnumerateFileSystemEntries(root, ".ias-pack-*"));
+	}
+
+	[Fact]
+	public async Task PackagingRejectsMissingInterpreterAndHonorsCancellation()
+	{
+		var missing = Path.Combine(root, "missing.exe");
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+			IasPackagingService.SelectPackagingPythonAsync([missing], _ => throw new Exception(), default));
+		Assert.Contains("未找到 Python", error.Message);
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+			IasPackagingService.SelectPackagingPythonAsync([missing], _ => throw new Exception(), new CancellationToken(true)));
 	}
 
 	private IasPackagingOptions Options() => new(Path.Combine(root, "output"), root);

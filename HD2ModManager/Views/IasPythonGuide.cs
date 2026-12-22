@@ -31,7 +31,7 @@ internal sealed class IasPythonGuide : Window
         Content=new ScrollViewer { Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
         panel.Children.Add(new TextBlock { Text="模型编辑与物理工具", FontSize=19, FontWeight=FontWeights.SemiBold });
         var description = Line();
-        description.Text="模型编辑、打包与换护甲使用 Python，物理预览、检测和优化还需要 lupa。优先使用可用的内置环境，其次使用系统环境。两者都可离线使用。";
+        description.Text="角色打包优先使用 IAS 自带的 Python，转换前会验证 NumPy 和打包接口。若检查失败，依次尝试内置和系统环境。模型编辑与换护甲优先使用内置环境，物理工具还需要 lupa。";
         panel.Children.Add(description);
         panel.Children.Add(local);
         panel.Children.Add(system);
@@ -45,9 +45,9 @@ internal sealed class IasPythonGuide : Window
         var more = new StackPanel();
         var explanation = Line();
         explanation.Text="内置环境只供管理器使用，不更改系统 PATH 和官方 IAS。安装目录为 "+IasPreviewPython.Root+
-            "\n\n下载失败时可用浏览器下载下面的文件，保持原文件名，然后点「离线导入」。有兼容的 IAS Worker 时只需要 lupa，否则同时选择两个文件。";
+            "\n\n下载失败时可用浏览器下载下面的文件，保持原文件名，然后点「离线导入」。有兼容的 IAS Worker 时只需要 lupa，否则同时选择全部三个文件。";
         more.Children.Add(explanation);
-        foreach (var asset in new[]{IasPythonInstaller.Wheel,IasPythonInstaller.Embed})
+        foreach (var asset in new[]{IasPythonInstaller.Wheel,IasPythonInstaller.Numpy,IasPythonInstaller.Embed})
         {
             var row = new WrapPanel();
             more.Children.Add(new TextBlock { Text=asset.Name });
@@ -67,7 +67,7 @@ internal sealed class IasPythonGuide : Window
         manual.Text="也可使用自装的 64 位 Python 3.12。安装时将 Python 加入 PATH，打开终端运行下面的命令，验证通过后重启管理器。";
         more.Children.Add(manual);
         more.Children.Add(new TextBox { Height=double.NaN, IsReadOnly=true, TextWrapping=TextWrapping.Wrap,
-            Text="python -m pip install --only-binary=:all: lupa==2.8\r\npython -I -c \"from lupa.luajit21 import LuaRuntime; print(LuaRuntime().eval('6*7'))\"" });
+            Text="python -m pip install --only-binary=:all: lupa==2.8 numpy\r\npython -I -c \"import numpy; from lupa.luajit21 import LuaRuntime; print(LuaRuntime().eval('6*7'))\"" });
         panel.Children.Add(new Expander { Header="离线下载和系统安装说明",Content=more });
         Loaded += async (_,_) => await Run(null);
         check.Click += async (_,_) => await Run(null);
@@ -79,7 +79,7 @@ internal sealed class IasPythonGuide : Window
         };
         import.Click += async (_,_) =>
         {
-            var dialog = new IasFilePicker(this, "选择 Python 与 lupa 组件", [".whl", ".zip"], multiple: true);
+            var dialog = new IasFilePicker(this, "选择 Python、NumPy 和 lupa 组件", [".whl", ".zip"], multiple: true);
             if (dialog.ShowDialog()==true) await Run("import",dialog.FileNames);
         };
         cancel.Click += (_,_) => pending?.Cancel();
@@ -107,10 +107,10 @@ internal sealed class IasPythonGuide : Window
             system.ToolTip=status.SystemPython.Path;
             local.ToolTip=IasPreviewPython.PrivateExe;
             active.Text=$"模型工具  {Source(false)}    ·    物理工具  {Source(true)}";
-            plan.Text=status.Managed.Lua ? "卸载只移除管理器内置环境及其下载缓存。" :
-                (status.SystemPython.Lua ? "系统环境已满足要求，可跳过安装。\n" : "") + await Task.Run(installer.Plan,cts.Token);
+            plan.Text=status.Managed.Lua && status.Managed.Numpy ? "卸载只移除管理器内置环境及其下载缓存。" :
+                (status.SystemPython.Lua ? "系统环境可用于模型和物理预览。\n" : "") + await Task.Run(installer.Plan,cts.Token);
             install.Content=Directory.Exists(installer.Runtime) ? "修复内置环境" : "一键安装";
-            state.Text=operation switch { "remove"=>"已卸载内置环境。",null=>"检测完成。",_=>"安装完成，已验证 LuaJIT。请重新打开正在使用的工具。" };
+            state.Text=operation switch { "remove"=>"已卸载内置环境。",null=>"检测完成。",_=>"安装完成，已验证 LuaJIT 和 NumPy。请重新打开正在使用的工具。" };
         }
         catch (OperationCanceledException) { state.Text="已取消，可重新检测或重试。"; }
         catch (Exception e) { state.Text=e.Message+" 请重试或使用离线导入。"; }

@@ -63,6 +63,11 @@ def main() -> None:
     ]
     started = perf_counter()
     try:
+        import numpy as np
+        np.linalg.solve(np.eye(2), np.ones(2))
+    except Exception as error:
+        parser.exit(2, f"打包环境缺少 NumPy 或无法加载其运算库：{error}\n")
+    try:
         if args.worker:
             from ias_patch_payloads import check_worker
             check_worker()
@@ -77,6 +82,7 @@ def main() -> None:
         parser.exit(2, str(error) + "\n")
     print(f"IAS_TIMING\tAQ SDK 与 Generator 接口检查\t{round((perf_counter() - started) * 1000)}")
     if args.check_interface:
+        print("IAS_PACKAGING_OK")
         return
 
     capacity = {}

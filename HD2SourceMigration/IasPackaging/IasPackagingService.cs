@@ -157,6 +157,14 @@ public sealed class IasPackagingService
 				?? throw new ArgumentException("输出目录必须有父目录。");
 			workspace = new IasPackagingWorkspace(parent, warnings);
 			var staging = workspace.Staging;
+			progress?.Report("正在检查 IAS 打包环境和 SDK 接口。");
+			var generator = tools.WorkerArchive is { } worker ? workspace.ExtractWorkerOnce(worker) : tools.GeneratorDirectory;
+			ProcessStartInfo Start(string exe, string directory) =>
+				CreateStart(tools, generator, exe, script, directory, options.WithIasPhys);
+			var bundled = tools.WorkerArchive is null ? tools.PythonPath : Path.Combine(generator, "runtime", "python.exe");
+			var python = await SelectPackagingPythonAsync(PackagingCandidates(bundled),
+				exe => Start(exe, staging), ct).ConfigureAwait(false);
+			progress?.Report($"IAS 打包环境已验证：{python}");
 			var raw = Path.Combine(staging, "raw");
 			var packaged = Path.Combine(staging, "output");
 			Func<string, IasBudgetPass, Task<IReadOnlyList<string>>> extractSource;
@@ -222,7 +230,7 @@ public sealed class IasPackagingService
 							() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
 					progress?.Report("正在生成 IAS 主包与配套包。");
 					warnings.AddRange(await timing.MeasureAsync("Python 打包",
-						() => PackageAsync(tools, workspace, script, attemptDirectory, raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
+						() => PackageAsync(Start(python, attemptDirectory), raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
 						.ConfigureAwait(false));
 					break;
 				}
@@ -281,20 +289,41 @@ public sealed class IasPackagingService
 		}
 	}
 
-	private static async Task<IReadOnlyList<string>> PackageAsync(IasPackagingDependencies tools, IasPackagingWorkspace workspace, string script,
-		string staging, string raw, string output, Guid id, string name, IasPackagingOptions options,
-		PackagingTiming timing, Action<JsonElement> readCapacity, CancellationToken ct)
+	private static IEnumerable<string> PackagingCandidates(string bundled)
 	{
-		ct.ThrowIfCancellationRequested();
-		var warningsPath = Path.Combine(staging, "warnings.json");
-		var generator = tools.GeneratorDirectory;
-		var python = tools.PythonPath;
-		if (tools.WorkerArchive is { } worker)
+		yield return bundled;
+		yield return IasPreviewPython.PrivateExe;
+		foreach (var path in IasPreviewPython.SystemCandidates()) yield return path;
+	}
+
+	internal static async Task<string> SelectPackagingPythonAsync(IEnumerable<string> candidates,
+		Func<string, ProcessStartInfo> create, CancellationToken ct)
+	{
+		var failures = new List<string>();
+		foreach (var path in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
 		{
-			generator = workspace.ExtractWorkerOnce(worker);
-			python = Path.Combine(generator, "runtime", "python.exe");
+			ct.ThrowIfCancellationRequested();
+			if (!File.Exists(path) || IasPreviewPython.IsStoreAlias(path)) continue;
+			var start = create(path);
+			start.ArgumentList.Add("--check-interface");
+			using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+			limit.CancelAfter(TimeSpan.FromSeconds(30));
+			try
+			{
+				var (code, logs) = await RunPythonAsync(start, limit.Token).ConfigureAwait(false);
+				if (code == 0 && logs[0].Split('\n', StringSplitOptions.TrimEntries).Contains("IAS_PACKAGING_OK")) return path;
+				failures.Add($"{path}：{string.Join(Environment.NewLine, logs).Trim()}");
+			}
+			catch (OperationCanceledException) when (!ct.IsCancellationRequested) { failures.Add($"{path}：检查超时"); }
+			catch (Win32Exception error) { failures.Add($"{path}：{error.Message}"); }
 		}
-        python = await IasPreviewPython.ResolveAsync(false,ct,python).ConfigureAwait(false);
+		throw new InvalidOperationException("IAS 打包环境检查失败。请检查 IAS 组件，缺少 Python 依赖时可在「Python 环境」修复内置环境。"
+			+ Environment.NewLine + (failures.Count == 0 ? "未找到 Python。" : string.Join(Environment.NewLine, failures)));
+	}
+
+	private static ProcessStartInfo CreateStart(IasPackagingDependencies tools, string generator, string python,
+		string script, string staging, bool physics)
+	{
 		var start = new ProcessStartInfo(python)
 		{
 			WorkingDirectory = staging,
@@ -311,18 +340,21 @@ public sealed class IasPackagingService
 			start.Environment["HD2_ADDONS"] = Path.Combine(generator, "addons");
 		foreach (var argument in new[]
 		{
-			"-I", "-B", "-X", "utf8", script, "--raw", raw, "--out", output,
+			"-I", "-B", "-X", "utf8", script,
 			"--generator", generator, "--aqsdk", tools.AqSdkDirectory,
 			"--generator-version", tools.GeneratorVersion,
-			$"--name={name}", "--id", id.ToString("D"), "--rig-gender", options.RigGender.ToString().ToUpperInvariant(),
-			"--warnings", warningsPath,
 		})
 			start.ArgumentList.Add(argument);
 		if (tools.WorkerArchive is not null)
 			start.ArgumentList.Add("--worker");
-		if (options.WithIasPhys)
+		if (physics)
 			start.ArgumentList.Add("--with-physics");
+		return start;
+	}
 
+	private static async Task<(int Code, string[] Logs)> RunPythonAsync(ProcessStartInfo start, CancellationToken ct)
+	{
+		ct.ThrowIfCancellationRequested();
 		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动模型打包环境，请检查 IAS 页的「Python 环境」。");
 		var stdout = process.StandardOutput.ReadToEndAsync();
 		var stderr = process.StandardError.ReadToEndAsync();
@@ -338,7 +370,19 @@ public sealed class IasPackagingService
 			await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
 			throw;
 		}
-		var logs = await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+		return (process.ExitCode, await Task.WhenAll(stdout, stderr).ConfigureAwait(false));
+	}
+
+	private static async Task<IReadOnlyList<string>> PackageAsync(ProcessStartInfo start,
+		string raw, string output, Guid id, string name, IasPackagingOptions options,
+		PackagingTiming timing, Action<JsonElement> readCapacity, CancellationToken ct)
+	{
+		var staging = start.WorkingDirectory;
+		var warningsPath = Path.Combine(staging, "warnings.json");
+		foreach (var argument in new[] { "--raw", raw, "--out", output, $"--name={name}", "--id", id.ToString("D"),
+			"--rig-gender", options.RigGender.ToString().ToUpperInvariant(), "--warnings", warningsPath })
+			start.ArgumentList.Add(argument);
+		var (code, logs) = await RunPythonAsync(start, ct).ConfigureAwait(false);
 		var report = Path.Combine(staging, "preview-capacity.json");
 		if (File.Exists(report))
 			readCapacity(JsonSerializer.Deserialize<JsonElement>(await File.ReadAllTextAsync(report, ct).ConfigureAwait(false)));
@@ -349,9 +393,9 @@ public sealed class IasPackagingService
 				long.TryParse(fields[2].Trim(), out var milliseconds) && milliseconds >= 0)
 				timing.Record(fields[1], TimeSpan.FromMilliseconds(milliseconds));
 		}
-		if (process.ExitCode != 0)
+		if (code != 0)
 		{
-			var message = $"IAS 打包失败（退出码 {process.ExitCode}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}";
+			var message = $"IAS 打包失败（退出码 {code}，{start.FileName}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}";
 			if (logs[1].Contains("UnitRigProfileError: Unit Rig Profile 骨骼超过运行时上限 256", StringComparison.Ordinal)
 				|| logs[1].Contains("SharedPhysicsError: 共享规范骨架超过本轮 256 骨上限", StringComparison.Ordinal))
 				throw new IasUnitRigBudgetException(message, runtimeOverflow: true);

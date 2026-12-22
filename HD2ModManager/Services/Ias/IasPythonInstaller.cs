@@ -13,6 +13,10 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
     private const string EmbedName = "python-3.12.10-embed-amd64.zip";
     private const string WheelPath = "packages/0c/27/05f950d15b8ab120b39c43588b438ff3ace70c1b1b0225a960393a497483/" + WheelName;
     private const string EmbedPath = "3.12.10/" + EmbedName;
+    private const string NumpyName = "numpy-2.2.6-cp312-cp312-win_amd64.whl";
+    private const string NumpyPath = "packages/36/fa/8c9210162ca1b88529ab76b41ba02d433fd54fecaf6feb70ef9f124683f1/" + NumpyName;
+    internal static readonly ReleaseAsset Numpy = new(NumpyName, "https://files.pythonhosted.org/"+NumpyPath,
+        "sha256:c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",12614190);
     internal static readonly ReleaseAsset Wheel = new(WheelName, "https://files.pythonhosted.org/"+WheelPath,
         "sha256:281bedc5deb92d31e649a3552edd662449365a635904fa4d5cb4509c7245e34e",1941809);
     internal static readonly ReleaseAsset Embed = new(EmbedName, "https://www.python.org/ftp/python/"+EmbedPath,
@@ -39,8 +43,8 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
     }
 
     public string Plan() => findWorker() != null
-        ? "复用本机 IAS 的 Python，下载约 1.9 MB。若运行时不兼容，将改用独立包。"
-        : "未找到兼容的 IAS 运行时，下载 Python 和 lupa 共约 12.5 MB。";
+        ? "优先复用本机 IAS 的 Python 和 NumPy，另需约 1.9 MB 的 lupa。不兼容时改用独立包。"
+        : "未找到兼容的 IAS 运行时，下载 Python、NumPy 和 lupa 共约 25 MB。";
 
     private static void RejectLink(string path)
     {
@@ -72,13 +76,16 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         if (Directory.Exists(Cache) && File.Exists(Path.Combine(Cache,Marker))) Directory.Delete(Cache,true);
     }
 
-    internal static string[] Sources(ReleaseAsset asset) => asset == Wheel
-        ? ["https://mirrors.tuna.tsinghua.edu.cn/pypi/web/"+WheelPath,
-           "https://mirrors.aliyun.com/pypi/"+WheelPath,
-           "https://mirrors.cloud.tencent.com/pypi/"+WheelPath,
-           "https://repo.huaweicloud.com/repository/pypi/"+WheelPath, Wheel.Url]
-        : ["https://mirrors.huaweicloud.com/python/"+EmbedPath,
+    internal static string[] Sources(ReleaseAsset asset)
+    {
+        if (asset == Embed) return ["https://mirrors.huaweicloud.com/python/"+EmbedPath,
            "https://registry.npmmirror.com/-/binary/python/"+EmbedPath, Embed.Url];
+        var path = asset == Numpy ? NumpyPath : WheelPath;
+        return ["https://mirrors.tuna.tsinghua.edu.cn/pypi/web/"+path,
+           "https://mirrors.aliyun.com/pypi/"+path,
+           "https://mirrors.cloud.tencent.com/pypi/"+path,
+           "https://repo.huaweicloud.com/repository/pypi/"+path, asset.Url];
+    }
 
     private async Task<string> AcquireAsync(ReleaseAsset asset,string[]? offline,IProgress<string> report,CancellationToken ct)
     {
@@ -133,20 +140,28 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         throw new IOException($"下载未完成，请重试或离线导入 {asset.Name}。");
     }
 
-    private static void Extract(string zipPath,string dir,bool worker,bool wheel,CancellationToken ct)
+    private enum Component { Worker, Embed, Lupa, Numpy }
+
+    private static void Extract(string zipPath,string dir,Component component,CancellationToken ct)
     {
         using var zip = ZipFile.OpenRead(zipPath);
-        long budget = 64*1024*1024;
+        long budget = 96*1024*1024;
         foreach (var entry in zip.Entries)
         {
             ct.ThrowIfCancellationRequested();
             var name = entry.FullName;
-            if (worker && !name.StartsWith("runtime/",StringComparison.Ordinal)) continue;
-            if (worker) name = name[8..];
-            if (wheel)
+            if (component == Component.Worker && !name.StartsWith("runtime/",StringComparison.Ordinal)) continue;
+            if (component == Component.Worker) name = name[8..];
+            if (component == Component.Lupa)
             {
                 if (name is not ("lupa/__init__.py" or "lupa/luajit21.cp312-win_amd64.pyd" or "lupa/version.py")
                     && !name.StartsWith("lupa-2.8.dist-info/licenses/",StringComparison.Ordinal)) continue;
+            }
+            else if (component == Component.Numpy || (component == Component.Worker && name.StartsWith("site-packages/",StringComparison.Ordinal)))
+            {
+                if (component == Component.Worker) name = name["site-packages/".Length..];
+                if (!name.StartsWith("numpy/",StringComparison.Ordinal) && !name.StartsWith("numpy.libs/",StringComparison.Ordinal)
+                    && !(name.StartsWith("numpy-",StringComparison.Ordinal) && name.Contains(".dist-info/licenses/",StringComparison.Ordinal))) continue;
             }
             else if (name.Contains('/') || name.EndsWith("._pth",StringComparison.OrdinalIgnoreCase)) continue;
             if (entry.Name.Length == 0) continue;
@@ -155,6 +170,35 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
             var dest = Path.Combine(dir,name);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             entry.ExtractToFile(dest);
+        }
+    }
+
+    // Older managed installs have a working Python and lupa but no NumPy.
+    // Publish the package last, after its native libraries. Never merge partial installs.
+    private async Task<bool> TryAddNumpyAsync(string stage,CancellationToken ct)
+    {
+        if (!Directory.Exists(Runtime) || Directory.EnumerateFileSystemEntries(Runtime,"numpy*").Any()) return false;
+        var exe = Path.Combine(Runtime,"python.exe");
+        var current = await IasPreviewPython.ProbeAsync(exe,ct).ConfigureAwait(false);
+        if (!current.Lua || current.Numpy || current.Version?.StartsWith("3.12.",StringComparison.Ordinal) != true) return false;
+        var moved = new Stack<string>();
+        try
+        {
+            foreach (var source in Directory.GetDirectories(stage,"numpy*").OrderBy(p=>Path.GetFileName(p)=="numpy"))
+            {
+                ct.ThrowIfCancellationRequested();
+                Directory.Move(source,Path.Combine(Runtime,Path.GetFileName(source)));
+                moved.Push(source);
+            }
+            var result = await IasPreviewPython.ProbeAsync(exe,ct).ConfigureAwait(false);
+            if (!result.Lua || !result.Numpy) return false;
+            moved.Clear();
+            return true;
+        }
+        finally
+        {
+            foreach (var source in moved)
+                Directory.Move(Path.Combine(Runtime,Path.GetFileName(source)),source);
         }
     }
 
@@ -171,17 +215,20 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         {
             ct.ThrowIfCancellationRequested();
             var python = worker ?? await AcquireAsync(Embed,offline,progress,ct).ConfigureAwait(false);
+            var numpy = worker == null ? await AcquireAsync(Numpy,offline,progress,ct).ConfigureAwait(false) : null;
             var stage = Directory.CreateDirectory(Path.Combine(root,"prepare-"+Guid.NewGuid().ToString("N"))).FullName;
             try
             {
-                progress.Report("正在准备独立环境并验证 LuaJIT…");
+                progress.Report("正在准备独立环境并验证 LuaJIT 和 NumPy…");
                 try
                 {
-                    Extract(python,stage,worker!=null,false,ct);
-                    Extract(wheel,stage,false,true,ct);
+                    Extract(python,stage,worker!=null ? Component.Worker : Component.Embed,ct);
+                    Extract(wheel,stage,Component.Lupa,ct);
+                    if (numpy != null) Extract(numpy,stage,Component.Numpy,ct);
                     File.WriteAllText(Path.Combine(stage,"python312._pth"),"python312.zip\n.\n");
                     var probe = await IasPreviewPython.ProbeAsync(Path.Combine(stage,"python.exe"),ct).ConfigureAwait(false);
                     if (!probe.Lua) throw new InvalidDataException("Python 或 LuaJIT 自检失败。");
+                    if (!probe.Numpy) throw new InvalidDataException("NumPy 运算库自检失败。");
                 }
                 catch (Exception e) when (worker!=null && e is (IOException or InvalidDataException or UnauthorizedAccessException))
                 {
@@ -189,6 +236,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
                     continue;
                 }
                 ct.ThrowIfCancellationRequested();
+                if (await TryAddNumpyAsync(stage,ct).ConfigureAwait(false)) return;
                 File.WriteAllText(Path.Combine(stage,Marker),"HD2ModManager");
                 var old = Path.Combine(root,"previous-"+Guid.NewGuid().ToString("N"));
                 if (Directory.Exists(Runtime)) Directory.Move(Runtime,old);

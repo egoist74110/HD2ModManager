@@ -6,6 +6,7 @@ namespace HD2SourceMigration.IasConversion;
 public sealed record IasPythonProbe(string Path, string? Version, bool Lua, string Status)
 {
     public bool Ready => Version != null;
+    public bool Numpy { get; init; }
 }
 
 public sealed record IasPythonStatus(IasPythonProbe Managed, IasPythonProbe SystemPython)
@@ -31,6 +32,12 @@ public static class IasPreviewPython
             print("lua-ok")
         except Exception:
             print("lua-missing")
+        try:
+            import numpy as np
+            np.linalg.solve(np.eye(2), np.ones(2))
+            print("numpy-ok")
+        except Exception:
+            print("numpy-missing")
         """;
 
     internal static IEnumerable<string> SystemCandidates()
@@ -60,13 +67,16 @@ public static class IasPreviewPython
             .OrderBy(p=>p.Contains(@"\WindowsApps\",StringComparison.OrdinalIgnoreCase));
     }
 
+    internal static bool IsStoreAlias(string exe) =>
+        exe.Contains(@"\WindowsApps\",StringComparison.OrdinalIgnoreCase) && new FileInfo(exe).Length == 0;
+
     public static async Task<IasPythonProbe> ProbeAsync(string exe, CancellationToken ct)
     {
         if (!File.Exists(exe)) return new(exe,null,false,"未安装");
         try
         {
             // Avoid launching the Microsoft Store placeholder.
-            if (exe.Contains(@"\WindowsApps\",StringComparison.OrdinalIgnoreCase) && new FileInfo(exe).Length == 0)
+            if (IsStoreAlias(exe))
                 return new(exe,null,false,"仅找到 Windows 商店别名");
             using var proc = new Process { StartInfo = new(exe)
             {
@@ -83,10 +93,11 @@ public static class IasPreviewPython
                 await proc.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
                 await stderr.ConfigureAwait(false);
                 var lines = (await stdout.ConfigureAwait(false)).Split('\n',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
-                if (proc.ExitCode == 0 && lines.Length >= 2 && Version.TryParse(lines[^2],out var v) && v.Major == 3 && v.Minor >= 10)
+                if (proc.ExitCode == 0 && lines.Length >= 3 && Version.TryParse(lines[^3],out var v) && v.Major == 3 && v.Minor >= 10)
                 {
-                    bool lua = lines[^1] == "lua-ok";
-                    return new(exe,v.ToString(),lua,$"Python {v} · " + (lua ? "LuaJIT 可用" : "缺少可用的 lupa"));
+                    bool lua = lines[^2] == "lua-ok", numpy = lines[^1] == "numpy-ok";
+                    return new(exe,v.ToString(),lua,$"Python {v} · " + (lua ? "LuaJIT 可用" : "缺少可用的 lupa")
+                        + (numpy ? " · NumPy 可用" : " · NumPy 不可用")) { Numpy = numpy };
                 }
                 return new(exe,null,false,"Python 不兼容或启动失败");
             }
