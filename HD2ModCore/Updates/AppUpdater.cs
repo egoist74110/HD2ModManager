@@ -223,7 +223,10 @@ public sealed class AppUpdater : IDisposable
 				// 界面控件可能把当前值原样写回来，只有真的改了才算用户自己选过。
 				SourceChosen = _prefs.SourceChosen || (source is { } s && s != _prefs.DownloadSource) || (mirrorId is not null && mirrorId != _prefs.MirrorId),
 			};
-			_prefs = next.Sanitized();
+			next = next.Sanitized();
+			// 没有任何变化就不通知：下拉框刷新列表时会把当前值写回来，通知会再次刷新列表，界面线程就此卡死。
+			if (next == _prefs) return View();
+			_prefs = next;
 			_prefsStore.Save(_prefs);
 		}
 		Schedule(Max(_o.FirstCheckDelay ?? DefaultFirstDelay, _checks.Remaining(_now(), Interval)));
