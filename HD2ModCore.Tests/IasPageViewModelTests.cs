@@ -1967,7 +1967,7 @@ public sealed class IasPageViewModelTests
         Assert.Equal(1, fixture.InstallerRuns);
         Assert.Equal(1, fixture.DeployCalls);
         Assert.Contains("已安装并部署", page.ResultText);
-        Assert.Equal("IAS 已安装，等待部署", page.InstallerStatusText);
+        Assert.Equal("IAS 2.0.0 已安装，还没部署", page.InstallerStatusText);
         Assert.Equal("部署 IAS", page.InstallerActionText);
         Assert.True(page.ShowUninstallIas);
     }

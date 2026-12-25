@@ -11,7 +11,7 @@ namespace HD2ModManager.Services.Ias;
 public sealed class IasInstallerUpdateService
 {
     // Display and version picker default. Never gate compatibility on this value.
-    public const string ReferenceVersion = "2.1.3";
+    public const string ReferenceVersion = "2.2.2";
 
     private sealed record CheckState(DateOnly? AutomaticCheckDay = null, string? LatestVersion = null, string? NotifiedVersion = null,
         string? LatestNotes = null, string? PendingRegressionVersion = null, DateOnly? VerifiedDay = null);

@@ -151,6 +151,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (value is IasQueuedOperation { Task.Status: BackgroundTaskStatus.Queued } item) item.Task.Cancel();
         });
         DownloadInstallerCommand = new(_ => DownloadInstallerAsync(), _ => CanDownloadInstaller);
+        UpdateInstallerCommand = new(_ => UpdateInstalledAsync(), _ => CanDownloadInstaller);
         ToggleVersionsCommand = new(_ => ToggleVersionsAsync(), _ => CanChooseVersion && !_loadingVersions);
         ToggleFeaturesCommand = new(_ =>
         {
@@ -224,6 +225,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand CancelCommand { get; }
     public RelayCommand CancelWaitingCommand { get; }
     public AsyncRelayCommand DownloadInstallerCommand { get; }
+    public AsyncRelayCommand UpdateInstallerCommand { get; }
     public AsyncRelayCommand ToggleVersionsCommand { get; }
     public RelayCommand ToggleFeaturesCommand { get; }
     public bool FeaturesOpen { get; private set; }
@@ -474,11 +476,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         : IsReady ? IsBusy ? "IAS 正在处理，可以继续拖入排队" : StockEnabled && ShowStock
             ? "普通护甲拖入后只导入模组库，IAS 包和源模型照常处理"
             : DropPrompt
-        : IsDisabledInProfile ? "先打开 IAS" : _status.Kind switch
+        : IsDisabledInProfile ? "先打开 IAS"
+        : ShouldDeployInstalled && _status.Kind != IasStatusKind.Error ? "点上面的「部署 IAS」后就能添加角色"
+        : _status.Kind switch
     {
         IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
         IasStatusKind.MissingMdl3 => "先把 MDL3 加进当前配置",
-        IasStatusKind.Error when HasInstalledVersion => "先重试检查 IAS 状态",
+        IasStatusKind.Error => "先重试检查 IAS 状态",
         _ => "先安装 IAS 才能添加角色"
     };
     public string? ReleaseNotes => _installerUpdates?.LatestNotes ?? _status.ReleaseNotes;
@@ -550,7 +554,11 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
 
     private bool HasOfficialClient => _installerUpdates?.InstalledVersion is { Major: >= 2 };
     public bool ShowRedeploy => HasOfficialClient && UsesOfficialBootstrap;
-    private bool ShouldDeployInstalled => HasOfficialClient && !UsesOfficialBootstrap && _installerUpdates?.HasUpdate == false;
+    private bool ShouldDeployInstalled => HasOfficialClient && !UsesOfficialBootstrap;
+    public bool ShowUpdateAlongsideDeploy => ShouldDeployInstalled && _installerUpdates?.HasUpdate == true;
+    public string UpdateAlongsideText => $"更新到 {_installerUpdates?.LatestVersion}";
+    public string? StatusErrorText => !ShowProgress && _status.Kind == IasStatusKind.Error ? _status.Message : null;
+    public bool HasStatusError => StatusErrorText is not null;
     public bool ShowInstallerAction => !HasOfficialClient || !UsesOfficialBootstrap || _installerUpdates?.HasUpdate == true;
     public bool ShowUninstallIas => HasOfficialClient || HasInstalledVersion || UsesOfficialBootstrap;
     private bool CanDownloadInstaller => !_disposed && !_queue.IsStopping && _installerUpdates is not null && ShowInstallerAction &&
@@ -558,6 +566,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public string InstallerActionText => ShouldDeployInstalled ? "部署 IAS" : _installerUpdates?.HasUpdate == true ||
         (_installerUpdates?.InstalledVersion is null && HasInstalledVersion) ? "更新 IAS" : "下载 IAS";
     public string InstallerStatusColor => ShowProgress ? "Blue" : ShowBootstrapWarning ? "Yellow"
+        : _status.Kind == IasStatusKind.Error || ShouldDeployInstalled ? "Yellow"
         : _installerUpdates?.HasUpdate == true ? "Blue"
         : _installerUpdates?.Error is not null ? "Yellow"
         : _installerUpdates?.InstalledVersion is not null ? "Green" : "Gray";
@@ -565,10 +574,11 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     {
         { IsChecking: true } => "正在检查 IAS 更新…",
         _ when ShowBootstrapWarning => "IAS 引导包待核对",
+        _ when _status.Kind == IasStatusKind.Error => "读取 IAS 状态失败",
+        { InstalledVersion: { } version } when ShouldDeployInstalled => $"IAS {version} 已安装，还没部署",
         { HasUpdate: true, LatestVersion: { } version } => $"可更新至 IAS {version}",
         _ when UsesOfficialBootstrap && IasEnabled => "IAS 已部署到当前配置",
         _ when UsesOfficialBootstrap => "IAS 已在当前配置停用",
-        _ when ShouldDeployInstalled => "IAS 已安装，等待部署",
         _ => "下载官方 IAS 安装器"
     };
     private DateTime? _lastManualCheck;
@@ -653,6 +663,10 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         await _queue.Enqueue("切换 IAS 版本", release.Version, [InstallerDownloadKey],
             (progress, token) => _installerUpdates!.InstallReleaseAsync(release, progress, token));
     }
+
+    private Task UpdateInstalledAsync() => CanDownloadInstaller
+        ? _queue.EnqueueInstallerDownload(InstallerDownloadKey, _installerUpdates!.DownloadAndInstallAsync)
+        : Task.CompletedTask;
 
     internal Task DownloadInstallerAsync() => CanDownloadInstaller
         ? _queue.EnqueueInstallerDownload(InstallerDownloadKey,
@@ -1083,7 +1097,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             else
             {
                 ShowVpkTargets(new([], []));
-                _vpkTargetError = "安装 IAS 后可为源模型选择装备。";
+                _vpkTargetError = ShouldDeployInstalled ? "部署 IAS 后可为源模型选择装备。" : "安装 IAS 后可为源模型选择装备。";
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -1579,6 +1593,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
         DownloadInstallerCommand.RaiseCanExecuteChanged();
+        UpdateInstallerCommand.RaiseCanExecuteChanged();
         ToggleVersionsCommand.RaiseCanExecuteChanged();
         SwitchVersionCommand.RaiseCanExecuteChanged();
         CheckInstallerUpdateCommand.RaiseCanExecuteChanged();

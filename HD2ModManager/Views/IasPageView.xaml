@@ -237,6 +237,9 @@
                             <Button Content="重新部署…" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
                                     Command="{Binding RedeployLoaderCommand}"
                                     Visibility="{Binding ShowRedeploy, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="{Binding UpdateAlongsideText}" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
+                                    Command="{Binding UpdateInstallerCommand}"
+                                    Visibility="{Binding ShowUpdateAlongsideDeploy, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="{Binding InstallerActionText}" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"
                                     Command="{Binding DownloadInstallerCommand}"
                                     Visibility="{Binding ShowInstallerAction, Converter={StaticResource BoolToVis}}"/>
@@ -267,6 +270,10 @@
                     </StackPanel>
                     <TextBlock Text="{Binding InstallerStatusDetail}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding HasInstallerStatusDetail, Converter={StaticResource BoolToVis}}"/>
+                    <WrapPanel Margin="20,4,0,0" Visibility="{Binding HasStatusError, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{Binding StatusErrorText}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <Button Content="重试" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0" Command="{Binding PrimaryCommand}"/>
+                    </WrapPanel>
                     <TextBlock Text="{Binding BootstrapWarning}" Foreground="{StaticResource StatusWarning}"
                                TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
