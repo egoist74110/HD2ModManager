@@ -495,6 +495,21 @@ public sealed class AppUpdateTests : IDisposable
 	}
 
 	[Fact]
+	public void SetPrefs_WithoutChange_DoesNotRaiseChanged()
+	{
+		using var updater = SpeedUpdater(SpeedWorld(_ => 0));
+		updater.SetPrefs(source: DownloadSourceMode.Mirror, mirrorId: "gh-proxy");
+		var raised = 0;
+		updater.Changed += () => raised++;
+		updater.SetPrefs(mirrorId: "gh-proxy");
+		updater.SetPrefs(source: DownloadSourceMode.Mirror);
+		updater.SetPrefs();
+		Assert.Equal(0, raised);
+		updater.SetPrefs(mirrorId: "fastgit");
+		Assert.Equal(1, raised);
+	}
+
+	[Fact]
 	public void Mirrors_AreRankedByMeasuredSpeed_FailedOnesLast()
 	{
 		var report = new SpeedTestReport(DateTimeOffset.UnixEpoch, new() { new("", "direct", 9), new("gh-proxy", "a", 0), new("ghproxy-net", "b", 2), new("xsadwsd", "c", 5) });

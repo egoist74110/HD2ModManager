@@ -187,7 +187,12 @@ namespace HD2ModManager.ViewModels
         public string MirrorId
         {
             get => string.IsNullOrEmpty(View.Prefs.MirrorId) ? UpdateMirrors.All[0].Id : View.Prefs.MirrorId;
-            set { _service.Updater.SetPrefs(mirrorId: value); OnPropertyChanged(); OnPropertyChanged(nameof(SpeedRows)); OnPropertyChanged(nameof(SourceSummary)); }
+            set
+            {
+                // 列表刷新的瞬间控件会写回空值或当前值，都不是用户的选择。
+                if (string.IsNullOrEmpty(value) || value == MirrorId) return;
+                _service.Updater.SetPrefs(mirrorId: value); OnPropertyChanged(); OnPropertyChanged(nameof(SpeedRows)); OnPropertyChanged(nameof(SourceSummary));
+            }
         }
 
         public string CustomMirror
