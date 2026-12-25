@@ -129,7 +129,7 @@ public sealed class IasUpdateHttpTests
 		finally
 		{
 			Environment.SetEnvironmentVariable("HD2_AQSDK_DIR", previousEnv);
-			IasFileTree.Delete(tempRoot);
+			TestDirectory.Delete(tempRoot);
 		}
 	}
 

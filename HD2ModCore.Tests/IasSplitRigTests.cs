@@ -63,5 +63,5 @@ public sealed class IasSplitRigTests : IDisposable
 		Assert.Equal(_root, Assert.Single(input.Companions));
 	}
 
-	public void Dispose() => IasFileTree.Delete(_root);
+	public void Dispose() => TestDirectory.Delete(_root);
 }

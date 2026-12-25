@@ -101,7 +101,7 @@ public sealed class IasOfficialArchiveOccupancyTests(ITestOutputHelper output)
 			load.Unload();
 			Assert.Equal(originalBytes, await File.ReadAllBytesAsync(originalIndex));
 		}
-		finally { IasFileTree.Delete(root); }
+		finally { TestDirectory.Delete(root); }
 	}
 
 	private static object? Field(object value, string field) => value.GetType().GetField(field)!.GetValue(value);

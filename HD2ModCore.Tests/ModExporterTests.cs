@@ -74,7 +74,7 @@ public sealed class ModExporterTests
 					Assert.Equal(expected, reader.ReadToEnd());
 				}
 		}
-		finally { HD2ModCore.Ias.IasFileTree.Delete(root); }
+		finally { TestDirectory.Delete(root); }
 	}
 
 	[Theory]

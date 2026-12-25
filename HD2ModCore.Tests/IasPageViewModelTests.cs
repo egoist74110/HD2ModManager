@@ -2359,7 +2359,7 @@ public sealed class IasPageViewModelTests
             File.WriteAllBytes(Vpk, []);
         }
 
-        public void Dispose() => IasFileTree.Delete(_root);
+        public void Dispose() => TestDirectory.Delete(_root);
     }
 
     private sealed class DialogStub(bool? answer) : IIasPageDialogs

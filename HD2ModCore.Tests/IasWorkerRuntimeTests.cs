@@ -197,7 +197,7 @@ public sealed class IasWorkerRuntimeTests
 		public void Dispose()
 		{
 			_http.Dispose();
-			IasFileTree.Delete(_root);
+			TestDirectory.Delete(_root);
 		}
 
 		private sealed class Handler(Func<Uri, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler

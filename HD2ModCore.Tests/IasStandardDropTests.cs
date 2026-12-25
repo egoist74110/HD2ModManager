@@ -143,6 +143,6 @@ public sealed class IasStandardDropTests : IDisposable
 		return path;
 	}
 
-	public void Dispose() => IasFileTree.Delete(_root);
+	public void Dispose() => TestDirectory.Delete(_root);
 }
 #endif

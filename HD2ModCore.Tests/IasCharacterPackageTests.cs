@@ -188,6 +188,6 @@ public sealed class IasCharacterPackageTests : IDisposable
 		writer.Write(text);
 	}
 
-	public void Dispose() => IasFileTree.Delete(_root);
+	public void Dispose() => TestDirectory.Delete(_root);
 }
 #endif

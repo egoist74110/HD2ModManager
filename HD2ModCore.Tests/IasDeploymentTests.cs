@@ -3005,7 +3005,7 @@ public sealed class IasDeploymentTests
 		public void Dispose()
 		{
 			Http.Dispose();
-			IasFileTree.Delete(Root);
+			TestDirectory.Delete(Root);
 		}
 	}
 
