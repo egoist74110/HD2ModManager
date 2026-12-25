@@ -27,6 +27,8 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 	{
 		var roles = AvatarHumanoid.ReadRoles(path, bytes, package, out var hasSprings);
 		bool gltf = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) || SourceAssetArchive.IsGlbPath(path);
+		try { AssimpNative.Load(); }
+		catch (AssimpException ex) { throw new InvalidDataException($"无法加载模型读取组件 assimp：{ex.Message}", ex); }
 		using var context = new AssimpContext();
 		context.SetConfig(new FBXPreservePivotsConfig(false));
 		using var input = new MemoryStream(bytes, writable: false);

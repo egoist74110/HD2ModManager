@@ -2,7 +2,10 @@
 param(
     [string] $OutputDirectory = "artifacts\publish",
     [switch] $KeepExistingOutput,
-    [string] $Version
+    [string] $Version,
+    # Build only one of the two layouts, so CI can package them in parallel.
+    [ValidateSet('all', 'complete', 'requires-dotnet')]
+    [string] $Variant = 'all'
 )
 
 # Keep native dotnet output readable in both Windows PowerShell 5.1 and

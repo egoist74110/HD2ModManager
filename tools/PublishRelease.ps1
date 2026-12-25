@@ -5,7 +5,10 @@ param(
     [switch] $CompatibilityMode,
     # Release version baked into the archive names and update-package.json. Defaults to <Version> of HD2ModManager.csproj,
     # which is also the version the running app reports, so the in-app updater can compare the two.
-    [string] $Version
+    [string] $Version,
+    # Build only one of the two layouts, so CI can package them in parallel.
+    [ValidateSet('all', 'complete', 'requires-dotnet')]
+    [string] $Variant = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -474,6 +477,21 @@ function Publish-ReleaseVariant {
         throw "The published CLI could not export its Agent Skills (exit code $LASTEXITCODE)."
     }
 
+    # assimp.dll is bundled into the single-file exe; make sure the published program can still load it.
+    # Point NuGet at an empty folder, otherwise the build machine's package cache hides a broken package.
+    $emptyPackages = Join-Path $StagingDirectory 'empty-nuget'
+    New-Item -ItemType Directory -Path $emptyPackages -Force | Out-Null
+    $previousPackages = $env:NUGET_PACKAGES
+    try {
+        $env:NUGET_PACKAGES = $emptyPackages
+        & $publishedCli '--check-assimp' | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "The published CLI cannot load assimp (exit code $LASTEXITCODE)." }
+    }
+    finally {
+        $env:NUGET_PACKAGES = $previousPackages
+        Remove-Item -LiteralPath $emptyPackages -Recurse -Force
+    }
+
     Write-RootReadme -PackageDirectory $stageDirectory -IncludesPrivateRuntime $IncludesPrivateRuntime -RuntimeLayout $RuntimeLayout -CompatibilityMode $CompatibilityMode
     Write-CliLauncher -PackageDirectory $stageDirectory
     Copy-MaterialToolchain -PackageDirectory $stageDirectory
@@ -508,8 +526,14 @@ $timestamp = (Get-Date).ToString('yyyyMMdd-HHmmssfff')
 $stagingDirectory = Join-Path $archiveDirectory '.staging'
 New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
 
-$completeArchive = Publish-ReleaseVariant -VariantName 'complete' -IncludesPrivateRuntime $true -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
-$requiresDotNetArchive = Publish-ReleaseVariant -VariantName 'requires-dotnet' -IncludesPrivateRuntime $false -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+$completeArchive = $null
+if ($Variant -in 'all', 'complete') {
+    $completeArchive = Publish-ReleaseVariant -VariantName 'complete' -IncludesPrivateRuntime $true -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+}
+$requiresDotNetArchive = $null
+if ($Variant -in 'all', 'requires-dotnet') {
+    $requiresDotNetArchive = Publish-ReleaseVariant -VariantName 'requires-dotnet' -IncludesPrivateRuntime $false -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+}
 
 if ((Get-ChildItem -LiteralPath $stagingDirectory -Force | Measure-Object).Count -eq 0) {
     Remove-PublishOwnedPath $stagingDirectory

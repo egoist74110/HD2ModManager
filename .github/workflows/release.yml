@@ -9,6 +9,7 @@ on:
 # 创建工作区里的 Release 需要写权限；默认的只读 token 不够。
 permissions:
   contents: write
+  actions: read
 
 env:
   DOTNET_NOLOGO: true
@@ -16,36 +17,20 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
-  release:
+  # 测试和四个打包任务同时进行；任何一个失败都不会创建 Release。
+  test:
     # 与 build.yml 同样的理由：WPF + net10.0-windows 只能在 Windows 上发布。
     runs-on: windows-latest
-
     steps:
       - uses: actions/checkout@v4
         with:
           # Fetch the tag ref itself so an annotated tag keeps its message.
           ref: ${{ github.ref }}
 
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: |
-            8.0.x
-            10.0.x
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.nuget/packages
-          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
-          restore-keys: |
-            ${{ runner.os }}-nuget-
-
       # 版本号这一版同时出现在四个地方：tag、csproj 的 <Version>、zip 文件名、包里的
       # update-package.json。更新器会核对后两者与 Release 公告的版本是否一致，不一致就拒绝安装——
       # 那一步发生在用户机器上。所以在这里先挡住：机器比人对得准，代价也只有一次红灯。
       - name: Check tag matches <Version>
-        id: version
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
@@ -64,28 +49,128 @@ jobs:
           Write-Host "Releasing $tagVersion"
           "version=$tagVersion" | Add-Content -Path $env:GITHUB_OUTPUT
 
-      # 红着测试发出去的包，用户那边是要靠更新器自动装的：先在包装之前跑一遍全测。
+      # 同一个提交在 master 上已经构建测试通过，就不再重复；查不到通过记录（含还在跑、查询失败）照旧全测。
+      - name: Look for a passed master build of this commit
+        id: tested
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = git rev-parse HEAD
+          $count = gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?head_sha=$sha&branch=master&status=success" --jq '.total_count'
+          $passed = $LASTEXITCODE -eq 0 -and [int]$count -gt 0
+          Write-Host "commit $sha passed on master: $passed"
+          "passed=$("$passed".ToLower())" | Add-Content -Path $env:GITHUB_OUTPUT
+          exit 0
+
+      - name: Set up .NET
+        if: steps.tested.outputs.passed != 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Cache NuGet packages
+        if: steps.tested.outputs.passed != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      # 红着测试发出去的包，用户那边是要靠更新器自动装的。
       - name: Build and test
+        if: steps.tested.outputs.passed != 'true'
         run: |
           dotnet build WpfApp1.sln -c Release
           dotnet test WpfApp1.sln -c Release --no-build
 
-      - name: Publish (complete + requires-dotnet)
-        shell: pwsh
-        run: ./publish.ps1 -OutputDirectory artifacts\publish
+  package:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        script: [publish.ps1, publish-compat.ps1]
+        variant: [complete, requires-dotnet]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Fetch the tag ref itself so an annotated tag keeps its message.
+          ref: ${{ github.ref }}
 
-      # 与上一步同一个输出目录：脚本会把四个包合并进同一份 SHA256SUMS。
-      - name: Publish (compat variants)
+      # 版本号这一版同时出现在四个地方：tag、csproj 的 <Version>、zip 文件名、包里的
+      # update-package.json。更新器会核对后两者与 Release 公告的版本是否一致，不一致就拒绝安装——
+      # 那一步发生在用户机器上。所以在这里先挡住：机器比人对得准，代价也只有一次红灯。
+      - name: Check tag matches <Version>
         shell: pwsh
-        run: ./publish-compat.ps1 -OutputDirectory artifacts\publish
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^v(?<v>\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$') {
+              throw "Tag '$tag' is not v<SemVer> (e.g. v1.5.0)."
+          }
+          $tagVersion = $Matches['v']
+          [xml] $project = Get-Content -LiteralPath 'HD2ModManager\HD2ModManager.csproj' -Raw
+          $fileVersion = @($project.Project.PropertyGroup |
+              ForEach-Object { $_.Version } |
+              Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+              Select-Object -First 1)[0]
+          if ($fileVersion -ne $tagVersion) {
+              throw "Tag says $tagVersion but HD2ModManager.csproj says '$fileVersion'."
+          }
+          Write-Host "Releasing $tagVersion"
+          "version=$tagVersion" | Add-Content -Path $env:GITHUB_OUTPUT
 
-      - name: Upload archives
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'Directory.Build.props') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Publish
+        run: ./${{ matrix.script }} -OutputDirectory artifacts\publish -Variant ${{ matrix.variant }}
+
+      - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ steps.version.outputs.version }}
-          path: |
-            artifacts/publish/*.zip
-            artifacts/publish/SHA256SUMS
+          name: package-${{ matrix.script }}-${{ matrix.variant }}
+          path: artifacts/publish/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [test, package]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Fetch the tag ref itself so an annotated tag keeps its message.
+          ref: ${{ github.ref }}
+
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: artifacts/publish
+          merge-multiple: true
+
+      # 更新器按这一份清单核对每个下载包；格式与 tools\PublishRelease.ps1 相同。
+      - name: Write SHA256SUMS
+        shell: pwsh
+        run: |
+          $zips = @(Get-ChildItem -LiteralPath 'artifacts\publish' -Filter '*.zip' -File | Sort-Object Name)
+          if ($zips.Count -ne 4) { throw "Expected 4 archives, found $($zips.Count)." }
+          $lines = $zips | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
+          [System.IO.File]::WriteAllText("$PWD\artifacts\publish\SHA256SUMS", (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content -LiteralPath 'artifacts\publish\SHA256SUMS'
 
       # 带 Publish directly: 标题的附注标签显式选择直接发布；其余标签继续生成草稿。
       - name: Create GitHub release
