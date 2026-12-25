@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>教程 4：用 IAS 换角色外观 - HD2ModManager</title>
+  <link rel="stylesheet" href="assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-brand" href="index.html">
+        <span class="brand-mark">HD2</span>
+        <span>HD2ModManager 教程</span>
+      </a>
+      <nav class="topbar-nav" aria-label="教程目录">
+        <a class="nav-pill" href="index.html">目录</a>
+        <a class="nav-pill" href="install-mod.html">教程 1：装普通 Mod</a>
+        <a class="nav-pill" href="body-mapping.html">教程 2：转素体映射</a>
+        <a class="nav-pill" href="l4d2-import.html">教程 3：L4D2 导入</a>
+        <a class="nav-pill is-current" href="ias.html">教程 4：IAS 换角色</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article id="ias" data-verified="1.1.15" data-sources="IasPageView*;IasPageViewModel*;IasOptionPromptViewModel*;IasTargetPicker*">
+
+      <header class="article-header">
+        <div class="article-meta">
+          <span class="badge badge-accent">教程 4</span>
+          <span class="badge">核对版本：v1.1.15</span>
+          <a href="index.html">← 回目录</a>
+        </div>
+        <h1>用 IAS 换角色外观</h1>
+        <p class="article-lead">IAS（综合护甲系统）是第三方的角色外观系统。管理器负责安装它、把各种模型转成它能用的格式，进游戏按 F4 选外观。</p>
+      </header>
+
+      <section class="overview-grid" aria-label="适合谁和前提">
+        <div class="card">
+          <h2 class="section-title">适合谁</h2>
+          <p>想给潜兵换上角色模型，并在游戏里随时切换。</p>
+        </div>
+        <div class="card">
+          <h2 class="section-title">前提</h2>
+          <ul>
+            <li><strong>先关掉游戏</strong>，管理器能正常联网下载。</li>
+            <li>IAS 接管潜兵身上的护甲，和 <a href="body-mapping.html">护甲映射</a>、带物理的普通 Mod 会冲突，不要同时用。NPC 不受影响。</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="step-pager" aria-label="步骤导航"></div>
+
+      <section class="step" data-step="1" id="step-1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h3>下载并部署 IAS</h3>
+        </div>
+        <div class="step-body">
+          <p>点顶栏 <span class="ui">IAS</span>，点 <span class="ui">下载 IAS</span>。下载完会自动安装并部署到当前配置，状态变成「IAS 已部署到当前配置」。</p>
+          <p>页面出现黄色冲突提示时，按提示点 <span class="ui">关掉管理器物理</span> / <span class="ui">关掉内置 Lua</span>，并到护甲映射页停用潜兵的映射。</p>
+          <figure class="shot"
+                  data-src="img/t4-01.png"
+                  data-alt="IAS 页：下载 IAS"
+                  data-hint="IAS 页：下载 IAS">
+            <a class="pin" style="left:93%;top:42%" data-step="1">点「下载 IAS」</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="2" id="step-2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h3>把模型拖进窗口</h3>
+        </div>
+        <div class="step-body">
+          <p><strong>停在 IAS 页</strong>，把文件或文件夹拖到窗口任意位置。支持 IAS Mod、普通护甲 Mod、求生之路 2 的 VPK，以及 GMod、PMX、GLB、FBX、VRM、Unity 包、VRChat 模型。</p>
+          <p><span class="ui">源模型装到哪套装备上</span> 一般不用管，会自动避开已占用的护甲；想固定某一件就在下拉框里选。</p>
+          <p>已经在库里的普通 Mod，可以点 <span class="ui">从库里选 Mod 转 IAS</span>。</p>
+          <figure class="shot"
+                  data-src="img/t4-02.png"
+                  data-alt="IAS 页：拖放区与装备选择"
+                  data-hint="IAS 页：拖放区与装备选择">
+            <a class="pin" style="left:64.8%;top:20.4%" data-step="1">确认「启用 IAS」已打开</a>
+            <a class="pin" style="left:50%;top:52%" data-step="2">把模型拖进窗口</a>
+            <a class="pin" style="left:54%;top:83%" data-step="3">需要时指定护甲和头盔</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="3" id="step-3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <h3>选外观（有多套时才会问）</h3>
+        </div>
+        <div class="step-body">
+          <p>模型带多套服装或配件时，页面上方会出现选择卡片。勾好要的项，点 <span class="ui">开始转换</span>；不想要这个模型就点 <span class="ui">跳过这个</span>。只有一套时直接转换，不会询问。</p>
+          <p>转换需要一些时间，可以继续拖别的文件排队。</p>
+          <figure class="shot"
+                  data-src="img/t4-03.png"
+                  data-alt="IAS 页：选择要转换的外观"
+                  data-hint="IAS 页：选择要转换的外观">
+            <a class="pin" style="left:41.5%;top:45%" data-step="1">单选的项只能挑一个</a>
+            <a class="pin" style="left:41.5%;top:63%" data-step="2">可叠加的项能多选</a>
+            <a class="pin" style="left:93%;top:66%" data-step="3">点「开始转换」</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="4" id="step-4">
+        <div class="step-head">
+          <span class="step-num">4</span>
+          <h3>启用角色，进游戏按 F4</h3>
+        </div>
+        <div class="step-body">
+          <p>转换好的角色列在 <span class="ui">IAS 角色</span> 里。打开开关就是启用；两个角色抢同一件护甲时，旧的会自动停用。</p>
+          <p>每一行还能 <span class="ui">换护甲</span>、<span class="ui">重构</span>、<span class="ui">模型编辑</span>、<span class="ui">物理预览</span> 和 <span class="ui">卸载</span>。</p>
+          <p>启动游戏，按 <span class="ui">F4</span> 在 IAS 面板里选外观。</p>
+          <figure class="shot"
+                  data-src="img/t4-04.png"
+                  data-alt="IAS 页：角色列表"
+                  data-hint="IAS 页：角色列表">
+            <a class="pin" style="left:30%;top:64%" data-step="1">已启用的角色</a>
+            <a class="pin" style="left:56%;top:58%" data-step="2">开关控制启用</a>
+            <a class="pin" style="left:85%;top:58%" data-step="3">换护甲、重构、编辑</a>
+            <a class="pin" style="left:30%;top:83%" data-step="4">未启用的角色</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="card" id="faq">
+        <h2 class="section-title">常见问题</h2>
+        <div class="faq-item">
+          <p class="faq-q">提示下载失败？</p>
+          <p class="faq-a">到 <span class="ui">设置 → 程序更新 → 下载设置</span> 换一个下载来源，再回来重试。</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">提示缺 Python 或转换工具？</p>
+          <p class="faq-a">在 IAS 页点 <span class="ui">Python 环境</span>，按里面的 <span class="ui">一键安装</span> 或离线导入说明处理。</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">进游戏按 F4 没有这个角色？</p>
+          <p class="faq-a">检查：① <span class="ui">启用 IAS</span> 是否打开；② 角色是否在「已启用」里；③ 改完后是否部署过并重启了游戏。</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">想要第一人称、动漫渲染？</p>
+          <p class="faq-a">在 IAS 本体卡片点 <span class="ui">功能设置</span>。其中 <span class="ui">老 Mod 免转换幻化</span> 会注入组件，页面上写明有封号风险，请自行决定。</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">不想用了怎么办？</p>
+          <p class="faq-a">关掉 <span class="ui">启用 IAS</span> 可以暂时撤下；点 <span class="ui">卸载 IAS</span> 彻底移除。</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>上一篇：<a href="l4d2-import.html">← 教程 3：导入 L4D2 人物 Mod</a></span>
+        <span><a href="index.html">回教程目录 →</a></span>
+      </footer>
+    </article>
+  </main>
+
+  <script src="assets/guide.js"></script>
+</body>
+</html>

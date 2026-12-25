@@ -18,19 +18,20 @@
         <a class="nav-pill" href="install-mod.html">教程 1：装普通 Mod</a>
         <a class="nav-pill" href="body-mapping.html">教程 2：转素体映射</a>
         <a class="nav-pill is-current" href="l4d2-import.html">教程 3：L4D2 导入</a>
+        <a class="nav-pill" href="ias.html">教程 4：IAS 换角色</a>
       </nav>
     </div>
   </header>
 
   <main class="container">
     <article id="l4d2-import"
-             data-verified="1.5.18"
+             data-verified="1.1.15"
              data-sources="VpkImportService*;ImportService*;ModDetailsPageView*;ModDetailsPageViewModel.Materials*;ArmorRegistryPageView*;ShellViewModel*">
 
       <header class="article-header">
         <div class="article-meta">
           <span class="badge badge-accent">教程 3</span>
-          <span class="badge">核对版本：v1.5.18</span>
+          <span class="badge">核对版本：v1.1.15</span>
           <a href="index.html">← 回目录</a>
         </div>
         <h1>导入求生之路 2（L4D2）的人物 Mod</h1>
@@ -81,13 +82,13 @@
           <h3>整个文件夹拖进管理器，等它自动转换</h3>
         </div>
         <div class="step-body">
-          <p>把整理好的文件夹（或压缩包）<strong>直接拖进管理器窗口</strong>。管理器认出 <code>.vpk</code> 后会自动把来源放进 <span class="ui">模组库</span>，接着自动跑一次转换与重构建（底部或任务提示能看到进度）。</p>
+          <p>把整理好的文件夹（或压缩包）<strong>直接拖进管理器窗口</strong>（先离开 <span class="ui">IAS</span> 页；在 IAS 页拖会直接转成 IAS 角色，见 <a href="ias.html">教程 4</a>）。管理器认出 <code>.vpk</code> 后会自动把来源放进 <span class="ui">模组库</span>，接着自动跑一次转换与重构建（底部或任务提示能看到进度）。</p>
           <p>跑完后，它在库里就已经是<strong>自定义素体</strong>了，不会替换任何原版护甲——<strong>不要再去点「生成sectional版」</strong>。</p>
           <figure class="shot"
                   data-src="img/t3-02.png"
-                  data-alt="拖入 VPK 后在模组库中生成素体条目"
-                  data-hint="截拖入转换完成后的「模组库」列表，拍到新出现的 L4D2 人物 Mod 条目。">
-            <a class="pin" style="left:20%;top:58%" data-step="1">转换完后，人物已经作为素体出现在「模组库」里</a>
+                  data-alt="转换完成后的模组库"
+                  data-hint="模组库里新出现的角色条目。">
+            <a class="pin" style="left:40%;top:34%" data-step="1">转换完后，人物作为素体出现在「模组库」里</a>
           </figure>
         </div>
       </section>
@@ -105,10 +106,10 @@
           </ul>
           <figure class="shot"
                   data-src="img/t3-03.png"
-                  data-alt="Mod 详情页的材质选项卡片"
-                  data-hint="截该 L4D2 Mod 的详情页，拍到「材质选项」卡片以及行悬停时的「启用或停用」按钮。">
-            <a class="pin" style="left:12%;top:68%" data-step="1">在详情页找到「材质选项」卡片</a>
-            <a class="pin" style="left:20%;top:88%" data-step="2">悬停点「启用或停用」切换皮肤，越靠下越优先</a>
+                  data-alt="详情页的材质选项"
+                  data-hint="详情页底部的「材质选项」卡片。">
+            <a class="pin" style="left:12%;top:12%" data-step="1">在详情页找到「材质选项」卡片</a>
+            <a class="pin" style="left:33%;top:43%" data-step="2">悬停点「启用或停用」切换皮肤，越靠下越优先</a>
           </figure>
         </div>
       </section>
@@ -129,11 +130,11 @@
           <p>最后点 <span class="ui">启动游戏</span>，换上那件目标护甲就能看到 L4D2 人物了。</p>
           <figure class="shot"
                   data-src="img/t3-04.png"
-                  data-alt="护甲映射页中把 L4D2 素体映射到目标护甲"
-                  data-hint="截「护甲映射」页面，拍到左侧选中 L4D2 素体、右侧目标护甲，以及右上角「启用映射」和「应用」。">
-            <a class="pin" style="left:16%;top:25%" data-step="1">左边「视觉来源」点开导入好的 L4D2 人物</a>
-            <a class="pin" style="left:57%;top:22.5%" data-step="2">右边推荐用「套装」挑一件目标拖到左边（或点 +）</a>
-            <a class="pin" style="left:91.5%;top:15%" data-step="3">打开「启用映射」并点「应用」</a>
+                  data-alt="把角色素体映射到护甲"
+                  data-hint="护甲映射页。">
+            <a class="pin" style="left:25%;top:38%" data-step="1">左边点开导入好的角色</a>
+            <a class="pin" style="left:74%;top:38%" data-step="2">右边挑一件目标拖到左边（或点 +）</a>
+            <a class="pin" style="left:96%;top:14%" data-step="3">打开「启用映射」并点「应用」</a>
           </figure>
         </div>
       </section>
@@ -142,7 +143,7 @@
         <h2 class="section-title">常见问题</h2>
         <div class="faq-item">
           <p class="faq-q">导入时提示缺少游戏资产索引，或转换全失败？</p>
-          <p class="faq-a">去 <span class="ui">设置 → 游戏与资产</span>，确认 <span class="ui">游戏目录</span> 正确后点一下 <span class="ui">建立 / 重建资产索引</span>，建好再重新拖入一次。</p>
+          <p class="faq-a">去 <span class="ui">设置 → 资产索引</span>，确认「目录」里的 <span class="ui">游戏目录</span> 正确后点一下 <span class="ui">建立 / 重建资产索引</span>，建好再重新拖入一次。</p>
         </div>
         <div class="faq-item">
           <p class="faq-q">材质 VPK 放进去了，但进详情页没看到「材质选项」？</p>
@@ -160,7 +161,7 @@
 
       <footer class="footer">
         <span>上一篇：<a href="body-mapping.html">← 教程 2：转素体 + 映射（低污染）</a></span>
-        <span><a href="index.html">回教程目录 →</a></span>
+        <span>下一篇：<a href="ias.html">教程 4：IAS 换角色 →</a></span>
       </footer>
     </article>
   </main>

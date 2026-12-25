@@ -81,11 +81,12 @@ internal static class ScenarioCatalog
         ["header-search-narrow"] = () => HeaderSearchScenario.Build("header-search-narrow", HeaderSearchScenario.Variant.SearchNarrow),
     };
 
-    public static IEnumerable<string> Names => Factories.Keys;
+    public static IEnumerable<string> Names => Factories.Keys.Concat(TutorialScenario.Names);
 
     public static Scenario Resolve(string name)
         => Factories.TryGetValue(name, out var factory)
             ? factory()
+            : name.StartsWith("tut-", StringComparison.OrdinalIgnoreCase) ? TutorialScenario.Build(name)
             : throw new ArgumentException($"Unknown scenario '{name}'. Run 'UiSnapshot list' to see the available names.");
 
     public static Brush Resource(string key)

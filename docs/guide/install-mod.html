@@ -18,19 +18,20 @@
         <a class="nav-pill is-current" href="install-mod.html">教程 1：装普通 Mod</a>
         <a class="nav-pill" href="body-mapping.html">教程 2：转素体映射</a>
         <a class="nav-pill" href="l4d2-import.html">教程 3：L4D2 导入</a>
+        <a class="nav-pill" href="ias.html">教程 4：IAS 换角色</a>
       </nav>
     </div>
   </header>
 
   <main class="container">
     <article id="install-mod"
-             data-verified="1.5.18"
+             data-verified="1.1.15"
              data-sources="SettingsPageView*;HomePageView*;LibraryPageView*;ProfilePageView*;ModListPanel*;SelectionActionBarContent*;MainWindow*;ShellViewModel*;ImportService*;ProfileService*">
 
       <header class="article-header">
         <div class="article-meta">
           <span class="badge badge-accent">教程 1</span>
-          <span class="badge">核对版本：v1.5.18</span>
+          <span class="badge">核对版本：v1.1.15</span>
           <a href="index.html">← 回目录</a>
         </div>
         <h1>装一个普通的绝地潜兵 2 Mod（直接替换护甲）</h1>
@@ -59,18 +60,19 @@
           <h3>先看一眼目录（首次使用）</h3>
         </div>
         <div class="step-body">
-          <p>点右上角 <span class="ui">设置</span>，往下找 <span class="ui">游戏与资产</span>：</p>
+          <p>点右上角 <span class="ui">设置</span>，往下找 <span class="ui">目录</span> 卡片：</p>
           <ul>
-            <li><span class="ui">游戏目录</span>：得指向游戏里的 <code>data</code> 文件夹（如 <code>...\Helldivers 2\data</code>）。为空或不对就点 <span class="ui">重置</span> 自动找；手动选点 <span class="ui">浏览</span>。</li>
+            <li><span class="ui">游戏目录</span>：得指向游戏里的 <code>data</code> 文件夹（如 <code>...\Helldivers 2\data</code>）。为空或不对就点 <span class="ui">重置</span> 自动找；手动选点 <span class="ui">浏览</span>。下面的 <span class="ui">资产索引</span> 卡片状态应为「可用」，否则点 <span class="ui">建立 / 重建资产索引</span>。</li>
             <li><span class="ui">Mod 库目录</span>：尽量和游戏放<strong>同一个盘</strong>（比如都在 D 盘），后面部署快、不占双份空间。</li>
           </ul>
           <figure class="shot"
                   data-src="img/t1-01.png"
-                  data-alt="设置页：游戏与资产"
-                  data-hint="截「设置」里的「游戏与资产」卡片，拍到「游戏目录」「Mod 库目录」和右侧按钮。">
-            <a class="pin" style="left:64.5%;top:4.5%" data-step="1">点顶栏「设置」</a>
-            <a class="pin" style="left:50%;top:64%" data-step="2">确认「游戏目录」指向 data 文件夹，不对点右侧「重置」</a>
-            <a class="pin" style="left:50%;top:70%" data-step="3">「Mod 库目录」尽量和游戏在同一个盘</a>
+                  data-alt="设置页：目录与资产索引"
+                  data-hint="设置页的「目录」和「资产索引」卡片。">
+            <a class="pin" style="left:12%;top:12%" data-step="1">「游戏目录」指向 data 文件夹</a>
+            <a class="pin" style="left:94.5%;top:11%" data-step="2">不对就点「重置」自动查找</a>
+            <a class="pin" style="left:16%;top:31%" data-step="3">「Mod 库目录」尽量和游戏在同一个盘</a>
+            <a class="pin" style="left:32%;top:85%" data-step="4">资产索引不可用时点这里</a>
           </figure>
         </div>
       </section>
@@ -82,14 +84,14 @@
         </div>
         <div class="step-body">
           <p>直接把 Mod 压缩包或文件夹<strong>拖到管理器窗口里</strong>松手就行。</p>
+          <div class="callout callout-warn"><strong>别在 IAS 页拖：</strong>停在 <span class="ui">IAS</span> 页时拖进来的东西会按 IAS 角色处理（见 <a href="ias.html">教程 4</a>）。装普通 Mod 请先切到其他页面。</div>
           <p>不想拖的话：点顶栏中间 <span class="ui">配置页  |  模组库</span>，再点右下角菜单里的 <span class="ui">导入 Mod</span> 选文件。导入完会出现在右边 <span class="ui">模组库</span>。</p>
           <figure class="shot"
                   data-src="img/t1-02.png"
-                  data-alt="双页视图：模组库与导入"
-                  data-hint="截顶栏点「配置页 | 模组库」后的双页视图，右边能看到刚导入的 Mod，右下角能看到「导入 Mod」。">
-            <a class="pin" style="left:45%;top:4.5%" data-step="1">点中间「配置页 | 模组库」打开左右双页</a>
-            <a class="pin" style="left:72%;top:45%" data-step="2">文件直接拖进窗口，导完会出现在右边「模组库」</a>
-            <a class="pin" style="left:95.8%;top:93%" data-step="3">或者点右下角「导入 Mod」手动选文件</a>
+                  data-alt="双页视图：配置页与模组库"
+                  data-hint="左边配置页，右边模组库。">
+            <a class="pin" style="left:72%;top:45%" data-step="1">拖进来的 Mod 出现在右边「模组库」</a>
+            <a class="pin" style="left:25%;top:45%" data-step="2">左边「配置页」里的才会启用</a>
           </figure>
         </div>
       </section>
@@ -108,10 +110,10 @@
           <figure class="shot"
                   data-src="img/t1-03.png"
                   data-alt="配置页：确认活动配置与排序"
-                  data-hint="截双页视图，左边标题下能看到「正在编辑活动配置」和列表里的 Mod（悬停露出 + / ↑ / ↓ 更好）。">
-            <a class="pin" style="left:22%;top:28%" data-step="1">左侧「配置页」放着当前启用的 Mod</a>
-            <a class="pin" style="left:42.5%;top:93%" data-step="2">没自动加入时，从右边拖到左边，或勾选后点底栏「加入配置」</a>
-            <a class="pin" style="left:11%;top:31%" data-step="3">冲突时越靠下越优先，点「↑」「↓」或直接拖</a>
+                  data-hint="左边标题下写着「正在编辑活动配置」。">
+            <a class="pin" style="left:30%;top:15%" data-step="1">确认写着「正在编辑活动配置」</a>
+            <a class="pin" style="left:30%;top:32%" data-step="2">冲突时越靠下越优先</a>
+            <a class="pin" style="left:68%;top:32%" data-step="3">没自动加入时，从右边拖到左边</a>
           </figure>
         </div>
       </section>
@@ -127,10 +129,10 @@
           <figure class="shot"
                   data-src="img/t1-04.png"
                   data-alt="首页：状态卡与启动游戏"
-                  data-hint="截「首页」整个窗口，拍到右上角「消息」、右侧状态卡（「部署模式」「已启用 Mod」）和右下角「启动游戏」。">
-            <a class="pin" style="left:85.5%;top:4.5%" data-step="1">点「消息」看部署有没有报错</a>
-            <a class="pin" style="left:82%;top:65%" data-step="2">看「部署模式」和「已启用 Mod」数字</a>
-            <a class="pin" style="left:82%;top:93%" data-step="3">点「启动游戏」（开之前会自动补一次部署）</a>
+                  data-hint="首页右侧状态卡和「启动游戏」。">
+            <a class="pin" style="left:75.5%;top:59.7%" data-step="1">看「部署模式」</a>
+            <a class="pin" style="left:77%;top:65.3%" data-step="2">看「已启用 Mod」数字</a>
+            <a class="pin" style="left:68%;top:92%" data-step="3">点「启动游戏」（开之前会自动补一次部署）</a>
           </figure>
         </div>
       </section>

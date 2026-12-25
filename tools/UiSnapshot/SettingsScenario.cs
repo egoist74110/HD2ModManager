@@ -20,6 +20,10 @@ internal static class SettingsScenario
         public string HeadScaleText { get; set; } = "1.1429";
         public string HeadScaleHint { get; set; } = "范围 0.5–2，默认 1.1429（8/7，现行比例）。只影响 VPK 构建出的角色网格。";
         public bool BuiltInLuaEnabled { get; set; } = true;
+        public bool LowPollutionMode { get; set; } = true;
+        public Option[] TextureEncodingOptions { get; set; } = new[] { new Option("自动", "auto") };
+        private Option? _device;
+        public Option SelectedTextureEncodingOption { get => _device ?? TextureEncodingOptions[0]; set => _device = value; }
         public bool IsLuaSectionOpen { get; set; } = true;
         public string LuaSectionToggleText { get; set; } = "功能设置 ▴";
         public string BuiltInLuaNote { get; set; } = "管理器会占用游戏启动入口（boot）来投放内置 Lua 功能。这是所有内置功能的唯一入口。";
