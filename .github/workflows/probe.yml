@@ -1,0 +1,24 @@
+name: probe
+on:
+  push:
+    branches: [ claude/sharp-gates-ddzt9q ]
+jobs:
+  assimp:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Publish like the release does and load assimp
+        shell: pwsh
+        run: |
+          dotnet publish HD2ModCli/HD2ModCli.csproj -c Release -r win-x64 --self-contained false -o out -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          New-Item -ItemType Directory empty | Out-Null
+          $env:NUGET_PACKAGES = "$PWD\empty"
+          ./out/hd2mod.exe --check-assimp
+          Write-Host "exit=$LASTEXITCODE"
+          exit $LASTEXITCODE
