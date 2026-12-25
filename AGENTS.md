@@ -106,7 +106,7 @@
 ## 交付门
 
 - `dotnet build -c Debug` 必须 **0 警告 0 错误**（本仓库把警告当错误）。
-- 提交前跑全量测试：`dotnet test -c Debug`，绿了再提交。
+- 按需跑测试：改了程序逻辑才跑相关测试，影响面大时跑全量 `dotnet test -c Debug`。文档、界面文字、CI 配置等小改动直接提交，不构建、不测试。用户说不用跑就不跑。
 - 管理器开着会锁 `bin\`：构建前可 `Stop-Process -Name HD2ModManager -Force`（用户允许）。
 
 ### .NET 后台进程必须清理
