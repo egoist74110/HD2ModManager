@@ -9,7 +9,6 @@ on:
 # 创建工作区里的 Release 需要写权限；默认的只读 token 不够。
 permissions:
   contents: write
-  actions: read
 
 env:
   DOTNET_NOLOGO: true
@@ -49,22 +48,7 @@ jobs:
           Write-Host "Releasing $tagVersion"
           "version=$tagVersion" | Add-Content -Path $env:GITHUB_OUTPUT
 
-      # 同一个提交在 master 上已经构建测试通过，就不再重复；查不到通过记录（含还在跑、查询失败）照旧全测。
-      - name: Look for a passed master build of this commit
-        id: tested
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $sha = git rev-parse HEAD
-          $count = gh api "repos/${{ github.repository }}/actions/workflows/build.yml/runs?head_sha=$sha&branch=master&status=success" --jq '.total_count'
-          $passed = $LASTEXITCODE -eq 0 -and [int]$count -gt 0
-          Write-Host "commit $sha passed on master: $passed"
-          "passed=$("$passed".ToLower())" | Add-Content -Path $env:GITHUB_OUTPUT
-          exit 0
-
       - name: Set up .NET
-        if: steps.tested.outputs.passed != 'true'
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -72,7 +56,6 @@ jobs:
             10.0.x
 
       - name: Cache NuGet packages
-        if: steps.tested.outputs.passed != 'true'
         uses: actions/cache@v4
         with:
           path: ~/.nuget/packages
@@ -82,7 +65,6 @@ jobs:
 
       # 红着测试发出去的包，用户那边是要靠更新器自动装的。
       - name: Build and test
-        if: steps.tested.outputs.passed != 'true'
         run: |
           dotnet build WpfApp1.sln -c Release
           dotnet test WpfApp1.sln -c Release --no-build
