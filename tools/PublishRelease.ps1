@@ -5,7 +5,10 @@ param(
     [switch] $CompatibilityMode,
     # Release version baked into the archive names and update-package.json. Defaults to <Version> of HD2ModManager.csproj,
     # which is also the version the running app reports, so the in-app updater can compare the two.
-    [string] $Version
+    [string] $Version,
+    # Build only one of the two layouts, so CI can package them in parallel.
+    [ValidateSet('all', 'complete', 'requires-dotnet')]
+    [string] $Variant = 'all'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -523,8 +526,14 @@ $timestamp = (Get-Date).ToString('yyyyMMdd-HHmmssfff')
 $stagingDirectory = Join-Path $archiveDirectory '.staging'
 New-Item -ItemType Directory -Path $stagingDirectory -Force | Out-Null
 
-$completeArchive = Publish-ReleaseVariant -VariantName 'complete' -IncludesPrivateRuntime $true -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
-$requiresDotNetArchive = Publish-ReleaseVariant -VariantName 'requires-dotnet' -IncludesPrivateRuntime $false -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+$completeArchive = $null
+if ($Variant -in 'all', 'complete') {
+    $completeArchive = Publish-ReleaseVariant -VariantName 'complete' -IncludesPrivateRuntime $true -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+}
+$requiresDotNetArchive = $null
+if ($Variant -in 'all', 'requires-dotnet') {
+    $requiresDotNetArchive = Publish-ReleaseVariant -VariantName 'requires-dotnet' -IncludesPrivateRuntime $false -Timestamp $timestamp -RuntimeLayout $privateRuntimeLayout -StagingDirectory $stagingDirectory -CompatibilityMode $CompatibilityMode
+}
 
 if ((Get-ChildItem -LiteralPath $stagingDirectory -Force | Measure-Object).Count -eq 0) {
     Remove-PublishOwnedPath $stagingDirectory
