@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -17,6 +17,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "probe") return SpeedTestProbe.Run(args);
+
         if (args.Length == 0 || args[0] is "-h" or "--help" or "list")
         {
             PrintHelp();
