@@ -10,14 +10,25 @@ namespace HD2ModCli.Regression;
 
 internal static class RegressionBlender
 {
-	private const string DefaultBlender = @"D:\桌面备份\blender-4.3.2-windows-x64\blender.exe";
+	private static string ResolveBlender()
+	{
+		var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+		var executable = Environment.GetEnvironmentVariable("HD2_BLENDER");
+		if (string.IsNullOrWhiteSpace(executable) && !string.IsNullOrWhiteSpace(local))
+		{
+			var cache = Path.Combine(local, "HD2ModManager", "blender.path");
+			if (File.Exists(cache)) executable = File.ReadAllText(cache).Trim();
+		}
+		if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) || !File.Exists(executable))
+			throw new FileNotFoundException($"找不到 Blender 5.3（{executable}）。请用 HD2_BLENDER 指定可执行文件的绝对路径。", executable);
+		return executable;
+	}
 	private static readonly string[] Deliverables = ["poses.blend", "stand-front.png", "rifle-side.png", "rifle-left-hand.png", "rifle-right-hand.png"];
 
 	public static async Task<string[]> RunAsync(RegressionPatch patch, RegressionMotion motion, string id, string scratch,
 		string output, string? texconv, string? cutout, CancellationToken token, bool frameBody = false)
 	{
-		var executable = Environment.GetEnvironmentVariable("HD2_BLENDER") ?? DefaultBlender;
-		if (!File.Exists(executable)) throw new FileNotFoundException("找不到 Blender。可用 HD2_BLENDER 指定可执行文件。", executable);
+		var executable = ResolveBlender();
 		if (texconv is null) throw new FileNotFoundException("Blender 回放需要 texconv 解码最终补丁的贴图。");
 		var work = Directory.CreateDirectory(Path.Combine(scratch, "blender")).FullName;
 		var script = Path.Combine(work, "blender_pose_review.py");

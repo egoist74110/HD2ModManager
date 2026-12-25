@@ -58,6 +58,7 @@ namespace HD2ModManager.Services
                 ConfigDir = Path.Combine(baseDir, "config"),
                 RunDir = _runDir,
                 Variant = Package?.Variant,
+                SpeedTestOnFirstRun = true,
                 Installer = new ZipUpdateInstaller(baseDir, _runDir, exe, RequestExit, isIdle),
             });
             Updater.Changed += OnUpdaterChanged;
@@ -200,6 +201,9 @@ namespace HD2ModManager.Services
             UpdateErrorCode.BadPackage => "更新包内容不符合要求，已拒绝安装",
             _ => code.ToString(),
         };
+
+        public static string Speed(double bytesPerSecond) => bytesPerSecond <= 0 ? "连不上"
+            : bytesPerSecond >= 1024 * 1024 ? $"{bytesPerSecond / 1024d / 1024d:0.0} MB/s" : $"{bytesPerSecond / 1024d:0} KB/s";
 
         public static string Bytes(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.0} MB" : $"{bytes / 1024d:0} KB";
     }

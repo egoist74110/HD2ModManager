@@ -16,6 +16,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 	private readonly bool useShiftJis;
 	private readonly IReadOnlyDictionary<string, (int Entry, string Path, float AlphaFactor)> originalImages;
 	public string ModelPath { get; }
+	public IReadOnlyDictionary<string, IReadOnlyDictionary<int, Vec3>> VertexMorphs { get; private init; }
+		= new Dictionary<string, IReadOnlyDictionary<int, Vec3>>();
 	public override SourceCharacter Character
 	{
 		get { ObjectDisposedException.ThrowIf(Disposed, this); return character; }
@@ -104,6 +106,12 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 	}
 
 	public static PmxAssetArchive Open(string path, string? entryPath = null, bool iasVariants = false)
+		=> OpenCore(path, entryPath, iasVariants, null);
+
+	public static PmxAssetArchive OpenWithVertexMorphs(string path, IReadOnlySet<string> names, string? entryPath = null)
+		=> OpenCore(path, entryPath, false, names);
+
+	private static PmxAssetArchive OpenCore(string path, string? entryPath, bool iasVariants, IReadOnlySet<string>? namesToRead)
 	{
 		using var archive = ZipFile.OpenRead(path);
 		var (gbk, shiftJis) = ReadZipItems(path, archive);
@@ -134,7 +142,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 
 		var data = ReadBytes((selected ?? alternateSelected!).Entry);
 		using var reader = new BinaryReader(new MemoryStream(data, writable: false));
-		var pmx = new PmxReader(reader).Read();
+		var parser = new PmxReader(reader, namesToRead);
+		var pmx = parser.Read();
 		using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 		hash.AppendData(data);
 		int authored = pmx.VisibilityOptions.Count;
@@ -267,7 +276,8 @@ public sealed partial class PmxAssetArchive : EmbeddedCharacterArchive
 			PmxPhysics = pmx.Physics,
 		};
 		var character = new SourceCharacter(model, geometry, part.VertexCount, false) { HasAuthoredPhysics = pmx.HasAuthoredPhysics };
-		return new(selectedContents.ModelPath, character, assets, path, useShiftJis, originalImages);
+		return new(selectedContents.ModelPath, character, assets, path, useShiftJis, originalImages)
+			{ VertexMorphs = parser.VertexMorphs };
 	}
 
 	private static string NormalizePath(string path)

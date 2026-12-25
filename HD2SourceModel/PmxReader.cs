@@ -13,8 +13,10 @@ internal sealed record PmxModel(string Name, SourceBone[] Bones, SourceGeometry 
 }
 
 /// <summary>PMX 2.x bind geometry. The destination uses ordinary linear skinning and three source influences.</summary>
-internal sealed partial class PmxReader(BinaryReader reader)
+internal sealed partial class PmxReader(BinaryReader reader, IReadOnlySet<string>? requestedMorphs = null)
 {
+	internal Dictionary<string, IReadOnlyDictionary<int, Vec3>> VertexMorphs { get; } = new(StringComparer.Ordinal);
+	private int vertexCount;
 	internal const double InchesPerUnit = 0.08 / 0.0254;
 	private byte[] globals = [];
 	private Encoding encoding = Encoding.Unicode;
@@ -26,6 +28,7 @@ internal sealed partial class PmxReader(BinaryReader reader)
 	{
 		var name = ReadHeader();
 		var rawVertices = new RawVertex[Count(2_000_000, 38)];
+		vertexCount = rawVertices.Length;
 		for (int i = 0; i < rawVertices.Length; i++) rawVertices[i] = Vertex();
 		var indices = new int[Count(12_000_000, globals[2])];
 		if (rawVertices.Length == 0 || indices.Length == 0 || indices.Length % 3 != 0)

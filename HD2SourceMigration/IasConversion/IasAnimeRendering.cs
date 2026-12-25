@@ -5,12 +5,19 @@ using HD2SourceMigration.VpkConversion;
 
 namespace HD2SourceMigration.IasConversion;
 
+/// <summary>Opt-in cel shading. Only explicitly designated materials emit light.</summary>
+public sealed record AnimeCelSettings(IReadOnlySet<ulong> LuminousMaterials);
+
 public sealed partial class IasStandardConverter
 {
     public static Task<IReadOnlyDictionary<string,string>> ApplyAnimeRenderingAsync(
         IReadOnlyList<string> files,string gameData,string stage,CancellationToken ct) =>
+        ApplyAnimeRenderingAsync(files,gameData,stage,ct,null);
+
+    public static Task<IReadOnlyDictionary<string,string>> ApplyAnimeRenderingAsync(
+        IReadOnlyList<string> files,string gameData,string stage,CancellationToken ct,AnimeCelSettings? cel) =>
         IasMaterialResolver.ApplyAnimeAsync(files,IasMaterialResolver.CreateLookup(
-            new GameDataPackageResolver(gameData)),stage,ct);
+            new GameDataPackageResolver(gameData)),stage,ct,cel);
 }
 
 internal static partial class IasMaterialResolver
@@ -33,11 +40,11 @@ internal static partial class IasMaterialResolver
     });
 
     // One BC7 block per neutral input (white, tangent normal, packed surface).
-    private static readonly string[] SurfaceBlocks = [
+    internal static readonly string[] SurfaceBlocks = [
         "10ffffffffff03000000000000000000","a040e0ffffff03020200000000000000","10ff03f0ffff03000000000000000000"];
 
     internal static async Task<IReadOnlyDictionary<string,string>> ApplyAnimeAsync(
-        IReadOnlyList<string> files,GameAssetLookup game,string stage,CancellationToken ct)
+        IReadOnlyList<string> files,GameAssetLookup game,string stage,CancellationToken ct,AnimeCelSettings? cel=null)
     {
         ct.ThrowIfCancellationRequested();
         var scanner=new PatchTocScanner();
@@ -75,6 +82,7 @@ internal static partial class IasMaterialResolver
             }
             var root=targets[0].Entry.AssetKey.FileId;
             var gpu=Anime.Value.Gpu.ToArray();
+            if (cel!=null) AnimeTone.UseCelProgram(gpu);
             foreach (int offset in new[]{4,267432})
                 BinaryPrimitives.WriteUInt32LittleEndian(gpu.AsSpan(offset),(uint)(root>>32));
             var additions=new List<PatchArchiveAdditionalEntry>();
@@ -94,22 +102,15 @@ internal static partial class IasMaterialResolver
                 var id=payload.Entry.AssetKey.FileId;
                 var mat=Hd2MaterialAsset.Read(Anime.Value.Template);
                 var albedo=IasMaterialDefaults.ReadSlots(payload.TocData)[AlbedoEmissive];
-                mat.TextureIds=[albedo,ids[2],ids[1],ids[0],ids[0],ids[0],..mat.TextureIds.Skip(6)];
+                // Linear surface.g is 0 in the neutral packed map and 1 in white.
+                var surface=cel?.LuminousMaterials.Contains(id)==true ? ids[0] : ids[2];
+                mat.TextureIds=[albedo,surface,ids[1],ids[0],ids[0],ids[0],..mat.TextureIds.Skip(6)];
                 if (id!=root) { mat.ParentMaterialId=root; mat.Undat2=0; }
                 data[id]=mat.Write();
                 if (EditorSlots(data[id])?.Color!=albedo) throw new InvalidDataException("动漫底图引用不一致。");
                 edits.Add(new(payload.Entry,payload,data[id],id==root ? gpu : []));
             }
-            var verified=await ResolveAsync(data,provided,game,ct).ConfigureAwait(false);
-            foreach (var (id,bytes) in verified)
-            {
-                if (!data[id].AsSpan().SequenceEqual(bytes))
-                    throw new InvalidDataException("材质依赖需要迁移，保留原材质。");
-                var parent=IasMaterialDefaults.ReadParent(bytes);
-                if (parent!=0 && !data.ContainsKey(parent) &&
-                    await game.FindAsync(new(MaterialDependencyResolver.MaterialTypeId,parent),ct).ConfigureAwait(false)==null)
-                    throw new InvalidDataException("无法确认父材质。");
-            }
+            await VerifyUnchangedAsync(data,provided,game,ct).ConfigureAwait(false);
             var written=await new PatchArchiveWriter().WriteAsync(file,Path.Combine(stage,Guid.NewGuid().ToString("N")),
                 edits,additions,cancellationToken:ct).ConfigureAwait(false);
             var reopened=(await scanner.ScanEntriesAsync(written.TocFilePath,ct).ConfigureAwait(false)).ToDictionary(e=>e.AssetKey);

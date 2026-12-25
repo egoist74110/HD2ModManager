@@ -83,7 +83,17 @@ internal static class VpkExtractor
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
 
 		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive;
-		var sourceJiggle = withIasPhysics && embedded is null && inputs.Model.JiggleBones.Any();
+		var jiggleChains = withIasPhysics ? opts.GetValueOrDefault("--jiggle-chains") : null;
+		if (jiggleChains is not null)
+			inputs = inputs with { Model = IasJiggleChains.Apply(inputs.Model, jiggleChains) };
+		if (opts.GetValueOrDefault("--two-sided-materials") is { } twoSided)
+			inputs = inputs with { Geometry = IasTwoSidedMaterials.Apply(inputs.Geometry, inputs.Model.MaterialPaths, twoSided) };
+		if (opts.GetValueOrDefault("--mesh-switches") is { } meshSwitches)
+		{
+			var switched = IasMeshSwitches.Apply(inputs.Model, inputs.Geometry, meshSwitches);
+			inputs = inputs with { Model = switched.Model, Geometry = switched.Geometry };
+		}
+		var sourceJiggle = withIasPhysics && (embedded is null || jiggleChains is not null) && inputs.Model.JiggleBones.Any();
 		if (pmxTrial == IasPmxPhysicsTrial.Automatic && (!authoredPmxPhysics || inputs.Model.PmxPhysics is null))
 			pmxTrial = IasPmxPhysicsTrial.Off;
 		if (pmxTrial != IasPmxPhysicsTrial.Off && !authoredPmxPhysics)
@@ -909,6 +919,20 @@ internal static class VpkExtractor
 			if (iasRetarget.ExtraBones.Count > 0)
 			{
 				var selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, builtMesh);
+				if (completeExtraFamilies is null && sourceJiggle)
+				{
+					// 跨部件的摆动链要整条带上，否则缺链节的部件会让整条链被丢弃。
+					var bones = iasRetarget.ExtraBones;
+					int Root(int at)
+					{
+						while (bones[at].ParentIndex >= extraBaseCount) at = bones[at].ParentIndex - extraBaseCount;
+						return at;
+					}
+					var roots = selection.Extras.Select(extra => Root(Enumerable.Range(0, bones.Count)
+						.First(i => bones[i].NameHash == extra.NameHash))).ToHashSet();
+					selection = ExtraBoneSubset.Select(bones, extraBaseCount,
+						Enumerable.Range(0, bones.Count).Where(i => roots.Contains(Root(i))).Select(i => bones[i].NameHash).ToArray());
+				}
 				if (completeExtraFamilies is not null)
 				{
 					var required = selection.Extras.SelectMany(extra => completeExtraFamilies[extra.NameHash]).Distinct().ToArray();
@@ -968,11 +992,14 @@ internal static class VpkExtractor
 				variants.Add((IasMaterialVisibility.Apply(mesh, defaultHidden),
 					new(id, look.Name, defaultHidden, false, Priority: look.Priority), false));
 			}
+			var seenHiddenMasks = new HashSet<string>(StringComparer.Ordinal);
 			foreach (var choice in slotChoices)
 			{
 				if (baseline.Sections.Any(section =>
 					defaultHidden.Contains(section.SourceMaterialIndex) != choice.Hidden.Contains(section.SourceMaterialIndex)))
 				{
+					var mask = string.Join(",", slotMaterials.Where(choice.Hidden.Contains).Order());
+					if (!seenHiddenMasks.Add(mask)) continue;
 					availableChoices?.TryAdd(choice.Id, choice.Name);
 					if (includedVisibilityChoices is not null && !includedVisibilityChoices.Contains(choice.Id))
 						continue;

@@ -53,6 +53,7 @@
     <EmbeddedResource Include="Retarget\native_joint_skin.json" LogicalName="HD2.NativeJointSkin" />
     <EmbeddedResource Include="IasConversion\EquipmentCatalog.json" LogicalName="HD2.EquipmentCatalog" />
     <EmbeddedResource Include="IasConversion\AnimeV3.gz" LogicalName="HD2.AnimeV3" />
+    <EmbeddedResource Include="IasConversion\AnimeCel.dxbc" LogicalName="HD2.AnimeCel" />
   </ItemGroup>
 
   <ItemGroup>

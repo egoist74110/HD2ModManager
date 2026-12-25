@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import bpy
+from bpy_extras.anim_utils import action_get_channelbag_for_slot
 from mathutils import Matrix, Vector
 
 
@@ -106,7 +107,10 @@ def make_rig(index, data, frames):
                 bone.keyframe_insert(data_path=channel, frame=frame, group=bone.name)
     action = obj.animation_data.action
     action.name = armature.name + " · Avatar Stand / Rifle / Walk"
-    for curve in action.fcurves:
+    channels = action_get_channelbag_for_slot(action, obj.animation_data.action_slot)
+    if channels is None:
+        raise RuntimeError(f"No animation channels for {obj.name}")
+    for curve in channels.fcurves:
         for keyframe in curve.keyframe_points:
             keyframe.interpolation = "LINEAR" if keyframe.co.x >= 31 else "CONSTANT"
     return obj, names

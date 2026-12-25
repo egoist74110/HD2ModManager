@@ -194,6 +194,12 @@ public sealed class IasPackagingService
 					extraction.Add("--l4d2-root", l4d2Directory);
 				if (options.ModelStem is not null)
 					extraction.Add("--model-stem", options.ModelStem);
+				if (options.TwoSidedMaterials is not null)
+					extraction.Add("--two-sided-materials", options.TwoSidedMaterials);
+				if (options.MeshSwitchesPath is not null)
+					extraction.Add("--mesh-switches", options.MeshSwitchesPath);
+				if (options.JiggleChainsPath is not null)
+					extraction.Add("--jiggle-chains", options.JiggleChainsPath);
 				var pmxPhysics = options.PmxPhysicsTrial;
 				extractSource = (target, budgetPass) =>
 				{

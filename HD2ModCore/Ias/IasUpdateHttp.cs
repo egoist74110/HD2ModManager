@@ -60,7 +60,8 @@ public static class IasUpdateHttp
 	{
 		private readonly HttpClient _transport = new(new SocketsHttpHandler
 		{
-			AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15)
+			AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15),
+			ConnectCallback = DualStackConnect.ConnectAsync
 		}) { Timeout = Timeout.InfiniteTimeSpan };
 		private readonly UpdateNetwork _network;
 

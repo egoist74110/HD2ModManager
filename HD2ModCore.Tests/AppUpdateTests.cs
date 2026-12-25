@@ -155,7 +155,7 @@ public sealed class AppUpdateTests : IDisposable
 		var wrapped = UpdateMirrors.Wrap(mirror, raw);
 		using var ok = await wrapped("https://github.com/o/r/x", null, default);
 		Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
-		Assert.Equal(new[] { "https://ghfast.top/https://github.com/o/r/x", "https://ghfast.top/https://github.com/o/r/final" }, seen);
+		Assert.Equal(new[] { mirror.Base + "https://github.com/o/r/x", mirror.Base + "https://github.com/o/r/final" }, seen);
 		await Assert.ThrowsAsync<InvalidOperationException>(() => wrapped("https://evil.example.com/x", null, default));
 	}
 
@@ -435,6 +435,72 @@ public sealed class AppUpdateTests : IDisposable
 		{
 			Current = "1.0.0", Repo = "o/r", ConfigDir = _dir, RunDir = _dir, Raw = net.Fn, Feed = "https://evil.example.com/releases",
 		}));
+	}
+
+	// ---- 测速 ----
+
+	private static FetchFn SpeedWorld(Func<string, int> delayMs, List<string>? seen = null) => async (url, _, ct) =>
+	{
+		seen?.Add(url);
+		var delay = delayMs(new Uri(url).Host);
+		if (delay < 0) throw new HttpRequestException("offline");
+		await Task.Delay(delay, ct);
+		return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[SourceSpeedTest.MinBytes]) };
+	};
+
+	private AppUpdater SpeedUpdater(FetchFn raw) => new(new AppUpdaterOptions
+	{
+		Current = "1.5.0", Repo = "o/r", ConfigDir = _dir, RunDir = _dir, Raw = raw, FirstCheckDelay = TimeSpan.FromDays(1),
+	});
+
+	[Theory]
+	[InlineData("gh-proxy.com", DownloadSourceMode.Mirror, "gh-proxy")]
+	[InlineData("github.com", DownloadSourceMode.Auto, "")]
+	public async Task SpeedTest_AppliesFastestSource(string fastHost, DownloadSourceMode mode, string mirrorId)
+	{
+		var seen = new List<string>();
+		using var updater = SpeedUpdater(SpeedWorld(host => host == fastHost ? 0 : 200, seen));
+		await updater.SpeedTestAsync();
+		var prefs = updater.View().Prefs;
+		Assert.Equal(mode, prefs.DownloadSource);
+		Assert.Equal(mirrorId, prefs.MirrorId);
+		Assert.False(prefs.SourceChosen);
+		Assert.False(prefs.NeedsFirstSpeedTest);
+		Assert.Equal(UpdateMirrors.All.Count + 1, prefs.SpeedTest!.Results.Count);
+		Assert.Equal("https://github.com/o/r/releases/download/v1.5.0/" + ReleasePicker.PackageName("1.5.0", "requires-dotnet"), seen[0]);
+		using var reloaded = SpeedUpdater(SpeedWorld(_ => 0));
+		Assert.Equal(mode, reloaded.View().Prefs.DownloadSource);
+		Assert.False(reloaded.View().Prefs.NeedsFirstSpeedTest);
+	}
+
+	[Fact]
+	public async Task SpeedTest_AllFailed_KeepsDefaultsAndRetriesNextStart()
+	{
+		using var updater = SpeedUpdater(SpeedWorld(_ => -1));
+		await updater.SpeedTestAsync();
+		Assert.Equal(DownloadSourceMode.Ask, updater.View().Prefs.DownloadSource);
+		Assert.True(updater.View().Prefs.NeedsFirstSpeedTest);
+		Assert.False(updater.View().SpeedTesting);
+	}
+
+	[Fact]
+	public void SpeedTest_UserChoiceDisablesFirstRun_ButWriteBackOfSameValueDoesNot()
+	{
+		using var updater = SpeedUpdater(SpeedWorld(_ => 0));
+		updater.SetPrefs(source: DownloadSourceMode.Ask, mirrorId: "");
+		Assert.True(updater.View().Prefs.NeedsFirstSpeedTest);
+		updater.SetPrefs(source: DownloadSourceMode.Auto);
+		updater.SetPrefs(source: DownloadSourceMode.Ask);
+		Assert.False(updater.View().Prefs.NeedsFirstSpeedTest);
+	}
+
+	[Fact]
+	public void Mirrors_AreRankedByMeasuredSpeed_FailedOnesLast()
+	{
+		var report = new SpeedTestReport(DateTimeOffset.UnixEpoch, new() { new("", "direct", 9), new("gh-proxy", "a", 0), new("ghproxy-net", "b", 2), new("xsadwsd", "c", 5) });
+		Assert.Equal(new[] { "xsadwsd", "ghproxy-net" }, UpdateMirrors.Offered(null, report).Select(m => m.Id));
+		Assert.Equal(UpdateMirrors.All.Count, UpdateMirrors.Ranked(null, report).Count);
+		Assert.Equal(UpdateMirrors.All.Take(2), UpdateMirrors.Offered(null));
 	}
 
 	// ---- 安装器：解压校验 ----

@@ -52,6 +52,10 @@ internal static class AppUpdateScenario
             {
                 var path = new Uri(url).AbsolutePath;
                 if (mode == Mode.Error) throw new HttpRequestException("offline");
+                if (path.EndsWith(".zip", StringComparison.Ordinal) && path.Contains("/releases/download/"))
+                    return url.StartsWith("https://ghproxy.net/", StringComparison.Ordinal)
+                        ? throw new HttpRequestException("unreachable")
+                        : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[SourceSpeedTest.MinBytes]) });
                 HttpContent? content = path switch
                 {
                     "/releases" => new StringContent(json, Encoding.UTF8, "application/json"),
@@ -69,6 +73,8 @@ internal static class AppUpdateScenario
             });
             Task.Run(async () =>
             {
+                // 假网络里只有直连和部分镜像能测通，测速区域显示真实的结果列表。
+                if (mode is Mode.Available or Mode.Latest) await Updater.SpeedTestAsync();
                 await Updater.CheckAsync(manual: true);
                 if (mode == Mode.Ready) await Updater.DownloadAsync();
             }).GetAwaiter().GetResult();
@@ -89,15 +95,15 @@ internal static class AppUpdateScenario
         public void Install(InstallRequest request) { }
     }
 
-    public static Scenario Build(string name, Mode mode) => new()
+    public static Scenario Build(string name, Mode mode, bool settingsOpen = false) => new()
     {
         Name = name,
         Width = 860,
-        Height = 760,
+        Height = 1000,
         Build = () =>
         {
             var host = new Host(mode);
-            return new AppUpdateCard { DataContext = new AppUpdateSectionViewModel(host), Margin = new System.Windows.Thickness(16) };
+            return new AppUpdateCard { DataContext = new AppUpdateSectionViewModel(host) { IsSettingsOpen = settingsOpen }, Margin = new System.Windows.Thickness(16) };
         },
     };
 }

@@ -16,6 +16,12 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
 	public bool AutoIasPhysics { get; init; }
+	/// <summary>手工指定摆动链的 JSON 文件，仅非 PMX 来源。</summary>
+	public string? JiggleChainsPath { get; init; }
+	/// <summary>按源网格名定义穿戴开关的 JSON。</summary>
+	public string? MeshSwitchesPath { get; init; }
+	/// <summary>分号分隔的源材质名，给它们补反向面。</summary>
+	public string? TwoSidedMaterials { get; init; }
 	// Standalone packaging keeps its existing behavior. The desktop app opts in per conversion.
 	public bool AutoFitEquipment { get; init; } = true;
 	/// <summary>实验：仅在配套护甲和头盔一起使用时，将刚性眼饰移至空闲胸甲。</summary>

@@ -41,7 +41,7 @@ public sealed class UpdateNetwork
 	/// <summary>系统代理自动生效；不自动跟随重定向（由 <see cref="FollowDirect"/> 按白名单跟随）。</summary>
 	public static FetchFn DefaultRaw()
 	{
-		var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = true, ConnectTimeout = TimeSpan.FromSeconds(15) })
+		var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = true, ConnectTimeout = TimeSpan.FromSeconds(15), ConnectCallback = DualStackConnect.ConnectAsync })
 		{
 			Timeout = Timeout.InfiniteTimeSpan,
 		};
@@ -81,6 +81,10 @@ public sealed class UpdateNetwork
 		}
 		throw new InvalidOperationException("Too many redirects");
 	}
+
+	/// <summary>实测直连和每个镜像下载 <paramref name="url"/> 的速度。</summary>
+	public Task<List<SourceSpeed>> MeasureSpeedsAsync(string url, CancellationToken ct, TimeSpan? timeout = null) =>
+		SourceSpeedTest.RunAsync(url, Direct, _raw, Mirrors(), ct, timeout: timeout);
 
 	private IReadOnlyList<Mirror> Mirrors()
 	{

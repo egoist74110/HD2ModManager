@@ -7,16 +7,44 @@ namespace HD2SourceMigration.IasConversion;
 
 public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f, bool AutoExposure = true)
 {
-    // Our flat pixel shader. Only the immediate operands below are editable.
+    // The cel variant declares t1 and two extra interpolants before the exposure
+    // test. Its three editable operands move together by 40 bytes.
     // Match its full instruction sequence through RET, excluding trailing NOP padding.
     private const int Size = 12164, Width = 2156, Chroma = 2532, Gain = 2580;
     private static readonly byte[] ProgramDigest = Convert.FromHexString(
         "7381A3304D4F13AA9AD69EBEF077F351193E27FE16EB53873DE6EFD34BD9F710");
+    private static readonly byte[] CelDigest = Convert.FromHexString(
+        "04E224592612F71C74B88E2DFA22C267FAABD655D5E8AC8A07A5A460ED265D9F");
+
+    internal static void UseCelProgram(byte[] gpu)
+    {
+        using var stream=typeof(AnimeTone).Assembly.GetManifestResourceStream("HD2.AnimeCel")
+            ?? throw new InvalidDataException("缺少分层动漫着色器。");
+        var program=new byte[Size];
+        stream.ReadExactly(program);
+        if (stream.ReadByte()!=-1 || !SHA256.HashData(program.AsSpan(1936,2220)).AsSpan().SequenceEqual(CelDigest))
+            throw new InvalidDataException("分层动漫着色器不匹配。");
+        int replaced=0;
+        for (int i=0;i<=gpu.Length-Size;i++)
+        {
+            if (gpu[i]!='D' || !gpu.AsSpan(i,4).SequenceEqual("DXBC"u8) ||
+                !SHA256.HashData(gpu.AsSpan(i+1936,712)).AsSpan().SequenceEqual(ProgramDigest)) continue;
+            program.CopyTo(gpu,i);
+            replaced++;
+            i+=Size-1;
+        }
+        if (replaced!=9 || Adjust(gpu,null)!=new AnimeTone())
+            throw new InvalidDataException("分层动漫着色器回读失败。");
+    }
 
     internal static bool IsPreviewResource(PatchTocEntry entry) =>
         entry.AssetKey.TypeId is MaterialDependencyResolver.MaterialTypeId or MaterialDependencyResolver.TextureTypeId;
 
-    public static async Task<IasPreviewPart?> BindAsync(IEnumerable<string> files, CancellationToken ct, IasPreviewPart? outfit = null)
+    public static Task<IasPreviewPart?> BindAsync(IEnumerable<string> files, CancellationToken ct, IasPreviewPart? outfit = null)
+        => BindPreviewAsync(files,ct,true,outfit);
+
+    public static async Task<IasPreviewPart?> BindPreviewAsync(IEnumerable<string> files, CancellationToken ct,
+        bool requireTone, IasPreviewPart? outfit = null)
     {
         var parts = new List<IasPreviewPart>();
         var materials = new List<PatchTocEntry>();
@@ -32,7 +60,7 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
         if (outfit == null && parts.Count == 0) return null;
         outfit ??= new IasPreviewPart(parts[0].Data) { Ensemble = parts, MaterialOnly = true };
         outfit.ToneEntries = materials;
-        return outfit.MaterialOnly && Read(outfit,ct) == null ? null : outfit;
+        return requireTone && outfit.MaterialOnly && Read(outfit,ct) == null ? null : outfit;
     }
 
     public static AnimeTone? Read(IasPreviewPart outfit, CancellationToken ct) =>
@@ -97,15 +125,23 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
             data = data[(pos+4)..];
             if (BinaryPrimitives.ReadInt32LittleEndian(blob[24..]) != Size ||
                 !blob[1936..1940].SequenceEqual("SHEX"u8)) continue;
-            bool marked = BinaryPrimitives.ReadSingleLittleEndian(blob[(Gain+12)..]) < 0;
-            int shift = marked ? 12 : 0;
-            var tone = new AnimeTone(BinaryPrimitives.ReadSingleLittleEndian(blob[(Gain+shift)..])*(marked?-1:1),
-                BinaryPrimitives.ReadSingleLittleEndian(blob[(Chroma+shift)..]),blob[Width]==1);
             var normalized = blob[..2648].ToArray();
             new AnimeTone().Write(normalized);
-            if (!SHA256.HashData(normalized.AsSpan(1936)).AsSpan().SequenceEqual(ProgramDigest)) continue;
-            tone.Write(normalized,marked);
-            if (!tone.Valid || !blob[..2648].SequenceEqual(normalized) ||
+            int delta=0;
+            if (!SHA256.HashData(normalized.AsSpan(1936)).AsSpan().SequenceEqual(ProgramDigest))
+            {
+                normalized=blob[..4156].ToArray();
+                delta=40;
+                new AnimeTone().Write(normalized.AsSpan(delta));
+                if (!SHA256.HashData(normalized.AsSpan(1936)).AsSpan().SequenceEqual(CelDigest)) continue;
+            }
+            var operands=blob[delta..];
+            bool marked = BinaryPrimitives.ReadSingleLittleEndian(operands[(Gain+12)..]) < 0;
+            int shift = marked ? 12 : 0;
+            var tone = new AnimeTone(BinaryPrimitives.ReadSingleLittleEndian(operands[(Gain+shift)..])*(marked?-1:1),
+                BinaryPrimitives.ReadSingleLittleEndian(operands[(Chroma+shift)..]),operands[Width]==1);
+            tone.Write(normalized.AsSpan(delta),marked);
+            if (!tone.Valid || !blob[..normalized.Length].SequenceEqual(normalized) ||
                 !Checksum(blob[20..]).AsSpan().SequenceEqual(blob[4..20]) || (found != null && found != tone))
                 return null;
             found = tone;
@@ -113,7 +149,7 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
             count++;
             if (change != null)
             {
-                change.Write(blob,change.Brightness != .38f || change.Saturation != 1.15f);
+                change.Write(operands,change.Brightness != .38f || change.Saturation != 1.15f);
                 Checksum(blob[20..]).CopyTo(blob[4..20]);
             }
             data = data[(Size-4)..];

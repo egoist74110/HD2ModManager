@@ -1866,9 +1866,30 @@ namespace HD2ModManager.ViewModels
             return true;
         }
 
+        // 内置 lua 卡片的展开状态：没手动点过时跟随总开关，总开关变化后重新跟随。
+        private bool? _isLuaSectionOpen;
+
+        public bool IsLuaSectionOpen
+        {
+            get => _isLuaSectionOpen ?? BuiltInLuaEnabled;
+            set
+            {
+                _isLuaSectionOpen = value;
+                OnPropertyChanged(nameof(IsLuaSectionOpen));
+                OnPropertyChanged(nameof(LuaSectionToggleText));
+            }
+        }
+
+        public string LuaSectionToggleText => IsLuaSectionOpen ? "功能设置 ▴" : "功能设置 ▾";
+
+        public ICommand ToggleLuaSectionCommand => new RelayCommand(_ => IsLuaSectionOpen = !IsLuaSectionOpen);
+
         internal void RefreshBuiltInLuaEnabled()
         {
+            _isLuaSectionOpen = null;
             OnPropertyChanged(nameof(BuiltInLuaEnabled));
+            OnPropertyChanged(nameof(IsLuaSectionOpen));
+            OnPropertyChanged(nameof(LuaSectionToggleText));
             // 选项集合变了，下拉要重建；当前值也可能被收敛过，一并刷新。
             OnPropertyChanged(nameof(ArmorMappingModeOptions));
             OnPropertyChanged(nameof(ArmorMappingMode));
@@ -1884,7 +1905,7 @@ namespace HD2ModManager.ViewModels
         /// <summary>总开关下面那句说明：讲清"关掉之后会发生什么"。</summary>
         public string BuiltInLuaNote => BuiltInLuaEnabled
             ? "管理器会占用游戏启动入口（boot）来投放内置 Lua 功能。这是所有内置功能的唯一入口。"
-            : "管理器不占用启动入口；内置 Lua 功能只能以外置补丁包形式存在，需要你手动加进 mod 库。";
+            : "管理器不占用启动入口；内置 Lua 功能以外置补丁包形式在部署时自动投放，不用手动加进 mod 库，但需要外置 Lua 加载器。";
 
         /// <summary>设置页「映射模式」下拉框的选项（按总开关过滤）。</summary>
         public IReadOnlyList<ArmorMappingModeOption> ArmorMappingModeOptions =>
@@ -2257,7 +2278,7 @@ namespace HD2ModManager.ViewModels
             var gameData = GameDataFolder;
             if (string.IsNullOrWhiteSpace(gameData))
             {
-                AssetIndexHint = "还没有填游戏目录。先在上面「游戏与资产 → 游戏目录」里选到 …\\steamapps\\common\\Helldivers 2\\data，再回来点这个按钮。";
+                AssetIndexHint = "还没有填游戏目录。先在上面「目录 → 游戏目录」里选到 …\\steamapps\\common\\Helldivers 2\\data，再回来点这个按钮。";
                 return;
             }
 

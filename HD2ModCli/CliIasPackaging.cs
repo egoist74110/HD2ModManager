@@ -14,6 +14,9 @@ public sealed record IasPackArguments
 	public string? L4d2Directory { get; init; }
 	public IReadOnlyList<string> MaterialVpkPaths { get; init; } = [];
 	public string? ModelStem { get; init; }
+	public string? JiggleChains { get; init; }
+	public string? MeshSwitches { get; init; }
+	public string? TwoSidedMaterials { get; init; }
 	public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
 	public string? BodyArchive { get; init; }
 	public string? HelmetArchive { get; init; }
@@ -25,7 +28,7 @@ public sealed record IasPackArguments
 
 	/// <summary>只设置了 --id（ias review 只用它）。</summary>
 	internal bool IsReviewOnly => !EyeSlot && !WingSlot && Generator is null && AqSdk is null && Texconv is null && RigGender is null &&
-		L4d2Directory is null && MaterialVpkPaths.Count == 0 && ModelStem is null && BodyArchive is null &&
+		L4d2Directory is null && MaterialVpkPaths.Count == 0 && ModelStem is null && JiggleChains is null && MeshSwitches is null && TwoSidedMaterials is null && BodyArchive is null &&
 		HelmetArchive is null && WithPhysics && !AutoPhysics && PmxPhysicsTrial == IasPmxPhysicsTrial.Automatic && PmxAccessories.Count == 0;
 
 	internal IasPackArguments WithValue(string option, string value)
@@ -40,6 +43,9 @@ public sealed record IasPackArguments
 			"--l4d2-root" => this with { L4d2Directory = value },
 			"--material-vpk" => this with { MaterialVpkPaths = [.. MaterialVpkPaths, value] },
 			"--model-stem" => this with { ModelStem = value },
+			"--jiggle-chains" => this with { JiggleChains = value },
+			"--mesh-switches" => this with { MeshSwitches = value },
+			"--two-sided-materials" => this with { TwoSidedMaterials = value },
 			"--pmx-accessory" => this with { PmxAccessories = [.. PmxAccessories, ReadAccessory(value)] },
 			"--body-archive" => this with { BodyArchive = value },
 			"--helmet-archive" => this with { HelmetArchive = value },
@@ -67,7 +73,7 @@ internal static class CliIasPackaging
 {
 	internal static async Task<int> RunAsync(string[] command, CliInvocation invocation)
 	{
-		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--pmx-physics-trial contacts|strips] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--ias-eye-slot] [--ias-wing-slot]（实验，仅 VPK，独立配饰随护甲切换） [--model-stem <路径>（PMX 用完整包内路径）] [--pmx-accessory <挂点=PMX 包内路径>（可重复）] [--body-archive <归档> --helmet-archive <归档>（l4d2/source）] [--json]";
+		const string usage = "hd2mod ias pack hd2|l4d2|source <输入>（l4d2 与 source 等价：VPK/GMA/GLB/FBX/VRM/Unity 包/VRChat ZIP/PMX 文件、目录或 ZIP/RAR/7z） --game-data <目录> --output <新目录> --ias <Generator目录> --aqsdk <目录> [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--pmx-physics-trial contacts|strips] [--bone-hash <文件>] [--l4d2-root <目录>（仅 .vpk/.gma）] [--material-vpk <文件>（l4d2/source，仅 .vpk/.gma，可重复）] [--ias-eye-slot] [--ias-wing-slot]（实验，仅 VPK，独立配饰随护甲切换） [--model-stem <路径>（PMX 用完整包内路径）] [--jiggle-chains <JSON>（手工摆动链，非 PMX）] [--two-sided-materials <材质名;…>] [--mesh-switches <JSON>] [--pmx-accessory <挂点=PMX 包内路径>（可重复）] [--body-archive <归档> --helmet-archive <归档>（l4d2/source）] [--json]";
 		if (command.Length == 3 && command[2] == "help")
 		{
 			if (invocation.Options.Json) CliOutput.WriteJson(new { help = usage });
@@ -107,6 +113,9 @@ internal static class CliIasPackaging
 			RigGender = gender,
 			WithIasPhys = pack.WithPhysics,
 			AutoIasPhysics = pack.AutoPhysics,
+			TwoSidedMaterials = pack.TwoSidedMaterials,
+			MeshSwitchesPath = pack.MeshSwitches is null ? null : Path.GetFullPath(pack.MeshSwitches),
+			JiggleChainsPath = pack.JiggleChains is null ? null : Path.GetFullPath(pack.JiggleChains),
 			UseSpareEyeSlot = pack.EyeSlot,
 			UseSpareWingSlot = pack.WingSlot,
 			PmxPhysicsTrial = pack.PmxPhysicsTrial,

@@ -14,11 +14,13 @@ public static class UpdateMirrors
 {
 	public const string CustomId = "custom";
 
-	/// <summary>按推荐度排序：对话框提供前两个。</summary>
+	/// <summary>没测过速时的默认顺序；测过以后界面和弹窗按实测速度排（见 <see cref="Ranked"/>）。</summary>
 	public static readonly IReadOnlyList<Mirror> All = new[]
 	{
-		new Mirror("ghfast", "ghfast.top", "https://ghfast.top/"),
 		new Mirror("gh-proxy", "gh-proxy.com", "https://gh-proxy.com/"),
+		new Mirror("fastgit", "fastgit.cc", "https://fastgit.cc/"),
+		new Mirror("ghproxy-icu", "ghproxy.icu", "https://ghproxy.icu/"),
+		new Mirror("xsadwsd", "xsadwsd.kdns.fr", "https://xsadwsd.kdns.fr/"),
 		new Mirror("ghproxy-net", "ghproxy.net", "https://ghproxy.net/"),
 	};
 
@@ -52,10 +54,20 @@ public static class UpdateMirrors
 	/// <summary>id「custom」解析为已保存的自定义前缀（界面永远不传 URL）。</summary>
 	public static Mirror? ById(string? id, string? custom) => id == CustomId ? Custom(custom) : All.FirstOrDefault(m => m.Id == id);
 
-	public static IReadOnlyList<Mirror> Offered(string? custom)
+	/// <summary>全部镜像（含自定义），测通的按速度从快到慢，其余保持默认顺序排在后面。</summary>
+	public static IReadOnlyList<Mirror> Ranked(string? custom, SpeedTestReport? report)
 	{
 		var own = Custom(custom);
-		return All.Take(2).Concat(own is null ? Array.Empty<Mirror>() : new[] { own }).ToList();
+		var all = own is null ? All : All.Append(own).ToList();
+		return all.OrderByDescending(m => report?.Results.FirstOrDefault(r => r.Id == m.Id)?.BytesPerSecond ?? 0).ToList();
+	}
+
+	/// <summary>换镜像弹窗提供的选项：最快的两个，外加用户自己的镜像。</summary>
+	public static IReadOnlyList<Mirror> Offered(string? custom, SpeedTestReport? report = null)
+	{
+		var top = Ranked(custom, report).Where(m => m.Id != CustomId).Take(2);
+		var own = Custom(custom);
+		return own is null ? top.ToList() : top.Append(own).ToList();
 	}
 
 	private static bool RedirectOk(Uri u, Mirror mirror) =>

@@ -14,7 +14,15 @@ public sealed record AppUpdatePrefs
 	public string MirrorId { get; init; } = string.Empty;
 	public string CustomMirror { get; init; } = string.Empty;
 
+	/// <summary>用户自己改过下载来源或镜像后为真：首次自动测速不再替他改。</summary>
+	public bool SourceChosen { get; init; }
+	/// <summary>最近一次测速结果；null 表示还没有测成功过。</summary>
+	public SpeedTestReport? SpeedTest { get; init; }
+
 	public UpdateNetworkSettings Network => new(DownloadSource, MirrorId, CustomMirror);
+
+	/// <summary>首次自动测速的条件：没测过，且下载来源还是默认值、用户也没动过。</summary>
+	internal bool NeedsFirstSpeedTest => SpeedTest is null && !SourceChosen && DownloadSource == DownloadSourceMode.Ask && MirrorId.Length == 0;
 
 	internal AppUpdatePrefs Sanitized() => this with
 	{
@@ -22,6 +30,7 @@ public sealed record AppUpdatePrefs
 		DownloadSource = Enum.IsDefined(DownloadSource) ? DownloadSource : DownloadSourceMode.Ask,
 		MirrorId = UpdateMirrors.All.Any(m => m.Id == MirrorId) || MirrorId == UpdateMirrors.CustomId ? MirrorId : string.Empty,
 		CustomMirror = UpdateMirrors.NormalizeCustom(CustomMirror) ?? string.Empty,
+		SpeedTest = SpeedTest?.Results is null ? null : SpeedTest,
 	};
 }
 

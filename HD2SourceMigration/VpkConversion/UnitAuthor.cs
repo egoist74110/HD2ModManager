@@ -21,7 +21,11 @@ public sealed record UnitAuthorRequest(
 	RetargetedMesh Mesh,
 	UnitCustomizationInfo Customization,
 	ulong DonorUnitFileId = 0,
-	IReadOnlyDictionary<int, ulong>? MaterialIdsBySourceMaterial = null);
+	IReadOnlyDictionary<int, ulong>? MaterialIdsBySourceMaterial = null)
+{
+	/// <summary>独立生成的场景对象随第一个节点移动。装备仍由角色骨架驱动。</summary>
+	public bool AttachMeshesToRoot { get; init; }
+}
 
 public sealed record UnitAuthorResult(
 	byte[]? TocData,
@@ -79,7 +83,7 @@ public sealed class UnitAuthor
 		// `dump_blender.py` 的 `ours_bind` 逐位相同（见 `set_unit_positions.py` 抬头注释），
 		// 而 `review_unit_contract.py` 断言逆绑定 `B[i] · M[realIndices[i]] == 单位阵`——里面没有网格项。
 		// 不归一的话这个矩阵会被游戏再作用一次：躯干再上移 1.17 m、手臂再外移 0.57 m、左右腿再镜像。
-		target = NormalizeMeshTransforms(target);
+		target = NormalizeMeshTransforms(target, request.AttachMeshesToRoot);
 
 		bool IsCullingMesh(UnitMeshInfo mesh) =>
 			mesh.LodIndex < 0 || (nativeLods is not null && mesh.SemanticInfo.IsCullingBody);
@@ -273,7 +277,7 @@ public sealed class UnitAuthor
 	/// 我们把外壳几何整份换掉，改它们不会碰到 avatar 骨架。
 	/// </para>
 	/// </summary>
-	private static UnitMeshModel NormalizeMeshTransforms(UnitMeshModel target)
+	private static UnitMeshModel NormalizeMeshTransforms(UnitMeshModel target, bool attachToRoot)
 	{
 		var info = target.TransformInfo;
 		var matrices = info.Matrices.ToArray();
@@ -285,7 +289,7 @@ public sealed class UnitAuthor
 				continue;
 			matrices[index] = new UnitTransformMatrix([1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f]);
 			locals[index] = new UnitLocalTransform([1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f], [0f, 0f, 0f], [1f, 1f, 1f], locals[index].Padding);
-			entries[index] = new UnitTransformEntry(entries[index].Increment, checked((ushort)index));
+			entries[index] = new UnitTransformEntry(entries[index].Increment, attachToRoot ? (ushort)0 : checked((ushort)index));
 		}
 
 		return target with

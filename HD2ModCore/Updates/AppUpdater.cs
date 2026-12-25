@@ -14,7 +14,7 @@ public sealed record DownloadView(DownloadPhase Phase, string? Version = null, l
 /// <summary>界面用的当前状态快照。</summary>
 public sealed record AppUpdateView(
 	string Current, bool CanInstall, string? InstallBlockedReason, AppUpdatePrefs Prefs,
-	CheckView Check, DownloadView Download, string ReleasesUrl);
+	CheckView Check, DownloadView Download, string ReleasesUrl, bool SpeedTesting = false, bool SpeedTestFailed = false);
 
 public sealed class AppUpdaterOptions
 {
@@ -35,6 +35,9 @@ public sealed class AppUpdaterOptions
 	public TimeSpan? FirstCheckDelay { get; init; }
 	public TimeSpan? CheckInterval { get; init; }
 	public DownloadOptions? Download { get; init; }
+	/// <summary>启动时，若下载来源还是默认值，就测一次速并设为最快的来源。</summary>
+	public bool SpeedTestOnFirstRun { get; init; }
+	public TimeSpan? SpeedTestDelay { get; init; }
 }
 
 // 作用：管理器自身的更新：启动时、每天一次、按需检查 GitHub Release；有更新就给出版本与更新说明；
@@ -65,6 +68,8 @@ public sealed class AppUpdater : IDisposable
 	private DigestSource? _digestSource;
 	private CancellationTokenSource? _abort;
 	private Task? _checking;
+	private Task? _speedTesting;
+	private bool _speedTestFailed;
 	private Timer? _timer;
 	private bool _stopped;
 
@@ -113,7 +118,7 @@ public sealed class AppUpdater : IDisposable
 		lock (_gate)
 		{
 			var d = _download.Phase == DownloadPhase.None || _digestSource is null ? _download : _download with { DigestSource = _digestSource };
-			return new AppUpdateView(_o.Current, BlockedReason is null, BlockedReason, _prefs, _check, d, $"https://github.com/{_o.Repo}/releases");
+			return new AppUpdateView(_o.Current, BlockedReason is null, BlockedReason, _prefs, _check, d, $"https://github.com/{_o.Repo}/releases", _speedTesting is not null, _speedTestFailed);
 		}
 	}
 
@@ -135,6 +140,69 @@ public sealed class AppUpdater : IDisposable
 		catch (IOException) { }
 		catch (UnauthorizedAccessException) { }
 		Schedule(Max(_o.FirstCheckDelay ?? DefaultFirstDelay, _checks.Remaining(_now(), Interval)));
+		if (_o.SpeedTestOnFirstRun && _prefs.NeedsFirstSpeedTest) _ = FirstSpeedTestAsync();
+	}
+
+	private async Task FirstSpeedTestAsync()
+	{
+		try
+		{
+			await Task.Delay(_o.SpeedTestDelay ?? TimeSpan.FromSeconds(2), _lifetime.Token).ConfigureAwait(false);
+			if (_prefs.NeedsFirstSpeedTest) await SpeedTestAsync().ConfigureAwait(false);
+		}
+		catch (OperationCanceledException) { }
+	}
+
+	/// <summary>
+	/// 实测各来源的下载速度并把下载来源设为最快的：镜像最快 → 优先使用该镜像；直连最快 → 直连失败自动换镜像。
+	/// 全部失败时什么都不改也不记录（下次启动再测）。测速期间用户改了下载来源，则只记录结果。已在测速就加入它。
+	/// </summary>
+	public Task SpeedTestAsync()
+	{
+		lock (_gate)
+		{
+			if (_stopped) return Task.CompletedTask;
+			_speedTestFailed = false;
+			return _speedTesting ??= RunSpeedTestAsync();
+		}
+	}
+
+	private async Task RunSpeedTestAsync()
+	{
+		try
+		{
+			await Task.Yield();
+			Raise();
+			var before = _prefs.Network;
+			// 用当前版本自己的发布包做样本：地址固定，不需要先访问 api.github.com。
+			var url = $"https://github.com/{_o.Repo}/releases/download/v{_o.Current}/{ReleasePicker.PackageName(_o.Current, _o.Variant ?? "requires-dotnet")}";
+			var report = new SpeedTestReport(_now(), await _network.MeasureSpeedsAsync(url, _lifetime.Token).ConfigureAwait(false));
+			if (report.Fastest() is not { } best)
+			{
+				lock (_gate) _speedTestFailed = true;
+				return;
+			}
+			lock (_gate)
+			{
+				if (_stopped) return;
+				var next = _prefs with { SpeedTest = report };
+				var now = _prefs.Network;
+				if (now.Mode == before.Mode && now.MirrorId == before.MirrorId)
+					next = next with
+					{
+						DownloadSource = best.Id.Length == 0 ? DownloadSourceMode.Auto : DownloadSourceMode.Mirror,
+						MirrorId = best.Id,
+					};
+				_prefs = next.Sanitized();
+				_prefsStore.Save(_prefs);
+			}
+		}
+		catch (OperationCanceledException) { }
+		finally
+		{
+			lock (_gate) _speedTesting = null;
+			Raise();
+		}
 	}
 
 	private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
@@ -152,6 +220,8 @@ public sealed class AppUpdater : IDisposable
 				DownloadSource = source ?? _prefs.DownloadSource,
 				MirrorId = mirrorId ?? _prefs.MirrorId,
 				CustomMirror = customMirror ?? _prefs.CustomMirror,
+				// 界面控件可能把当前值原样写回来，只有真的改了才算用户自己选过。
+				SourceChosen = _prefs.SourceChosen || (source is { } s && s != _prefs.DownloadSource) || (mirrorId is not null && mirrorId != _prefs.MirrorId),
 			};
 			_prefs = next.Sanitized();
 			_prefsStore.Save(_prefs);

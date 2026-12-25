@@ -117,6 +117,7 @@ internal sealed partial class PmxReader
 	private void ReadMorphsAndDisplayFrames(PmxMaterial[] materials, List<SourceVisibilityOption> options)
 	{
 		var morphs = Count(131_072, 14);
+		var remainingDeltas = 1_000_000;
 		for (int i = 0; i < morphs; i++)
 		{
 			var name = Text(); Text(); Skip(1);
@@ -128,7 +129,22 @@ internal sealed partial class PmxReader
 				_ => throw new InvalidDataException("未知 PMX 变形类型。"),
 			};
 			var count = Count(12_000_000, stride);
-			if (type == 8) ReadVisibility(name, count, materials, options);
+			if (type == 1 && requestedMorphs?.Contains(name) == true)
+			{
+				if (count > vertexCount || count > remainingDeltas)
+					throw new InvalidDataException("PMX 顶点变形数量超限。");
+				remainingDeltas -= count;
+				var deltas = new Dictionary<int, Vec3>(count);
+				for (int j = 0; j < count; j++)
+				{
+					var index = Index(globals[2], unsigned: true);
+					if ((uint)index >= vertexCount || !deltas.TryAdd(index, Vector() * InchesPerUnit))
+						throw new InvalidDataException($"PMX 变形「{name}」顶点编号无效。");
+				}
+				if (!VertexMorphs.TryAdd(name, deltas))
+					throw new InvalidDataException($"PMX 顶点变形重名「{name}」。");
+			}
+			else if (type == 8) ReadVisibility(name, count, materials, options);
 			else Skip(count * stride);
 		}
 

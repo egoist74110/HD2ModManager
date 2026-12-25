@@ -48,6 +48,10 @@ public static class LuaAddonPatchBuilder
 	/// 缺这两个文件时游戏会在某些路径上认为补丁不完整。
 	/// </summary>
 	public static string Write(string directory, string addonId, string source)
+		=> Write(directory, addonId, source, withGpuResources: false);
+
+	// Mixed archives need a 64-byte GPU alignment on the seed type as well.
+	public static string Write(string directory, string addonId, string source, bool withGpuResources)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(directory);
 		ArgumentException.ThrowIfNullOrWhiteSpace(addonId);
@@ -57,7 +61,7 @@ public static class LuaAddonPatchBuilder
 		Directory.CreateDirectory(full);
 
 		var body = Encoding.UTF8.GetBytes(source);
-		var archive = BuildArchive(addonId, body);
+		var archive = BuildArchive(addonId, body, withGpuResources);
 		var name = $"{ArchiveId}.patch_0";
 		var path = Path.Combine(full, name);
 		File.WriteAllBytes(path, archive);
@@ -66,7 +70,7 @@ public static class LuaAddonPatchBuilder
 		return path;
 	}
 
-	private static byte[] BuildArchive(string addonId, byte[] body)
+	private static byte[] BuildArchive(string addonId, byte[] body, bool withGpuResources)
 	{
 		// 资源块 = u32 长度 + u32 版本 + 正文（版本 2 与探针一致）。
 		var resource = new byte[8 + body.Length];
@@ -86,7 +90,7 @@ public static class LuaAddonPatchBuilder
 		BinaryPrimitives.WriteUInt64LittleEndian(archive.AsSpan(72 + 8), LuaTypeId);
 		BinaryPrimitives.WriteUInt64LittleEndian(archive.AsSpan(72 + 16), 1);
 		BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(72 + 24), 16);
-		BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(72 + 28), 16);
+		BinaryPrimitives.WriteUInt32LittleEndian(archive.AsSpan(72 + 28), withGpuResources ? 64u : 16u);
 
 		// 条目记录从 104 开始。
 		var entry = HeaderLength;

@@ -19,6 +19,23 @@ public sealed class LuaAddonPackageTests
 		return dir;
 	}
 
+	[Theory]
+	[InlineData(true, 64)]
+	[InlineData(false, 16)]
+	public void LuaTypeDeclaresTheRequestedGpuAlignment(bool mixed, int alignment)
+	{
+		var root = NewTempRoot();
+		try
+		{
+			var path = LuaAddonPatchBuilder.Write(root, "mods/test/sample", "-- HD2-Addon: mods/test/sample\n", mixed);
+			Assert.Equal(alignment, BitConverter.ToInt32(File.ReadAllBytes(path), 72 + 28));
+		}
+		finally
+		{
+			Directory.Delete(root, recursive: true);
+		}
+	}
+
 	[Fact]
 	public void Physics_SourceStartsWithTheAddonMarkerOnLineOne()
 	{

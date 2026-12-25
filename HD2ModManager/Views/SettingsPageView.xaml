@@ -7,6 +7,18 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              d:DesignHeight="884.68" d:DesignWidth="800">
+    <UserControl.Resources>
+        <Style x:Key="SettingsRow" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#22808080"/>
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="Padding" Value="0,10"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+        <Style x:Key="SettingsDesc" TargetType="TextBlock" BasedOn="{StaticResource AppSupportingText}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,3,0,0"/>
+        </Style>
+    </UserControl.Resources>
     <ScrollViewer Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True">
         <StackPanel>
             <TextBlock Text="{x:Static Member=res:Strings.Home_Settings}" Style="{StaticResource AppPageTitle}" Margin="0,0,0,12"/>
@@ -15,72 +27,72 @@
 
             <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
                 <StackPanel>
-                    <TextBlock Text="通用" Style="{StaticResource AppCardTitle}"/>
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="导入 Mod 后自动加入活动配置并部署" IsChecked="{Binding AutoImportToActiveProfile, Mode=TwoWay}" Margin="0,12,0,0"/>
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="腿部重拟合（修正转换模型脚陷地）" IsChecked="{Binding LegRefit, Mode=TwoWay}" Margin="0,12,0,0"/>
-                    <TextBlock Text="只压缩腿（主要是小腿）让脚回到地面，髋以上、手、头一个顶点都不动。默认关。改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,16,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="默认导出路径" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}" Text="{Binding DefaultExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="支持相对路径和绝对路径；相对路径相对于管理器程序目录。"/>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseDefaultExportFolder_Click"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenDefaultExportFolderCommand}" Margin="8,0,0,0"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding ResetDefaultExportPathCommand}" Margin="8,0,0,0"/>
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock Text="支持相对路径和绝对路径；相对路径将按管理器程序目录解析。" Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="头部缩放比例" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <!-- LostFocus：边打边校验会在输入到一半时就把中间值写进去（"1.2" 打到 "1." 判非法）。 -->
-                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}"
-                                 Text="{Binding HeadScaleText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                 ToolTip="VPK 构建时角色头部的等比缩放比例。默认 8/7 ≈ 1.1429（现行比例）。"/>
-                        <Button Grid.Column="2" Style="{StaticResource AppSecondaryButton}" Content="重置"
-                                Command="{Binding ResetHeadScaleCommand}" Margin="8,0,0,0"/>
-                    </Grid>
-                    <TextBlock Text="{Binding HeadScaleHint}" Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
-                    <TextBlock Text="改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource AppSupportingText}" Margin="150,3,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="TextureEncodingLabel" Text="贴图编码设备" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}"
-                                  AutomationProperties.LabeledBy="{Binding ElementName=TextureEncodingLabel}"
-                                  ItemsSource="{Binding TextureEncodingOptions}" DisplayMemberPath="DisplayName"
-                                  IsSynchronizedWithCurrentItem="False" SelectedItem="{Binding SelectedTextureEncodingOption, Mode=TwoWay}"/>
-                    </Grid>
-                    <TextBlock Text="用于普通 Mod 和 IAS 的下一次贴图转换或重构建。解包、骨架重定向和打包由 CPU 处理。"
-                               Style="{StaticResource AppSupportingText}" Margin="150,5,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,16,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Margin="0,0,12,0">
-                            <TextBlock Text="故障诊断" FontWeight="SemiBold"/>
-                            <TextBlock Text="导出最近的管理器、Lua 和游戏错误信息。文件保存在本机。" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                            <TextBlock Text="{Binding DiagnosticStatus}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" VerticalAlignment="Top">
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="导出诊断包" Command="{Binding ExportDiagnosticsCommand}"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="取消" Command="{Binding CancelDiagnosticExportCommand}" Margin="0,5,0,0"
-                                    Visibility="{Binding IsExportingDiagnostics, Converter={StaticResource BoolToVis}}"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="打开所在文件夹" Command="{Binding OpenDiagnosticFolderCommand}" Margin="0,5,0,0"
-                                    Visibility="{Binding HasDiagnosticFolder, Converter={StaticResource BoolToVis}}"/>
-                        </StackPanel>
-                    </Grid>
+                    <TextBlock Text="通用" Style="{StaticResource AppCardTitle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="导入 Mod 后自动加入活动配置并部署" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox Style="{StaticResource AppToggleSwitch}" IsChecked="{Binding AutoImportToActiveProfile, Mode=TwoWay}" AutomationProperties.Name="导入 Mod 后自动加入活动配置并部署"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}" ToolTip="只压缩腿（主要是小腿）让脚回到地面，髋以上、手、头一个顶点都不动。默认关。改完之后对受影响的 Mod 点一次「重构建」才会生效。">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="腿部重拟合（修正转换模型脚陷地）" TextWrapping="Wrap"/>
+                                <TextBlock Text="只压缩腿让脚回到地面，默认关。改完需对受影响的 Mod 点「重构建」" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox Style="{StaticResource AppToggleSwitch}" IsChecked="{Binding LegRefit, Mode=TwoWay}" AutomationProperties.Name="腿部重拟合"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="头部缩放比例" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding HeadScaleHint}" Style="{StaticResource SettingsDesc}"/>
+                                <TextBlock Text="改完之后对受影响的 Mod 点一次「重构建」才会生效。" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <!-- LostFocus：边打边校验会在输入到一半时就把中间值写进去（"1.2" 打到 "1." 判非法）。 -->
+                                <TextBox Style="{StaticResource AppTextBox}" Width="110" Text="{Binding HeadScaleText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" AutomationProperties.Name="头部缩放比例"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding ResetHeadScaleCommand}" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}" ToolTip="解包、骨架重定向和打包由 CPU 处理。">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock x:Name="TextureEncodingLabel" Text="贴图编码设备" TextWrapping="Wrap"/>
+                                <TextBlock Text="用于普通 Mod 和 IAS 的下一次贴图转换或重构建" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox Style="{StaticResource AppComboBox}" Width="260"
+                                          AutomationProperties.LabeledBy="{Binding ElementName=TextureEncodingLabel}"
+                                          ItemsSource="{Binding TextureEncodingOptions}" DisplayMemberPath="DisplayName"
+                                          IsSynchronizedWithCurrentItem="False" SelectedItem="{Binding SelectedTextureEncodingOption, Mode=TwoWay}"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0" Visibility="Collapsed">
                         <TextBlock Text="Language" Width="150" VerticalAlignment="Center"/>
                         <ComboBox Style="{StaticResource AppComboBox}" Width="180" SelectedValue="{Binding Language, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" SelectedValuePath="Tag">
@@ -93,172 +105,244 @@
 
             <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
                 <StackPanel>
-                    <TextBlock Text="内置 lua" Style="{StaticResource AppCardTitle}"/>
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Margin="0,12,0,0"
-                              Content="启用管理器内置 lua 类功能"
-                              IsChecked="{Binding BuiltInLuaEnabled, Mode=TwoWay}"
-                              ToolTip="这是所有内置 Lua 功能的唯一入口。关闭后管理器不再占用游戏启动入口（boot），内置功能只能以外置补丁包形式提供。"/>
-                    <TextBlock Text="{Binding BuiltInLuaNote}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="映射模式" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}"
-                                  ItemsSource="{Binding ArmorMappingModeOptions}"
-                                  DisplayMemberPath="DisplayName" SelectedValuePath="Value"
-                                  SelectedValue="{Binding ArmorMappingMode, Mode=TwoWay}"/>
-                    </Grid>
-                    <TextBlock Text="{Binding ArmorMappingModeDescription}" Style="{StaticResource AppSupportingText}" Margin="150,8,0,0" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding ArmorMappingModeHotSwitchNote}" Style="{StaticResource AppSupportingText}" Margin="150,4,0,0" TextWrapping="Wrap"/>
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="物理模式" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}"
-                                  ItemsSource="{Binding PhysicsModeOptions}"
-                                  DisplayMemberPath="DisplayName" SelectedValuePath="Value"
-                                  SelectedValue="{Binding PhysicsMode, Mode=TwoWay}"/>
-                    </Grid>
-                    <TextBlock Text="{Binding PhysicsModeDescription}" Style="{StaticResource AppSupportingText}" Margin="150,8,0,0" TextWrapping="Wrap"/>
-                    <!--
-                        低污染模式（规划 kit-instance-mapping-deploy-plan §15.1）：靠管理器内置 Lua（Hider）按人藏掉共用部件，
-                        所以放在「内置 lua」卡里、排在映射/物理之后；总开关关着时禁用（也按关处理），下面的前置说明随映射/物理档位变化。
-                    -->
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Margin="0,18,0,0"
-                              Content="低污染模式"
-                              IsChecked="{Binding LowPollutionMode, Mode=TwoWay}"
-                              IsEnabled="{Binding BuiltInLuaEnabled}"
-                              ToolTip="把模型 Mod 的素体压缩成 2~3 个 unit（头 / 躯干+胯+腿 / 手臂；开了头身合并则头并进躯干），只映射目标护甲独有的部件，其余共用部件由 Hider 在穿这套的人身上藏掉。"/>
-                    <TextBlock Text="把模型 Mod 的素体压缩成少量 unit：头、躯干（含胯和腿）、手臂各一个；开了头身合并则头并进躯干，共两个。只映射目标护甲独有的部件，共用部件由 Hider 在穿这套的人身上藏掉，不污染别的护甲。" Style="{StaticResource AppSupportingText}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-                    <TextBlock Text="只保存设置，切换时不会做任何事。下次在护甲映射页点「应用」时生效：只会重编这次映射用到的素体，已经是最新的会跳过。" Style="{StaticResource AppSupportingText}" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                    <TextBlock Text="{Binding LowPollutionPrerequisiteNote}" Margin="0,3,0,0" TextWrapping="Wrap">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock" BasedOn="{StaticResource AppSupportingText}">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsLowPollutionPrerequisiteWarning}" Value="True">
-                                        <Setter Property="Foreground" Value="{StaticResource StatusWarning}"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
+                    <TextBlock Text="内置 lua" Style="{StaticResource AppCardTitle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}" ToolTip="这是所有内置 Lua 功能的唯一入口。关闭后管理器不再占用游戏启动入口（boot），内置功能只能以外置补丁包形式提供。">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="启用管理器内置 lua 类功能" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding BuiltInLuaNote}" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <CheckBox Style="{StaticResource AppToggleSwitch}" IsChecked="{Binding BuiltInLuaEnabled, Mode=TwoWay}" AutomationProperties.Name="启用管理器内置 lua 类功能"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Button Content="{Binding LuaSectionToggleText}" Command="{Binding ToggleLuaSectionCommand}" Style="{StaticResource AppQuietButton}" Foreground="#2F6FEB" HorizontalAlignment="Left" Margin="0,0,0,4"/>
+                    <StackPanel Visibility="{Binding IsLuaSectionOpen, Converter={StaticResource BoolToVis}}">
+                        <Border Style="{StaticResource SettingsRow}" ToolTip="把模型 Mod 的素体压缩成少量 unit：头、躯干（含胯和腿）、手臂各一个；开了头身合并则头并进躯干，共两个。只映射目标护甲独有的部件，共用部件由 Hider 在穿这套的人身上藏掉，不污染别的护甲。&#10;只保存设置，切换时不会做任何事。下次在护甲映射页点「应用」时生效：只会重编这次映射用到的素体，已经是最新的会跳过。">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="低污染模式" TextWrapping="Wrap"/>
+                                    <TextBlock Text="素体压缩成少量 unit，共用部件按人藏掉。下次在护甲映射页点「应用」时生效" Style="{StaticResource SettingsDesc}"/>
+                                    <TextBlock Text="{Binding LowPollutionPrerequisiteNote}" TextWrapping="Wrap" Margin="0,3,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource AppSupportingText}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsLowPollutionPrerequisiteWarning}" Value="True">
+                                                        <Setter Property="Foreground" Value="{StaticResource StatusWarning}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox Style="{StaticResource AppToggleSwitch}" IsChecked="{Binding LowPollutionMode, Mode=TwoWay}" AutomationProperties.Name="低污染模式" IsEnabled="{Binding BuiltInLuaEnabled}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsRow}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="映射模式" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding ArmorMappingModeDescription}" Style="{StaticResource SettingsDesc}"/>
+                                    <TextBlock Text="{Binding ArmorMappingModeHotSwitchNote}" Style="{StaticResource SettingsDesc}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ComboBox Style="{StaticResource AppComboBox}" Width="200" AutomationProperties.Name="映射模式" ItemsSource="{Binding ArmorMappingModeOptions}" DisplayMemberPath="DisplayName" SelectedValuePath="Value" SelectedValue="{Binding ArmorMappingMode, Mode=TwoWay}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsRow}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="物理模式" TextWrapping="Wrap"/>
+                                    <TextBlock Text="{Binding PhysicsModeDescription}" Style="{StaticResource SettingsDesc}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ComboBox Style="{StaticResource AppComboBox}" Width="200" AutomationProperties.Name="物理模式" ItemsSource="{Binding PhysicsModeOptions}" DisplayMemberPath="DisplayName" SelectedValuePath="Value" SelectedValue="{Binding PhysicsMode, Mode=TwoWay}"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
+                <StackPanel>
+                    <TextBlock Text="目录" Style="{StaticResource AppCardTitle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <TextBlock Text="游戏目录"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseGameDataFolder_Click" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenGameDataFolderCommand}" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding DetectGameDataFolderCommand}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBox Style="{StaticResource AppTextBox}" Text="{Binding GameDataFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="游戏目录"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <TextBlock Text="Mod 库目录"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseModFolder_Click" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenModFolderCommand}" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding ResetModFolderCommand}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBox Style="{StaticResource AppTextBox}" Text="{Binding ModLibraryFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Mod 库目录"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <TextBlock Text="默认导出路径"/>
+                            <DockPanel Margin="0,6,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseDefaultExportFolder_Click" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenDefaultExportFolderCommand}" Margin="8,0,0,0"/>
+                                    <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding ResetDefaultExportPathCommand}" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBox Style="{StaticResource AppTextBox}" Text="{Binding DefaultExportPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="默认导出路径" ToolTip="支持相对路径和绝对路径；相对路径相对于管理器程序目录。"/>
+                            </DockPanel>
+                            <TextBlock Text="相对路径按管理器程序目录解析" Style="{StaticResource SettingsDesc}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
+                <StackPanel>
+                    <TextBlock Text="资产索引" Style="{StaticResource AppCardTitle}" Margin="0,0,0,8"/>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="资产索引状态："/>
+                                <TextBlock Text="{Binding AssetIndexState}" Style="{StaticResource AppStatusValue}"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding AssetIndexSummary}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <TextBlock Text="{Binding AssetIndexBuiltUtc, StringFormat=构建时间 {0}}" Style="{StaticResource SettingsDesc}"/>
+                            <TextBlock Text="{Binding AssetIndexHint}" Style="{StaticResource SettingsDesc}"/>
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button Style="{StaticResource AppPrimaryButton}" Content="建立 / 重建资产索引" Command="{Binding BuildAssetIndexCommand}" Margin="0,0,8,8"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="查看资产索引" Command="{Binding ViewGameDataIndexCommand}" Margin="0,0,8,8"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <Expander x:Name="AssetMoreExpander" Header="更多资产设置" Margin="0,6,0,0">
+                        <StackPanel Margin="0,8,0,0">
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="在线资产索引源" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBox Style="{StaticResource AppTextBox}" Width="260" Text="{Binding AssetMetadataRepository, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="在线资产索引源"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="立即检查 / 更新" Command="{Binding UpdateAssetMetadataCommand}" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="在线资产检查周期" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding AssetMetadataStatus}" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox Style="{StaticResource AppComboBox}" Width="120" SelectedValue="{Binding AssetMetadataCheckIntervalHours, Mode=TwoWay}" SelectedValuePath="Tag">
+                                    <ComboBoxItem Content="每次启动" Tag="0"/>
+                                    <ComboBoxItem Content="每 6 小时" Tag="6"/>
+                                    <ComboBoxItem Content="每 1 天" Tag="24"/>
+                                    <ComboBoxItem Content="每 7 天" Tag="168"/>
+                                </ComboBox>
+                                <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动检查" IsChecked="{Binding AutoUpdateAssetMetadata, Mode=TwoWay}" Margin="12,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingsRow}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="索引状态检测周期" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding GameDataIndexLastCheckText}" Style="{StaticResource SettingsDesc}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox Style="{StaticResource AppComboBox}" Width="120" SelectedValue="{Binding GameDataIndexCheckIntervalHours, Mode=TwoWay}" SelectedValuePath="Tag">
+                                    <ComboBoxItem Content="每次启动" Tag="0"/>
+                                    <ComboBoxItem Content="每 6 小时" Tag="6"/>
+                                    <ComboBoxItem Content="每 1 天" Tag="24"/>
+                                    <ComboBoxItem Content="每 7 天" Tag="168"/>
+                                </ComboBox>
+                                <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动检查" IsChecked="{Binding AutoCheckGameDataIndex, Mode=TwoWay}" Margin="12,0,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                            <Border Style="{StaticResource SettingsRow}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding AssetIndexCounts, StringFormat=索引内容：{0}}" Style="{StaticResource SettingsDesc}" Margin="0,0,0,8"/>
+                                    <WrapPanel>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="刷新状态" Command="{Binding RefreshAssetIndexStatusCommand}" Margin="0,0,8,8"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="Steam 校验完整性" Command="{Binding VerifyWithSteamCommand}" ToolTip="调用 Steam 校验游戏文件完整性，把被真映射改写的注册表恢复成官方版本，并重置原始备份基准。这是最后的兜底修复。" Margin="0,0,8,8"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="完全重算护甲类 Unit 部位" Command="{Binding RebuildAllUnitPartFactsCommand}" Margin="0,0,8,8"/>
+                                <Button Style="{StaticResource AppSecondaryButton}" Content="重算新增的护甲类 Unit 部位" Command="{Binding BuildMissingUnitPartFactsCommand}" Margin="0,0,8,8"/>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </Border>
 
             <Border Style="{StaticResource CardContainer}">
                 <StackPanel>
-                    <TextBlock Text="游戏与资产" Style="{StaticResource AppCardTitle}"/>
-                    <Grid Margin="0,14,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="游戏目录" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}" Text="{Binding GameDataFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseGameDataFolder_Click"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenGameDataFolderCommand}" Margin="8,0,0,0"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding DetectGameDataFolderCommand}" Margin="8,0,0,0"/>
-                        </StackPanel>
-                    </Grid>
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="Mod 库目录" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}" Text="{Binding ModLibraryFolder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0">
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Click="BrowseModFolder_Click"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="打开" Command="{Binding OpenModFolderCommand}" Margin="8,0,0,0"/>
-                            <Button Style="{StaticResource AppSecondaryButton}" Content="重置" Command="{Binding ResetModFolderCommand}" Margin="8,0,0,0"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <Separator Margin="0,18,0,14"/>
+                    <TextBlock Text="故障诊断" Style="{StaticResource AppCardTitle}" Margin="0,0,0,8"/>
                     <Grid>
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="在线资产索引源" FontWeight="SemiBold"/>
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="导出最近的管理器、Lua 和游戏错误信息。文件保存在本机。" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                            <TextBlock Text="{Binding DiagnosticStatus}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
-                        <TextBox Grid.Column="1" Style="{StaticResource AppTextBox}" Text="{Binding AssetMetadataRepository, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <Button Grid.Column="2" Style="{StaticResource AppPrimaryButton}" Content="立即检查 / 更新" Command="{Binding UpdateAssetMetadataCommand}" Margin="8,0,0,0"/>
-                    </Grid>
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="在线资产检查周期" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}" Width="120" HorizontalAlignment="Left" SelectedValue="{Binding AssetMetadataCheckIntervalHours, Mode=TwoWay}" SelectedValuePath="Tag">
-                            <ComboBoxItem Content="每次启动" Tag="0"/>
-                            <ComboBoxItem Content="每 6 小时" Tag="6"/>
-                            <ComboBoxItem Content="每 1 天" Tag="24"/>
-                            <ComboBoxItem Content="每 7 天" Tag="168"/>
-                        </ComboBox>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding AssetMetadataStatus}" Style="{StaticResource AppSupportingText}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                            <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动检查" IsChecked="{Binding AutoUpdateAssetMetadata, Mode=TwoWay}"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Top">
+                            <Button Style="{StaticResource AppSecondaryButton}" Content="导出诊断包" Command="{Binding ExportDiagnosticsCommand}"/>
+                            <Button Style="{StaticResource AppSecondaryButton}" Content="取消" Command="{Binding CancelDiagnosticExportCommand}" Margin="0,5,0,0"
+                                    Visibility="{Binding IsExportingDiagnostics, Converter={StaticResource BoolToVis}}"/>
+                            <Button Style="{StaticResource AppSecondaryButton}" Content="打开所在文件夹" Command="{Binding OpenDiagnosticFolderCommand}" Margin="0,5,0,0"
+                                    Visibility="{Binding HasDiagnosticFolder, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
                     </Grid>
-
-                    <Separator Margin="0,18,0,14"/>
-                    <TextBlock Text="Game Data 索引状态检查" FontWeight="SemiBold"/>
-                    <Grid Margin="0,10,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="150"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="索引状态检测周期" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}" Width="120" HorizontalAlignment="Left" SelectedValue="{Binding GameDataIndexCheckIntervalHours, Mode=TwoWay}" SelectedValuePath="Tag">
-                            <ComboBoxItem Content="每次启动" Tag="0"/>
-                            <ComboBoxItem Content="每 6 小时" Tag="6"/>
-                            <ComboBoxItem Content="每 1 天" Tag="24"/>
-                            <ComboBoxItem Content="每 7 天" Tag="168"/>
-                        </ComboBox>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding GameDataIndexLastCheckText}" Style="{StaticResource AppSupportingText}" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                            <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动检查" IsChecked="{Binding AutoCheckGameDataIndex, Mode=TwoWay}"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <Border Style="{StaticResource AppCard}" Padding="12" Margin="0,14,0,0">
-                        <StackPanel>
-                            <TextBlock Text="资产索引状态" Style="{StaticResource AppCardTitle}"/>
-                            <UniformGrid Columns="2" Margin="0,10,0,0">
-                                <TextBlock Text="状态" Style="{StaticResource AppSupportingText}" Margin="0,0,8,8"/>
-                                <TextBlock Text="{Binding AssetIndexState}" Style="{StaticResource AppStatusValue}" Margin="0,0,0,8"/>
-                                <TextBlock Text="摘要" Style="{StaticResource AppSupportingText}" Margin="0,0,8,8"/>
-                                <TextBlock Text="{Binding AssetIndexSummary}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                <TextBlock Text="构建时间" Style="{StaticResource AppSupportingText}" Margin="0,0,8,8"/>
-                                <TextBlock Text="{Binding AssetIndexBuiltUtc}" Margin="0,0,0,8"/>
-                                <TextBlock Text="索引内容" Style="{StaticResource AppSupportingText}" Margin="0,0,8,8"/>
-                                <TextBlock Text="{Binding AssetIndexCounts}" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                            </UniformGrid>
-                            <TextBlock Text="{Binding AssetIndexHint}" Style="{StaticResource AppSupportingText}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                <Button Style="{StaticResource AppPrimaryButton}" Content="Steam 校验完整性" Command="{Binding VerifyWithSteamCommand}"
-                                        ToolTip="调用 Steam 校验游戏文件完整性，把被真映射改写的注册表恢复成官方版本，并重置原始备份基准。这是最后的兜底修复。"/>
-                                <Button Style="{StaticResource AppPrimaryButton}" Content="建立 / 重建资产索引" Command="{Binding BuildAssetIndexCommand}" Margin="8,0,0,0"/>
-                                <Button Style="{StaticResource AppSecondaryButton}" Content="刷新状态" Command="{Binding RefreshAssetIndexStatusCommand}" Margin="8,0,0,0"/>
-                                <Button Style="{StaticResource AppSecondaryButton}" Content="查看资产索引" Command="{Binding ViewGameDataIndexCommand}" Margin="8,0,0,0"/>
-                                <Button Style="{StaticResource AppSecondaryButton}" Content="完全重算护甲类 Unit 部位" Command="{Binding RebuildAllUnitPartFactsCommand}" Margin="8,0,0,0"/>
-                                <Button Style="{StaticResource AppSecondaryButton}" Content="重算新增的护甲类 Unit 部位" Command="{Binding BuildMissingUnitPartFactsCommand}" Margin="8,0,0,0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
                 </StackPanel>
             </Border>
         </StackPanel>
