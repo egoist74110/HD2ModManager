@@ -57,13 +57,16 @@ internal static class SpeedTestProbe
                 var n = Interlocked.Increment(ref Raised);
                 var p = Updater.View().Prefs;
                 if (n <= 8 || n is 100 or 101 or 102)
-                    Log($"changed #{n} mode={p.DownloadSource} mirror='{p.MirrorId}' testing={Updater.View().SpeedTesting}{Environment.NewLine}{(n is 3 or 4 or 101 ? Environment.StackTrace : "")}");
+                    Log($"changed #{n} mode={p.DownloadSource} mirror='{p.MirrorId}' testing={Updater.View().SpeedTesting}{Environment.NewLine}{""}");
                 if (n > 2000) return; // 打断循环，让探针能结束
                 var dispatcher = Application.Current?.Dispatcher;
                 _ = dispatcher?.InvokeAsync(() => Changed?.Invoke());
             };
         }
     }
+
+    private static string Selected(Window window) => string.Join(",", VisualTree.All<System.Windows.Controls.ComboBox>(window)
+        .Where(c => c.DisplayMemberPath == "Label").Select(c => $"{c.SelectedValue}|visible={c.IsVisible}"));
 
     public static int Run(string[] args)
     {
@@ -74,6 +77,13 @@ internal static class SpeedTestProbe
         var real = args.Length > 4;
         var app = new HD2ModManager.App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"CRASH: {e.ExceptionObject}");
+        var errors = 0;
+        app.DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            if (Interlocked.Increment(ref errors) <= 2) Log($"UI Exception: {e.Exception}");
+        };
         var beat = Stopwatch.StartNew();
         long lastBeat = 0;
         new Thread(() =>
@@ -115,7 +125,7 @@ internal static class SpeedTestProbe
             vm.SpeedTestCommand.Execute(null);
             var deadline = beat.ElapsedMilliseconds + (real ? 60_000 : 6_000);
             while (beat.ElapsedMilliseconds < deadline) Wait(250);
-            Log($"RESULT click {click}: changed={host.Raised - before} maxUiGapMs={maxGap} testing={host.Updater.View().SpeedTesting}");
+            Log($"RESULT click {click}: changed={host.Raised - before} maxUiGapMs={maxGap} testing={host.Updater.View().SpeedTesting} errors={errors} mirrorBox='{Selected(window)}'");
         }
         Log("DONE");
         return 0;
