@@ -480,12 +480,14 @@ public sealed class IasModuleService(
 
     internal static string RoleDescription(IasRolePresentation info, bool converted, bool self)
     {
-        if (converted && self && info.Origin == IasDeploymentService.ReadyOrigin) return info.Origin;
-        if (converted && self && info.Origin == IasDeploymentService.LibraryExportOrigin) return "IAS 角色库导出 · 2.0 成品";
+        if (converted && self && info.Origin == IasDeploymentService.ReadyOrigin) return "直接导入的 IAS 成品";
+        if (converted && self && info.Origin == IasDeploymentService.LibraryExportOrigin) return "IAS 角色库导出的成品";
         var origin = info.Origin switch
         {
             null => "来源未记录",
             IasDeploymentService.OrdinaryOrigin => "由普通 Mod 转入",
+            // 记录值里的 2.0 指成品格式，列表里会被当成 IAS 版本号。
+            IasDeploymentService.ReadyOrigin => "IAS 成品",
             var value when value.StartsWith("IAS", StringComparison.Ordinal) => value,
             var value => $"由 {value} 转入"
         };

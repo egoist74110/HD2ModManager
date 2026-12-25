@@ -12,7 +12,7 @@ namespace HD2ModManager.ViewModels;
 public sealed class IasPageViewModel : FullWorkspacePageViewModel
 {
     private const string InstallerDownloadKey = "ias:official-installer";
-    private const string DropPrompt = "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/VRChat 模型拖到窗口任意位置";
+    private const string DropPrompt = "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/FBX/VRM/Unity 包/VRChat 模型拖到窗口任意位置";
     private static readonly IasConfirmation PhysicsConfirmation = new("关掉管理器物理？",
         "IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。以后可以在设置里重新打开。",
         "关掉物理", CancelLabel: "先不关");

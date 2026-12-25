@@ -40,7 +40,9 @@ public class IasRolePresentationTests(ITestOutputHelper output)
 	{
 		Assert.True(IasDeploymentService.HasOrdinaryModel("local model={[\"schema\"]=1,[\"rig\"]=\"legacy\",[\"model\"]={[\"id\"]=\"ordinary_0123\",[\"ordinaryReplacement\"]=true}}"u8));
 		Assert.False(IasDeploymentService.HasOrdinaryModel("local model={[\"schema\"]=1,[\"rig\"]=\"pose164\",[\"model\"]={[\"id\"]=\"ias_0123\",[\"ordinaryReplacement\"]=true}}"u8));
-		Assert.Equal("IAS 2.0 成品", IasModuleService.RoleDescription(new("role", IasDeploymentService.ReadyOrigin, null), true, true));
+		Assert.Equal("直接导入的 IAS 成品", IasModuleService.RoleDescription(new("role", IasDeploymentService.ReadyOrigin, null), true, true));
+		Assert.Equal("IAS 成品 · 首次启用时转换为 IAS 2.0", IasModuleService.RoleDescription(new("role", IasDeploymentService.ReadyOrigin, null), false, true));
+		Assert.Equal("IAS 角色库导出的成品", IasModuleService.RoleDescription(new("role", IasDeploymentService.LibraryExportOrigin, null), true, true));
 		Assert.Equal("由普通 Mod 转入 · IAS 2.0.9 模型", IasModuleService.RoleDescription(new("role", IasDeploymentService.OrdinaryOrigin, "2.0.9"), true, true));
 	}
 

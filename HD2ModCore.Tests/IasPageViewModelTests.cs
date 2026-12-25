@@ -517,7 +517,7 @@ public sealed class IasPageViewModelTests
         Assert.Equal(page.ShowIasToggle, page.CanToggleIas);
         Assert.Equal(ready, page.CanToggleCharacter);
         Assert.Equal(kind is IasStatusKind.NotInstalled or IasStatusKind.UpdateAvailable, page.ShowDownloadSource);
-        Assert.Equal(ready ? "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/VRChat 模型拖到窗口任意位置" : kind switch
+        Assert.Equal(ready ? "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/FBX/VRM/Unity 包/VRChat 模型拖到窗口任意位置" : kind switch
         {
             IasStatusKind.Checking => "正在检查 IAS 状态…",
             IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
@@ -2076,7 +2076,7 @@ public sealed class IasPageViewModelTests
         Assert.True(page.UpdateWindowDrop([AppContext.BaseDirectory]));
         Assert.Equal("松开后加入 IAS 队列", page.DropText);
         page.ClearWindowDrop();
-        Assert.Contains("GMod/PMX/GLB/VRChat", page.DropText);
+        Assert.Contains("GMod/PMX/GLB/FBX/VRM/Unity 包/VRChat", page.DropText);
         Assert.Contains("求生 VPK", page.DropText);
         await page.HandleWindowDropAsync([AppContext.BaseDirectory]);
         Assert.Equal(1, service.AddCalls);
