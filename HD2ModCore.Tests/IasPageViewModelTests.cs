@@ -523,6 +523,7 @@ public sealed class IasPageViewModelTests
             IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
             IasStatusKind.MissingMdl3 => "先把 MDL3 加进当前配置",
             IasStatusKind.NotInProfile => "先打开 IAS",
+            IasStatusKind.Error => "先重试检查 IAS 状态",
             _ => "先安装 IAS 才能添加角色"
         }, page.DropText);
     }
