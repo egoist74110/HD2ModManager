@@ -186,15 +186,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Cannot read tag '$env:GITHUB_REF_NAME'." }
           $subject = git for-each-ref '--format=%(contents:subject)' $env:GITHUB_REF
           if ($LASTEXITCODE -ne 0) { throw "Cannot read the release tag subject." }
+          # 同一版本重新打标签（移动 v* 标签）时覆盖已发布的包；版本号不变，已装这一版的用户不会收到更新提示。
+          gh release view $env:GITHUB_REF_NAME *> $null
+          $exists = $LASTEXITCODE -eq 0
           if ($tagType -eq 'tag' -and $subject -cmatch '^Publish directly: (?<title>.+)$') {
               $title = $Matches['title']
               $notes = git for-each-ref '--format=%(contents:body)' $env:GITHUB_REF
               if ($LASTEXITCODE -ne 0) { throw "Cannot read the release notes from the tag." }
               $notes = ($notes -join "`n").Trim()
               if (-not $notes) { throw "Add release notes to the annotated tag body." }
-              $notes | gh release create $env:GITHUB_REF_NAME --verify-tag --title $title --notes-file - $files
+              if ($exists) {
+                  gh release upload $env:GITHUB_REF_NAME $files --clobber
+                  if ($LASTEXITCODE -ne 0) { throw "Could not replace the files of $env:GITHUB_REF_NAME." }
+                  $notes | gh release edit $env:GITHUB_REF_NAME --title $title --notes-file -
+              } else {
+                  $notes | gh release create $env:GITHUB_REF_NAME --verify-tag --title $title --notes-file - $files
+              }
               if ($LASTEXITCODE -ne 0) { throw "Could not publish $env:GITHUB_REF_NAME." }
               'direct=true' | Add-Content -LiteralPath $env:GITHUB_OUTPUT
+          } elseif ($exists) {
+              throw "Release $env:GITHUB_REF_NAME already exists; replacing it needs a 'Publish directly:' annotated tag."
           } else {
               gh release create $env:GITHUB_REF_NAME --draft --title $env:GITHUB_REF_NAME --generate-notes $files
               if ($LASTEXITCODE -ne 0) { throw "Could not create a draft for $env:GITHUB_REF_NAME." }
