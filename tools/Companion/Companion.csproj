@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../HD2ModCore/HD2ModCore.csproj" />
+    <ProjectReference Include="../../HD2SourceMigration/HD2SourceMigration.csproj" />
+    <None Update="motion.lua;voice.lua;runtime.lua;huddle.lua;guide_targets.lua" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="EousSettings.ini;使用说明.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../HD2ModManager/ThirdParty/7zip/**/*" Link="third_party/7zip/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

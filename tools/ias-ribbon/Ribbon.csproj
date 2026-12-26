@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Standalone test harness, built separately from the xUnit suite. -->
+    <AssemblyName>HD2SourceMigration.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../HD2SourceMigration/HD2SourceMigration.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,127 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZZMI · 3D 试衣间</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#ecf0f7;background:#10141a;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;--mint:#83efcf;--muted:#a3b1c3;--border:#303944}
+header,.row,footer,nav{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header{min-height:68px;padding:12px 22px;border-bottom:1px solid var(--border);background:#171c24}
+header i{font:italic 900 15px Arial;background:var(--mint);color:#14251f;padding:6px 9px;transform:skew(-9deg)}header strong{font-size:17px;margin-right:4px}
+button,input,a{font:inherit;border:1px solid #384452;background:#242d38;color:inherit;cursor:pointer;border-radius:7px;padding:7px 12px;text-decoration:none}button:hover,a:hover{border-color:var(--mint)}button.selected{color:var(--mint);background:#1d3937;border-color:#58ae97}.primary{background:var(--mint);color:#132620;font-weight:700}.spacer{margin-left:auto}
+main{display:grid;grid-template-columns: minmax(220px,19vw) 1fr minmax(295px,24vw);height:calc(100dvh - 68px);min-height:550px}
+aside{background:#181e27;overflow:auto;scrollbar-color:#414d60 transparent;padding:18px}aside:first-child{border-right:1px solid var(--border)}aside:last-child{border-left:1px solid var(--border)}
+section{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 43%,#414c5a,#222c39 68%,#151b23)}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+nav,footer{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:98%;justify-content:center;background:#10161edb;border-radius:10px;padding:5px}nav{top:14px}nav button{background:transparent;border-color:transparent;padding:5px 9px}footer{bottom:12px;font-size:12px;color:#cdd8e6;padding:7px 14px;pointer-events:none}
+h1,h2,h3,p{margin:0}h1{font-size:23px}h2{font-size:17px}h3{font-size:14px;margin:18px 0 10px}small,.dim{color:var(--muted);font-size:12px}.accent{color:var(--mint)}#search{width:100%;margin:14px 0;cursor:text;background:#10161d}
+.opt{width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;background:transparent;border-color:transparent;margin:2px 0;text-align:left}.opt b{font-weight:500}.num{font:13px Consolas;color:var(--muted)}.opt.selected .num{color:var(--mint)}.line{border-bottom:1px solid var(--border);padding:13px 0;overflow-wrap:anywhere}.box{background:#11181f;border:1px solid var(--border);border-radius:8px;padding:12px;margin:12px 0}#status{position:absolute;top:46%;left:50%;transform:translate(-50%,-50%);background:#10161ef0;padding:12px 20px;border-radius:10px;text-align:center}#detail button{max-width:100%;overflow-wrap:anywhere}.tile{min-width:45px;min-height:42px}.warn{color:#ffcb86}details{margin-top:10px}summary{cursor:pointer}code{font-size:12px;color:var(--muted);overflow-wrap:anywhere}#count{font-size:12px}#menu{padding-top:8px}#filters button{font-size:12px;padding:5px 9px}
+@media(max-width:1050px){main{grid-template-columns:190px 1fr 265px}aside{padding:10px}header{padding:8px}nav{gap:1px}nav button{padding:4px}footer{font-size:10px}}
+@media(max-width:760px){main{display:grid;height:auto;grid-template-columns:40% 60%}section{grid-column:1/-1;grid-row:1;height:53dvh;position:sticky;top:0;z-index:1}aside{max-height:48dvh}header .dim{display:none}header button,header a{font-size:12px;padding:6px}header strong{font-size:15px}}
+</style>
+<header><i>HD2</i><strong>3D 试衣间</strong><span class="dim" id="name"></span><a class="spacer" href="index.html">规则明细</a><button id="reset">恢复默认</button><button id="load">载入搭配</button><input id="file" type="file" accept=".json" hidden><button id="save" class="primary">保存搭配 ↓</button></header>
+<main><aside><div class="row"><h2>外观选项</h2><small id="total" class="spacer"></small></div><input id="search" placeholder="查找发型、头饰、鞋子…" aria-label="查找选项"><div class="row" id="filters"><button id="all" class="selected">全部</button><button id="changes">已修改</button></div><div id="menu"></div></aside>
+<section><canvas id="view" aria-label="3D 角色"></canvas><nav><button data-camera="full">全身</button><button data-camera="face">脸部</button><button data-camera="upper">上身</button><button data-camera="legs">下身</button><button id="turn">背面</button><button id="spin">旋转</button></nav><div id="status">正在读取网格…</div><footer>拖动旋转　·　滚轮缩放　·　右键拖动平移　·　双击复位</footer></section>
+<aside><div id="detail"></div><div class="line"><span class="accent" id="count"></span><p id="info" class="dim"></p></div><details open><summary>如何导出</summary><p class="dim">保存搭配 JSON，再双击本目录 Export-IAS.cmd，选择刚保存的文件。每次生成一套固定外观。</p></details><p class="dim line">实时静态网格 · 基础色预览<br>不模拟游戏物理、表情和全部着色效果。</p></aside></main>
+<script>
+"use strict";
+const data=/*MODEL*/,doc=data.model,$=id=>document.getElementById(id),controls=doc.controls,rules=doc.rules;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const initial=Object.fromEntries(controls.map(c=>[c.id,c.default])),state={...initial},byId=Object.fromEntries(controls.map(c=>[c.id,c]));
+let current=controls[0],only=false;
+const active=r=>!r.unknown&&Object.entries(r.when).every(([k,vs])=>vs.includes(state[k]))&&(!r.cases.length||r.cases.some(row=>Object.entries(row).every(([k,v])=>state[k]===v)));
+const relevant=c=>rules.filter(r=>Object.hasOwn(r.when,c.id));
+$('name').textContent=data.name+'　/　'+doc.path.split('/').pop();
+$('total').textContent=controls.length+' 组 · '+controls.reduce((n,c)=>n+c.values.length,0)+' 档';
+function menu(){
+ const q=$('search').value.trim().toLowerCase();
+ $('menu').innerHTML=controls.filter(c=>(!only||state[c.id]!==c.default)&&(!q||[c.id,c.label,...relevant(c).map(r=>r.label)].join(' ').toLowerCase().includes(q))).map(c=>'<button class="opt '+(current===c?'selected':'')+'" data-key="'+esc(c.id)+'"><b>'+esc(c.label)+'</b><span class="num">'+(c.default!==state[c.id]?'● ':'')+state[c.id]+' ›</span></button>').join('')||'<small>暂无选项</small>';
+ $('all').classList.toggle('selected',!only);$('changes').classList.toggle('selected',only)
+}
+function ui(){
+ menu();const c=current,v=state[c.id],related=relevant(c).filter(r=>r.when[c.id].includes(v)),enabled=related.filter(active);
+ const links=c.related.map(k=>'<button data-key="'+esc(k)+'">'+esc(byId[k].label)+' · '+state[k]+'</button>').join('');
+ const reason=related.filter(r=>!active(r)).map(r=>[r,Object.entries(r.when).filter(([k,a])=>!a.includes(state[k]))]).find(([,bad])=>bad.length);
+ const effects=[...new Set(enabled.map(r=>r.texture?r.texture.split(/[\\/]/).slice(-2).join('/'):r.label))];
+ $('detail').innerHTML='<small>当前选项　/　默认 '+c.default+'</small><h1>'+esc(c.label)+'</h1><code>$'+esc(c.variable)+'</code><h3>选择档位</h3><div class="row">'+c.values.map(x=>'<button class="tile '+(x===v?'selected':'')+'" data-value="'+x+'">'+x+' '+esc(c.names[x]||'')+'</button>').join('')+'</div><div class="box">'+(effects.length?'<small class="accent">当前生效</small>'+effects.map(t=>'<p>'+esc(t)+'</p>').join(''):reason?'<span class="warn">保留当前选择</span><p>'+esc(reason[0].label)+' 需要 '+reason[1].map(([k,a])=>esc(byId[k].label)+' = '+a.join(' / ')).join(' 且 ')+'</p>':'此档无附加部件')+'</div>'+(links?'<h3>联动选项</h3><div class="row">'+links+'</div>':'')+'<h3>与默认搭配相比</h3><div class="row">'+(controls.filter(x=>x.default!==state[x.id]).map(x=>'<button data-key="'+esc(x.id)+'">'+esc(x.label)+' · '+state[x.id]+'</button>').join('')||'<small>未修改</small>')+'</div>';
+}
+function status(msg){$('status').hidden=!msg;$('status').textContent=msg}
+function fail(e){status('预览失败：'+e.message);console.error(e)}
+window.addEventListener('error',e=>{if(e.message)status(e.message)});
+const canvas=$('view'),gl=canvas.getContext('webgl2',{antialias:true,alpha:true,preserveDrawingBuffer:true});
+if(!gl)throw Error('需要 WebGL 2，请在启用硬件加速的 Chrome 或 Edge 中打开。');
+const program=gl.createProgram();
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,'#version 300 es\n'+src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
+shader(gl.VERTEX_SHADER,`layout(location=0) in vec3 p;layout(location=1) in vec3 normal;layout(location=2) in vec2 uv;
+uniform vec4 camera;uniform vec2 scale;out vec2 tex;out vec3 n;
+vec3 rotate(vec3 a){vec2 c=cos(camera.xy),s=sin(camera.xy);float x=a.x*c.x-a.y*s.x,y=a.x*s.x+a.y*c.x;return vec3(x,a.z*c.y-y*s.y,y*c.y+a.z*s.y);}
+void main(){vec3 v=rotate(p-vec3(0.,0.,camera.z));gl_Position=vec4((v.xy+vec2(camera.w,0.))*scale,v.z*.25,1.);tex=uv;n=rotate(normal);}`);
+shader(gl.FRAGMENT_SHADER,`precision highp float;in vec2 tex;in vec3 n;uniform sampler2D albedo;uniform float opacity;out vec4 frag;
+void main(){vec3 base=texture(albedo,tex).rgb;vec3 norm=length(n)>.01?normalize(n):vec3(0.,0.,-1.);
+float light=.89+.14*max(0.,dot(norm,normalize(vec3(-.35,.65,-.7))));frag=vec4(base*light,opacity);}`);
+gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+const uniform=k=>gl.getUniformLocation(program,k),camera=uniform('camera'),scale=uniform('scale'),opacity=uniform('opacity');
+const meshes=[],cache=new Map(),pending=new Map();let scene=[],serial=0,loaded=false;
+function script(name){return new Promise((res,rej)=>{let s=document.createElement('script');s.src='assets/'+name;s.onload=()=>{s.remove();res()};s.onerror=()=>rej(Error('请保留 assets 目录：'+name));document.head.append(s)})}
+function bytes(str){if(Uint8Array.fromBase64)return Uint8Array.fromBase64(str);let raw=atob(str),b=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)b[i]=raw.charCodeAt(i);return b}
+window.wardrobeMesh=m=>{
+ const vao=gl.createVertexArray();gl.bindVertexArray(vao);
+ for(let i=0;i<2;i++){let type=i?gl.ELEMENT_ARRAY_BUFFER:gl.ARRAY_BUFFER;gl.bindBuffer(type,gl.createBuffer());gl.bufferData(type,bytes(m.buffers[i]),gl.STATIC_DRAW)}
+ for(let i=0;i<3;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,i===2?2:3,gl.FLOAT,false,32,i*12)}
+ meshes.push({vao,spans:m.spans,section:m.section})
+};
+window.wardrobeTexture=(key,url)=>{const img=new Image();img.src=url;pending.get(key).image=img};
+async function texture(key){
+ if(cache.has(key))return cache.get(key);
+ if(pending.has(key))return pending.get(key).promise;
+ const task={};pending.set(key,task);
+ task.promise=(async()=>{await script(key);const img=task.image;await img.decode();const obj=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,obj);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+ cache.set(key,obj);return obj})().finally(()=>pending.delete(key));return task.promise
+}
+let yaw=0,pitch=0,center=.83,pan=0,span=2.08,rotating=false;
+function draw(){
+ const width=canvas.width,height=canvas.height;
+ gl.viewport(0,0,width,height);gl.depthMask(true);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
+ gl.uniform4f(camera,yaw,pitch,center,pan);gl.uniform2f(scale,2*height/width/span,2/span);
+ gl.disable(gl.BLEND);
+ for(const x of scene){
+  if(x.alpha<1){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)}
+  gl.uniform1f(opacity,x.alpha);gl.bindTexture(gl.TEXTURE_2D,x.tex);gl.bindVertexArray(x.vao);gl.drawElements(gl.TRIANGLES,x.n,gl.UNSIGNED_INT,x.offset*4)
+ }
+}
+async function update(){
+ ui();if(!loaded)return;
+ const ticket=++serial,mask=rules.map(active),images={},items=[];
+ for(const r of rules)if(r.slot==='diffuse'&&mask[r.index])images[r.section]=data.images[r.texture];
+ for(const m of meshes)for(const [i,offset,n,alpha] of m.spans)if(i<0||mask[i]){
+   const key=images[m.section];if(!key)throw Error('缺少基础色 '+m.section);items.push({key,offset,n,alpha,vao:m.vao})}
+ const keys=[...new Set(items.map(x=>x.key))];
+ if(keys.some(k=>!cache.has(k)))status('加载贴图…');
+ await Promise.all(keys.map(texture));if(ticket!==serial)return;
+ scene=items.map(x=>({...x,tex:cache.get(x.key)})).sort((a,b)=>b.alpha-a.alpha);
+ for(const [k,t] of cache){if(cache.size<=7)break;if(!keys.includes(k)){gl.deleteTexture(t);cache.delete(k)}}
+ draw();status('');$('count').textContent=items.length+' 组绘制　·　'+(items.reduce((s,x)=>s+x.n,0)/3).toLocaleString()+' 三角面';
+ $('info').textContent=keys.length+' 张基础色贴图　/　'+controls.filter(c=>state[c.id]!==c.default).length+' 项修改'
+}
+function frame(id){
+ const views={full:[.83,2.12],face:[1.5,.59],upper:[1.25,1.16],legs:[.48,1.28]};
+ [center,span]=views[id];span*=Math.max(1,.72*canvas.height/canvas.width);yaw=pitch=pan=0;draw()
+}
+new ResizeObserver(()=>{const d=Math.min(1.6,devicePixelRatio);canvas.width=Math.round(canvas.clientWidth*d);canvas.height=Math.round(canvas.clientHeight*d);draw()}).observe(canvas);
+canvas.oncontextmenu=e=>e.preventDefault();let drag;
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,e.button===2||e.shiftKey]};
+canvas.onpointermove=e=>{if(!drag)return;let dx=e.clientX-drag[0],dy=e.clientY-drag[1];drag[0]=e.clientX;drag[1]=e.clientY;
+ if(drag[2]){pan+=dx*span/canvas.clientHeight;center+=dy*span/canvas.clientHeight}else{yaw+=dx*.009;pitch=Math.max(-1.45,Math.min(1.45,pitch+dy*.007))}draw()};
+canvas.onlostpointercapture=()=>drag=null;canvas.ondblclick=()=>frame('full');
+canvas.onwheel=e=>{e.preventDefault();span=Math.max(.14,Math.min(5,span*Math.exp(e.deltaY*.001)));draw()};
+$('turn').onclick=()=>{yaw+=Math.PI;draw()};$('spin').onclick=()=>{rotating=!rotating;$('spin').classList.toggle('selected',rotating);if(rotating)requestAnimationFrame(spin)};
+function spin(){if(rotating){yaw+=.012;draw();requestAnimationFrame(spin)}}
+document.addEventListener('click',e=>{const d=e.target.closest('button')?.dataset;if(!d)return;
+ if(d.camera)frame(d.camera);if(d.key){current=byId[d.key];ui();$('detail').parentElement.scrollTop=0}
+ if(d.value!==undefined){state[current.id]=Number(d.value);update().catch(fail)}});
+$('all').onclick=()=>{only=false;menu()};$('changes').onclick=()=>{only=true;menu()};$('search').oninput=menu;
+$('reset').onclick=()=>{Object.assign(state,initial);only=false;$('search').value='';update().catch(fail)};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify([{path:doc.path,values:state}],null,2)],{type:'application/json'}));a.download='outfit.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
+$('load').onclick=()=>$('file').click();$('file').onchange=async e=>{try{const file=e.target.files[0];if(!file)return;if(file.size>1048576)throw Error();const row=JSON.parse(await file.text()).find(r=>r.path===doc.path);
+if(!row||controls.some(c=>!c.values.includes(row.values[c.id])&&c.default!==row.values[c.id]))throw Error();
+for(const c of controls)state[c.id]=row.values[c.id];update().catch(fail)}catch{alert('搭配与当前模型不匹配')}finally{e.target.value=''}};
+(async()=>{ui();for(const file of data.meshes){status('读取网格 '+(meshes.length+1)+' / '+data.meshes.length);await script(file)}
+ if(meshes.length!==data.meshes.length)throw Error('模型加载不完整');loaded=true;frame('full');await update()})().catch(fail)
+</script></html>
