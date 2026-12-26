@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows.Controls;
+using System.Windows.Shell;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -75,6 +77,7 @@ public sealed class IasLibraryPickerRenderTests
         try
         {
             // Modal interaction needs a live Application, before the shared host shuts down.
+            VerifyPanelTools(output);
             IasToolThemeTests.VerifyFileSelection();
             IasToolThemeTests.VerifyChoiceSearch();
             // WPF 每个 AppDomain 只允许一个 Application；两页共用同一次离屏宿主。
@@ -88,6 +91,99 @@ public sealed class IasLibraryPickerRenderTests
             typeof(System.Windows.Application).GetField("_appInstance",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?.SetValue(null, null);
         }
+    }
+
+    private static void VerifyPanelTools(string output)
+    {
+        using var fixture = new PanelFixture();
+        var window = new IasPanelSkinsWindow(fixture.Root, fixture.Root);
+        Assert.Equal(WindowStyle.None, window.WindowStyle);
+        Assert.NotNull(WindowChrome.GetWindowChrome(window));
+        window.ApplyTemplate();
+        Assert.IsType<Button>(window.Template.FindName("CloseButton", window));
+        var surface = (FrameworkElement)VisualTreeHelper.GetChild(window, 0);
+        void Capture(string name, double width, double height)
+        {
+            var size = new Size(width, height);
+            surface.Measure(size);
+            surface.Arrange(new Rect(size));
+            surface.UpdateLayout();
+            var bitmap = new RenderTargetBitmap((int)width, (int)height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(surface);
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(bitmap));
+            using var stream = File.Create(Path.Combine(output, name + ".png"));
+            png.Save(stream);
+        }
+        try
+        {
+            Capture("ias-skins", window.Width, window.Height);
+            Assert.Equal("ocean", window.SkinList.SelectedValue);
+            Assert.NotNull(window.SkinList.ItemContainerStyle);
+            Assert.True(window.ApplyButton.IsEnabled);
+            Assert.True(window.ImportButton.IsEnabled);
+            window.SkinList.SelectedValue = "default";
+            Capture("ias-skins-small", window.MinWidth, window.MinHeight);
+            window.Tabs.SelectedIndex = 1;
+            Capture("ias-settings", window.Width, window.Height);
+            Assert.True(window.SaveButton.IsEnabled);
+            Assert.NotEmpty(window.Pool.Children);
+            Assert.All(Descendants(surface).Where(c => c is ComboBox or CheckBox or Button), c =>
+                Assert.True(c.Style != null, $"缺少主题样式 {c.GetType().Name} {c.Name}"));
+            Assert.Contains(Descendants(surface), c => c is ComboBox { Tag: "panelKey" });
+            Assert.Contains(Descendants(surface), c => c is CheckBox { Tag: "deathHold" });
+            window.SettingsScroll.ScrollToBottom();
+            Capture("ias-settings-pool", window.Width, window.Height);
+            window.SettingsScroll.ScrollToTop();
+            Capture("ias-settings-small", window.MinWidth, window.MinHeight);
+        }
+        finally { window.Close(); }
+
+        var fresh = new IasPanelSkinsWindow(fixture.Root, Path.Combine(fixture.Root, "empty"), showSettings: true);
+        try
+        {
+            Assert.False(fresh.SaveButton.IsEnabled);
+            Assert.False(fresh.ApplyButton.IsEnabled);
+            Assert.Equal(Visibility.Visible, fresh.Unavailable.Visibility);
+            Assert.Equal(Visibility.Collapsed, fresh.SettingsContent.Visibility);
+            Assert.Contains("F4", fresh.SetupHint.Text);
+        }
+        finally { fresh.Close(); }
+
+        static IEnumerable<Control> Descendants(DependencyObject parent)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is Control control) yield return control;
+                foreach (var nested in Descendants(child)) yield return nested;
+            }
+        }
+    }
+
+    private sealed class PanelFixture : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("ias-panel-ui-").FullName;
+        public PanelFixture() => File.WriteAllText(Path.Combine(Root, "IAS_Patch_Appearance.cfg"), """
+            panelKey=f4
+            viewKey=f9
+            squadKey=f10
+            panelSkin=ocean
+            panelLayout=100-50-120
+            deathHold=1
+            deathCleanup=0
+            deathLimit=5
+            panelCameraLock=1
+            squadHz=30
+            squadPhysics=0
+            squadSimple=1
+            randomEnabled=1
+            randomMission=1
+            randomRespawn=0
+            @random.a=标准护甲
+            @random.b=侦察兵
+            """);
+        public void Dispose() => Directory.Delete(Root, true);
     }
 
     private static void Save(Window window, string path)

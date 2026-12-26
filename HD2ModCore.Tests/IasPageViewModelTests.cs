@@ -241,7 +241,7 @@ public sealed class IasPageViewModelTests
 
         using (var installer = new InstallerFixture { InstalledVersion = new(2, 1, 1) })
         using (var componentPage = CreatePage(new ServiceStub(IasStatusKind.Installed)
-            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true, EquipmentSocketsAvailable = true } }, installerUpdates: installer.Updates))
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, true, false) { StockAvailable = true, StockEnabled = true, SquadAvailable = true, EquipmentSocketsAvailable = true } }, installerUpdates: installer.Updates))
         {
             componentPage.EnterAsync().GetAwaiter().GetResult();
             Save("official-features-closed", "功能设置 ▾", componentPage, interact: canvas =>
@@ -250,7 +250,7 @@ public sealed class IasPageViewModelTests
                 Assert.Single(VisibleElements(canvas).OfType<Button>(), b=>b.Command==componentPage.ToggleFeaturesCommand);
             });
             componentPage.ToggleFeaturesCommand.Execute(null);
-            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化","动漫渲染"], interact: canvas =>
+            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化","动漫渲染","队友幻化","离线更新","F4 皮肤与设置"], interact: canvas =>
             {
                 var anime = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"动漫渲染"));
                 Assert.False(anime.IsChecked);
@@ -2211,6 +2211,59 @@ public sealed class IasPageViewModelTests
         Assert.False(page.FirstPersonEnabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SquadRequiresExplicitConfirmation(bool approve)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed)
+            { UsesOfficialBootstrap = true, OfficialComponents = new(null, false, false) { SquadAvailable = true } };
+        using var page = CreatePage(module, new DialogStub(approve ? false : null));
+        await page.EnterAsync();
+        Assert.True(page.ShowSquad);
+        Assert.True(page.ToggleSquadCommand.CanExecute(null));
+        await page.ToggleSquadAsync();
+        Assert.Equal(approve, page.SquadEnabled);
+        if (!approve) return;
+        await page.ToggleSquadAsync();
+        Assert.False(page.SquadEnabled);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task OfflineUpdateChecksBeforeConfirmationAndBlocksWhileRunning(bool approve, bool running)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed) { UsesOfficialBootstrap = true, GameRunning = running };
+        using var page = CreatePage(module, new DialogStub(approve ? false : null));
+        await page.EnterAsync();
+        Assert.Equal(!running, page.CanUseClientTools);
+        await page.ImportOfflineUpdateAsync("offline.zip");
+        Assert.Equal(!running, module.UpdateInspected);
+        Assert.Equal(approve && !running ? module.OfflineInfo : null, module.UpdateStarted);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleSquadCanOnlyBeDisabled(bool enabled)
+    {
+        var module = new ServiceStub(IasStatusKind.Installed)
+        {
+            UsesOfficialBootstrap = true,
+            OfficialComponents = new("请重新部署", false, false)
+                { SquadAvailable = !enabled, SquadEnabled = enabled, SquadWarning = "组件不匹配" }
+        };
+        using var page = CreatePage(module, new DialogStub(null));
+        await page.EnterAsync();
+        Assert.True(page.ShowSquad);
+        Assert.Equal("组件不匹配", page.SquadHint);
+        Assert.Equal(enabled, page.ToggleSquadCommand.CanExecute(null));
+        await page.ToggleSquadAsync();
+        Assert.False(page.SquadEnabled);
+    }
+
     [Fact]
     public async Task CurrentReleaseCanRedeployWithoutDownloadingAndManualCheckShowsResult()
     {
@@ -2488,6 +2541,29 @@ public sealed class IasPageViewModelTests
             OfficialComponents = OfficialComponents! with { StockEnabled = enabled };
             return Task.FromResult(new IasOperationResult(true, "已更新", []));
         }
+        public IasOfflineUpdate OfflineInfo { get; } = new("2.2.2", "checked");
+        public bool UpdateInspected { get; private set; }
+        public IasOfflineUpdate? UpdateStarted { get; private set; }
+        public Task<IasOfflineUpdate> InspectUpdateAsync(string file, CancellationToken token)
+        {
+            Assert.Equal("offline.zip", file);
+            UpdateInspected = true;
+            return Task.FromResult(OfflineInfo);
+        }
+        public Task StartUpdateAsync(string file, IasOfflineUpdate confirmed)
+        {
+            Assert.True(UpdateInspected);
+            Assert.Equal("offline.zip", file);
+            UpdateStarted = confirmed;
+            return Task.CompletedTask;
+        }
+
+        public Task<IasOperationResult> SetSquadAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
+        {
+            OfficialComponents = OfficialComponents! with { SquadEnabled = enabled };
+            return Task.FromResult(new IasOperationResult(true, "已更新", []));
+        }
+
         public Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct)
         {
             OfficialComponents = new(null, true, enabled);

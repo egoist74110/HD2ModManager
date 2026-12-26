@@ -650,6 +650,7 @@ public sealed partial class IasDeploymentService
 		IasFileTree.Delete(At("Runtime"));
 		IasFileTree.Delete(At("worker"));
 		IasFileTree.Delete(At("library/managed-mod.json"));
+		File.Delete(At(PanelBootstrapReceipt));
 		if (removeRoles) IasFileTree.Delete(At("library"));
 	}, captureComponents: true);
 
@@ -715,6 +716,7 @@ public sealed partial class IasDeploymentService
 		var imported = await IasTiming.MeasureAsync("导入模组库", () => tx.ImportAsync(snapshot, export, SystemLabel, SystemLabel, id, token)).ConfigureAwait(false);
 		var root = imported.Roots.Single();
 		Write(At("library/managed-mod.json"), root.Value);
+		File.Delete(At(PanelBootstrapReceipt));
 		if (!addToProfile) return imported.Snapshot;
 		var profile = RequireActive(imported.Snapshot);
 		var roles = GetRoles();

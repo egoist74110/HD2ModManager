@@ -27,6 +27,8 @@ try
 		});
 		response = new(true, adaptationWarning);
 	}
+	else if (request.Command is "export-official-bootstrap" or "inspect-official-update" or "stage-official-update")
+		response = await OfficialRoleConverter.WithClientAsync(request, client => OfficialClientTools.RunAsync(client, request));
 	else if (request.Command == "export-official-stock")
 		response = await OfficialRoleConverter.WithClientAsync(request, client =>
 		{

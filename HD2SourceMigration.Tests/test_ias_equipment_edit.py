@@ -25,6 +25,29 @@ def edit(text, **changes):
 
 
 class EquipmentEditorTests(unittest.TestCase):
+    def test_native_morph_is_preserved_during_socket_edits(self):
+        key = "a" * 32
+        channel = dict(id=key, name="眨眼", min=-1, max=1, default=0, baseline=.1, scale=.9)
+        profile = dict(controls={key:"hd2cl_morph_weight7"}, materials={1:B})
+        morph = dict(version=3, backend="native_vertex_morph_v1", native_face_preserved=True,
+                     profiles={A:profile}, channels={1:channel}, blink=key, automatic_default=True)
+
+        def script():
+            return owner().replace('["shapes"]', '["morph"]=' + encode(morph) + ',["shapes"]')
+
+        text = script()
+        added = edit(text, support=FRAME)
+        self.assertIn(encode(morph), added)
+        self.assertIn(encode(morph), edit(added, support=None))
+        for row, field, invalid in [(morph,"version",4), (morph,"blink","unknown"),
+                                    (channel,"default",2), (profile,"controls",{key:"invalid"}),
+                                    (profile,"materials",{1:B,2:B})]:
+            value = row[field]
+            row[field] = invalid
+            with self.assertRaises(ValueError):
+                edit(script(), support=FRAME)
+            row[field] = value
+
     def test_add_replace_reset(self):
         native = dict(Parent="native", Pose=None, Driver=None, Motion=None, Offsets={A:POSE})
         text = edit(owner(), support=FRAME, pistol=native)

@@ -253,6 +253,14 @@
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button Content="{Binding VersionButtonText}" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleVersionsCommand}" Margin="6,0,0,0"/>
+                        <Button Content="离线更新" Click="ImportOfflineUpdate" Style="{StaticResource AppQuietButton}"
+                                Foreground="{StaticResource StatusInfo}"
+                                IsEnabled="{Binding CanUseClientTools}" Margin="6,0,0,0"
+                                Visibility="{Binding ShowClientTools, Converter={StaticResource BoolToVis}}"/>
+                        <Button Content="F4 皮肤与设置" Click="OpenPanelTools" Style="{StaticResource AppQuietButton}"
+                                Foreground="{StaticResource StatusInfo}"
+                                IsEnabled="{Binding CanUseClientTools}" Margin="6,0,0,0"
+                                Visibility="{Binding ShowClientTools, Converter={StaticResource BoolToVis}}"/>
                         <Button Content="{Binding FeaturesLabel}" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleFeaturesCommand}"
                                 Margin="6,0,0,0" Visibility="{Binding ShowFeatures, Converter={StaticResource BoolToVis}}"/>
@@ -277,32 +285,58 @@
                     <TextBlock Text="{Binding BootstrapWarning}" Foreground="{StaticResource StatusWarning}"
                                TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
-                    <StackPanel Visibility="{Binding FeaturesOpen, Converter={StaticResource BoolToVis}}">
-                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
-                            <CheckBox Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                    <StackPanel Grid.IsSharedSizeScope="True" Visibility="{Binding FeaturesOpen, Converter={StaticResource BoolToVis}}">
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
-                            <TextBlock Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
+                            <TextBlock Grid.Column="1" Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
                                        Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </WrapPanel>
+                        </Grid>
 
-                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
-                            <CheckBox Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowSquad, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="队友幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding SquadEnabled, Mode=OneWay}" Command="{Binding ToggleSquadCommand}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding SquadHint}" Margin="12,0,0,0" Style="{StaticResource AppSupportingText}"
+                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
-                            <TextBlock Text="新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。"
+                            <TextBlock Grid.Column="1" Text="新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </WrapPanel>
-                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
-                            <CheckBox Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                        </Grid>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
-                            <TextBlock Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
+                            <TextBlock Grid.Column="1" Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </WrapPanel>
-                        <WrapPanel Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
-                            <CheckBox Content="动漫渲染" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                        </Grid>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="动漫渲染" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
-                            <TextBlock Text="新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。"
+                            <TextBlock Grid.Column="1" Text="新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </WrapPanel>
+                        </Grid>
                     </StackPanel>
                     <Grid Margin="20,8,0,0" Visibility="{Binding ShowProgress, Converter={StaticResource BoolToVis}}">
                         <Grid.ColumnDefinitions>

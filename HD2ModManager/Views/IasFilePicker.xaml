@@ -11,6 +11,8 @@
         </DockPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
             <Button x:Name="Accept" DockPanel.Dock="Right" Click="Choose" MinWidth="80" Style="{StaticResource AppPrimaryButton}"/>
+            <Button x:Name="UseCurrent" Content="选当前目录" DockPanel.Dock="Right" Click="Choose"
+                    Visibility="Collapsed" IsEnabled="{Binding IsEnabled, ElementName=Accept}" Margin="0,0,8,0"/>
             <Button Content="取消" DockPanel.Dock="Right" IsCancel="True" Margin="0,0,8,0" MinWidth="80"/>
             <TextBlock x:Name="Hint" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,8,0" Style="{StaticResource AppSupportingText}"/>
         </DockPanel>

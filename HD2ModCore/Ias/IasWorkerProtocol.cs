@@ -39,6 +39,7 @@ public sealed record IasWorkerRequest(
 	string Export, string Icon, string Version, string? Argument = null, bool Enabled = false)
 {
 	public bool IsolatedRead { get; init; }
+	public IasOfflineUpdate? ConfirmedUpdate { get; init; }
 	public IasNativeRoleInputs? NativeRole { get; init; }
 	/// <summary>用于回归对照，保持安装包内的官方模型转换器原样运行。</summary>
 	public bool DisableLegacyRoleAdaptation { get; init; }
@@ -47,6 +48,8 @@ public sealed record IasWorkerRequest(
 }
 
 public enum IasWorkerErrorKind { ReShadeConflict, OptionsRequired }
+
+public sealed record IasOfflineUpdate(string Version, string SourceDigest);
 
 public sealed record IasWorkerResponse(bool Success, string? Value = null, string? Error = null,
 	IasWorkerErrorKind? ErrorKind = null);

@@ -46,17 +46,33 @@ internal static class IasBootSource
 		var path = IasOfficialClient.GamePackage(installation);
 		if (!File.Exists(path)) return null;
 		using var zip = ZipFile.OpenRead(path);
-		return await ReadMatchingStarterAsync(zip, selectedPatch, scanner, cancellationToken).ConfigureAwait(false);
+		var starter = await ReadMatchingStarterAsync(zip, selectedPatch, scanner, cancellationToken).ConfigureAwait(false);
+		if (starter is not null || IasPanelSkins.ReadAll(installation).Count == 0) return starter;
+
+		// 带皮肤的 MDL 补丁含有官方写入的目录，必须对照同一客户端的实际导出，不能放宽字节匹配。
+		var temp = Directory.CreateTempSubdirectory("ias-mdl-");
+		try
+		{
+			var export = Path.Combine(temp.FullName, "mdl.zip");
+			var worker = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory), temp.FullName);
+			var result = await worker.RunAsync(new("export-official-bootstrap", "", installation, "", temp.FullName,
+				export, "", "", Enabled: true), cancellationToken).ConfigureAwait(false);
+			if (!result.Success) throw new InvalidDataException(result.Error ?? "无法复核 IAS 面板皮肤引导包。");
+			using var exported = ZipFile.OpenRead(export);
+			return await ReadMatchingStarterAsync(zip, selectedPatch, scanner, cancellationToken, exported).ConfigureAwait(false);
+		}
+		finally { IasFileTree.Delete(temp.FullName); }
 	}
 
 	internal static async ValueTask<string?> ReadMatchingStarterAsync(ZipArchive zip, byte[] selectedPatch,
-		AdaptationPatchTocScanner scanner, CancellationToken cancellationToken)
+		AdaptationPatchTocScanner scanner, CancellationToken cancellationToken, ZipArchive? exportedMdl = null)
 	{
 		var layout = IasBootstrapLayout.Read(zip);
+		var variants = exportedMdl is null ? layout.Mdl : IasBootstrapLayout.Read(exportedMdl).Native;
 		string? patch = null;
-		foreach (var (name, entry) in layout.Mdl)
+		foreach (var (name, entry) in variants)
 		{
-			if (entry.Length != selectedPatch.Length || !IasBootstrapLayout.IsPatch(name)) continue;
+			if (!layout.Mdl.ContainsKey(name) || entry.Length != selectedPatch.Length || !IasBootstrapLayout.IsPatch(name)) continue;
 			var mdl = await ReadPatchAsync(entry, cancellationToken).ConfigureAwait(false);
 			if (mdl is null || !mdl.AsSpan().SequenceEqual(selectedPatch)) continue;
 			if (patch is not null) return null;

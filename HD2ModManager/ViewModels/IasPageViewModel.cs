@@ -188,6 +188,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RepairGraphicsCommand = new(_ => RunOperationAsync(_service.InstallOrUpdateAsync), _ => CanWrite && IsReady && ShowGraphicsRepair);
         RedeployLoaderCommand = new(_ => RedeployLoaderAsync(), _ => CanWrite && ShowRedeploy);
         ToggleFirstPersonCommand = new(_ => ToggleFirstPersonAsync(), _ => CanToggleFirstPerson);
+        ToggleSquadCommand = new(_ => ToggleSquadAsync(), _ => CanToggleSquad);
         ToggleStockCommand = new(_ => ToggleStockAsync(), _ => CanToggleStock);
         InstallGraphicsCommand = new(_ => InstallGraphicsAsync(), _ => CanEditGraphics && (!GfxInstalled || GfxDirty));
         ToggleGfxEnabledCommand = new(_ => SetGraphicsEnabledAsync(!GfxEnabled), _ => CanEditGraphics && GfxInstalled);
@@ -229,7 +230,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ToggleVersionsCommand { get; }
     public RelayCommand ToggleFeaturesCommand { get; }
     public bool FeaturesOpen { get; private set; }
-    public bool ShowFeatures => UsesOfficialBootstrap || ShowFirstPerson || ShowStock;
+    public bool ShowFeatures => UsesOfficialBootstrap || ShowFirstPerson || ShowStock || ShowSquad;
     public string FeaturesLabel => FeaturesOpen ? "收起功能设置 ▴" : "功能设置 ▾";
     public bool CanSetAnimeRendering => UsesOfficialBootstrap && CanWrite;
     public bool AnimeRendering
@@ -251,6 +252,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand RepairGraphicsCommand { get; }
     public AsyncRelayCommand RedeployLoaderCommand { get; }
     public AsyncRelayCommand ToggleFirstPersonCommand { get; }
+    public AsyncRelayCommand ToggleSquadCommand { get; }
     public AsyncRelayCommand ToggleStockCommand { get; }
     public AsyncRelayCommand InstallGraphicsCommand { get; }
     public AsyncRelayCommand ToggleGfxEnabledCommand { get; }
@@ -312,6 +314,52 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool StockEnabled => _status.OfficialComponents?.StockEnabled == true;
     public bool ShowStock => _status.OfficialComponents?.StockAvailable == true;
     private bool CanToggleStock => CanWrite && ShowStock && (StockEnabled || (IsReady && !ShowBootstrapWarning));
+
+    public bool SquadEnabled => _status.OfficialComponents?.SquadEnabled == true;
+    public bool ShowSquad => SquadEnabled || _status.OfficialComponents?.SquadAvailable == true;
+    public string SquadHint => _status.OfficialComponents?.SquadWarning ??
+        "F10 给队友换装，仅自己可见。F4 可改键，队友物理默认关闭。";
+    private bool CanToggleSquad => CanWrite && ShowSquad && (SquadEnabled || (IsReady && !ShowBootstrapWarning));
+
+    public bool ShowClientTools => UsesOfficialBootstrap || HasOfficialClient;
+    public bool CanUseClientTools => ShowClientTools && CanWrite;
+    internal Task OpenPanelToolsAsync(Action<string, string?> show) => RunExclusiveAsync(() =>
+    {
+        var root = _service.OfficialRoot;
+        if (!Directory.Exists(root)) throw new InvalidOperationException("找不到 IAS 安装目录，请检查官方客户端。");
+        show(root, _service.GameRoot);
+        _refreshPending = true;
+        return Task.CompletedTask;
+    });
+
+    internal Task ImportOfflineUpdateAsync(string file) => RunExclusiveAsync(async () =>
+    {
+        if (!ShowClientTools) return;
+        await ExecuteOperationAsync(async (progress, ct) =>
+        {
+            progress.Report(new("正在校验 IAS 离线包", null, null, true));
+            var info = await _service.InspectUpdateAsync(file, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!_active || !_dialogs.Confirm(new($"更新到 IAS {info.Version}？",
+                "请先退出官方 IAS 客户端。官方更新助手将更新客户端文件。完成后，请重新部署 IAS 引导包并重启游戏。", "启动更新")).HasValue)
+                return new(true, "已取消离线更新。", []);
+            progress.Report(new("正在准备官方更新助手", null, null, false));
+            await _service.StartUpdateAsync(file, info);
+            return new(true, "已启动官方更新助手。请等待更新完成，再检查版本并重新部署 IAS。", []);
+        });
+    });
+
+    internal Task ToggleSquadAsync()
+    {
+        if (!CanToggleSquad) return Task.CompletedTask;
+        var enable = !SquadEnabled;
+        return RunExclusiveAsync(async () =>
+        {
+            if (enable && !_dialogs.Confirm(new("启用队友幻化？",
+                "将导入本机 IAS 队友幻化组件并部署到当前配置。请同时启用 IAS 角色。重启游戏后按 F10 给队友换装，效果仅自己可见。", "启用并部署")).HasValue) return;
+            if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetSquadAsync(enable, progress, ct));
+        });
+    }
 
     internal Task ToggleStockAsync()
     {
@@ -1603,6 +1651,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         RepairGraphicsCommand.RaiseCanExecuteChanged();
         RedeployLoaderCommand.RaiseCanExecuteChanged();
         ToggleFirstPersonCommand.RaiseCanExecuteChanged();
+        ToggleSquadCommand.RaiseCanExecuteChanged();
         ToggleStockCommand.RaiseCanExecuteChanged();
         InstallGraphicsCommand.RaiseCanExecuteChanged();
         ToggleGfxEnabledCommand.RaiseCanExecuteChanged();

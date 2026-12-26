@@ -211,6 +211,63 @@ public class IasToolThemeTests
             ((Button)cancel.Template.FindName("CloseButton", cancel)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert.False(cancel.ShowDialog());
         Assert.Empty(cancel.FileNames);
+
+        var root = Directory.CreateTempSubdirectory("ias-folder-picker-");
+        try
+        {
+            var child = root.CreateSubdirectory("子目录");
+            File.WriteAllText(Path.Combine(root.FullName, "忽略.zip"), "data");
+            foreach (var action in new[] { "current", "child", "enter", "cancel" })
+            {
+                var folder = new IasFilePicker(null, "选择文件夹", [".zip"], root.FullName, selectFolder: true)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000, ShowActivated = false
+                };
+                var poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                int ticks = 0;
+                bool entered = false;
+                poll.Tick += (_, _) =>
+                {
+                    if (++ticks > 100) { folder.Close(); return; }
+                    if (!folder.Accept.IsEnabled || folder.Entries.ItemsSource == null) return;
+                    if (!entered)
+                    {
+                        if (folder.Entries.Items.Count != 1 || folder.Entries.Items[0]?.ToString() != child.Name)
+                        {
+                            folder.Close();
+                            return;
+                        }
+                        folder.Entries.SelectedIndex = 0;
+                        if (action == "enter")
+                        {
+                            entered = true;
+                            folder.Entries.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                                PresentationSource.FromVisual(folder.Entries)!, 0, Key.Enter) { RoutedEvent = Keyboard.KeyDownEvent });
+                            return;
+                        }
+                    }
+                    poll.Stop();
+                    var button = action switch
+                    {
+                        "current" => folder.UseCurrent,
+                        "cancel" => (Button)folder.Template.FindName("CloseButton", folder),
+                        _ => folder.Accept
+                    };
+                    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                };
+                poll.Start();
+                try
+                {
+                    if (action == "cancel") Assert.False(folder.ShowDialog());
+                    else Assert.True(folder.ShowDialog());
+                }
+                finally { poll.Stop(); }
+                if (action == "cancel") Assert.Empty(folder.FileNames);
+                else Assert.Equal(action == "current" ? root.FullName : child.FullName, folder.FileName);
+                if (action == "enter") Assert.Equal(child.FullName, folder.Address.Text);
+            }
+        }
+        finally { root.Delete(recursive: true); }
     }
 }
 #endif

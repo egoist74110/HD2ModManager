@@ -874,6 +874,31 @@ public sealed class IasModuleService(
             }, []);
         }, keepErrorMessage: true);
 
+    public string? OfficialRoot => getOfficialDirectory?.Invoke();
+    public string? GameRoot => getGameRoot();
+
+    public async Task<IasOfflineUpdate> InspectUpdateAsync(string file, CancellationToken token)
+    {
+        var value = await RunOfficialUpdateAsync(file, null, token).ConfigureAwait(false);
+        return System.Text.Json.JsonSerializer.Deserialize<IasOfflineUpdate>(value ?? "") ??
+            throw new InvalidDataException("官方更新器未返回版本信息。");
+    }
+
+    public Task StartUpdateAsync(string file, IasOfflineUpdate confirmed) =>
+        RunOfficialUpdateAsync(file, confirmed, CancellationToken.None);
+
+    private async Task<string?> RunOfficialUpdateAsync(string file, IasOfflineUpdate? confirmed, CancellationToken token)
+    {
+        EnsureGameStopped();
+        var worker = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory),
+            Path.Combine(getPaths().IasDirectory, "worker"), http);
+        var command = confirmed == null ? "inspect-official-update" : "stage-official-update";
+        var response = await worker.RunAsync(new(command, "", RequireOfficialDirectory(), "", "", "", "", "", file)
+            { ConfirmedUpdate = confirmed }, token).ConfigureAwait(false);
+        if (!response.Success) throw new InvalidOperationException(response.Error ?? "官方离线更新失败。");
+        return response.Value;
+    }
+
     private string RequireOfficialDirectory()
     {
         var directory = getOfficialDirectory?.Invoke();
@@ -909,6 +934,13 @@ public sealed class IasModuleService(
             var package = enabled ? IasOfficialClient.GamePackage(RequireOfficialDirectory()) : null;
             await service.SetFirstPersonAsync(package, enabled, ct).ConfigureAwait(false);
             return new(true, enabled ? "已启用手动第一人称，进游戏按 F9 切换。" : "已在当前配置停用手动第一人称。", []);
+        }, keepErrorMessage: true);
+    public Task<IasOperationResult> SetSquadAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync("队友幻化", progress, ct, async (service, _) =>
+        {
+            var package = enabled ? IasOfficialClient.GamePackage(RequireOfficialDirectory()) : null;
+            await service.SetSquadAsync(package, enabled, ct).ConfigureAwait(false);
+            return new(true, enabled ? "已启用队友幻化，重启游戏后按 F10 选择队友。" : "已在当前配置停用队友幻化。", []);
         }, keepErrorMessage: true);
 
     public Task<IasOperationResult> InstallOfficialGraphicsAsync(bool shader, bool fog, bool cape, IProgress<IasPageProgress> progress,

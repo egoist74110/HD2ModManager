@@ -82,8 +82,8 @@ public sealed partial class IasDeploymentService
 	}
 
 	internal static bool HasMorphModel(ReadOnlySpan<byte> script) =>
-		script.IndexOf("local model="u8) >= 0 &&
-		(script.IndexOf("[\"morph\"]={"u8) >= 0 || script.IndexOf("native_vertex_morph_v1"u8) >= 0);
+		script.IndexOf("native_vertex_morph_v1"u8) >= 0 ||
+		(script.IndexOf("local model"u8) >= 0 && script.IndexOf("[\"morph\"]"u8) >= 0);
 
 	private IEnumerable<byte[]> ReadOwnerScripts(LibrarySnapshot snapshot, ModNode root, CancellationToken token)
 	{

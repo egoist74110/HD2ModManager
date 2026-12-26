@@ -1397,6 +1397,70 @@ public sealed class IasDeploymentTests
 	}
 
 	[Theory]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	public async Task PanelBootstrapTracksInputsAndInstalledPayloadWithRollback(bool nested, bool mdl)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var service = fixture.Service;
+		var client = Path.Combine(fixture.Root, "client");
+		var patch = Directory.CreateDirectory(Path.Combine(nested ? Path.Combine(client, "app") : client, "Assets", "Patch")).FullName;
+		var game = WriteBootstrap(patch);
+		var original = File.ReadAllBytes(game);
+		WriteSquad(patch, Guid.NewGuid());
+		Task Deploy() => service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(mdl), default);
+		async Task<IasOfficialComponents> Read() =>
+			await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default);
+		await Deploy();
+		var skin = Directory.CreateDirectory(Path.Combine(IasPanelSkins.Folder(client), "sample")).FullName;
+		var manifest = Path.Combine(skin, "skin.json");
+		var background = Path.Combine(skin, "background.mp4");
+		var json = JsonSerializer.Serialize(new { id = "sample", name = "A", colors = new { accent = "#ffeedd" } });
+		File.WriteAllText(manifest, json);
+		File.WriteAllBytes(background, "0000ftyp1"u8.ToArray());
+		Assert.NotNull((await Read()).BootstrapWarning);
+		await Deploy();
+		var request = Assert.Single(fixture.Worker.Requests, r => r.Command == "export-official-bootstrap");
+		Assert.Equal(client, request.Components);
+		Assert.Equal(mdl, request.Enabled);
+		Assert.Null((await Read()).BootstrapWarning);
+		Assert.Equal(original, File.ReadAllBytes(game));
+		fixture.Worker.MismatchBootstrapGuid = true;
+		await Assert.ThrowsAsync<InvalidDataException>(Deploy);
+		fixture.Worker.MismatchBootstrapGuid = false;
+		Assert.Null((await Read()).BootstrapWarning);
+		await service.SetSquadAsync(game, true, default);
+		Assert.True((await Read()).SquadEnabled);
+		var installed = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath, "9ba626afa44a3aa3.patch_0");
+		var content = File.ReadAllText(installed);
+		Assert.Equal(mdl ? "skin-mdl" : "skin-boot", content);
+		File.WriteAllText(installed, content.Replace("skin", "edit"));
+		Assert.NotNull((await Read()).BootstrapWarning);
+		File.WriteAllText(installed, content);
+		File.WriteAllBytes(background, "0000ftyp2"u8.ToArray());
+		Assert.NotNull((await Read()).BootstrapWarning);
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		File.WriteAllBytes(background, "0000ftyp1"u8.ToArray());
+		File.WriteAllText(manifest, json.Replace("#ffeedd", "#aabbcc"));
+		Assert.NotNull((await Read()).BootstrapWarning);
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(Deploy);
+		fixture.FailProfileDeploy = false;
+		File.WriteAllText(manifest, json);
+		Assert.Null((await Read()).BootstrapWarning);
+		using (var update = ZipFile.Open(game, ZipArchiveMode.Update))
+			Write(update, "9ba626afa44a3aa3.patch_0.gpu_resources", "new");
+		Assert.NotNull((await Read()).BootstrapWarning);
+		File.WriteAllBytes(game, original);
+		File.Delete(manifest);
+		Assert.NotNull((await Read()).BootstrapWarning);
+		await Deploy();
+		Assert.Null((await Read()).BootstrapWarning);
+		Assert.Equal(mdl ? "mdl-boot" : "native-boot", File.ReadAllText(installed));
+		Assert.True((await Read()).SquadEnabled);
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public async Task OfficialComponentsComparePayloadAndDetectSameSizeEdits(bool mdl)
@@ -1486,8 +1550,105 @@ public sealed class IasDeploymentTests
 		await VerifyFirstPersonAsync(fixture, game);
 	}
 
+	private static string WriteSquad(string directory, Guid guid, string archive = "1234567812345678")
+	{
+		var package = Path.Combine(directory, "Squad.zip");
+		using var zip = ZipFile.Open(package, ZipArchiveMode.Create);
+		Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = guid, Name = "Squad",
+			Options = new[] { new { Name = "Squad", Include = new[] { "Squad" }, Default = true } } }));
+		WriteEmptyPatch(zip, $"Squad/{archive}.patch_1");
+		return package;
+	}
+
 	[Fact]
-	public async Task FirstPersonRejectsAnActiveResourceCollisionWithoutChangingProfile()
+	public async Task SquadRequiresAnActiveBootstrapAndKeepsManualImports()
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var game = WriteBootstrap(fixture.Root);
+		var service = fixture.Service;
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		Assert.False((await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default)).SquadAvailable);
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		WriteSquad(fixture.Root, fixture.ManagedId);
+		var before = File.ReadAllBytes(fixture.Paths.ProfilesPath);
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		Assert.Contains("原包未覆盖", error.Message);
+		Assert.Equal(before, File.ReadAllBytes(fixture.Paths.ProfilesPath));
+		Assert.Null((await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default)).BootstrapWarning);
+	}
+
+	[Theory]
+	[InlineData("missing")]
+	[InlineData("changed")]
+	[InlineData("corrupt")]
+	public async Task SquadIsPerProfileAndClientChangesDetachWithoutDeleting(string mode)
+	{
+		using var fixture = await Fixture.CreateAsync();
+		var service = fixture.Service;
+		var game = WriteBootstrap(fixture.Root);
+		var guid = Guid.NewGuid();
+		var package = WriteSquad(fixture.Root, guid);
+		async Task<IasOfficialComponents> Read() =>
+			await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), game, default);
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		Assert.True((await Read()).SquadAvailable);
+		Assert.False((await Read()).SquadEnabled);
+		fixture.FailProfileDeploy = true;
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		Assert.Single((await service.LoadModsAsync(default)).Nodes);
+		fixture.FailProfileDeploy = false;
+		await service.SetSquadAsync(game, true, default);
+		var enabled = await ActiveEntriesAsync(fixture);
+		await service.SetSquadAsync(game, true, default);
+		Assert.Equal(enabled, await ActiveEntriesAsync(fixture));
+		Assert.True((await Read()).SquadEnabled);
+		Assert.Null((await Read()).SquadWarning);
+		var snapshot = await service.LoadModsAsync(default);
+		Assert.Equal(2, snapshot.Nodes.Count);
+		var node = Assert.Single(snapshot.Nodes.Values, n => n.Id.Value != fixture.ManagedId);
+		var root = Path.Combine(fixture.Paths.ModsDirectory, node.RelativePath);
+		var original = Directory.EnumerateFiles(root).Single(IasPackageDetector.IsPatchPayload);
+		var bytes = File.ReadAllBytes(original);
+		var active = Assert.Single(snapshot.Profiles);
+		var other = active with { Id = ProfileId.New(), Name = "Other" };
+		await new JsonModLibraryStore(fixture.Paths, allowLegacyMigration: false)
+			.SaveAsync(snapshot with { Profiles = [active, other] });
+		await service.SetSquadAsync(null, false, default);
+		Assert.False((await Read()).SquadEnabled);
+		Assert.Contains((await service.LoadModsAsync(default)).Profiles.Single(p => p.Id == other.Id).Entries,
+			e => e.NodeId == node.Id);
+		await service.SetSquadAsync(game, true, default);
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
+		Assert.All((await service.LoadModsAsync(default)).Profiles, p => Assert.Contains(p.Entries, e => e.NodeId == node.Id));
+		File.Delete(package);
+		if (mode == "changed")
+		{
+			WriteSquad(fixture.Root, guid, "1234567812345679");
+			await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		}
+		if (mode == "corrupt") File.WriteAllText(package, "broken");
+		Assert.NotNull((await Read()).SquadWarning);
+		var warnings = new List<string>();
+		await service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default, warnings);
+		Assert.Contains("队友幻化", Assert.Single(warnings));
+		Assert.All((await service.LoadModsAsync(default)).Profiles, p => Assert.DoesNotContain(p.Entries, e => e.NodeId == node.Id));
+		Assert.Equal(bytes, File.ReadAllBytes(original));
+		if (mode != "changed") return;
+		await service.SetSquadAsync(game, true, default);
+		await service.SetOfficialBootstrapEnabledAsync(false, default);
+		Assert.Empty(await ActiveEntriesAsync(fixture));
+		await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetSquadAsync(game, true, default));
+		await service.SetOfficialBootstrapEnabledAsync(true, default);
+		await service.SetSquadAsync(game, true, default);
+		await service.RemoveOfficialBootstrapAsync(default);
+		Assert.Empty(await ActiveEntriesAsync(fixture));
+		Assert.True(Directory.Exists(root));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task OfficialComponentRejectsAnActiveResourceCollisionWithoutChangingProfile(bool squad)
 	{
 		using var fixture = await Fixture.CreateAsync();
 		var game = WriteBootstrap(fixture.Root);
@@ -1503,17 +1664,57 @@ public sealed class IasDeploymentTests
 			zip.GetEntry(toc)!.Delete();
 			zip.CreateEntryFromFile(patch.TocFilePath, toc);
 		}
-		using (var zip = ZipFile.Open(Path.Combine(fixture.Root, "FirstPerson.zip"), ZipArchiveMode.Create))
+		using (var zip = ZipFile.Open(Path.Combine(fixture.Root, squad ? "Squad.zip" : "FirstPerson.zip"), ZipArchiveMode.Create))
 		{
 			Write(zip, "manifest.json", JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Camera" }));
 			zip.CreateEntryFromFile(patch.TocFilePath, "9ba626afa44a3aa3.patch_9");
 		}
 		await fixture.Service.DeployOfficialBootstrapAsync(game, (_, _, _) => Task.FromResult(false), default);
 		var before = File.ReadAllBytes(fixture.Paths.ProfilesPath);
-		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Service.SetFirstPersonAsync(game, true, default));
-		Assert.Contains("占用了第一人称组件的资源", error.Message);
+		var error = await Assert.ThrowsAsync<InvalidOperationException>(() => squad
+			? fixture.Service.SetSquadAsync(game, true, default) : fixture.Service.SetFirstPersonAsync(game, true, default));
+		Assert.Contains(squad ? "占用了队友幻化组件的资源" : "占用了第一人称组件的资源", error.Message);
 		Assert.Equal(before, File.ReadAllBytes(fixture.Paths.ProfilesPath));
 		Assert.Equal(fixture.ManagedId, Assert.Single(await ActiveEntriesAsync(fixture)));
+	}
+
+	[Fact]
+	public async Task LocalPanelExportsMatchInstalledClientAndKeepSquadAvailable()
+	{
+		if (Environment.GetEnvironmentVariable("HD2_IAS_COMPONENT_FIXTURE") is not { } game) return;
+		using var fixture = await Fixture.CreateAsync();
+		var client = Path.Combine(fixture.Root, "client");
+		var patch = Directory.CreateDirectory(Path.Combine(client, "app", "Assets", "Patch")).FullName;
+		var assets = new FileInfo(game).Directory!;
+		const string dll = "HD2综合护甲系统.dll";
+		File.Copy(Path.Combine(assets.Parent!.Parent!.FullName, dll), Path.Combine(client, "app", dll));
+		foreach (var name in new[] { "Game.zip", "Squad.zip" })
+			File.Copy(Path.Combine(assets.FullName, name), Path.Combine(patch, name));
+		var skin = Directory.CreateDirectory(Path.Combine(IasPanelSkins.Folder(client), "sample")).FullName;
+		File.WriteAllText(Path.Combine(skin, "skin.json"), """{"id":"sample","name":"Sample","colors":{"accent":"#ffeedd"}}""");
+		var package = IasOfficialClient.GamePackage(client);
+		var worker = new IasProcessWorker(IasProcessWorker.Locate(AppContext.BaseDirectory), fixture.Root);
+		fixture.Worker.BootstrapWorker = worker;
+		var service = fixture.Service;
+		foreach (var mdl in new[] { false, true })
+		{
+			await service.DeployOfficialBootstrapAsync(package, (_, _, _) => Task.FromResult(mdl), default);
+			await service.SetSquadAsync(package, true, default);
+			var status = await service.ReadOfficialComponentsAsync(await service.LoadModsAsync(default), package, default);
+			Assert.Null(status.BootstrapWarning);
+			Assert.True(status.SquadEnabled);
+		}
+		var export = Path.Combine(fixture.Root, "check.zip");
+		var result = await worker.RunAsync(new("export-official-bootstrap", "", client, "", "", export, "", "", Enabled: true), default);
+		Assert.True(result.Success, result.Error);
+		using var original = ZipFile.OpenRead(package);
+		using var current = ZipFile.OpenRead(export);
+		var installed = Path.Combine(fixture.Paths.ModsDirectory, fixture.ManagedRelativePath);
+		var matches = 0;
+		foreach (var file in Directory.EnumerateFiles(installed).Where(IasPackageDetector.IsPatchPayload))
+			if (await IasBootSource.ReadMatchingStarterAsync(original, File.ReadAllBytes(file), new(), default, current) != null)
+				matches++;
+		Assert.Equal(1, matches);
 	}
 
 	[Fact]
@@ -1540,6 +1741,14 @@ public sealed class IasDeploymentTests
 			Assert.Equal(3, (await ActiveEntriesAsync(fixture)).Length);
 			await fixture.Service.SetStockAsync(null, false, default);
 			Assert.Equal(2, (await ActiveEntriesAsync(fixture)).Length);
+			await fixture.Service.SetFirstPersonAsync(null, false, default);
+		}
+		if (File.Exists(Path.Combine(Path.GetDirectoryName(game)!, "Squad.zip")))
+		{
+			await fixture.Service.SetSquadAsync(game, true, default);
+			await fixture.Service.SetFirstPersonAsync(game, true, default);
+			Assert.Equal(3, (await ActiveEntriesAsync(fixture)).Length);
+			await fixture.Service.SetSquadAsync(null, false, default);
 			await fixture.Service.SetFirstPersonAsync(null, false, default);
 		}
 		await VerifyFirstPersonAsync(fixture, game);
@@ -3041,6 +3250,8 @@ public sealed class IasDeploymentTests
 	private sealed class FakeWorker(string runtime) : IIasWorker
 	{
 		internal string? StockPackage { get; set; }
+		internal bool MismatchBootstrapGuid { get; set; }
+		internal IIasWorker? BootstrapWorker { get; set; }
 		private readonly Guid stockId = Guid.NewGuid();
 		internal List<IasWorkerRequest> Requests { get; } = [];
 		internal bool FailRegenerate { get; set; }
@@ -3069,6 +3280,17 @@ public sealed class IasDeploymentTests
 			Requests.Add(request);
 			switch (request.Command)
 			{
+				case "export-official-bootstrap":
+					if (BootstrapWorker != null) return BootstrapWorker.RunAsync(request, cancellationToken);
+					using (var source = ZipFile.OpenRead(IasOfficialClient.GamePackage(request.Components)))
+					using (var output = ZipFile.Open(request.Export, ZipArchiveMode.Create))
+					{
+						using var manifest = new StreamReader(source.GetEntry("manifest.json")!.Open());
+						Write(output, "manifest.json", MismatchBootstrapGuid
+							? JsonSerializer.Serialize(new { Version = 1, Guid = Guid.NewGuid(), Name = "Other" }) : manifest.ReadToEnd());
+						Write(output, "9ba626afa44a3aa3.patch_0", request.Enabled ? "skin-mdl" : "skin-boot");
+					}
+					return Task.FromResult(new IasWorkerResponse(true));
 				case "export-official-stock":
 					if (StockPackage != null) File.Copy(StockPackage, request.Export);
 					else

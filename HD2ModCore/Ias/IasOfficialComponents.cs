@@ -8,6 +8,9 @@ namespace HD2ModCore.Ias;
 
 public sealed record IasOfficialComponents(string? BootstrapWarning, bool FirstPersonAvailable, bool FirstPersonEnabled)
 {
+	public bool SquadAvailable { get; init; }
+	public bool SquadEnabled { get; init; }
+	public string? SquadWarning { get; init; }
 	public bool StockAvailable { get; init; }
 	public bool EquipmentSocketsAvailable { get; init; }
 	public bool StockEnabled { get; init; }
@@ -17,8 +20,18 @@ public sealed partial class IasDeploymentService
 {
 	private const string StockLabel = "IAS 老 Mod 注入幻化";
 	private const string FirstPersonLabel = "IAS 手动第一人称";
-	private static string FirstPersonPackage(string gamePackage) =>
-		Path.Combine(Path.GetDirectoryName(gamePackage)!, "FirstPerson.zip");
+	private const string SquadLabel = "IAS 队友幻化";
+	private sealed record ZipComponent(string Label, string FileName, string Feature)
+	{
+		public string Package(string gamePackage) => Path.Combine(Path.GetDirectoryName(gamePackage)!, FileName);
+	}
+
+	private static readonly ZipComponent FirstPerson = new(FirstPersonLabel, "FirstPerson.zip", "第一人称");
+	private static readonly ZipComponent Squad = new(SquadLabel, "Squad.zip", "队友幻化");
+
+	private static HashSet<ModNodeId> ManagedComponents(LibrarySnapshot snapshot) =>
+		new[] { ManagedFirstPerson(snapshot), ManagedStock(snapshot), ManagedComponent(snapshot, SquadLabel) }
+			.OfType<ModNodeId>().ToHashSet();
 
 	private static ModNodeId? ManagedFirstPerson(LibrarySnapshot snapshot) => ManagedComponent(snapshot, FirstPersonLabel);
 	private static ModNodeId? ManagedStock(LibrarySnapshot snapshot) => ManagedComponent(snapshot, StockLabel);
@@ -47,16 +60,26 @@ public sealed partial class IasDeploymentService
 		CancellationToken token)
 	{
 		var stock = StockEnabled(snapshot);
+		var squad = ManagedComponent(snapshot, SquadLabel);
+		var squadEnabled = squad is { } id && Active(snapshot)?.Entries.Any(e => e.NodeId == id) == true;
+		var squadAvailable = gamePackage != null && File.Exists(gamePackage) && File.Exists(Squad.Package(gamePackage));
+		string? squadWarning = null;
+		if (squadEnabled && squad is { } current &&
+			(!squadAvailable || !await MatchesZipComponentAsync(snapshot, current, Squad.Package(gamePackage!), token).ConfigureAwait(false)))
+			squadWarning = "当前客户端未提供相同的队友幻化组件，请重新部署 IAS。";
 		IasOfficialComponents Status(string? warning, bool available, bool enabled) => new(warning, available, enabled)
-		{ StockEnabled = stock, StockAvailable = gamePackage != null && HasStockAssets(gamePackage) };
+		{
+			StockEnabled = stock, StockAvailable = gamePackage != null && File.Exists(gamePackage) && HasStockAssets(gamePackage),
+			SquadEnabled = squadEnabled, SquadAvailable = squadAvailable, SquadWarning = squadWarning
+		};
 		var enabled = ManagedFirstPerson(snapshot) is { } fp && Active(snapshot)?.Entries.Any(e => e.NodeId == fp) == true;
 		if (gamePackage is null || !File.Exists(gamePackage))
-			return new("未找到 IAS 客户端或引导包，请检查安装并重新部署。", false, enabled) { StockEnabled = stock };
-		var available = File.Exists(FirstPersonPackage(gamePackage));
+			return Status("未找到 IAS 客户端或引导包，请检查安装并重新部署。", false, enabled);
+		var available = File.Exists(FirstPerson.Package(gamePackage));
 		try
 		{
 			if (FindOfficialBootstrap(snapshot) is { } bootstrap &&
-				await MatchesPackageAsync(snapshot, bootstrap, gamePackage, token).ConfigureAwait(false))
+				await MatchesBootstrapAsync(snapshot, bootstrap, gamePackage, token).ConfigureAwait(false))
 				return Status(null, available, enabled) with
 				{
 					EquipmentSocketsAvailable = SupportsEquipmentSockets(snapshot, gamePackage)
@@ -157,11 +180,27 @@ public sealed partial class IasDeploymentService
 		return false;
 	}
 
+	private async Task<bool> MatchesZipComponentAsync(LibrarySnapshot snapshot, ModNodeId id, string package, CancellationToken token)
+	{
+		try
+		{
+			return File.Exists(package) && await MatchesPackageAsync(snapshot, id, package, token).ConfigureAwait(false);
+		}
+		catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+		{
+			IasTiming.Diagnostic($"无法核对官方组件 {Path.GetFileName(package)}：{error.Message}");
+			return false;
+		}
+	}
+
+	public Task SetSquadAsync(string? gamePackage, bool enabled, CancellationToken token) =>
+		SetComponentAsync(gamePackage, enabled, Squad, token);
+
 	public Task SetFirstPersonAsync(string? gamePackage, bool enabled, CancellationToken token) =>
-		SetComponentAsync(gamePackage, enabled, false, token);
+		SetComponentAsync(gamePackage, enabled, FirstPerson, token);
 
 	public Task SetStockAsync(string? gamePackage, bool enabled, CancellationToken token) =>
-		SetComponentAsync(gamePackage, enabled, true, token);
+		SetComponentAsync(gamePackage, enabled, null, token);
 
 	private async Task<string> ExportStockAsync(string gamePackage, string work, CancellationToken token)
 	{
@@ -172,11 +211,11 @@ public sealed partial class IasDeploymentService
 		return package;
 	}
 
-	private Task SetComponentAsync(string? gamePackage, bool enabled, bool stock, CancellationToken token) =>
+	private Task SetComponentAsync(string? gamePackage, bool enabled, ZipComponent? component, CancellationToken token) =>
 		ChangeAsync(async (tx, snapshot) =>
 		{
 			var profile = RequireActive(snapshot);
-			var label = stock ? StockLabel : FirstPersonLabel;
+			var label = component?.Label ?? StockLabel;
 			var previous = ManagedComponent(snapshot, label);
 			var entries = profile.Entries.Select(e => e.NodeId).Where(id => id != previous).ToArray();
 			if (!enabled) return (SetEntries(snapshot, profile, entries), true);
@@ -184,10 +223,10 @@ public sealed partial class IasDeploymentService
 				throw new InvalidOperationException("请先在当前配置启用 IAS。");
 			var status = await ReadOfficialComponentsAsync(snapshot, gamePackage, token).ConfigureAwait(false);
 			if (status.BootstrapWarning is { } warning) throw new InvalidOperationException(warning);
-			if (!(stock ? status.StockAvailable : status.FirstPersonAvailable))
+			if (component is null ? !status.StockAvailable : !File.Exists(component.Package(gamePackage)))
 				throw new InvalidOperationException($"当前客户端未提供{label}组件。");
-			var package = stock ? await ExportStockAsync(gamePackage, tx.Work, token).ConfigureAwait(false)
-				: FirstPersonPackage(gamePackage);
+			var package = component is null ? await ExportStockAsync(gamePackage, tx.Work, token).ConfigureAwait(false)
+				: component.Package(gamePackage);
 			var target = Path.Combine(tx.Work, "component");
 			var id = UnpackOfficialBootstrap(package, target, false, token);
 			if (previous is { } old && (!Guid.TryParse(snapshot.Nodes[old].Metadata.SourcePackageGuid, out var source) ||
@@ -196,10 +235,12 @@ public sealed partial class IasDeploymentService
 			if (snapshot.Nodes.Values.Any(n => n.Id != previous && (n.Id == id ||
 				Guid.TryParse(n.Metadata.SourcePackageGuid, out var guid) && guid == id.Value)))
 				throw new InvalidOperationException($"库中已有手动导入的{label}组件，请先在模组库检查，原包未覆盖。");
-			await CheckComponentConflictsAsync(snapshot, profile, previous, target, stock ? "注入幻化" : "第一人称", token).ConfigureAwait(false);
+			await CheckComponentConflictsAsync(snapshot, profile, previous, target, component?.Feature ?? "注入幻化", token).ConfigureAwait(false);
 			if (previous is { } existing && await MatchesPackageAsync(snapshot, existing, package, token)
 				.ConfigureAwait(false))
 				return (SetEntries(snapshot, profile, entries.Append(existing)), true);
+			if (previous is { } shared && snapshot.Profiles.Any(p => p.Id != profile.Id && p.Entries.Any(e => e.NodeId == shared)))
+				throw new InvalidOperationException($"其他配置仍在使用不同的{label}组件，请先重新部署 IAS。");
 			var imported = await tx.ImportAsync(snapshot, target, label, $"{label} {id.Value:N}", previous?.Value, token)
 				.ConfigureAwait(false);
 			if (imported.All.Length != 1 || ManagedComponent(imported.Snapshot, label) != imported.Roots.Single())

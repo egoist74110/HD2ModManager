@@ -15,6 +15,7 @@ public partial class IasFilePicker : Window
 
     private readonly string[] extensions;
     private readonly bool saving;
+    private readonly bool selectFolder;
     private readonly string instruction;
     private string directory;
     private int request;
@@ -22,7 +23,7 @@ public partial class IasFilePicker : Window
     internal string FileName => FileNames[0];
 
     internal IasFilePicker(Window? owner, string title, string[] extensions, string? start = null,
-        bool multiple = false, string? saveAs = null)
+        bool multiple = false, string? saveAs = null, bool selectFolder = false)
     {
         Themes.IasTools.Apply(this);
         InitializeComponent();
@@ -30,12 +31,14 @@ public partial class IasFilePicker : Window
         if (owner is { IsLoaded: true }) Owner = owner;
         else WindowStartupLocation = WindowStartupLocation.CenterScreen;
         this.extensions = extensions;
-        saving = saveAs != null;
+        this.selectFolder = selectFolder;
+        saving = !selectFolder && saveAs != null;
         OutputName.Visibility = saving ? Visibility.Visible : Visibility.Collapsed;
         OutputName.Text = saveAs ?? "";
-        Accept.Content = saving ? "保存" : "打开";
-        Entries.SelectionMode = multiple ? SelectionMode.Extended : SelectionMode.Single;
-        instruction = string.Join("、", extensions) + (multiple ? "  ·  按 Ctrl 或 Shift 多选" : "");
+        Accept.Content = selectFolder ? "选当前目录" : saving ? "保存" : "打开";
+        Entries.SelectionMode = !selectFolder && multiple ? SelectionMode.Extended : SelectionMode.Single;
+        instruction = selectFolder ? "双击或按 Enter 进入目录，Ctrl + Enter 确认选择。" :
+            string.Join("、", extensions) + (multiple ? "  ·  按 Ctrl 或 Shift 多选" : "");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         directory = !string.IsNullOrWhiteSpace(start) && Directory.Exists(start) ? Path.GetFullPath(start) : home;
         Address.Text = directory;
@@ -68,9 +71,9 @@ public partial class IasFilePicker : Window
             var target = Path.GetFullPath(path.Trim().Trim('"'), directory);
             var files = await Task.Run(() =>
             {
-                var folder = File.Exists(target) ? Path.GetDirectoryName(target)! : target;
+                var folder = !selectFolder && File.Exists(target) ? Path.GetDirectoryName(target)! : target;
                 var items = new DirectoryInfo(folder).EnumerateFileSystemInfos()
-                    .Where(item => item is DirectoryInfo || Matches(item.Name))
+                    .Where(item => item is DirectoryInfo || (!selectFolder && Matches(item.Name)))
                     .Select(item => new Entry(item.Name, item.FullName, item is DirectoryInfo))
                     .OrderByDescending(item => item.Folder).ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
                 return (folder, items);
@@ -110,6 +113,12 @@ public partial class IasFilePicker : Window
 
     private void SelectEntry(object sender, SelectionChangedEventArgs e)
     {
+        if (selectFolder)
+        {
+            var selected = Entries.SelectedItem is Entry;
+            UseCurrent.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            Accept.Content = selected ? "选中此文件夹" : "选当前目录";
+        }
         if (saving && Entries.SelectedItem is Entry { Folder: false } item) OutputName.Text = item.Name;
         Hint.Text = Entries.SelectedItems.Count > 1 ? $"已选择 {Entries.SelectedItems.Count} 项" : instruction;
     }
@@ -118,7 +127,7 @@ public partial class IasFilePicker : Window
     {
         if (e.Key != Key.Enter || !Accept.IsEnabled) return;
         e.Handled = true;
-        Choose(sender, e);
+        Choose(selectFolder && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? Accept : sender, e);
     }
 
     private void OpenEntry(object sender, MouseButtonEventArgs e)
@@ -141,6 +150,14 @@ public partial class IasFilePicker : Window
     {
         if (Address.Text != directory) { Navigate(Address.Text); return; }
         var selected = Entries.SelectedItems.Cast<Entry>().ToArray();
+        if (selectFolder && (sender == Accept || sender == UseCurrent || selected.Length == 0))
+        {
+            var path = sender == UseCurrent || selected.Length == 0 ? directory : selected[0].Path;
+            if (!Directory.Exists(path)) { Hint.Text = "请选择有效文件夹。"; return; }
+            FileNames = [path];
+            DialogResult = true;
+            return;
+        }
         if (selected is [{ Folder: true } folder] && sender != OutputName) { Navigate(folder.Path); return; }
         if (saving)
         {

@@ -47,7 +47,13 @@ public interface IIasModuleService
     Task<IasOperationResult> SetStockAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         throw new NotSupportedException();
     Task<IasPageStatus> GetStatusAsync(CancellationToken ct);
+    string? OfficialRoot => null;
+    string? GameRoot => null;
+    Task<IasOfflineUpdate> InspectUpdateAsync(string file, CancellationToken token) => throw new NotSupportedException();
+    Task StartUpdateAsync(string file, IasOfflineUpdate confirmed) => throw new NotSupportedException();
     Task<IasOperationResult> SetFirstPersonAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
+    Task<IasOperationResult> SetSquadAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
         throw new NotSupportedException();
     Task<IReadOnlyList<IasCharacterInfo>> GetCharactersAsync(CancellationToken ct);
     Task<IReadOnlyList<IasLibraryCandidate>> GetConvertibleLibraryModsAsync(CancellationToken ct);

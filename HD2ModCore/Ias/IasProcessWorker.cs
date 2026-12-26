@@ -55,7 +55,8 @@ public sealed class IasProcessWorker(string sourceDirectory, string workerDirect
 		var sourceExe = Path.Combine(sourceDirectory, "HD2IasWorker.exe");
 		if (!File.Exists(sourceExe)) throw new FileNotFoundException("未找到 IAS 部署 worker。", sourceExe);
 		var copy = Stopwatch.StartNew();
-		var usesOfficialClient = request.Command is "convert-official-role" or "inspect-official-inputs" or "official-graphics-pack" or "export-official-stock";
+		var usesOfficialClient = request.Command is "convert-official-role" or "inspect-official-inputs" or "official-graphics-pack" or "export-official-stock"
+			or "export-official-bootstrap" or "inspect-official-update" or "stage-official-update";
 		var readOnly = usesOfficialClient || request.Command == "archive-occupancy" && request.Argument == "*" ||
 			request.IsolatedRead && request.Command is "companion-archives" or "retarget-patch-keys";
 		var destination = readOnly ? start.Environment["TEMP"]! : workerDirectory;

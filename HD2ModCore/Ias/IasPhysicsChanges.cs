@@ -114,14 +114,19 @@ public sealed partial class IasDeploymentService
 			var files = PhysicsFiles(snapshot, role.Mod, ct);
 			if (role.Mod.Id.Value != expected.Product || PhysicsRevision(files) != expected.Revision)
 				throw new InvalidOperationException("角色已变化，请重新打开模型编辑器。");
+			var guarded = writer;
 			if (writer != null && ReadOwnerScripts(snapshot, role.Mod, ct).Any(script => HasMorphModel(script)))
-				throw new InvalidOperationException("该角色带有形态键，当前编辑器无法验证表情绑定。已取消保存，原角色未修改。");
+				guarded = async (patches, stage, token) =>
+				{
+					var outputs = await writer(patches, stage, token).ConfigureAwait(false);
+					return await IasMorphGuard.VerifySocketsAsync(patches, outputs, stage, token).ConfigureAwait(false);
+				};
 			if (copyName is not null)
 			{
-				ArgumentNullException.ThrowIfNull(writer);
+				ArgumentNullException.ThrowIfNull(guarded);
 				ArgumentException.ThrowIfNullOrWhiteSpace(copyName);
 				var stage = Directory.CreateDirectory(Path.Combine(tx.Work, "editor")).FullName;
-				var changes = await writer(PhysicsTocs(files), stage, ct).ConfigureAwait(false);
+				var changes = await guarded(PhysicsTocs(files), stage, ct).ConfigureAwait(false);
 				var archive = await new ModExporter(_paths).ExportModelCopyAsync(role.Mod.Id, snapshot, tx.Export, changes, ct)
 					.ConfigureAwait(false);
 				var copy = await tx.ImportAsync(snapshot, archive, copyName, OfficialRoleTag.TrimEnd(), null, ct,
@@ -131,7 +136,7 @@ public sealed partial class IasDeploymentService
 				return (copy.Snapshot, false);
 			}
 			var next = await StagePhysicsAsync(tx, snapshot, expected.Source, files,
-				writer == null ? IasPhysicsEdit.Restore : IasPhysicsEdit.Apply, writer, false, ct, modelEdit:true, hair:hair).ConfigureAwait(false);
+				guarded == null ? IasPhysicsEdit.Restore : IasPhysicsEdit.Apply, guarded, false, ct, modelEdit:true, hair:hair).ConfigureAwait(false);
 			return (next, role.Enabled);
 		}, ct, captureRuntime:false);
 

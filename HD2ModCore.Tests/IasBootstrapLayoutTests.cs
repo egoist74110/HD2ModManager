@@ -37,6 +37,14 @@ public sealed class IasBootstrapLayoutTests
 		Assert.Same(layout.Mdl["a.patch_3"], layout.Select(true)["a.patch_3"]);
 		Assert.Equal(Starter, await IasBootSource.ReadMatchingStarterAsync(archive, [1, 2], new(), default));
 		Assert.Null(await IasBootSource.ReadMatchingStarterAsync(archive, [2, 1], new(), default));
+		using var exportData = new MemoryStream();
+		using var export = new ZipArchive(exportData, ZipArchiveMode.Update);
+		Write(export, "a.patch_3", [8, 9]);
+		Write(export, "b.patch_0", [7]);
+		using var skinned = OpenSnapshot(export);
+		Assert.Equal(Starter, await IasBootSource.ReadMatchingStarterAsync(archive, [8, 9], new(), default, skinned));
+		Assert.Null(await IasBootSource.ReadMatchingStarterAsync(archive, [7], new(), default, skinned));
+		Assert.Null(await IasBootSource.ReadMatchingStarterAsync(archive, [8, 0], new(), default, skinned));
 		Write(zip, "MDL/" + prefix + "b.patch_0", [1, 2]);
 		using var ambiguous = OpenSnapshot(zip);
 		Assert.Null(await IasBootSource.ReadMatchingStarterAsync(ambiguous, [1, 2], new(), default));

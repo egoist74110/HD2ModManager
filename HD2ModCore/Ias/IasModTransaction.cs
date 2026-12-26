@@ -334,7 +334,11 @@ internal sealed class IasModTransaction : IDisposable
 		_runtimeCaptured = true;
 	}
 
-	internal void CaptureManagedModRegistration() => Capture("library/managed-mod.json");
+	internal void CaptureManagedModRegistration()
+	{
+		Capture("library/managed-mod.json");
+		Capture(IasDeploymentService.PanelBootstrapReceipt);
+	}
 
 	internal string StagedDirectory(ModNode node) =>
 		_writes.GetValueOrDefault(ModPath(node.RelativePath)) ?? throw new InvalidOperationException("缺少暂存的 IAS 角色。");
