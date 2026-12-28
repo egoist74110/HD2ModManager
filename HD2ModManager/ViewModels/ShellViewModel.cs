@@ -17,6 +17,7 @@ using HD2ModManager.Controls.Actions;
 using HD2ModManager.Enums;
 using HD2ModManager.Services;
 using HD2ModManager.Services.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -235,8 +236,8 @@ namespace HD2ModManager.ViewModels
         public BottomBarCoordinator BottomBar => _bottomBar;
         public bool HasSelection => _selection.HasSelection;
         public string SelectionSummary => _selection.Summary;
-        public string SelectionPrimaryText => string.Equals(_selection.Scope, "Profile", StringComparison.OrdinalIgnoreCase) ? "移除" : "加入配置";
-        public string SelectionDeleteText => string.Equals(_selection.Scope, "Profile", StringComparison.OrdinalIgnoreCase) ? "移除" : "删除";
+        public string SelectionPrimaryText => string.Equals(_selection.Scope, "Profile", StringComparison.OrdinalIgnoreCase) ? L.T("移除") : L.T("加入配置");
+        public string SelectionDeleteText => string.Equals(_selection.Scope, "Profile", StringComparison.OrdinalIgnoreCase) ? L.T("移除") : L.T("删除");
 
         public ShellViewModel()
         {
@@ -452,7 +453,7 @@ namespace HD2ModManager.ViewModels
                 if (!SettingsService.IsGameDataFolderValid())
                 {
                     _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
-                        _notificationService.Show("游戏目录不正确或尚未设置。请在设置页点击“重置”按钮，让程序自动查找游戏目录。", NotificationLevel.Warning, TimeSpan.FromSeconds(10)));
+                        _notificationService.Show(L.T("游戏目录不正确或尚未设置。请在设置页点击“重置”按钮，让程序自动查找游戏目录。"), NotificationLevel.Warning, TimeSpan.FromSeconds(10)));
                 }
                 await _libraryService.LoadAsync(buildDerivedData: false, cancellationToken).ConfigureAwait(false);
 				LogStartupCheckpoint("库快照加载", startupClock);
@@ -460,7 +461,7 @@ namespace HD2ModManager.ViewModels
 				LogStartupCheckpoint("配置加载", startupClock);
                 if (_profileService.Profiles.Count == 0)
                 {
-                    const string defaultProfileName = "配置文件（放在这边的mod才会启用）";
+                    var defaultProfileName = L.T("配置文件（放在这边的mod才会启用）");
                     if (string.IsNullOrWhiteSpace(SettingsService.GetGameDataFolder()))
                         SettingsService.TryDetectAndSetGameDataFolder();
                     await _profileService.CreateNewAsync(defaultProfileName, cancellationToken).ConfigureAwait(false);
@@ -482,7 +483,7 @@ namespace HD2ModManager.ViewModels
             {
                 LogService.Error($"启动模组库元数据加载失败：{exception}");
                 _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
-                    _notificationService.Show("已启动，但模组库元数据加载失败；可在库页刷新后重试。", NotificationLevel.Warning, TimeSpan.FromSeconds(8)));
+                    _notificationService.Show(L.T("已启动，但模组库元数据加载失败；可在库页刷新后重试。"), NotificationLevel.Warning, TimeSpan.FromSeconds(8)));
             }
             finally
             {
@@ -529,7 +530,7 @@ namespace HD2ModManager.ViewModels
             catch (Exception exception)
             {
                 LogService.Error($"Stable library projection restore failed: {exception}");
-                _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() => _notificationService.Show("已启动，但稳定资产事实恢复失败；可在库页刷新后重试。", NotificationLevel.Warning, TimeSpan.FromSeconds(8)));
+                _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() => _notificationService.Show(L.T("已启动，但稳定资产事实恢复失败；可在库页刷新后重试。"), NotificationLevel.Warning, TimeSpan.FromSeconds(8)));
             }
         }
 
@@ -545,15 +546,15 @@ namespace HD2ModManager.ViewModels
 
             var task = _backgroundTasks.Enqueue(
                 BackgroundTaskKind.BuildAssetIndex,
-                "检查游戏资产索引",
+                L.T("检查游戏资产索引"),
                 gameData,
-                origin: "启动维护",
-                userVisibleReason: "按设置的周期比较 Game Data 与现有资产索引。",
-                suggestedAction: "若检测到过期，请在“设置与资产”中明确启动索引重建。");
+                origin: L.T("启动维护"),
+                userVisibleReason: L.T("按设置的周期比较 Game Data 与现有资产索引。"),
+                suggestedAction: L.T("若检测到过期，请在“设置与资产”中明确启动索引重建。"));
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                task.MarkRunning("正在检查索引指纹");
+                task.MarkRunning(L.T("正在检查索引指纹"));
                 using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(task.CancellationToken, cancellationToken);
                 var archiveHashes = await CoreServices.CreateFileSystemArchiveHashesProvider(paths)
                     .GetArchiveHashesJsonAsync(linkedCancellation.Token).ConfigureAwait(false);
@@ -566,8 +567,8 @@ namespace HD2ModManager.ViewModels
                     return;
                 }
 
-                task.UpdateStage("索引缺失或已过期");
-                task.SetSuggestedAction("请在“设置与资产”中明确启动“建立 / 重建资产索引”。");
+                task.UpdateStage(L.T("索引缺失或已过期"));
+                task.SetSuggestedAction(L.T("请在“设置与资产”中明确启动“建立 / 重建资产索引”。"));
                 task.MarkCompleted();
             }
             catch (OperationCanceledException)
@@ -997,7 +998,7 @@ namespace HD2ModManager.ViewModels
             if (!_libraryService.Snapshot.Nodes.TryGetValue(rootNodeId, out var node))
             {
                 LogService.Warn($"导出失败：库里找不到 Mod '{modName}'（{modId}）。");
-                _notificationService.Show($"导出失败：库里找不到“{modName}”。", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+                _notificationService.Show(L.F($"导出失败：库里找不到“{modName}”。"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
                 return;
             }
 
@@ -1190,7 +1191,7 @@ namespace HD2ModManager.ViewModels
                     using var diagnostic = DiagnosticOperations.Begin(DiagnosticAction.Import, code: inputType);
                     var task = _backgroundTasks.Enqueue(
                         BackgroundTaskKind.Import,
-                        $"导入 {System.IO.Path.GetFileName(item.Path)}",
+                        L.F($"导入 {System.IO.Path.GetFileName(item.Path)}"),
                         item.Path,
                         presentation: BackgroundTaskPresentation.Foreground);
                     var import = new ImportService(_libraryService, onInfo: null, onError: err => _importQueue.MarkFailed(item, err), informationCenter: _derivedState.InformationCenter, onProgress: (text, fraction) =>
@@ -1208,11 +1209,11 @@ namespace HD2ModManager.ViewModels
                         details: () => $"source={System.IO.Path.GetFileName(item.Path)}; created={import.LastAffectedNodeIds.Count}");
                     try
                     {
-                        task.MarkRunning("正在准备导入");
+                        task.MarkRunning(L.T("正在准备导入"));
                         var inputPath = item.Path;
                         if (iasPackage is not null)
                         {
-                            task.UpdateStage("正在将 IAS 包转换为普通 Mod");
+                            task.UpdateStage(L.T("正在将 IAS 包转换为普通 Mod"));
                             inputPath = await IasStandardDropImport.PrepareAsync(
                                 iasPackage, SettingsService.GetGameDataFolder(), SettingsService.CreateStoragePaths(), task.CancellationToken);
                         }
@@ -1232,15 +1233,15 @@ namespace HD2ModManager.ViewModels
                             // VPK 来源最常见：整批被判成不可转换，而理由此前只写进日志，界面上什么都没有。
                             var vpkReport = import.LastVpkImportReport;
                             var detail = vpkReport is null
-                                ? "这个来源里没有识别到 patch 或装饰包。"
-                                : vpkReport.ToSummary() + " " + string.Join("；",
+                                ? L.T("这个来源里没有识别到 patch 或装饰包。")
+                                : vpkReport.ToSummary() + " " + string.Join(L.T("；"),
                                     vpkReport.Items
                                         .Where(entry => entry.Outcome != VpkImportOutcome.Converted)
                                         .Take(3)
-                                        .Select(entry => $"{System.IO.Path.GetFileName(entry.VpkPath)}：{entry.Reason}"));
-                            task.UpdateStage("没有可导入的内容");
+                                        .Select(entry => L.F($"{System.IO.Path.GetFileName(entry.VpkPath)}：{L.Message(entry.Reason)}")));
+                            task.UpdateStage(L.T("没有可导入的内容"));
                             LogService.Warn($"导入没有产生 Mod：来源={item.Path}；{detail}");
-                            _notificationService.Show($"没有导入任何 Mod。{detail}", NotificationLevel.Warning, TimeSpan.FromSeconds(12));
+                            _notificationService.Show(L.F($"没有导入任何 Mod。{detail}"), NotificationLevel.Warning, TimeSpan.FromSeconds(12));
                             if (vpkReport is { FailedCount: > 0 })
                             {
                                 _importQueue.MarkFailed(item, detail);
@@ -1252,7 +1253,7 @@ namespace HD2ModManager.ViewModels
                         else if (import.LastVpkImportReport is { FailedCount: > 0 } partialReport)
                         {
                             var failures = partialReport.Items.Where(entry => entry.Outcome == VpkImportOutcome.Failed)
-                                .Select(entry => $"{System.IO.Path.GetFileName(entry.VpkPath)}：{entry.Reason}");
+                                .Select(entry => L.F($"{System.IO.Path.GetFileName(entry.VpkPath)}：{L.Message(entry.Reason)}"));
                             _notificationService.Show(string.Join(Environment.NewLine, failures),
                                 NotificationLevel.Warning, TimeSpan.FromSeconds(12));
                         }
@@ -1278,12 +1279,12 @@ namespace HD2ModManager.ViewModels
                         foreach (var nodeId in import.LastAffectedNodeIds)
                             affectedNodeIds.Add(nodeId);
                         libraryChanged = true;
-                        task.UpdateStage("模组库已更新");
+                        task.UpdateStage(L.T("模组库已更新"));
                         // 任务已经做完，进度条留在 37% 只会让人以为卡住了。
                         task.UpdateProgress(null);
                         LogService.Info($"快速导入完成：来源={item.Path}，新增 Mod 数={created.Count}。导入仅写入模组库；除非后续显式加入活动配置，否则不会部署。");
 						if (import.LastImportHasOptionPathConflicts)
-							_notificationService.Show("Mod 已导入：部分选项共享 Patch 目录，已保留单份并按默认规则初始化。", NotificationLevel.Warning, TimeSpan.FromSeconds(8));
+							_notificationService.Show(L.T("Mod 已导入：部分选项共享 Patch 目录，已保留单份并按默认规则初始化。"), NotificationLevel.Warning, TimeSpan.FromSeconds(8));
                         _importQueue.MarkDone(item);
                         task.MarkCompleted();
                         if (created.Count > 0)
@@ -1295,15 +1296,15 @@ namespace HD2ModManager.ViewModels
                     catch (OperationCanceledException)
                     {
                         diagnostic.Finish(DiagnosticResult.Canceled);
-                        _importQueue.MarkFailed(item, "任务已取消");
+                        _importQueue.MarkFailed(item, L.T("任务已取消"));
                         task.MarkCanceled();
                     }
                     catch (Exception ex)
                     {
                         diagnostic.Finish(DiagnosticResult.Failed, exception: ex);
-                        _importQueue.MarkFailed(item, ex.Message);
+                        _importQueue.MarkFailed(item, L.Message(ex));
                         task.MarkFailed(ex.Message);
-                        HD2ModManager.Views.AppDialog.Show($"导入失败: {item.Path}\n{ex.Message}", "Import", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                        HD2ModManager.Views.AppDialog.Show(L.F($"导入失败: {item.Path}\n{L.Message(ex)}"), "Import", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
                     }
                 }
 
@@ -1452,7 +1453,7 @@ namespace HD2ModManager.ViewModels
                     var detected = SettingsService.TryDetectAndSetGameDataFolder();
                     if (!string.IsNullOrWhiteSpace(detected))
                     {
-                        _notificationService.Show($"已检测到游戏数据目录: {detected}", NotificationLevel.Info, TimeSpan.FromSeconds(4));
+                        _notificationService.Show(L.F($"已检测到游戏数据目录: {detected}"), NotificationLevel.Info, TimeSpan.FromSeconds(4));
                     }
                 }
 
@@ -1475,7 +1476,7 @@ namespace HD2ModManager.ViewModels
             {
                 LogService.Error($"启动模组库同步或完整性检查失败：{exception}");
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
-                    _notificationService.Show("已启动，但模组库启动同步或完整性检查失败；可在库页刷新后重试。", NotificationLevel.Warning, TimeSpan.FromSeconds(8))));
+                    _notificationService.Show(L.T("已启动，但模组库启动同步或完整性检查失败；可在库页刷新后重试。"), NotificationLevel.Warning, TimeSpan.FromSeconds(8))));
             }
         }
 
@@ -1487,14 +1488,14 @@ namespace HD2ModManager.ViewModels
 
             var task = _backgroundTasks.Enqueue(
                 BackgroundTaskKind.UpdateAssetMetadata,
-                "更新资产元数据",
-                "启动检查",
-                origin: "启动维护",
-                userVisibleReason: "已达到在线资产自动检查周期。",
-                suggestedAction: "失败时请检查在线资产索引源与网络连接。");
+                L.T("更新资产元数据"),
+                L.T("启动检查"),
+                origin: L.T("启动维护"),
+                userVisibleReason: L.T("已达到在线资产自动检查周期。"),
+                suggestedAction: L.T("失败时请检查在线资产索引源与网络连接。"));
             try
             {
-                task.MarkRunning("正在同步资产元数据");
+                task.MarkRunning(L.T("正在同步资产元数据"));
                 var paths = SettingsService.CreateStoragePaths();
                 var sync = CoreServices.CreateAssetMetadataSyncService(paths);
                 var result = await sync.SyncAsync(SettingsService.GetAssetMetadataRepository(), cancellationToken).ConfigureAwait(false);
@@ -1503,12 +1504,12 @@ namespace HD2ModManager.ViewModels
                     SettingsService.SetLastAssetMetadataCheckUtc(DateTime.UtcNow);
                     await _libraryService.RefreshAssetSummariesAsync(cancellationToken).ConfigureAwait(false);
                     task.MarkCompleted();
-                    _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() => _notificationService.Show("资产信息已自动更新", NotificationLevel.Info, TimeSpan.FromSeconds(4)));
+                    _ = System.Windows.Application.Current?.Dispatcher.InvokeAsync(() => _notificationService.Show(L.T("资产信息已自动更新"), NotificationLevel.Info, TimeSpan.FromSeconds(4)));
                 }
                 else
                 {
-                    task.MarkFailed(result.ErrorMessage ?? "未知错误");
-                    RefreshOnUiThread(() => _notificationService.Show($"资产信息自动更新失败：{result.ErrorMessage}", NotificationLevel.Warning, TimeSpan.FromSeconds(6)));
+                    task.MarkFailed(result.ErrorMessage ?? L.T("未知错误"));
+                    RefreshOnUiThread(() => _notificationService.Show(L.F($"资产信息自动更新失败：{result.ErrorMessage}"), NotificationLevel.Warning, TimeSpan.FromSeconds(6)));
                 }
             }
             catch (OperationCanceledException)
@@ -1519,7 +1520,7 @@ namespace HD2ModManager.ViewModels
             catch (Exception ex)
             {
                 task.MarkFailed(ex.Message);
-                RefreshOnUiThread(() => _notificationService.Show($"资产信息自动更新失败：{ex.Message}", NotificationLevel.Warning, TimeSpan.FromSeconds(6)));
+                RefreshOnUiThread(() => _notificationService.Show(L.F($"资产信息自动更新失败：{L.Message(ex)}"), NotificationLevel.Warning, TimeSpan.FromSeconds(6)));
             }
         }
 
@@ -1530,13 +1531,13 @@ namespace HD2ModManager.ViewModels
         {
             if (_profileService.ActiveProfile is not { } profile)
             {
-                _notificationService.Show("当前没有活动配置。", NotificationLevel.Info, TimeSpan.FromSeconds(4));
+                _notificationService.Show(L.T("当前没有活动配置。"), NotificationLevel.Info, TimeSpan.FromSeconds(4));
                 return;
             }
             DiagnosticOperations.Journal.Record(DiagnosticAction.Deploy, DiagnosticResult.Requested, DiagnosticTrigger.User,
                 profile: profile.Id.Value, revision: profile.Revision);
             _ = FlushActiveProfileDeploymentAsync();
-            _notificationService.Show("已请求立即部署最新活动配置。", NotificationLevel.Info, TimeSpan.FromSeconds(4));
+            _notificationService.Show(L.T("已请求立即部署最新活动配置。"), NotificationLevel.Info, TimeSpan.FromSeconds(4));
         }
 
 		private static void LogStartupCheckpoint(string stage, Stopwatch clock)
@@ -1548,12 +1549,12 @@ namespace HD2ModManager.ViewModels
             {
                 var status = await _deploymentCoordinator.FlushAsync(_lifetimeCancellation.Token);
                 if (status.Stage == ProfileDeploymentStage.Completed) return;
-                _notificationService.Show(status.Message ?? "活动配置部署失败。", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+                _notificationService.Show(status.Message ?? L.T("活动配置部署失败。"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
             }
             catch (OperationCanceledException) when (_lifetimeCancellation.IsCancellationRequested) { }
             catch (Exception exception)
             {
-                _notificationService.Show($"无法完成部署：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+                _notificationService.Show(L.F($"无法完成部署：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
             }
         }
 
@@ -1574,11 +1575,11 @@ namespace HD2ModManager.ViewModels
 					if (_deploymentTask?.IsActive != true)
 						_deploymentTask = _backgroundTasks.Enqueue(
 							BackgroundTaskKind.Deployment,
-							"部署活动配置",
+							L.T("部署活动配置"),
 							status.Message,
 							canCancel: false,
 							presentation: BackgroundTaskPresentation.Foreground);
-					_deploymentTask.MarkRunning("等待配置变更稳定");
+					_deploymentTask.MarkRunning(L.T("等待配置变更稳定"));
 					UpdateDeploymentBufferProgress(status);
 					StartDeploymentBufferTimer();
 					break;
@@ -1587,10 +1588,10 @@ namespace HD2ModManager.ViewModels
                     if (_deploymentTask?.IsActive != true)
                         _deploymentTask = _backgroundTasks.Enqueue(
                             BackgroundTaskKind.Deployment,
-                            "部署活动配置",
+                            L.T("部署活动配置"),
                             status.Message,
                             presentation: BackgroundTaskPresentation.Foreground);
-                    _deploymentTask.MarkRunning(status.Message ?? "正在部署");
+                    _deploymentTask.MarkRunning(status.Message ?? L.T("正在部署"));
 					_deploymentTask.UpdateProgress(null);
                     break;
                 case ProfileDeploymentStage.Deactivating:
@@ -1598,36 +1599,36 @@ namespace HD2ModManager.ViewModels
                     if (_deploymentTask?.IsActive == true) _deploymentTask.Cancel();
                     _deploymentTask = _backgroundTasks.Enqueue(
                         BackgroundTaskKind.DeactivateProfile,
-                        "停用活动配置",
+                        L.T("停用活动配置"),
                         status.Message,
                         presentation: BackgroundTaskPresentation.Foreground);
-                    _deploymentTask.MarkRunning(status.Message ?? "正在清理 Patch");
+                    _deploymentTask.MarkRunning(status.Message ?? L.T("正在清理 Patch"));
                     break;
                 case ProfileDeploymentStage.Completed:
 					StopDeploymentBufferTimer();
                     _deploymentTask?.MarkCompleted();
                     _notificationService.Supersede("deployment-result");
-                    _notificationService.Show(status.Message ?? "活动配置部署完成。", NotificationLevel.Info, TimeSpan.FromSeconds(6), "部署", "deployment-result");
+                    _notificationService.Show(status.Message ?? L.T("活动配置部署完成。"), NotificationLevel.Info, TimeSpan.FromSeconds(6), L.T("部署"), "deployment-result");
                     if (status.ApplyResult is { } covered)
                         foreach (var issue in covered.Issues.Where(issue => issue.Code is ArmorMappingPatchCoverage.CoveredIssueCode or ArmorMappingPatchCoverage.PartialIssueCode))
                             LogService.Info("部署：" + issue.Message);
-                    if (status.ApplyResult is { } success) _applyStatus.Record(new ApplyExecutionStatus(success.Success, status.Message ?? "部署完成", success));
+                    if (status.ApplyResult is { } success) _applyStatus.Record(new ApplyExecutionStatus(success.Success, status.Message ?? L.T("部署完成"), success));
                     _derivedState.MarkDeploymentDirty();
                     RefreshCurrentPage();
                     break;
                 case ProfileDeploymentStage.Failed:
 					StopDeploymentBufferTimer();
-                    _deploymentTask?.MarkFailed(status.Message ?? "部署失败");
-                    if (status.ApplyResult is { } failure) _applyStatus.Record(new ApplyExecutionStatus(false, status.Message ?? "部署失败", failure));
-                    var failureMessage = status.Message ?? "活动配置部署失败。";
+                    _deploymentTask?.MarkFailed(status.Message ?? L.T("部署失败"));
+                    if (status.ApplyResult is { } failure) _applyStatus.Record(new ApplyExecutionStatus(false, status.Message ?? L.T("部署失败"), failure));
+                    var failureMessage = status.Message ?? L.T("活动配置部署失败。");
                     if (status.ApplyResult is { Issues.Count: > 0 } failedResult)
                     {
                         if (failedResult.Issues.Any(issue => string.Equals(issue.Code, "LuaOpaqueMergeDisabled", StringComparison.Ordinal)))
                         {
                             _notificationService.Supersede("deployment-result");
-                            _notificationService.Show("当前配置包含需要合并的不安全 Lua，部署已停止。请在设置页的“通用”中打开“允许不安全 Lua 合并部署”，然后重新部署。", NotificationLevel.Warning, TimeSpan.FromSeconds(10), "部署", "deployment-result");
+                            _notificationService.Show(L.T("当前配置包含需要合并的不安全 Lua，部署已停止。请在设置页的“通用”中打开“允许不安全 Lua 合并部署”，然后重新部署。"), NotificationLevel.Warning, TimeSpan.FromSeconds(10), L.T("部署"), "deployment-result");
                         }
-                        var details = failedResult.Issues.Take(3).Select(issue => $"{issue.Code}: {issue.Message}");
+                        var details = failedResult.Issues.Take(3).Select(issue => $"{issue.Code}: {L.Message(issue.Message)}");
                         failureMessage = $"{failureMessage}\n{string.Join("\n", details)}";
                     }
                     // A foreground deployment task already owns the persistent error toast.
@@ -1635,7 +1636,7 @@ namespace HD2ModManager.ViewModels
                     if (_deploymentTask is null)
                     {
                         _notificationService.Supersede("deployment-result");
-                        _notificationService.Show(failureMessage, NotificationLevel.Error, TimeSpan.FromSeconds(12), "部署", "deployment-result");
+                        _notificationService.Show(failureMessage, NotificationLevel.Error, TimeSpan.FromSeconds(12), L.T("部署"), "deployment-result");
                     }
                     RefreshCurrentPage();
                     break;
@@ -1664,7 +1665,7 @@ namespace HD2ModManager.ViewModels
                 _diagnosticDeploymentAction = status.Stage == ProfileDeploymentStage.Deactivating ? DiagnosticAction.DeactivateProfile : DiagnosticAction.Deploy;
             }
             var code = status.ApplyResult?.Issues.FirstOrDefault(issue => issue.Severity == CoreIssueSeverity.Error)?.Code;
-            if (code is null && status is { Stage: ProfileDeploymentStage.Failed, Message: "未设置游戏数据目录。" }) code = "GameDataNotConfigured";
+            if (code is null && status.Stage == ProfileDeploymentStage.Failed && status.Message == L.T("未设置游戏数据目录。")) code = "GameDataNotConfigured";
             DiagnosticOperations.Journal.Record(_diagnosticDeploymentAction, result.Value, operation: _diagnosticDeploymentOperation,
                 profile: status.ProfileId?.Value, revision: status.TargetRevision,
                 code: code ?? status.Stage.ToString(),
@@ -1685,8 +1686,8 @@ namespace HD2ModManager.ViewModels
         {
             var dialog = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "选择要导入的 Mod 文件",
-                Filter = "Mod 文件（压缩包、PMX、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.pmx;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*",
+                Title = L.T("选择要导入的 Mod 文件"),
+                Filter = L.T("Mod 文件（压缩包、PMX、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.pmx;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*"),
                 Multiselect = true,
             };
             if (dialog.ShowDialog() == true)
@@ -1746,7 +1747,7 @@ namespace HD2ModManager.ViewModels
                 var total = _importQueue.Tasks.Count;
                 var imported = _importQueue.CountDone;
                 var pending = _importQueue.CountQueued + _importQueue.CountRunning;
-                _notificationService.Show($"导入队列 - 总数：{total}，已导入：{imported}，待处理：{pending}");
+                _notificationService.Show(L.F($"导入队列 - 总数：{total}，已导入：{imported}，待处理：{pending}"));
             }
             catch { }
         }
@@ -1788,7 +1789,7 @@ namespace HD2ModManager.ViewModels
             if (value is not MessageCenterItem item || string.IsNullOrWhiteSpace(item.CopyText)) return;
             if (!ClipboardService.TrySetText(item.CopyText))
             {
-                _notificationService.Show("复制失败：剪贴板正被其他程序占用，请稍后重试。", NotificationLevel.Warning, TimeSpan.FromSeconds(4));
+                _notificationService.Show(L.T("复制失败：剪贴板正被其他程序占用，请稍后重试。"), NotificationLevel.Warning, TimeSpan.FromSeconds(4));
             }
         }
 
@@ -1823,14 +1824,14 @@ namespace HD2ModManager.ViewModels
 				catch (Exception exception)
 				{
 					diagnostic.Finish(exception is OperationCanceledException ? DiagnosticResult.Canceled : DiagnosticResult.Failed, exception: exception);
-					_notificationService.Show($"无法在启动前完成部署：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+					_notificationService.Show(L.F($"无法在启动前完成部署：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
 					return;
 				}
 
 				if (status.Stage != ProfileDeploymentStage.Completed)
 				{
 					diagnostic.Finish(status.Stage == ProfileDeploymentStage.Canceled ? DiagnosticResult.Canceled : DiagnosticResult.Failed, "PreLaunchDeployment");
-					_notificationService.Show(status.Message ?? "启动前部署失败，未启动游戏。", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+					_notificationService.Show(status.Message ?? L.T("启动前部署失败，未启动游戏。"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
 					return;
 				}
 			}
@@ -1876,7 +1877,7 @@ namespace HD2ModManager.ViewModels
 			var elapsed = DateTimeOffset.UtcNow - startedUtc;
 			var progress = total <= TimeSpan.Zero ? 1d : Math.Clamp(elapsed.TotalMilliseconds / total.TotalMilliseconds, 0d, 1d);
 			var remaining = Math.Max(0, (int)Math.Ceiling((endsUtc - DateTimeOffset.UtcNow).TotalSeconds));
-			_deploymentTask?.UpdateStage($"等待配置稳定（{remaining} 秒）");
+			_deploymentTask?.UpdateStage(L.F($"等待配置稳定（{remaining} 秒）"));
 			_deploymentTask?.UpdateProgress(progress);
 		}
 
@@ -1900,9 +1901,9 @@ namespace HD2ModManager.ViewModels
             {
                 if (_informationTasks.ContainsKey(value.OperationKey)) return;
                 var task = _backgroundTasks.Enqueue(BackgroundTaskKind.InformationCenter,
-                    $"生成{GetInformationKindText(value.Kind)}信息{(value.NodeId is null ? string.Empty : $"（Mod {value.NodeId}）")}",
-                    $"generation={value.Generation ?? "自动"}", value.Source);
-                task.MarkRunning($"正在生成{GetInformationKindText(value.Kind)}");
+                    L.F($"生成{GetInformationKindText(value.Kind)}信息{(value.NodeId is null ? string.Empty : L.F($"（Mod {value.NodeId}）"))}"),
+                    $"generation={value.Generation ?? L.T("自动")}", value.Source);
+                task.MarkRunning(L.F($"正在生成{GetInformationKindText(value.Kind)}"));
                 _informationTasks[value.OperationKey] = task;
             });
         }
@@ -1924,12 +1925,12 @@ namespace HD2ModManager.ViewModels
             {
                 if (value.OperationKey is null || !_informationTasks.TryGetValue(value.OperationKey, out var task)) return;
                 if (value.Status == ModInformationStatus.Failed)
-                    task.MarkFailed(string.Join("；", value.Issues.Select(issue => issue.Message)));
+                    task.MarkFailed(string.Join(L.T("；"), value.Issues.Select(issue => issue.Message)));
                 else
                 {
                     task.MarkCompleted();
                     if (value.Status is ModInformationStatus.Stale or ModInformationStatus.Unavailable)
-                        task.UpdateStage(value.Status == ModInformationStatus.Stale ? "已完成（结果过期，已使用旧数据）" : "已完成（信息不可用）");
+                        task.UpdateStage(value.Status == ModInformationStatus.Stale ? L.T("已完成（结果过期，已使用旧数据）") : L.T("已完成（信息不可用）"));
                 }
                 // 诊断是该 OperationKey 的唯一终态；历史任务仍由 BackgroundTaskService 保留。
                 _informationTasks.Remove(value.OperationKey);
@@ -1947,17 +1948,17 @@ namespace HD2ModManager.ViewModels
             const int head = 64;
             const int tail = 48;
             if (string.IsNullOrEmpty(key) || key.Length <= head + tail + 24) return key ?? string.Empty;
-            return $"{key[..head]}…（省略 {key.Length - head - tail} 字符）…{key[^tail..]}";
+            return L.F($"{key[..head]}…（省略 {key.Length - head - tail} 字符）…{key[^tail..]}");
         }
 
         private static string GetInformationKindText(ModInformationKind kind) => kind switch
         {
-            ModInformationKind.AssetInventory => "资产",
-            ModInformationKind.ReferenceGraph => "引用",
-            ModInformationKind.AdvancedUnitAnalysis => "高级分析",
-            ModInformationKind.Thumbnail => "缩略图",
-            ModInformationKind.UnitVersion => "版本",
-            _ => "文件",
+            ModInformationKind.AssetInventory => L.T("资产"),
+            ModInformationKind.ReferenceGraph => L.T("引用"),
+            ModInformationKind.AdvancedUnitAnalysis => L.T("高级分析"),
+            ModInformationKind.Thumbnail => L.T("缩略图"),
+            ModInformationKind.UnitVersion => L.T("版本"),
+            _ => L.T("文件"),
         };
 
         private static void CancelTask(object? parameter)
@@ -2046,13 +2047,13 @@ namespace HD2ModManager.ViewModels
                     _selection.Clear();
                     return;
                 }
-                var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "加入配置", $"{ids.Count} 个 Mod");
-                task.MarkRunning("正在写入配置");
+                var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("加入配置"), L.F($"{ids.Count} 个 Mod"));
+                task.MarkRunning(L.T("正在写入配置"));
                 try
                 {
                     var added = await _profileService.AddModsToSelectedAsync(ids, task.CancellationToken);
                     task.MarkCompleted();
-                    _notificationService.Show($"已加入正在编辑的配置：{added} 个 Mod");
+                    _notificationService.Show(L.F($"已加入正在编辑的配置：{added} 个 Mod"));
                 }
                 catch (OperationCanceledException)
                 {
@@ -2069,13 +2070,13 @@ namespace HD2ModManager.ViewModels
             else if (string.Equals(_selection.Scope, "Profile", StringComparison.OrdinalIgnoreCase))
             {
                 var ids = _selection.SelectedIds.ToList();
-                var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "从配置移除", $"{ids.Count} 个 Mod");
-                task.MarkRunning("正在写入配置");
+                var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("从配置移除"), L.F($"{ids.Count} 个 Mod"));
+                task.MarkRunning(L.T("正在写入配置"));
                 try
                 {
                     var removed = await _profileService.RemoveModsFromSelectedAsync(ids, task.CancellationToken);
                     task.MarkCompleted();
-                    _notificationService.Show($"已从配置移除：{removed} 个 Mod");
+                    _notificationService.Show(L.F($"已从配置移除：{removed} 个 Mod"));
                 }
                 catch (OperationCanceledException)
                 {
@@ -2099,7 +2100,7 @@ namespace HD2ModManager.ViewModels
                 || (!_bottomBar.IsLibrarySelection && !_bottomBar.IsProfileSelection))
             {
                 _notificationService.Show(
-                    "「设为选项」只能对模组库页或配置页里的选择生效。请先在那两页里选中要变成选项的 Mod。",
+                    L.T("「设为选项」只能对模组库页或配置页里的选择生效。请先在那两页里选中要变成选项的 Mod。"),
                     NotificationLevel.Info, TimeSpan.FromSeconds(8));
                 return;
             }
@@ -2107,8 +2108,7 @@ namespace HD2ModManager.ViewModels
             if (string.IsNullOrWhiteSpace(_bottomBar.RelationshipHostId))
             {
                 _notificationService.Show(
-                    "现在没有「选项主体」：需要一个 Mod 的详情页与这一侧的库页/配置页并排打开，那个详情页就是主体。"
-                    + "并排好之后再选中要变成选项的 Mod，回来点这个按钮。",
+                    L.T("现在没有「选项主体」：需要一个 Mod 的详情页与这一侧的库页/配置页并排打开，那个详情页就是主体。并排好之后再选中要变成选项的 Mod，回来点这个按钮。"),
                     NotificationLevel.Warning, TimeSpan.FromSeconds(10));
                 return;
             }
@@ -2132,7 +2132,7 @@ namespace HD2ModManager.ViewModels
             var host = string.IsNullOrWhiteSpace(hostId) ? null : _libraryService.Get(hostId.Trim());
             if (host is null || host.IsDecoration || host.IsReShade)
             {
-                _notificationService.Show("当前 Mod 不能作为选项主体。", NotificationLevel.Warning);
+                _notificationService.Show(L.T("当前 Mod 不能作为选项主体。"), NotificationLevel.Warning);
                 return false;
             }
 
@@ -2146,12 +2146,12 @@ namespace HD2ModManager.ViewModels
                 .ToArray();
             if (selected.Length == 0)
             {
-                _notificationService.Show("没有可挂载到该主体的 Mod。", NotificationLevel.Warning);
+                _notificationService.Show(L.T("没有可挂载到该主体的 Mod。"), NotificationLevel.Warning);
                 return false;
             }
 
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "调整 Mod 父子关系", $"将 {selected.Length} 个 Mod 设为选项");
-            task.MarkRunning("正在更新 Option 父级关系");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("调整 Mod 父子关系"), L.F($"将 {selected.Length} 个 Mod 设为选项"));
+            task.MarkRunning(L.T("正在更新 Option 父级关系"));
             try
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, task.CancellationToken);
@@ -2161,10 +2161,10 @@ namespace HD2ModManager.ViewModels
                     linked.Token);
                 task.MarkCompleted();
                 var message = result.ChangedNodeIds.Count == 0
-                    ? $"已确认这些 Mod 属于“{host.Name}”的选项。"
-                    : $"已将 {result.ChangedNodeIds.Count} 个 Mod 设为“{host.Name}”的选项。";
+                    ? L.F($"已确认这些 Mod 属于“{host.Name}”的选项。")
+                    : L.F($"已将 {result.ChangedNodeIds.Count} 个 Mod 设为“{host.Name}”的选项。");
                 if (result.AffectedProfileIds.Count > 0)
-                    message += $" 已从 {result.AffectedProfileIds.Count} 个配置文件释放。";
+                    message += L.F($" 已从 {result.AffectedProfileIds.Count} 个配置文件释放。");
                 _notificationService.Show(message);
                 _selection.Clear();
                 RefreshCurrentPage();
@@ -2174,7 +2174,7 @@ namespace HD2ModManager.ViewModels
             catch (Exception exception)
             {
                 task.MarkFailed(exception.Message);
-                _notificationService.Show($"调整 Mod 父子关系失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+                _notificationService.Show(L.F($"调整 Mod 父子关系失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
                 return false;
             }
         }
@@ -2212,13 +2212,13 @@ namespace HD2ModManager.ViewModels
                 .ToArray();
             if (options.Length == 0)
             {
-                _notificationService.Show("没有可从该主体移除的直属选项。", NotificationLevel.Warning);
+                _notificationService.Show(L.T("没有可从该主体移除的直属选项。"), NotificationLevel.Warning);
                 return false;
             }
 
             var host = _libraryService.Get(hostId);
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "移除 Option 父级", $"从“{host?.Name ?? hostId}”移除 {options.Length} 个选项");
-            task.MarkRunning("正在更新 Option 父级关系");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("移除 Option 父级"), L.F($"从“{host?.Name ?? hostId}”移除 {options.Length} 个选项"));
+            task.MarkRunning(L.T("正在更新 Option 父级关系"));
             try
             {
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, task.CancellationToken);
@@ -2227,7 +2227,7 @@ namespace HD2ModManager.ViewModels
                     options.Select(option => option.Guid).ToArray(),
                     linked.Token);
                 task.MarkCompleted();
-                _notificationService.Show($"已从“{host?.Name ?? "当前 Mod"}”移除 {result.RemovedRelationOptionIds.Count} 个选项。 ");
+                _notificationService.Show(L.F($"已从“{host?.Name ?? L.T("当前 Mod")}”移除 {result.RemovedRelationOptionIds.Count} 个选项。 "));
                 _selection.Clear();
                 RefreshCurrentPage();
                 return true;
@@ -2236,25 +2236,25 @@ namespace HD2ModManager.ViewModels
             catch (Exception exception)
             {
                 task.MarkFailed(exception.Message);
-                _notificationService.Show($"移除 Option 父级失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(8));
+                _notificationService.Show(L.F($"移除 Option 父级失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(8));
                 return false;
             }
         }
 
         public async Task AddModToSelectedProfileAsync(string modId, string modName)
         {
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "加入配置", modName);
-            task.MarkRunning("正在写入配置");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("加入配置"), modName);
+            task.MarkRunning(L.T("正在写入配置"));
             try
             {
                 if (await _profileService.AddModToSelectedAsync(modId, task.CancellationToken))
                 {
                     task.MarkCompleted();
-                    _notificationService.Show($"已加入正在编辑的配置：{modName}");
+                    _notificationService.Show(L.F($"已加入正在编辑的配置：{modName}"));
                 }
                 else
                 {
-                    task.MarkFailed("可能尚未选择配置或该 Mod 已存在。");
+                    task.MarkFailed(L.T("可能尚未选择配置或该 Mod 已存在。"));
                 }
             }
             catch (OperationCanceledException)
@@ -2269,18 +2269,18 @@ namespace HD2ModManager.ViewModels
 
         public async Task RemoveModFromSelectedProfileAsync(string modId, string modName)
         {
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "从配置移除", modName);
-            task.MarkRunning("正在写入配置");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("从配置移除"), modName);
+            task.MarkRunning(L.T("正在写入配置"));
             try
             {
                 if (await _profileService.RemoveModFromSelectedAsync(modId, task.CancellationToken))
                 {
                     task.MarkCompleted();
-                    _notificationService.Show($"已从配置移除：{modName}");
+                    _notificationService.Show(L.F($"已从配置移除：{modName}"));
                 }
                 else
                 {
-                    task.MarkFailed("可能尚未选择配置或该 Mod 已不存在。");
+                    task.MarkFailed(L.T("可能尚未选择配置或该 Mod 已不存在。"));
                 }
             }
             catch (OperationCanceledException)
@@ -2321,19 +2321,19 @@ namespace HD2ModManager.ViewModels
             if (ids.Count == 0) return;
 
             var targetText = ids.Count == 1
-                ? $"确定彻底删除 Mod“{_libraryService.Get(ids[0])?.Name ?? ids[0]}”？\n这会从所有配置移除它，并删除模组库中的已存储文件。"
-                : $"确定彻底删除选中的 {ids.Count} 个 Mod？\n这会从所有配置移除它们，并删除模组库中的已存储文件。";
-            var targets = ModDeletionConfirmation.ConfirmTargets(_libraryService, ids, targetText, "批量删除 Mod");
+                ? L.F($"确定彻底删除 Mod“{_libraryService.Get(ids[0])?.Name ?? ids[0]}”？\n这会从所有配置移除它，并删除模组库中的已存储文件。")
+                : L.F($"确定彻底删除选中的 {ids.Count} 个 Mod？\n这会从所有配置移除它们，并删除模组库中的已存储文件。");
+            var targets = ModDeletionConfirmation.ConfirmTargets(_libraryService, ids, targetText, L.T("批量删除 Mod"));
             if (targets is null) return;
 
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "批量删除 Mod", $"{targets.Count} 个 Mod");
-            task.MarkRunning("正在删除");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("批量删除 Mod"), L.F($"{targets.Count} 个 Mod"));
+            task.MarkRunning(L.T("正在删除"));
             try
             {
                 var deletion = await _libraryService.RemoveManyAsync(targets, task.CancellationToken);
                 if (deletion.RemovedNodeIds.Count == 0 && deletion.HasFailures)
                 {
-                    task.MarkFailed("无法删除所选 Mod");
+                    task.MarkFailed(L.T("无法删除所选 Mod"));
                     _notificationService.Show(ModLibraryService.DescribeDeletionResult(deletion), NotificationLevel.Error);
                     return;
                 }
@@ -2354,7 +2354,7 @@ namespace HD2ModManager.ViewModels
                 // 删除失败必须和删除成功一样有一条可见反馈。
                 // Marking the background task failed is invisible unless that window is open.
                 task.MarkFailed(exception.Message);
-                _notificationService.Show($"删除失败：{exception.Message}", NotificationLevel.Error);
+                _notificationService.Show(L.F($"删除失败：{L.Message(exception)}"), NotificationLevel.Error);
             }
         }
 
@@ -2366,13 +2366,13 @@ namespace HD2ModManager.ViewModels
                 .ToList();
             if (eligible.Count == 0) return;
 
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "加入配置", $"{eligible.Count} 个 Mod");
-            task.MarkRunning("正在写入配置");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("加入配置"), L.F($"{eligible.Count} 个 Mod"));
+            task.MarkRunning(L.T("正在写入配置"));
             try
             {
                 var added = await _profileService.AddModsToSelectedAsync(eligible, task.CancellationToken);
                 task.MarkCompleted();
-                _notificationService.Show($"已加入正在编辑的配置：{added} 个 Mod");
+                _notificationService.Show(L.F($"已加入正在编辑的配置：{added} 个 Mod"));
                 _selection.Clear();
             }
             catch (OperationCanceledException)
@@ -2390,13 +2390,13 @@ namespace HD2ModManager.ViewModels
             var ids = modIds.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             if (ids.Count == 0) return;
 
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, "从配置移除", $"{ids.Count} 个 Mod");
-            task.MarkRunning("正在写入配置");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, L.T("从配置移除"), L.F($"{ids.Count} 个 Mod"));
+            task.MarkRunning(L.T("正在写入配置"));
             try
             {
                 var removed = await _profileService.RemoveModsFromSelectedAsync(ids, task.CancellationToken);
                 task.MarkCompleted();
-                _notificationService.Show($"已从配置移除：{removed} 个 Mod");
+                _notificationService.Show(L.F($"已从配置移除：{removed} 个 Mod"));
                 _selection.Clear();
             }
             catch (OperationCanceledException)
@@ -2429,8 +2429,8 @@ namespace HD2ModManager.ViewModels
             var hostId = _selection.Scope?.StartsWith("DecorationHost:", StringComparison.Ordinal) == true
                 ? _selection.Scope["DecorationHost:".Length..]
                 : null;
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, enabled ? "启用选项" : "禁用选项", $"{options.Length} 个选项 Mod");
-            task.MarkRunning(enabled ? "正在更新选项启用状态" : "正在更新选项禁用状态");
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.Other, enabled ? L.T("启用选项") : L.T("禁用选项"), L.F($"{options.Length} 个选项 Mod"));
+            task.MarkRunning(enabled ? L.T("正在更新选项启用状态") : L.T("正在更新选项禁用状态"));
             try
             {
                 var messages = new List<string>();
@@ -2441,7 +2441,7 @@ namespace HD2ModManager.ViewModels
                         : await SetOptionEnabledForHostAsync(option.Guid, hostId, enabled, task.CancellationToken));
                 }
                 task.MarkCompleted();
-                _notificationService.Show(messages.Count == 0 ? "没有可更新的选项。" : messages[0]);
+                _notificationService.Show(messages.Count == 0 ? L.T("没有可更新的选项。") : messages[0]);
                 _selection.Clear();
                 RefreshCurrentPage();
             }
@@ -2452,7 +2452,7 @@ namespace HD2ModManager.ViewModels
         private async Task<string> SetOptionEnabledForHostAsync(string optionId, string hostId, bool enabled, CancellationToken cancellationToken)
         {
             var current = _libraryService.IsOptionEnabledForHost(optionId, hostId);
-            if (current == enabled) return "选项状态没有变化。";
+            if (current == enabled) return L.T("选项状态没有变化。");
             return await _libraryService.ToggleOptionForHostAsync(optionId, hostId, cancellationToken).ConfigureAwait(false);
         }
 
@@ -2541,9 +2541,9 @@ namespace HD2ModManager.ViewModels
                 WorkspacePageType.AdvancedModDetails => new AdvancedModDetailsPageViewModel(_libraryService, _profileService, _derivedState, SelectedModId ?? string.Empty, _notificationService, _backgroundTasks),
                 WorkspacePageType.GameDataBrowser => new GameDataBrowserPageViewModel(_libraryService, _profileService, _derivedState.InformationCenter),
                 WorkspacePageType.GameDataArchiveDetails => new GameDataArchiveDetailsHostPageViewModel(null),
-                WorkspacePageType.CrossArmorPlan => throw new InvalidOperationException("跨护甲计划必须通过专用路由创建。"),
-                WorkspacePageType.SectionalEditor => throw new InvalidOperationException("分件编辑页必须通过专用路由创建（它要拿当前详情页当数据源）。"),
-                WorkspacePageType.MaterialPackaging => throw new InvalidOperationException("材质打包必须通过 Mod 详情创建。"),
+                WorkspacePageType.CrossArmorPlan => throw new InvalidOperationException(L.T("跨护甲计划必须通过专用路由创建。")),
+                WorkspacePageType.SectionalEditor => throw new InvalidOperationException(L.T("分件编辑页必须通过专用路由创建（它要拿当前详情页当数据源）。")),
+                WorkspacePageType.MaterialPackaging => throw new InvalidOperationException(L.T("材质打包必须通过 Mod 详情创建。")),
                 WorkspacePageType.PatchResourceRepackaging => new PatchResourceRepackagingPageViewModel(_libraryService, SelectedModId ?? string.Empty, _notificationService, _backgroundTasks),
                 WorkspacePageType.HelmetToArmorMergePlan => new HelmetToArmorMergePlanPageViewModel(_libraryService, SelectedModId ?? string.Empty, _notificationService, _backgroundTasks),
                 WorkspacePageType.ArmorRegistry => CreateArmorRegistryPage(),
@@ -2568,7 +2568,7 @@ namespace HD2ModManager.ViewModels
             _iasService ??= CreateIasService();
             return _iasService is IasModuleService service
                 ? service.DeployOfficialBootstrapAsync(package, progress, token)
-                : Task.FromResult(new IasOperationResult(false, "演示环境无法部署官方 IAS。", []));
+                : Task.FromResult(new IasOperationResult(false, L.T("演示环境无法部署官方 IAS。"), []));
         }
 
         private IIasModuleService CreateIasService()
@@ -2603,13 +2603,13 @@ namespace HD2ModManager.ViewModels
             var pages = new[] { LeftPage, RightPage }.OfType<SettingsPageViewModel>().Distinct().ToArray();
             if (physics && SettingsService.GetPhysicsMode() != PhysicsMode.Off &&
                 !SettingsPageViewModel.SavePhysicsModeAndRequestDeployment(PhysicsMode.Off, _profileService))
-                throw new InvalidOperationException("无法保存管理器物理设置。");
+                throw new InvalidOperationException(L.T("无法保存管理器物理设置。"));
             if (physics)
                 foreach (var page in pages) page.RefreshPhysicsMode();
 
             if (builtInLua && SettingsService.GetBuiltInLuaEnabled() &&
                 !SettingsPageViewModel.SaveBuiltInLuaEnabledAndRequestDeployment(false, _profileService))
-                throw new InvalidOperationException("无法保存管理器内置 Lua 设置。");
+                throw new InvalidOperationException(L.T("无法保存管理器内置 Lua 设置。"));
             if (builtInLua)
                 foreach (var page in pages) page.RefreshBuiltInLuaEnabled();
             await SettingsService.FlushAsync();
@@ -2656,7 +2656,7 @@ namespace HD2ModManager.ViewModels
         // SelectionActionBarContent.xaml.cs:18），不是绑定属性；将来若被绑上，这段提示要挪进命令里。
         internal (ModCategoryFilter Filter, IReadOnlyList<string> Guids)? GetCategorySelectionTarget()
         {
-            var pageName = _bottomBar.IsProfileSelection ? "配置页" : "模组库页";
+            var pageName = _bottomBar.IsProfileSelection ? L.T("配置页") : L.T("模组库页");
             var filter = _bottomBar.IsLibrarySelection ? _libraryWorkspacePage?.Category
                 : _bottomBar.IsProfileSelection ? _profileWorkspacePage?.Category
                 : null;
@@ -2664,7 +2664,7 @@ namespace HD2ModManager.ViewModels
             if (filter is null)
             {
                 _notificationService.Show(
-                    "「设置分类」只对模组库页和配置页里的选择生效。请先在那两页里选中要归类的 Mod，再点这个按钮。",
+                    L.T("「设置分类」只对模组库页和配置页里的选择生效。请先在那两页里选中要归类的 Mod，再点这个按钮。"),
                     NotificationLevel.Info, TimeSpan.FromSeconds(8));
                 return null;
             }
@@ -2710,13 +2710,13 @@ namespace HD2ModManager.ViewModels
 
         private void RegisterLibraryActions(PageViewModel page)
         {
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.CreateLogicalMod, "新建逻辑 Mod", CreateLogicalModCommand, order: 10));
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.Import, "导入 Mod", ImportCommand, tone: PageActionTone.Primary, order: 20));
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.ScheduleDeployment, "立即重新部署", ApplyChangesCommand, tone: PageActionTone.Primary, order: 30));
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.ValidateLibrary, "校验 Mod 库", ValidateModLibraryCommand, order: 40));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.CreateLogicalMod, L.T("新建逻辑 Mod"), CreateLogicalModCommand, order: 10));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.Import, L.T("导入 Mod"), ImportCommand, tone: PageActionTone.Primary, order: 20));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.ScheduleDeployment, L.T("立即重新部署"), ApplyChangesCommand, tone: PageActionTone.Primary, order: 30));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.ValidateLibrary, L.T("校验 Mod 库"), ValidateModLibraryCommand, order: 40));
             // 库里所有 VPK 转换产物一起重出一遍：转换器改了行为之后，让用户逐个点进详情页
             // 重建一百多个 Mod 是不现实的（而且一定会漏掉几个，然后对着旧产物查半天）。
-            page.PageActions.Add(new PageActionViewModel(PageActionKind.RebuildAllVpk, "一键重构所有转换模组", RebuildAllVpkModsCommand, order: 50));
+            page.PageActions.Add(new PageActionViewModel(PageActionKind.RebuildAllVpk, L.T("一键重构所有转换模组"), RebuildAllVpkModsCommand, order: 50));
         }
 
         /// <summary>
@@ -2731,7 +2731,7 @@ namespace HD2ModManager.ViewModels
         {
             if (_bulkVpkRebuildOperation is { IsRunning: true })
             {
-                _notificationService.Show("上一批重构还在跑，等它结束，或者先在底栏里取消。",
+                _notificationService.Show(L.T("上一批重构还在跑，等它结束，或者先在底栏里取消。"),
                     NotificationLevel.Warning, TimeSpan.FromSeconds(6));
                 return;
             }
@@ -2742,12 +2742,12 @@ namespace HD2ModManager.ViewModels
             if (targets.Count == 0)
             {
                 _notificationService.Show(
-                    "库里没有 sectional 系列的 Mod（判据是存储形态：Sectional / Vpk2Patch），没有可重构的东西。",
+                    L.T("库里没有 sectional 系列的 Mod（判据是存储形态：Sectional / Vpk2Patch），没有可重构的东西。"),
                     NotificationLevel.Info, TimeSpan.FromSeconds(8));
                 return;
             }
 
-            StartBulkVpkRebuild(targets, "一键重构", "一键重构所有转换模组");
+            StartBulkVpkRebuild(targets, L.T("一键重构"), L.T("一键重构所有转换模组"));
         }
 
         /// <summary>
@@ -2767,12 +2767,12 @@ namespace HD2ModManager.ViewModels
             if (targets.Count == 0)
             {
                 _notificationService.Show(
-                    "当前选择里没有可重构的 Mod（含其子级）：只有 sectional 系列支持重构。",
+                    L.T("当前选择里没有可重构的 Mod（含其子级）：只有 sectional 系列支持重构。"),
                     NotificationLevel.Info, TimeSpan.FromSeconds(8));
                 return;
             }
 
-            StartBulkVpkRebuild(targets, "重构选中", "重构选中的 Mod");
+            StartBulkVpkRebuild(targets, L.T("重构选中"), L.T("重构选中的 Mod"));
         }
 
         /// <summary>
@@ -2784,7 +2784,7 @@ namespace HD2ModManager.ViewModels
             if (targets.Count == 0) return;
             if (_bulkVpkRebuildOperation is { IsRunning: true })
             {
-                _notificationService.Show("上一批重构还在跑：等它结束，或者先在底栏里取消。",
+                _notificationService.Show(L.T("上一批重构还在跑：等它结束，或者先在底栏里取消。"),
                     NotificationLevel.Warning, TimeSpan.FromSeconds(8));
                 return;
             }
@@ -2820,15 +2820,15 @@ namespace HD2ModManager.ViewModels
             var startedUtc = DateTime.UtcNow;
             var task = _backgroundTasks.Enqueue(
                 BackgroundTaskKind.RebuildVpk,
-                "转换并编译新导入的 Mod",
-                $"{targets.Count} 个条目，并发 {concurrency}",
-                origin: "导入",
-                userVisibleReason: "刚导入的条目只有来源包，需要转换部件并编译生效补丁。",
-                suggestedAction: "完成后重启游戏生效。",
+                L.T("转换并编译新导入的 Mod"),
+                L.F($"{targets.Count} 个条目，并发 {concurrency}"),
+                origin: BackgroundTaskItem.ImportOrigin,
+                userVisibleReason: L.T("刚导入的条目只有来源包，需要转换部件并编译生效补丁。"),
+                suggestedAction: L.T("完成后重启游戏生效。"),
                 retry: () => RunImportRebuildAsync(targets),
                 presentation: BackgroundTaskPresentation.Foreground);
 
-            task.MarkRunning("正在转换并编译");
+            task.MarkRunning(L.T("正在转换并编译"));
             try
             {
                 var result = await VpkBulkRebuildService.RunAsync(
@@ -2836,7 +2836,7 @@ namespace HD2ModManager.ViewModels
                     concurrency,
                     (entry, done, total) => RefreshOnUiThread(() =>
                     {
-                        task.UpdateStage($"{done}/{total}：{entry.Target.Name}（{(entry.Ok ? "完成" : "失败")}）");
+                        task.UpdateStage(L.F($"{done}/{total}：{entry.Target.Name}（{(entry.Ok ? L.T("完成") : L.T("失败"))}）"));
                         task.UpdateProgress(total == 0 ? null : (double)done / total);
                     }),
                     stage => RefreshOnUiThread(() => task.UpdateStage(stage)),
@@ -2851,16 +2851,16 @@ namespace HD2ModManager.ViewModels
 
                 var failures = result.Entries
                     .Where(entry => !entry.Ok && entry.Outcome is not null)
-                    .Select(entry => $"{entry.Target.Name}：{entry.Error}")
+                    .Select(entry => L.F($"{entry.Target.Name}：{L.Message(entry.Error)}"))
                     .ToArray();
                 diagnostic.Finish(failures.Length == 0 ? DiagnosticResult.Completed : DiagnosticResult.Failed,
                     code: failures.Length == 0 ? null : "VpkConversionFailed", count: failures.Length);
-                var summary = result.Summary + "。" + (result.SucceededCount != 0 ? "重启游戏后生效。" : string.Empty);
+                var summary = result.Summary + L.T("。") + (result.SucceededCount != 0 ? L.T("重启游戏后生效。") : string.Empty);
                 if (result.SucceededCount == 0 && failures.Length != 0) task.MarkFailed(summary + " " + failures[0]);
                 else task.MarkCompleted();
 
                 RefreshOnUiThread(() => _notificationService.Show(
-                    "导入完成并已生成产物：" + summary,
+                    L.T("导入完成并已生成产物：") + summary,
                     failures.Length == 0 ? NotificationLevel.Info : NotificationLevel.Warning,
                     TimeSpan.FromSeconds(failures.Length == 0 ? 10 : 20)));
             }
@@ -2875,7 +2875,7 @@ namespace HD2ModManager.ViewModels
                 diagnostic.Finish(DiagnosticResult.Failed, exception: exception);
                 task.MarkFailed(exception.Message);
                 RefreshOnUiThread(() => _notificationService.Show(
-                    "导入后自动转换失败：" + exception.Message, NotificationLevel.Error, TimeSpan.FromSeconds(20)));
+                    L.T("导入后自动转换失败：") + L.Message(exception), NotificationLevel.Error, TimeSpan.FromSeconds(20)));
             }
         }
 
@@ -2923,16 +2923,16 @@ namespace HD2ModManager.ViewModels
             var task = _backgroundTasks.Enqueue(
                 BackgroundTaskKind.RebuildVpk,
                 operation.Title,
-                $"{targets.Count} 个模组，并发 {concurrency}",
+                L.F($"{targets.Count} 个模组，并发 {concurrency}"),
                 origin: operation.Origin,
-                userVisibleReason: "用每个 Mod 记着的来源重出一遍 sectional 产物，并按各自记着的配置重新生成换甲产物。",
-                suggestedAction: "完成后重启游戏生效；逐条结果见本次任务的报告。",
+                userVisibleReason: L.T("用每个 Mod 记着的来源重出一遍 sectional 产物，并按各自记着的配置重新生成换甲产物。"),
+                suggestedAction: L.T("完成后重启游戏生效；逐条结果见本次任务的报告。"),
                 retry: () => RunBulkVpkRebuildAsync(operation),
                 presentation: BackgroundTaskPresentation.Foreground);
             // 底栏的「取消」与消息中心的取消都算：两个 token 合成一个。
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(task.CancellationToken, operation.Token);
 
-            task.MarkRunning("正在重构建转换模组");
+            task.MarkRunning(L.T("正在重构建转换模组"));
             try
             {
                 var result = await VpkBulkRebuildService.RunAsync(
@@ -2941,7 +2941,7 @@ namespace HD2ModManager.ViewModels
                     (entry, done, total) => RefreshOnUiThread(() =>
                     {
                         operation.ReportItemFinished(done, total, entry.Target.Name);
-                        task.UpdateStage($"{done}/{total}：{entry.Target.Name}（{(entry.Ok ? "完成" : "失败")}）");
+                        task.UpdateStage(L.F($"{done}/{total}：{entry.Target.Name}（{(entry.Ok ? L.T("完成") : L.T("失败"))}）"));
                         task.UpdateProgress(total == 0 ? null : (double)done / total);
                     }),
                     stage => RefreshOnUiThread(() => operation.ReportStage(stage)),
@@ -2957,9 +2957,9 @@ namespace HD2ModManager.ViewModels
 
                 var failures = result.Entries
                     .Where(entry => !entry.Ok && entry.Outcome is not null)
-                    .Select(entry => $"{entry.Target.Name}：{entry.Error}")
+                    .Select(entry => L.F($"{entry.Target.Name}：{L.Message(entry.Error)}"))
                     .ToArray();
-                var summary = result.Summary + "。" + (result.SucceededCount != 0 ? "重启游戏后生效。" : string.Empty);
+                var summary = result.Summary + L.T("。") + (result.SucceededCount != 0 ? L.T("重启游戏后生效。") : string.Empty);
 
                 if (result.SucceededCount == 0 && failures.Length != 0) task.MarkFailed(summary + " " + failures[0]);
                 else task.MarkCompleted();
@@ -2974,14 +2974,14 @@ namespace HD2ModManager.ViewModels
             {
                 task.MarkCanceled();
                 // 取消之后"哪些换过、哪些没动"必须说清楚：把未执行的当成功是最坏的一种谎话。
-                operation.ReportFinished("已取消：已经在转换的那几个可能已经换过产物，未开始的保持原样。逐条见消息中心。", canceled: true);
+                operation.ReportFinished(L.T("已取消：已经在转换的那几个可能已经换过产物，未开始的保持原样。逐条见消息中心。"), canceled: true);
             }
             catch (Exception exception) when (exception is IOException or InvalidOperationException
                 or InvalidDataException or UnauthorizedAccessException)
             {
                 task.MarkFailed(exception.Message);
-                operation.ReportFinished("重构失败：" + exception.Message, canceled: false);
-                RefreshOnUiThread(() => _notificationService.Show("一键重构失败：" + exception.Message,
+                operation.ReportFinished(L.T("重构失败：") + L.Message(exception), canceled: false);
+                RefreshOnUiThread(() => _notificationService.Show(L.T("一键重构失败：") + L.Message(exception),
                     NotificationLevel.Error, TimeSpan.FromSeconds(15)));
             }
         }
@@ -2990,8 +2990,8 @@ namespace HD2ModManager.ViewModels
 		{
 			var task = _backgroundTasks.Enqueue(
 				BackgroundTaskKind.RefreshLibrary,
-				"校验 Mod 库",
-				"扫描实际 Mod 文件夹并同步库索引",
+				L.T("校验 Mod 库"),
+				L.T("扫描实际 Mod 文件夹并同步库索引"),
 				presentation: BackgroundTaskPresentation.Foreground);
 			// 必须在 UI 线程上建：Progress<T> 捕获创建时的同步上下文，之后在后台线程里建的话
 			// 回调会留在后台线程，直接改绑定属性就不再是"顺手"而是"跨线程"。
@@ -3003,7 +3003,7 @@ namespace HD2ModManager.ViewModels
 				// 以前它挂在同步里，而同步是启动路径的一部分——用户只是打开管理器，15 个包就被
 				// 导入、每个选项默认全开、源目录被搬走，全程没有任何确认。那是"顺手做掉"最坏的形状：
 				// 用户没要求、也看不出发生了什么。
-				task.MarkRunning("正在检查外部包");
+				task.MarkRunning(L.T("正在检查外部包"));
 				var candidates = await Task.Run(
 					() => _libraryService.DetectExternalPackagesAsync(_lifetimeCancellation.Token),
 					_lifetimeCancellation.Token).ConfigureAwait(false);
@@ -3014,13 +3014,13 @@ namespace HD2ModManager.ViewModels
 				ExternalPackageAdoptionResult? adoption = null;
 				if (adopt)
 				{
-					task.UpdateStage($"正在认领 {adoptable.Length} 个外部包");
+					task.UpdateStage(L.F($"正在认领 {adoptable.Length} 个外部包"));
 					adoption = await Task.Run(
 						() => _libraryService.AdoptExternalPackagesAsync(stageProgress, _lifetimeCancellation.Token),
 						_lifetimeCancellation.Token).ConfigureAwait(false);
 				}
 
-				task.MarkRunning("正在扫描 Mod 文件夹");
+				task.MarkRunning(L.T("正在扫描 Mod 文件夹"));
 				await Task.Run(() => _libraryService.SynchronizeAsync(_lifetimeCancellation.Token, suppressDeploymentNotification: true), _lifetimeCancellation.Token).ConfigureAwait(false);
 				var result = _libraryService.LastSynchronizationResult;
 				var added = result?.AddedNodeIds.Count ?? 0;
@@ -3032,21 +3032,21 @@ namespace HD2ModManager.ViewModels
 				var skipped = adoption?.Outcomes.Count(outcome => outcome.Status == ExternalPackageAdoptionStatus.Skipped) ?? 0;
 				task.MarkCompleted();
 				var message = added == 0 && changed == 0 && missing == 0
-					? "Mod 库校验完成，库索引与实际文件夹一致。"
-					: $"Mod 库校验完成：新增 {added} 个，更新 {changed} 个，缺失 {missing} 个。";
+					? L.T("Mod 库校验完成，库索引与实际文件夹一致。")
+					: L.F($"Mod 库校验完成：新增 {added} 个，更新 {changed} 个，缺失 {missing} 个。");
 				// 认领的包会贡献几十个节点，"新增 181 个"容易让人以为出了重复。
 				// 所以单独说一句是哪些包被认领了。
 				if (adopted > 0)
-					message += $"\n已认领 {adopted} 个外部包（源目录已移到 {_libraryService.AdoptedArchiveDirectory}，保留 30 天）。";
+					message += L.F($"\n已认领 {adopted} 个外部包（源目录已移到 {_libraryService.AdoptedArchiveDirectory}，保留 30 天）。");
 				// 排队 ≠ 被拒：它们只是没轮到，下次点「校验 Mod 库」会继续。
 				if (queued > 0)
-					message += $"\n还有 {queued} 个外部包排队中，下次校验会继续认领。";
+					message += L.F($"\n还有 {queued} 个外部包排队中，下次校验会继续认领。");
 				// 没认领成功的必须说出来：它们不会出现在 added/changed/missing 里，
 				// 只报"一致"的话，用户会以为库已经收全了。
 				if (failed > 0)
-					message += $"\n有 {failed} 个外部包认领失败，原因见日志（logs 目录）。";
+					message += L.F($"\n有 {failed} 个外部包认领失败，原因见日志（logs 目录）。");
 				if (skipped > 0)
-					message += $"\n有 {skipped} 个外部包没有认领，原因见日志（logs 目录）。";
+					message += L.F($"\n有 {skipped} 个外部包没有认领，原因见日志（logs 目录）。");
 				var needsAttention = missing > 0 || failed > 0 || blocked.Length > 0;
 				RefreshOnUiThread(() => _notificationService.Show(message, needsAttention ? NotificationLevel.Warning : NotificationLevel.Info, TimeSpan.FromSeconds(8)));
 			}
@@ -3057,7 +3057,7 @@ namespace HD2ModManager.ViewModels
 			catch (Exception exception)
 			{
 				task.MarkFailed(exception.Message);
-				RefreshOnUiThread(() => _notificationService.Show($"校验 Mod 库失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(10)));
+				RefreshOnUiThread(() => _notificationService.Show(L.F($"校验 Mod 库失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(10)));
 			}
 		}
 
@@ -3070,31 +3070,31 @@ namespace HD2ModManager.ViewModels
 			IReadOnlyList<ExternalPackageAdoptionCandidate> blocked)
 		{
 			var text = new System.Text.StringBuilder();
-			text.AppendLine($"发现 {adoptable.Count} 个外部包（来自其他 Mod 管理器：归档躺在子目录里，重扫看不见）。");
+			text.AppendLine(L.F($"发现 {adoptable.Count} 个外部包（来自其他 Mod 管理器：归档躺在子目录里，重扫看不见）。"));
 			text.AppendLine();
 			foreach (var candidate in adoptable.Take(8))
-				text.AppendLine($"  · {candidate.RelativePath}（{candidate.BasePatchCount} 个归档）");
+				text.AppendLine(L.F($"  · {candidate.RelativePath}（{candidate.BasePatchCount} 个归档）"));
 			if (adoptable.Count > 8)
-				text.AppendLine($"  · …另有 {adoptable.Count - 8} 个");
+				text.AppendLine(L.F($"  · …另有 {adoptable.Count - 8} 个"));
 			text.AppendLine();
-			text.AppendLine("认领会把它们导入成受管条目（选项默认全开），并把源目录移到：");
+			text.AppendLine(L.T("认领会把它们导入成受管条目（选项默认全开），并把源目录移到："));
 			text.AppendLine(_libraryService.AdoptedArchiveDirectory);
-			text.AppendLine("源目录不会立刻删除，保留 30 天后自动清理。");
+			text.AppendLine(L.T("源目录不会立刻删除，保留 30 天后自动清理。"));
 			if (blocked.Count != 0)
 			{
 				text.AppendLine();
-				text.AppendLine($"另有 {blocked.Count} 个目录看起来像外部包但不会处理，原因见日志：");
+				text.AppendLine(L.F($"另有 {blocked.Count} 个目录看起来像外部包但不会处理，原因见日志："));
 				foreach (var candidate in blocked.Take(3))
-					text.AppendLine($"  · {candidate.RelativePath}：{candidate.BlockedReason}");
+					text.AppendLine(L.F($"  · {candidate.RelativePath}：{candidate.BlockedReason}"));
 				if (blocked.Count > 3)
-					text.AppendLine($"  · …另有 {blocked.Count - 3} 个");
+					text.AppendLine(L.F($"  · …另有 {blocked.Count - 3} 个"));
 			}
 			text.AppendLine();
-			text.Append("现在认领吗？");
+			text.Append(L.T("现在认领吗？"));
 
 			var answer = HD2ModManager.Views.AppDialog.Show(
 				text.ToString(),
-				"发现外部 Mod 包",
+				L.T("发现外部 Mod 包"),
 				System.Windows.MessageBoxButton.YesNo,
 				System.Windows.MessageBoxImage.Question);
 			return answer == System.Windows.MessageBoxResult.Yes;
@@ -3121,22 +3121,22 @@ namespace HD2ModManager.ViewModels
 
         private static string GetPageTitle(WorkspacePageType pageType) => pageType switch
         {
-            WorkspacePageType.Home => "首页",
-            WorkspacePageType.Profile => "配置页",
-            WorkspacePageType.Library => "模组库",
-            WorkspacePageType.Settings => "设置",
-            WorkspacePageType.ModDetails => "Mod 详情",
-            WorkspacePageType.AdvancedModDetails => "高级 Mod 详情",
-            WorkspacePageType.GameDataBrowser => "Game Data 资产",
-            WorkspacePageType.GameDataArchiveDetails => "Archive 详情",
-            WorkspacePageType.CrossArmorPlan => "跨护甲计划",
-            WorkspacePageType.MaterialPackaging => "材质候选与输出",
-            WorkspacePageType.PatchResourceRepackaging => "Patch 资源重打包",
-            WorkspacePageType.HelmetToArmorMergePlan => "头盔合并到盔甲并输出",
-            WorkspacePageType.ArmorRegistry => "运行时护甲注册",
+            WorkspacePageType.Home => L.T("首页"),
+            WorkspacePageType.Profile => L.T("配置页"),
+            WorkspacePageType.Library => L.T("模组库"),
+            WorkspacePageType.Settings => L.T("设置"),
+            WorkspacePageType.ModDetails => L.T("Mod 详情"),
+            WorkspacePageType.AdvancedModDetails => L.T("高级 Mod 详情"),
+            WorkspacePageType.GameDataBrowser => L.T("Game Data 资产"),
+            WorkspacePageType.GameDataArchiveDetails => L.T("Archive 详情"),
+            WorkspacePageType.CrossArmorPlan => L.T("跨护甲计划"),
+            WorkspacePageType.MaterialPackaging => L.T("材质候选与输出"),
+            WorkspacePageType.PatchResourceRepackaging => L.T("Patch 资源重打包"),
+            WorkspacePageType.HelmetToArmorMergePlan => L.T("头盔合并到盔甲并输出"),
+            WorkspacePageType.ArmorRegistry => L.T("运行时护甲注册"),
             WorkspacePageType.Ias => "IAS",
-            WorkspacePageType.SectionalEditor => "分件编辑",
-            _ => "页面",
+            WorkspacePageType.SectionalEditor => L.T("分件编辑"),
+            _ => L.T("页面"),
         };
 
         private void RaiseSlotFlags()

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using PatchScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -66,7 +67,7 @@ public sealed partial class IasDeploymentService
 		string? squadWarning = null;
 		if (squadEnabled && squad is { } current &&
 			(!squadAvailable || !await MatchesZipComponentAsync(snapshot, current, Squad.Package(gamePackage!), token).ConfigureAwait(false)))
-			squadWarning = "当前客户端未提供相同的队友幻化组件，请重新部署 IAS。";
+			squadWarning = L.T("当前客户端未提供相同的队友幻化组件，请重新部署 IAS。");
 		IasOfficialComponents Status(string? warning, bool available, bool enabled) => new(warning, available, enabled)
 		{
 			StockEnabled = stock, StockAvailable = gamePackage != null && File.Exists(gamePackage) && HasStockAssets(gamePackage),
@@ -74,7 +75,7 @@ public sealed partial class IasDeploymentService
 		};
 		var enabled = ManagedFirstPerson(snapshot) is { } fp && Active(snapshot)?.Entries.Any(e => e.NodeId == fp) == true;
 		if (gamePackage is null || !File.Exists(gamePackage))
-			return Status("未找到 IAS 客户端或引导包，请检查安装并重新部署。", false, enabled);
+			return Status(L.T("未找到 IAS 客户端或引导包，请检查安装并重新部署。"), false, enabled);
 		var available = File.Exists(FirstPerson.Package(gamePackage));
 		try
 		{
@@ -84,11 +85,11 @@ public sealed partial class IasDeploymentService
 				{
 					EquipmentSocketsAvailable = SupportsEquipmentSockets(snapshot, gamePackage)
 				};
-			return Status("模组库引导包与当前客户端不一致，请重新部署 IAS。", available, enabled);
+			return Status(L.T("模组库引导包与当前客户端不一致，请重新部署 IAS。"), available, enabled);
 		}
 		catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
 		{
-			return Status($"无法核对 IAS 引导包，{e.Message}", available, enabled);
+			return Status(L.F($"无法核对 IAS 引导包，{e.Message}"), available, enabled);
 		}
 	}
 

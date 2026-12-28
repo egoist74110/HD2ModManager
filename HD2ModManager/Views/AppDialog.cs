@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -24,7 +25,7 @@ namespace HD2ModManager.Views
                 token.ThrowIfCancellationRequested();
                 var window = new Window
                 {
-                    Title = "选择要导入的 PMX 模型",
+                    Title = L.T("选择要导入的 PMX 模型"),
                     Width = 560,
                     SizeToContent = SizeToContent.Height,
                     ResizeMode = ResizeMode.NoResize,
@@ -52,8 +53,8 @@ namespace HD2ModManager.Views
                     Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                     Margin = new Thickness(0, 16, 0, 0),
                 };
-                var cancel = new Button { Content = "取消", MinWidth = 84, IsCancel = true };
-                var confirm = new Button { Content = "导入", MinWidth = 84, IsDefault = true, IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
+                var cancel = new Button { Content = L.T("取消"), MinWidth = 84, IsCancel = true };
+                var confirm = new Button { Content = L.T("导入"), MinWidth = 84, IsDefault = true, IsEnabled = false, Margin = new Thickness(8, 0, 0, 0) };
                 if (Application.Current.TryFindResource("AppSecondaryButton") is Style secondary) cancel.Style = secondary;
                 if (Application.Current.TryFindResource("AppPrimaryButton") is Style primary) confirm.Style = primary;
                 list.SelectionChanged += (_, _) => confirm.IsEnabled = list.SelectedItem is string;
@@ -75,6 +76,7 @@ namespace HD2ModManager.Views
 
         public static MessageBoxResult Show(Window? owner, string messageBoxText, string caption, MessageBoxButton button = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None)
         {
+            messageBoxText = L.Message(messageBoxText);
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher is null) return MessageBox.Show(messageBoxText, caption, button, icon);
             if (!dispatcher.CheckAccess())
@@ -157,20 +159,20 @@ namespace HD2ModManager.Views
             switch (buttons)
             {
                 case MessageBoxButton.OK:
-                    AddButton("确定", MessageBoxResult.OK, true, true);
+                    AddButton(L.T("确定"), MessageBoxResult.OK, true, true);
                     break;
                 case MessageBoxButton.OKCancel:
-                    AddButton("确定", MessageBoxResult.OK, true, false);
-                    AddButton("取消", MessageBoxResult.Cancel, false, true);
+                    AddButton(L.T("确定"), MessageBoxResult.OK, true, false);
+                    AddButton(L.T("取消"), MessageBoxResult.Cancel, false, true);
                     break;
                 case MessageBoxButton.YesNo:
-                    AddButton("是", MessageBoxResult.Yes, true, false);
-                    AddButton("否", MessageBoxResult.No, false, true);
+                    AddButton(L.T("是"), MessageBoxResult.Yes, true, false);
+                    AddButton(L.T("否"), MessageBoxResult.No, false, true);
                     break;
                 default:
-                    AddButton("是", MessageBoxResult.Yes, true, false);
-                    AddButton("否", MessageBoxResult.No, false, false);
-                    AddButton("取消", MessageBoxResult.Cancel, false, true);
+                    AddButton(L.T("是"), MessageBoxResult.Yes, true, false);
+                    AddButton(L.T("否"), MessageBoxResult.No, false, false);
+                    AddButton(L.T("取消"), MessageBoxResult.Cancel, false, true);
                     break;
             }
             root.Children.Add(bar);

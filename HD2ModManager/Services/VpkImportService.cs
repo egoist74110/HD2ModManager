@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using HD2ModCore.Infrastructure;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services;
 
@@ -70,11 +71,11 @@ public sealed record VpkImportReport(
 	/// <summary>一句话结论，给通知/日志用。</summary>
 	public string ToSummary()
 	{
-		var parts = new List<string> { $"来源包导入：{Items.Count} 个" };
-		parts.Add($"转换 {ConvertedCount}");
-		if (SkippedCount != 0) parts.Add($"跳过 {SkippedCount}");
-		if (FailedCount != 0) parts.Add($"失败 {FailedCount}");
-		return string.Join("，", parts) + "。";
+		var parts = new List<string> { L.F($"来源包导入：{Items.Count} 个") };
+		parts.Add(L.F($"转换 {ConvertedCount}"));
+		if (SkippedCount != 0) parts.Add(L.F($"跳过 {SkippedCount}"));
+		if (FailedCount != 0) parts.Add(L.F($"失败 {FailedCount}"));
+		return string.Join(L.T("，"), parts) + L.T("。");
 	}
 
 	/// <summary>逐条明细：每个 VPK 为什么转/为什么跳过。</summary>
@@ -95,17 +96,17 @@ public sealed record VpkImportReport(
 					// 看起来像"什么都没转出来"，2026-11-09 的报障就是这么被误读的。
 					// 真正带数字的结论由重构建那一步给（它有 Units / Materials）。
 					var counts = item.Units != 0 || item.Materials != 0 || item.Textures != 0
-						? $"（{item.Units} 个 Unit / {item.Materials} 个材质 / {item.Textures} 张贴图）"
-						: "（来源已入库，产物在随后的重构建里生成）";
+						? L.F($"（{item.Units} 个 Unit / {item.Materials} 个材质 / {item.Textures} 张贴图）")
+						: L.T("（来源已入库，产物在随后的重构建里生成）");
 					lines.Add($"  ✔ {name} → {item.ModDirectoryName}"
-						+ (item.Updated ? "（更新原有 Mod）" : string.Empty)
+						+ (item.Updated ? L.T("（更新原有 Mod）") : string.Empty)
 						+ counts);
 					break;
 				case VpkImportOutcome.Skipped:
-					lines.Add($"  – {name}：{item.Reason}");
+					lines.Add(L.F($"  – {name}：{L.Message(item.Reason)}"));
 					break;
 				default:
-					lines.Add($"  ✘ {name}：{item.Reason}");
+					lines.Add(L.F($"  ✘ {name}：{L.Message(item.Reason)}"));
 					break;
 			}
 		}
@@ -177,9 +178,9 @@ public sealed class VpkImportService
 					if (choosePmxModel is null) throw PmxAssetArchive.ModelSelectionRequired(models);
 					model = await choosePmxModel(path, models, cancellationToken).ConfigureAwait(false);
 					cancellationToken.ThrowIfCancellationRequested();
-					if (model is null) throw new OperationCanceledException("已取消选择 PMX 模型。", cancellationToken);
+					if (model is null) throw new OperationCanceledException(L.T("已取消选择 PMX 模型。"), cancellationToken);
 					if (!models.Contains(model, StringComparer.Ordinal))
-						throw new InvalidDataException("请选择包内的一个 PMX 模型。");
+						throw new InvalidDataException(L.T("请选择包内的一个 PMX 模型。"));
 				}
 			}
 			var pmxStage = CreateStaging();
@@ -218,7 +219,7 @@ public sealed class VpkImportService
 
 		if (Directory.Exists(path))
 		{
-			onStage?.Invoke($"正在查找文件夹里的来源包：{Path.GetFileName(path)}");
+			onStage?.Invoke(L.F($"正在查找文件夹里的来源包：{Path.GetFileName(path)}"));
 			var vpks = EnumerateSourcePackages(path);
 			return vpks.Count == 0 ? null : new VpkImportSource(path, CreateStaging(), vpks, ownsStaging: true);
 		}
@@ -248,7 +249,7 @@ public sealed class VpkImportService
 		{
 			// 解压这一步在实测里是 8 秒（2.45 GB / 19 个 VPK），而它之后还有几分钟的转换。
 			// 不在这里说一句话，用户看到的就是"一直停在解压中"——那也是他报的那个现象的起点。
-			onStage?.Invoke($"正在解压 {Path.GetFileName(path)}（{sourceCount} 个来源文件）");
+			onStage?.Invoke(L.F($"正在解压 {Path.GetFileName(path)}（{sourceCount} 个来源文件）"));
 
 			// **摊平解压**：中文整合包的目录又深又长（实测最深路径 268 字符，撞 260 上限），
 			// 而 VPK 转换只按文件名找包，包内层次对它没意义。
@@ -257,8 +258,7 @@ public sealed class VpkImportService
 			if (!flatten)
 			{
 				_warn(
-					$"「{Path.GetFileName(path)}」里有两个同名来源文件（{duplicateName}），本次保留目录结构解压"
-					+ "（如果路径太长导致导入失败，请先把这个包的子目录改成短名）。");
+					L.F($"「{Path.GetFileName(path)}」里有两个同名来源文件（{duplicateName}），本次保留目录结构解压（如果路径太长导致导入失败，请先把这个包的子目录改成短名）。"));
 			}
 
 			await extractor.ExtractAsync(path, extracted, cancellationToken, flatten).ConfigureAwait(false);
@@ -298,7 +298,7 @@ public sealed class VpkImportService
 		{
 			return (new VpkImportReport(source.SourcePath,
 				source.VpkPaths.Select(vpk => new VpkImportItem(vpk, VpkImportOutcome.Failed, null,
-					"没有配置游戏 data 目录：转换外壳 Unit 与 avatar 骨架都要从游戏本体读。", 0, 0, 0, [])).ToArray(),
+					L.T("没有配置游戏 data 目录：转换外壳 Unit 与 avatar 骨架都要从游戏本体读。"), 0, 0, 0, [])).ToArray(),
 				notes), produced);
 		}
 
@@ -314,27 +314,25 @@ public sealed class VpkImportService
 		var indexProblem = await DescribeMissingGameDataIndexAsync(cancellationToken).ConfigureAwait(false);
 		if (indexProblem is not null)
 		{
-			onStage?.Invoke("游戏资产索引不存在，正在自动建立（只这一次）…");
+			onStage?.Invoke(L.T("游戏资产索引不存在，正在自动建立（只这一次）…"));
 			var buildError = await TryBuildGameDataIndexAsync(onStage, cancellationToken).ConfigureAwait(false);
 			if (buildError is not null)
 			{
-				var reason = "游戏资产索引不存在，自动建立也失败了 —— 模型转换需要它来选外壳 Unit。"
-					+ $"请到「设置与资产」里手动建立一次资产索引，再重新导入。（{buildError}）";
+				var reason = L.F($"游戏资产索引不存在，自动建立也失败了 —— 模型转换需要它来选外壳 Unit。请到「设置与资产」里手动建立一次资产索引，再重新导入。（{buildError}）");
 				return (new VpkImportReport(source.SourcePath,
 					source.VpkPaths.Select(vpk => new VpkImportItem(vpk, VpkImportOutcome.Failed, null, reason, 0, 0, 0, [])).ToArray(),
 					notes), produced);
 			}
 
-			notes.Add("导入前发现游戏资产索引不存在，已自动建立一次（模型转换靠它选外壳 Unit；"
-				+ "没有它时模型会整批失败，只剩材质包能转出来）。");
+			notes.Add(L.T("导入前发现游戏资产索引不存在，已自动建立一次（模型转换靠它选外壳 Unit；没有它时模型会整批失败，只剩材质包能转出来）。"));
 		}
 
-		onStage?.Invoke("正在识别哪些来源包能转换");
+		onStage?.Invoke(L.T("正在识别哪些来源包能转换"));
 		var plan = await PlanAsync(executable, source.VpkPaths, cancellationToken).ConfigureAwait(false);
 		if (plan.Convertible.Count == 0)
 		{
 			items.AddRange(plan.Items.Select(item => new VpkImportItem(item.VpkPath, VpkImportOutcome.Skipped, null, item.Reason, 0, 0, 0, [])));
-			notes.Add("这一批里没有可转换的来源包（只支持角色模型以及它引用到的材质）。");
+			notes.Add(L.T("这一批里没有可转换的来源包（只支持角色模型以及它引用到的材质）。"));
 			return (new VpkImportReport(source.SourcePath, items, notes), produced);
 		}
 
@@ -347,7 +345,7 @@ public sealed class VpkImportService
 		foreach (var unassigned in plan.UnassignedMaterials)
 		{
 			items.Add(new VpkImportItem(unassigned, VpkImportOutcome.Skipped, null,
-				"认不出它属于哪个模型主体（它提供的材质目录对不上任何模型声明的目录），已跳过。", 0, 0, 0, []));
+				L.T("认不出它属于哪个模型主体（它提供的材质目录对不上任何模型声明的目录），已跳过。"), 0, 0, 0, []));
 		}
 
 		// **一个主体 = 一个条目**：把它的来源 VPK 平铺放进同一个目录，导入后由重构建统一转换 + 编译。
@@ -398,15 +396,15 @@ public sealed class VpkImportService
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 				index++;
-				onStage?.Invoke($"正在打包 {index}/{plan.Groups.Count}：{group.DisplayName}");
+				onStage?.Invoke(L.F($"正在打包 {index}/{plan.Groups.Count}：{group.DisplayName}"));
 
 				var sources = new[] { group.ModelVpkPath }.Concat(group.Materials).ToArray();
 				if (group.MaterialProblem is { } problem)
 				{
-					_warn($"{group.DisplayName}：{problem}");
+					_warn(L.F($"{group.DisplayName}：{problem}"));
 					items.Add(new VpkImportItem(group.ModelVpkPath, VpkImportOutcome.Failed, null, problem, 0, 0, 0, []));
 					foreach (var material in group.Materials)
-						items.Add(new VpkImportItem(material, VpkImportOutcome.Skipped, null, "所属模型缺少底图。", 0, 0, 0, []));
+						items.Add(new VpkImportItem(material, VpkImportOutcome.Skipped, null, L.T("所属模型缺少底图。"), 0, 0, 0, []));
 					continue;
 				}
 				var directoryName = MakeUniqueDirectoryName(SafeDirectoryName(group.DisplayName), usedDirectoryNames);
@@ -429,9 +427,7 @@ public sealed class VpkImportService
 
 				if (packs.Count != 0)
 				{
-					notes.Add($"「{group.DisplayName}」随附 {packs.Count} 个组件开关包（"
-						+ $"{string.Join("、", packs.Select(pack => pack.DisplayName))}）："
-						+ "它们决定这个 Mod 有哪些 section 开关，重构建时要靠它们重新生成开关表。");
+					notes.Add(L.F($"「{group.DisplayName}」随附 {packs.Count} 个组件开关包（{string.Join(L.T("、"), packs.Select(pack => pack.DisplayName))}）：它们决定这个 Mod 有哪些 section 开关，重构建时要靠它们重新生成开关表。"));
 				}
 
 				// **同一来源再来一次 = 更新那个条目**：换成新来源，随后重构建。
@@ -449,12 +445,12 @@ public sealed class VpkImportService
 		var orphanSwitches = switchItems.Where(item => !hostedSwitchPaths.Contains(item.VpkPath)).ToArray();
 		if (orphanSwitches.Length != 0)
 		{
-			notes.Add($"{orphanSwitches.Length} 个组件开关包没有归属（它们要隐藏的材质不属于这一批里的任何模型），已跳过："
-				+ string.Join("、", orphanSwitches.Select(item => item.Describe()))
-				+ "。如果它们本来就配另一个角色，请把那个角色的模型一起导入。");
+			notes.Add(L.F($"{orphanSwitches.Length} 个组件开关包没有归属（它们要隐藏的材质不属于这一批里的任何模型），已跳过：")
+				+ string.Join(L.T("、"), orphanSwitches.Select(item => item.Describe()))
+				+ L.T("。如果它们本来就配另一个角色，请把那个角色的模型一起导入。"));
 		}
 
-		notes.Add("来源已入库；转换与编译会在导入后自动跑一次重构建，跑完才是最终产物。");
+		notes.Add(L.T("来源已入库；转换与编译会在导入后自动跑一次重构建，跑完才是最终产物。"));
 		return (new VpkImportReport(source.SourcePath, items, notes), produced);
 	}
 
@@ -521,7 +517,7 @@ public sealed class VpkImportService
 				// 规划失败时 CLI 多数是**整体**失败（`error.message` 里写着缺什么），
 				// 但 stderr 上只有进度行，直接拼原文等于把整份 JSON 贴给用户。
 				throw new InvalidDataException(
-					Hd2ModProcess.DescribeFailure(new Hd2ModProcess.Result(exitCode, output, error), "规划来源包"));
+					Hd2ModProcess.DescribeFailure(new Hd2ModProcess.Result(exitCode, output, error), L.T("规划来源包")));
 			}
 
 			using var document = JsonDocument.Parse(output);
@@ -601,8 +597,8 @@ public sealed class VpkImportService
 	/// <summary>把一串名字写成"前几个 + 共几个"，避免几十个名字把界面撑爆。</summary>
 	private static string DescribeFirst(IReadOnlyList<string> names, int limit = 6)
 		=> names.Count <= limit
-			? string.Join("、", names)
-			: string.Join("、", names.Take(limit)) + $"…（共 {names.Count} 个）";
+			? string.Join(L.T("、"), names)
+			: string.Join(L.T("、"), names.Take(limit)) + L.F($"…（共 {names.Count} 个）");
 
 	/// <summary>
 	/// 游戏资产索引**在不在**。<c>null</c> = 就绪（可以直接用）。
@@ -625,7 +621,7 @@ public sealed class VpkImportService
 		try
 		{
 			var snapshot = await ArmorAuthorityIndexReader.TryReadAsync(_paths, cancellationToken).ConfigureAwait(false);
-			problem = snapshot is null ? $"索引数据库里没有装备关系表：{_paths.DbPath}" : null;
+			problem = snapshot is null ? L.F($"索引数据库里没有装备关系表：{_paths.DbPath}") : null;
 		}
 		catch (OperationCanceledException)
 		{
@@ -636,7 +632,7 @@ public sealed class VpkImportService
 			or Microsoft.Data.Sqlite.SqliteException)
 		{
 			// 库文件存在但读不懂 / 被占用，与"没有"同样处理：都等于拿不到。
-			problem = $"索引数据库读不出来：{exception.Message}";
+			problem = L.F($"索引数据库读不出来：{exception.Message}");
 		}
 
 		GameDataIndexProbeCache[stamp] = problem;
@@ -676,7 +672,7 @@ public sealed class VpkImportService
 	private async Task<string?> TryBuildGameDataIndexAsync(Action<string>? onStage, CancellationToken cancellationToken)
 	{
 		if (string.IsNullOrWhiteSpace(_gameDataDirectory) || !Directory.Exists(_gameDataDirectory))
-			return "没有配置游戏 data 目录";
+			return L.T("没有配置游戏 data 目录");
 
 		try
 		{
@@ -686,18 +682,18 @@ public sealed class VpkImportService
 			var index = CoreServices.CreateAssetArchiveIndexService(_paths);
 			var progress = new Progress<HD2ModCore.Application.IndexBuildProgress>(item =>
 				onStage?.Invoke(item.Total <= 0
-					? "正在索引 Archive…"
-					: $"正在索引 Archive {item.Current}/{item.Total}"));
+					? L.T("正在索引 Archive…")
+					: L.F($"正在索引 Archive {item.Current}/{item.Total}")));
 			await Task.Run(
 				() => index.BuildOrRebuildAsync(_gameDataDirectory, archiveHashes, progress, cancellationToken).AsTask(),
 				cancellationToken).ConfigureAwait(false);
 
-			onStage?.Invoke("正在计算 Unit 部件部位…");
+			onStage?.Invoke(L.T("正在计算 Unit 部件部位…"));
 			var advanced = CoreServices.CreateAdvancedEquipmentIndexService(_paths);
 			var unitProgress = new Progress<HD2ModCore.Application.IndexBuildProgress>(item =>
 				onStage?.Invoke(item.Current <= 0
-					? (item.CurrentArchiveId ?? "正在分析 Unit 部位")
-					: $"正在分析 Unit 部位 {item.Current}/{item.Total}"));
+					? (item.CurrentArchiveId ?? L.T("正在分析 Unit 部位"))
+					: L.F($"正在分析 Unit 部位 {item.Current}/{item.Total}")));
 			await Task.Run(
 				() => advanced.BuildMissingUnitPartFactsAsync(_gameDataDirectory, unitProgress, cancellationToken).AsTask(),
 				cancellationToken).ConfigureAwait(false);
@@ -757,7 +753,7 @@ public sealed class VpkImportService
 			}
 
 			foreach (var diagnostic in ReadStrings(patch, "diagnostics"))
-				return "转换没能写出 patch：" + diagnostic;
+				return L.T("转换没能写出 patch：") + diagnostic;
 		}
 
 		return null;
@@ -790,8 +786,7 @@ public sealed class VpkImportService
 		var resolved = Hd2ModCliLocator.TryResolve();
 		if (resolved is not null) return resolved;
 		throw new FileNotFoundException(
-			"找不到用于转换来源包的 hd2mod.exe。请确认管理器目录或 bin 子目录中有该文件。"
-			+ $"已查找：{Hd2ModCliLocator.DescribeSearchedLocations()}",
+			L.F($"找不到用于转换来源包的 hd2mod.exe。请确认管理器目录或 bin 子目录中有该文件。已查找：{Hd2ModCliLocator.DescribeSearchedLocations()}"),
 			Hd2ModCliLocator.GetCandidatePaths()[0]);
 	}
 

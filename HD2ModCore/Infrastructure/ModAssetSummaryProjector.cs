@@ -3,6 +3,7 @@ using HD2ModCore.Domain;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -257,7 +258,7 @@ public sealed class ModAssetSummaryProjector
 			.Select(catalog.FindArchive)
 			.FirstOrDefault(archive => archive is not null);
 		var category = archive?.Category ?? fallbackArchive?.Category ?? "Unknown";
-		var displayName = archive?.DisplayName ?? fallbackArchive?.DisplayName ?? "Mod 私有资源";
+		var displayName = archive?.DisplayName ?? fallbackArchive?.DisplayName ?? L.T("Mod 私有资源");
 		var type = mapped?.TypeDisplayName ?? catalog.FindType(key.TypeId)?.Name ?? TypeName(key.TypeId);
 		var tags = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
 		if (category != "Unknown") tags.Add(category.ToLowerInvariant());

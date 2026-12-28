@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using HD2ModCore.Updates;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -19,7 +20,7 @@ namespace HD2ModManager.Views
 
         public MirrorChoiceWindow(string reason, IReadOnlyList<Mirror> mirrors)
         {
-            Title = "换镜像重试";
+            Title = L.T("换镜像重试");
             SizeToContent = SizeToContent.WidthAndHeight;
             MaxWidth = 460;
             ResizeMode = ResizeMode.NoResize;
@@ -30,20 +31,20 @@ namespace HD2ModManager.Views
             var panel = new StackPanel { Margin = new Thickness(20) };
             panel.Children.Add(new TextBlock
             {
-                Text = $"检查或下载更新失败：{reason}。\n可以改走公共 GitHub 镜像重试（下载内容仍会用 SHA-256 校验，镜像无法替换更新包）。",
+                Text = L.F($"检查或下载更新失败：{reason}。\n可以改走公共 GitHub 镜像重试（下载内容仍会用 SHA-256 校验，镜像无法替换更新包）。"),
                 TextWrapping = TextWrapping.Wrap,
             });
             foreach (var mirror in mirrors)
             {
-                var button = new Button { Content = $"通过 {mirror.Host} 重试", Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
+                var button = new Button { Content = L.F($"通过 {mirror.Host} 重试"), Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
                 if (Application.Current?.TryFindResource("AppPrimaryButton") is Style primary) button.Style = primary;
                 var chosen = mirror;
                 button.Click += (_, _) => { Chosen = chosen; DialogResult = true; };
                 panel.Children.Add(button);
             }
-            _remember = new CheckBox { Content = "以后直连失败时自动换镜像", Margin = new Thickness(0, 14, 0, 0) };
+            _remember = new CheckBox { Content = L.T("以后直连失败时自动换镜像"), Margin = new Thickness(0, 14, 0, 0) };
             panel.Children.Add(_remember);
-            var cancel = new Button { Content = "不换了", Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 6, 12, 6), IsCancel = true };
+            var cancel = new Button { Content = L.T("不换了"), Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 6, 12, 6), IsCancel = true };
             if (Application.Current?.TryFindResource("AppSecondaryButton") is Style secondary) cancel.Style = secondary;
             panel.Children.Add(cancel);
             Content = panel;

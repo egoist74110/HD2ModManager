@@ -41,6 +41,7 @@ public partial class NavBarHost : UserControl
     public NavBarHost()
     {
         InitializeComponent();
+        if (HD2ModCore.Localization.L.Language == HD2ModCore.Localization.L.English) Resources["NavItemPadding"] = new Thickness(11, 0, 11, 0);
         Loaded += (_, _) =>
         {
             Attach();

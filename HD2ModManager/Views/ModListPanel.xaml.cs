@@ -14,6 +14,7 @@ using HD2ModManager.Controls.EmptyState;
 using HD2ModManager.Controls.Lists;
 using HD2ModManager.Controls.Scrolling;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -106,9 +107,9 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
     }
 
     public static readonly DependencyProperty ItemsSourceProperty = DependencyProperty.Register(nameof(ItemsSource), typeof(IEnumerable), typeof(ModListPanel), new PropertyMetadata(null, OnItemsSourceChanged));
-    public static readonly DependencyProperty HeaderTitleProperty = DependencyProperty.Register(nameof(HeaderTitle), typeof(string), typeof(ModListPanel), new PropertyMetadata("模组"));
+    public static readonly DependencyProperty HeaderTitleProperty = DependencyProperty.Register(nameof(HeaderTitle), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("模组")));
     public static readonly DependencyProperty HeaderSummaryProperty = DependencyProperty.Register(nameof(HeaderSummary), typeof(string), typeof(ModListPanel), new PropertyMetadata(string.Empty));
-    public static readonly DependencyProperty EmptyMessageProperty = DependencyProperty.Register(nameof(EmptyMessage), typeof(string), typeof(ModListPanel), new PropertyMetadata("没有可显示的 Mod。"));
+    public static readonly DependencyProperty EmptyMessageProperty = DependencyProperty.Register(nameof(EmptyMessage), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("没有可显示的 Mod。")));
     // 富空状态：给了它就渲染图标 + 标题 + 解释 + 可选动作，否则回落到 EmptyMessage。
     public static readonly DependencyProperty EmptyStateProperty = DependencyProperty.Register(nameof(EmptyState), typeof(object), typeof(ModListPanel), new PropertyMetadata(null, OnEmptyStateChanged));
     public static readonly DependencyProperty ShowHeaderProperty = DependencyProperty.Register(nameof(ShowHeader), typeof(bool), typeof(ModListPanel), new PropertyMetadata(true));
@@ -121,8 +122,8 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
     public static readonly DependencyProperty AllowExternalProfileRemovalDropProperty = DependencyProperty.Register(nameof(AllowExternalProfileRemovalDrop), typeof(bool), typeof(ModListPanel), new PropertyMetadata(false));
     public static readonly DependencyProperty RelationshipDragOperationProperty = DependencyProperty.Register(nameof(RelationshipDragOperation), typeof(ModRelationshipDragOperation), typeof(ModListPanel), new PropertyMetadata(ModRelationshipDragOperation.None));
     public static readonly DependencyProperty RelationshipDragSourceHostIdProperty = DependencyProperty.Register(nameof(RelationshipDragSourceHostId), typeof(string), typeof(ModListPanel), new PropertyMetadata(null));
-    public static readonly DependencyProperty ExternalDropTitleProperty = DependencyProperty.Register(nameof(ExternalDropTitle), typeof(string), typeof(ModListPanel), new PropertyMetadata("拖到这里释放以加入配置"));
-    public static readonly DependencyProperty ExternalDropDetailProperty = DependencyProperty.Register(nameof(ExternalDropDetail), typeof(string), typeof(ModListPanel), new PropertyMetadata("不会改变当前配置中的排列顺序"));
+    public static readonly DependencyProperty ExternalDropTitleProperty = DependencyProperty.Register(nameof(ExternalDropTitle), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("拖到这里释放以加入配置")));
+    public static readonly DependencyProperty ExternalDropDetailProperty = DependencyProperty.Register(nameof(ExternalDropDetail), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("不会改变当前配置中的排列顺序")));
     // 这个面板参与哪一种跨列表关系拖放。None = 不参与：不注册、不显示叠层、不命中。
     public static readonly DependencyProperty AcceptsRelationshipDropProperty = DependencyProperty.Register(nameof(AcceptsRelationshipDrop), typeof(ModRelationshipDragOperation), typeof(ModListPanel), new PropertyMetadata(ModRelationshipDragOperation.None, OnAcceptsRelationshipDropChanged));
     // 搜索框的展开状态由面板持有，但 SearchText 由宿主 VM 持有。宿主在
@@ -133,9 +134,9 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
     public static readonly DependencyProperty UseInternalScrollProperty = DependencyProperty.Register(nameof(UseInternalScroll), typeof(bool), typeof(ModListPanel), new PropertyMetadata(true, OnUseInternalScrollChanged));
     public static readonly DependencyProperty RowActionsProperty = DependencyProperty.Register(nameof(RowActions), typeof(ModListRowAction), typeof(ModListPanel), new PropertyMetadata(ModListRowAction.None, OnRowActionsChanged));
     public static readonly DependencyProperty HeaderTitleClickableProperty = DependencyProperty.Register(nameof(HeaderTitleClickable), typeof(bool), typeof(ModListPanel), new PropertyMetadata(false));
-    public static readonly DependencyProperty ArmorAssignToolTipProperty = DependencyProperty.Register(nameof(ArmorAssignToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata("加入视觉来源或其映射"));
-    public static readonly DependencyProperty ArmorReleaseToolTipProperty = DependencyProperty.Register(nameof(ArmorReleaseToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata("解除视觉来源或映射"));
-    public static readonly DependencyProperty ArmorOpenDetailsToolTipProperty = DependencyProperty.Register(nameof(ArmorOpenDetailsToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata("查看映射目标"));
+    public static readonly DependencyProperty ArmorAssignToolTipProperty = DependencyProperty.Register(nameof(ArmorAssignToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("加入视觉来源或其映射")));
+    public static readonly DependencyProperty ArmorReleaseToolTipProperty = DependencyProperty.Register(nameof(ArmorReleaseToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("解除视觉来源或映射")));
+    public static readonly DependencyProperty ArmorOpenDetailsToolTipProperty = DependencyProperty.Register(nameof(ArmorOpenDetailsToolTip), typeof(string), typeof(ModListPanel), new PropertyMetadata(L.T("查看映射目标")));
     public static readonly DependencyProperty AllowKeyboardRenameProperty = DependencyProperty.Register(nameof(AllowKeyboardRename), typeof(bool), typeof(ModListPanel), new PropertyMetadata(false));
     public static readonly DependencyProperty CategoryFilterProperty = DependencyProperty.Register(nameof(CategoryFilter), typeof(HD2ModManager.ViewModels.ModCategoryFilter), typeof(ModListPanel), new PropertyMetadata(null, OnCategoryFilterChanged));
     // 宿主贡献的可切换筛选（过时 / 含选项 / Unit 命中…）。面板只读它们的选中态、点一下调它们自己。
@@ -428,7 +429,7 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
         if (CategoryFilter is not null)
         {
             foreach (var chip in CategoryFilter.Chips)
-                desired.Add(("c:" + chip.Key, chip.Label, $"{chip.Label} · {chip.Count} 个 Mod", chip.IsSelected));
+                desired.Add(("c:" + chip.Key, chip.Label, L.F($"{chip.Label} · {chip.Count} 个 Mod"), chip.IsSelected));
         }
 
         var existing = HeaderFilterButtons.Children.OfType<Button>()
@@ -660,9 +661,9 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
         if (state is null && hasFilter)
         {
             state = new EmptyStatePresentation(
-                "没有匹配的条目",
-                "试试去掉几枚标签或更短的词，或者清除全部筛选回到全部内容。",
-                "清除全部筛选",
+                L.T("没有匹配的条目"),
+                L.T("试试去掉几枚标签或更短的词，或者清除全部筛选回到全部内容。"),
+                L.T("清除全部筛选"),
                 _clearSearchCommand,
                 EmptyStateIcon.Search);
         }
@@ -1343,11 +1344,11 @@ public partial class ModListPanel : UserControl, IRowActionToolTipSource, IRowAc
         var count = payload.SelectedKeys.Count;
         return payload.Operation switch
         {
-            ModRelationshipDragOperation.SetAsOption => new("释放以设为选项", $"将 {count} 个 Mod 挂载到该主体下"),
-            ModRelationshipDragOperation.RemoveOptionParent => new("释放以解除选项关系", $"将 {count} 个选项移出该主体"),
-            ModRelationshipDragOperation.ArmorRegistryAssign => new("释放以设为视觉来源", $"将 {count} 个护甲设为视觉对象"),
-            ModRelationshipDragOperation.ArmorRegistryRelease => new("释放以解除管理", "移除视觉来源会同时释放它的全部目标"),
-            _ => new("释放以应用", null),
+            ModRelationshipDragOperation.SetAsOption => new(L.T("释放以设为选项"), L.F($"将 {count} 个 Mod 挂载到该主体下")),
+            ModRelationshipDragOperation.RemoveOptionParent => new(L.T("释放以解除选项关系"), L.F($"将 {count} 个选项移出该主体")),
+            ModRelationshipDragOperation.ArmorRegistryAssign => new(L.T("释放以设为视觉来源"), L.F($"将 {count} 个护甲设为视觉对象")),
+            ModRelationshipDragOperation.ArmorRegistryRelease => new(L.T("释放以解除管理"), L.T("移除视觉来源会同时释放它的全部目标")),
+            _ => new(L.T("释放以应用"), null),
         };
     }
 

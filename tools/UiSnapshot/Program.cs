@@ -34,6 +34,24 @@ internal static class Program
             return 2;
         }
 
+        // Only one instance at a time, always at low priority. Parallel runs once froze the user's machine,
+        // so there is deliberately no switch to bypass this. Pass several scenarios separated by commas instead.
+        using var single = new Mutex(false, @"Local\HD2ModManager.UiSnapshot");
+        bool alone;
+        try { alone = single.WaitOne(0); }
+        catch (AbandonedMutexException) { alone = true; }
+        if (!alone)
+        {
+            Console.Error.WriteLine("UiSnapshot is already running. Only one instance is allowed; pass several scenarios separated by commas.");
+            return 3;
+        }
+        using (var self = System.Diagnostics.Process.GetCurrentProcess())
+            self.PriorityClass = System.Diagnostics.ProcessPriorityClass.Idle;
+
+        // UISNAPSHOT_LANG=en-US renders any scenario in English.
+        if (Environment.GetEnvironmentVariable("UISNAPSHOT_LANG") is { Length: > 0 } language)
+            HD2ModCore.Localization.L.Use(language);
+
         // Load the real application resources (Themes/Controls.xaml,
         // Themes/DataTables.xaml, card/list styles) without starting the shell.
         var app = new HD2ModManager.App
@@ -44,16 +62,22 @@ internal static class Program
 
         try
         {
-            var scenario = ScenarioCatalog.Resolve(options.Scenario);
-            var content = scenario.Build();
-            using var host = new RenderHost(content, scenario.Width, scenario.Height, scenario.Background);
-            host.Show();
-            scenario.Prepare?.Invoke(host.Content);
-            host.Pump();
-            scenario.Settle?.Invoke(host);
+            // Several scenarios separated by commas share this one process: starting one process per picture floods the machine.
+            var names = options.Scenario.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var name in names)
+            {
+                var scenario = ScenarioCatalog.Resolve(name);
+                var content = scenario.Build();
+                using var host = new RenderHost(content, scenario.Width, scenario.Height, scenario.Background);
+                host.Show();
+                scenario.Prepare?.Invoke(host.Content);
+                host.Pump();
+                scenario.Settle?.Invoke(host);
 
-            var path = host.Save(options.OutputDirectory, options.Name ?? scenario.Name, options.Scale);
-            Console.WriteLine(path);
+                ClippedText.Report(scenario.Name, host.Content);
+                var path = host.Save(options.OutputDirectory, names.Length == 1 && options.Name is { } custom ? custom : scenario.Name, options.Scale);
+                Console.WriteLine(path);
+            }
             return 0;
         }
         catch (Exception ex)
@@ -71,7 +95,7 @@ internal static class Program
     {
         Console.WriteLine("UiSnapshot - offscreen renderer for HD2ModManager views");
         Console.WriteLine();
-        Console.WriteLine("Usage: UiSnapshot <scenario> [--out <dir>] [--scale <n>] [--name <file>]");
+        Console.WriteLine("Usage: UiSnapshot <scenario>[,<scenario>...] [--out <dir>] [--scale <n>] [--name <file>]");
         Console.WriteLine();
         Console.WriteLine("Scenarios:");
         foreach (var name in ScenarioCatalog.Names) Console.WriteLine("  " + name);

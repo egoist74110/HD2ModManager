@@ -5,6 +5,7 @@ using System.Threading;
 using System.Windows;
 using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModCore.Updates;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -84,15 +85,15 @@ namespace HD2ModManager.Services
             {
                 DiagnosticOperations.Journal.Record(DiagnosticAction.UpdateManager, DiagnosticResult.Completed, code: "UpdateApplied");
                 LogService.Info($"更新已应用：{result.Version}");
-                _notifications.Show($"已更新到 {result.Version}", NotificationLevel.Info, TimeSpan.FromSeconds(8), "程序更新");
+                _notifications.Show(L.F($"已更新到 {result.Version}"), NotificationLevel.Info, TimeSpan.FromSeconds(8), L.T("程序更新"));
             }
             else
             {
                 DiagnosticOperations.Journal.Record(DiagnosticAction.UpdateManager, DiagnosticResult.Failed, code: "UpdateApplyFailed");
                 LogService.Error($"更新 {result.Version} 未完成，已回滚：{result.Message}");
                 _notifications.Show(
-                    $"更新到 {result.Version} 没有完成，已恢复为更新前的版本：{result.Message}。详情见 logs\\app-update.log。",
-                    NotificationLevel.Error, TimeSpan.FromSeconds(30), "程序更新");
+                    L.F($"更新到 {result.Version} 没有完成，已恢复为更新前的版本：{result.Message}。详情见 logs\\app-update.log。"),
+                    NotificationLevel.Error, TimeSpan.FromSeconds(30), L.T("程序更新"));
             }
         }
 
@@ -145,8 +146,8 @@ namespace HD2ModManager.Services
             if (release is null || release.Version == _announcedVersion || view.Prefs.Skipped == release.Version) return;
             _announcedVersion = release.Version;
             _notifications.Show(
-                $"发现新版本 {release.Version}（当前 {view.Current}）。到「设置 → 程序更新」查看更新说明并更新。",
-                NotificationLevel.Info, TimeSpan.FromSeconds(10), "程序更新", "app-update-available");
+                L.F($"发现新版本 {release.Version}（当前 {view.Current}）。到「设置 → 程序更新」查看更新说明并更新。"),
+                NotificationLevel.Info, TimeSpan.FromSeconds(10), L.T("程序更新"), "app-update-available");
         }
 
         /// <summary>
@@ -183,26 +184,26 @@ namespace HD2ModManager.Services
     {
         public static string Error(UpdateErrorCode code) => code switch
         {
-            UpdateErrorCode.Network => "连不上 GitHub（网络不通或被拦截）",
-            UpdateErrorCode.RateLimited => "GitHub 访问次数受限，请稍后再试",
-            UpdateErrorCode.Http => "GitHub 返回了异常响应",
-            UpdateErrorCode.BadResponse => "返回的更新信息格式不对",
-            UpdateErrorCode.NoPackage => "这个版本没有适合当前安装包类型的更新包，请到 Release 页面手动下载",
-            UpdateErrorCode.NoDigest => "更新包缺少校验信息，已拒绝下载",
-            UpdateErrorCode.DigestMismatch => "更新包校验未通过，已丢弃",
-            UpdateErrorCode.Busy => "正在检查、下载或安装中",
-            UpdateErrorCode.NotInstallable => "开发构建不支持应用内安装",
-            UpdateErrorCode.NotReady => "更新包还没有下载",
-            UpdateErrorCode.NothingNew => "没有可用的新版本",
-            UpdateErrorCode.Cancelled => "已取消",
-            UpdateErrorCode.Failed => "安装交接失败",
-            UpdateErrorCode.HelperUnconfirmed => "上一次更新的替换脚本没能确认已停止，请先重启管理器，再重新更新",
-            UpdateErrorCode.DiskSpace => "磁盘空间不足",
-            UpdateErrorCode.BadPackage => "更新包内容不符合要求，已拒绝安装",
+            UpdateErrorCode.Network => L.T("连不上 GitHub（网络不通或被拦截）"),
+            UpdateErrorCode.RateLimited => L.T("GitHub 访问次数受限，请稍后再试"),
+            UpdateErrorCode.Http => L.T("GitHub 返回了异常响应"),
+            UpdateErrorCode.BadResponse => L.T("返回的更新信息格式不对"),
+            UpdateErrorCode.NoPackage => L.T("这个版本没有适合当前安装包类型的更新包，请到 Release 页面手动下载"),
+            UpdateErrorCode.NoDigest => L.T("更新包缺少校验信息，已拒绝下载"),
+            UpdateErrorCode.DigestMismatch => L.T("更新包校验未通过，已丢弃"),
+            UpdateErrorCode.Busy => L.T("正在检查、下载或安装中"),
+            UpdateErrorCode.NotInstallable => L.T("开发构建不支持应用内安装"),
+            UpdateErrorCode.NotReady => L.T("更新包还没有下载"),
+            UpdateErrorCode.NothingNew => L.T("没有可用的新版本"),
+            UpdateErrorCode.Cancelled => L.T("已取消"),
+            UpdateErrorCode.Failed => L.T("安装交接失败"),
+            UpdateErrorCode.HelperUnconfirmed => L.T("上一次更新的替换脚本没能确认已停止，请先重启管理器，再重新更新"),
+            UpdateErrorCode.DiskSpace => L.T("磁盘空间不足"),
+            UpdateErrorCode.BadPackage => L.T("更新包内容不符合要求，已拒绝安装"),
             _ => code.ToString(),
         };
 
-        public static string Speed(double bytesPerSecond) => bytesPerSecond <= 0 ? "连不上"
+        public static string Speed(double bytesPerSecond) => bytesPerSecond <= 0 ? L.T("连不上")
             : bytesPerSecond >= 1024 * 1024 ? $"{bytesPerSecond / 1024d / 1024d:0.0} MB/s" : $"{bytesPerSecond / 1024d:0} KB/s";
 
         public static string Bytes(long bytes) => bytes >= 1024 * 1024 ? $"{bytes / 1024d / 1024d:0.0} MB" : $"{bytes / 1024d:0} KB";

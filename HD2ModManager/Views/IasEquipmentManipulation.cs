@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using HD2SourceMigration.IasConversion;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -55,7 +56,7 @@ public partial class IasEquipmentWindow
         restore();
         StepState();
         Sync();
-        Note.Text=sender==BackStep?"已撤销上一步。":"已重做。";
+        Note.Text=sender==BackStep?L.T("已撤销上一步。"):L.T("已重做。");
     }
 
     internal static Mat4 Shift(Vec3 p)=>new(1,0,0,p.X,0,1,0,p.Y,0,0,1,p.Z,0,0,0,1);
@@ -116,9 +117,9 @@ public partial class IasEquipmentWindow
 
     private void UpdateHint()
     {
-        Hint.Text=drag!=null?"Shift 精调   ·   Ctrl 吸附（1 cm / 15°）   ·   Esc 取消":
-            (Axes.Rotate?"拖彩环绕轴旋转，白环沿屏幕旋转":"拖当前装备自由移动，拖箭头沿轴移动")+
-            "   ·   右键转视角   ·   滚轮缩放";
+        Hint.Text=drag!=null?L.T("Shift 精调   ·   Ctrl 吸附（1 cm / 15°）   ·   Esc 取消"):
+            (Axes.Rotate?L.T("拖彩环绕轴旋转，白环沿屏幕旋转"):L.T("拖当前装备自由移动，拖箭头沿轴移动"))+
+            L.T("   ·   右键转视角   ·   滚轮缩放");
     }
 
     private void RestoreCamera()
@@ -128,7 +129,7 @@ public partial class IasEquipmentWindow
         yaw=savedYaw;
         pitch=savedPitch;
         if(posedBody!=null) center=(posedBody.Max+posedBody.Min)*.5;
-        FocusGear.Content="聚焦 F";
+        FocusGear.Content=L.T("聚焦 F");
     }
 
     private void ToggleFocus(object sender,RoutedEventArgs e)
@@ -162,7 +163,7 @@ public partial class IasEquipmentWindow
             }
             camera.Width=Math.Clamp((gear.Max-gear.Min).Length*1.65*
                 Math.Max(1,Surface.ActualWidth/Math.Max(1,Surface.ActualHeight)),.38,4);
-            FocusGear.Content="全身 F";
+            FocusGear.Content=L.T("全身 F");
         }
         Aim();
     }
@@ -298,7 +299,7 @@ public partial class IasEquipmentWindow
             var axis=d.Axis==EquipmentGizmo.Plane?
                 Vec3.Cross(ScreenVector(new(1,0)),ScreenVector(new(0,1))):Unit(d.Axis);
             placement=turn==0?d.Initial:Around(d.Initial,LocalCenter,Rotation(axis,turn));
-            Axes.Readout=$"{(d.Axis==3?"视角":"XYZ"[d.Axis].ToString())}   {turn*180/Math.PI:+0.0;-0.0;0}°";
+            Axes.Readout=$"{(d.Axis==3?L.T("视角"):"XYZ"[d.Axis].ToString())}   {turn*180/Math.PI:+0.0;-0.0;0}°";
         }
         else
         {
@@ -308,7 +309,7 @@ public partial class IasEquipmentWindow
             if(d.Axis==EquipmentGizmo.Plane)
             {
                 delta=ScreenVector(new(Snap(pixels.X),Snap(pixels.Y)));
-                Axes.Readout=$"移动   {delta.Length*100:F2} cm";
+                Axes.Readout=L.F($"移动   {delta.Length*100:F2} cm");
             }
             else
             {
@@ -340,13 +341,13 @@ public partial class IasEquipmentWindow
                 past.Push(restore);
                 future.Clear();
                 StepState();
-                Note.Text=d.Single?"已调整当前装备。":"已调整整类装备。";
+                Note.Text=d.Single?L.T("已调整当前装备。"):L.T("已调整整类装备。");
                 baseline=placement;
                 silent=true;
                 foreach(var slider in sliders) slider.Value=0;
                 silent=false;
             }
-            catch(Exception ex) { placement=d.Initial; Note.Text=ex.Message; }
+            catch(Exception ex) { placement=d.Initial; Note.Text=L.Message(ex); }
         }
         else placement=d.Initial;
         Draw(false);

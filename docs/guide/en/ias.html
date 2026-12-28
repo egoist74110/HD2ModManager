@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tutorial 4: Change your look with IAS - HD2ModManager</title>
+  <link rel="stylesheet" href="../assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-brand" href="index.html">
+        <span class="brand-mark">HD2</span>
+        <span>HD2ModManager Tutorials</span>
+      </a>
+      <nav class="topbar-nav" aria-label="Tutorials">
+        <a class="nav-pill" href="index.html">Contents</a>
+        <a class="nav-pill" href="install-mod.html">1: Regular mods</a>
+        <a class="nav-pill" href="body-mapping.html">2: Armor mapping</a>
+        <a class="nav-pill" href="l4d2-import.html">3: L4D2 import</a>
+        <a class="nav-pill is-current" href="ias.html">4: IAS characters</a>
+        <a class="nav-pill" href="../ias.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article id="ias" data-sources="IasPageView*;IasPageViewModel*;IasOptionPromptViewModel*;IasTargetPicker*">
+
+      <header class="article-header">
+        <div class="article-meta">
+          <span class="badge badge-accent">Tutorial 4</span>
+          <span class="badge">For the English interface</span>
+          <a href="index.html">← Back to contents</a>
+        </div>
+        <h1>Change your look with IAS</h1>
+        <p class="article-lead">IAS (Integrated Armor System) is a third-party system for character looks. The manager installs it and converts models into its format. In game, press F4 to choose a look.</p>
+      </header>
+
+      <section class="overview-grid" aria-label="Who this is for and what you need">
+        <div class="card">
+          <h2 class="section-title">Who this is for</h2>
+          <p>You want character models on your Helldiver and want to switch between them in game.</p>
+        </div>
+        <div class="card">
+          <h2 class="section-title">Before you start</h2>
+          <ul>
+            <li><strong>The game is closed</strong>, and the manager can download files from the internet.</li>
+            <li>IAS takes over your Helldiver's armor. It conflicts with <a href="body-mapping.html">armor mapping</a> and with regular mods that have physics, so don't use them together. NPCs aren't affected.</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="step-pager" aria-label="Steps"></div>
+
+      <section class="step" data-step="1" id="step-1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h3>Download and deploy IAS</h3>
+        </div>
+        <div class="step-body">
+          <p>Click <span class="ui">IAS</span> in the top bar, then <span class="ui">Download IAS</span>. It is installed and deployed to the current profile automatically, and the status changes to "IAS is deployed to the current profile".</p>
+          <p>If a yellow conflict warning appears, click <span class="ui">Turn off manager physics</span> or <span class="ui">Turn off built-in Lua</span> as it asks, and turn off your Helldiver's mappings on the Armor mapping page.</p>
+          <figure class="shot"
+                  data-src="img/t4-01.png"
+                  data-alt="IAS page: Download IAS"
+                  data-hint="IAS page: Download IAS">
+            <a class="pin" style="left:93%;top:42%" data-step="1">Click "Download IAS"</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="2" id="step-2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h3>Drag a model onto the window</h3>
+        </div>
+        <div class="step-body">
+          <p><strong>Stay on the IAS page</strong> and drop the file or folder anywhere on the window. IAS mods, regular armor mods, Left 4 Dead 2 VPKs, GMod, PMX, GLB, FBX, VRM, Unity packages and VRChat models are supported.</p>
+          <p>You can usually leave <span class="ui">Which equipment source models are put on</span> alone. Armor already in use is skipped automatically. To use a specific piece, choose it from the list.</p>
+          <p>For regular mods already in your library, click <span class="ui">Choose mods to convert to IAS</span>.</p>
+          <figure class="shot"
+                  data-src="img/t4-02.png"
+                  data-alt="IAS page: drop area and equipment"
+                  data-hint="IAS page: drop area and equipment">
+            <a class="pin" style="left:55.5%;top:21.7%" data-step="1">Check that "Enable IAS" is on</a>
+            <a class="pin" style="left:50%;top:56%" data-step="2">Drag a model onto the window</a>
+            <a class="pin" style="left:56.7%;top:88.4%" data-step="3">Choose the armor and helmet if you need to</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="3" id="step-3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <h3>Choose the looks (only if there are several)</h3>
+        </div>
+        <div class="step-body">
+          <p>If a model has several outfits or accessories, a card with choices appears at the top of the page. Select what you want and click <span class="ui">Start conversion</span>, or click <span class="ui">Skip this one</span> if you don't want the model. A model with only one look is converted without asking.</p>
+          <p>Conversion takes a while. You can drop more files in the meantime, and they will wait in line.</p>
+          <figure class="shot"
+                  data-src="img/t4-03.png"
+                  data-alt="IAS page: choosing the looks to convert"
+                  data-hint="IAS page: choosing the looks to convert">
+            <a class="pin" style="left:41.5%;top:45%" data-step="1">Choose one of these</a>
+            <a class="pin" style="left:41.5%;top:63%" data-step="2">You can choose several of these</a>
+            <a class="pin" style="left:93%;top:66%" data-step="3">Click "Start conversion"</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="4" id="step-4">
+        <div class="step-head">
+          <span class="step-num">4</span>
+          <h3>Enable the character and press F4 in game</h3>
+        </div>
+        <div class="step-body">
+          <p>Converted characters are listed under <span class="ui">IAS characters</span>. Turn on the switch to enable one. If two characters use the same armor, the one enabled earlier is turned off.</p>
+          <p>Each row also has <span class="ui">Change armor</span>, <span class="ui">Rebuild</span>, <span class="ui">Edit model</span>, <span class="ui">Physics preview</span> and <span class="ui">Uninstall</span>.</p>
+          <p>Launch the game and press <span class="ui">F4</span> to choose a look in the IAS panel.</p>
+          <figure class="shot"
+                  data-src="img/t4-04.png"
+                  data-alt="IAS page: character list"
+                  data-hint="IAS page: character list">
+            <a class="pin" style="left:30%;top:72.5%" data-step="1">Enabled characters</a>
+            <a class="pin" style="left:49.8%;top:68.9%" data-step="2">The switch enables a character</a>
+            <a class="pin" style="left:67.3%;top:68.9%" data-step="3">Edit, rebuild or change armor</a>
+            <a class="pin" style="left:30%;top:91.9%" data-step="4">Characters that are off</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="card" id="faq">
+        <h2 class="section-title">Common questions</h2>
+        <div class="faq-item">
+          <p class="faq-q">The download fails</p>
+          <p class="faq-a">Go to <span class="ui">Settings → App updates → Download settings</span>, choose another download source and try again.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">It says Python or a conversion tool is missing</p>
+          <p class="faq-a">Click <span class="ui">Python environment</span> on the IAS page, then click <span class="ui">Install</span> there or follow the offline import instructions.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">The character isn't in the F4 panel</p>
+          <p class="faq-a">Check that 1) <span class="ui">Enable IAS</span> is on; 2) the character is listed under "Enabled"; 3) you deployed your changes and restarted the game.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">How do I get first-person view or anime rendering?</p>
+          <p class="faq-a">Click <span class="ui">Feature settings</span> on the IAS client card. One option there, <span class="ui">Use regular mods without conversion</span>, injects a component. The page warns that it carries a ban risk, so decide for yourself.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">How do I stop using IAS?</p>
+          <p class="faq-a">Turn off <span class="ui">Enable IAS</span> to take it out for now, or click <span class="ui">Uninstall IAS</span> to remove it completely.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Previous: <a href="l4d2-import.html">← Tutorial 3: Import an L4D2 character</a></span>
+        <span><a href="index.html">Back to contents →</a></span>
+      </footer>
+    </article>
+  </main>
+
+  <script src="../assets/guide.js"></script>
+</body>
+</html>

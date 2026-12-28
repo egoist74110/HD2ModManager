@@ -1,5 +1,6 @@
 using HD2GameItemAssets;
 using HD2ModAdaptation.Analysis;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Domain;
 
@@ -186,25 +187,25 @@ public static class ArmorStructure
 	// 绝不用来输出。输出一律用 Name / Display。
 	private static readonly PartRow[] Rows =
 	[
-		new(CustomizationKitSlot.Helmet, ArmorPart.Helmet, "helmet", "头盔", UnitMeshPartKind.Helmet,
+		new(CustomizationKitSlot.Helmet, ArmorPart.Helmet, "helmet", L.T("头盔"), UnitMeshPartKind.Helmet,
 			["helmet", "head"]),
-		new(CustomizationKitSlot.Cape, ArmorPart.Cape, "cape", "披风", UnitMeshPartKind.Cape,
+		new(CustomizationKitSlot.Cape, ArmorPart.Cape, "cape", L.T("披风"), UnitMeshPartKind.Cape,
 			["cape"]),
-		new(CustomizationKitSlot.Torso, ArmorPart.Torso, "torso", "胸部", UnitMeshPartKind.Torso,
+		new(CustomizationKitSlot.Torso, ArmorPart.Torso, "torso", L.T("胸部"), UnitMeshPartKind.Torso,
 			["torso", "chest"]),
-		new(CustomizationKitSlot.Hips, ArmorPart.Hips, "hips", "胯部", UnitMeshPartKind.Hips,
+		new(CustomizationKitSlot.Hips, ArmorPart.Hips, "hips", L.T("胯部"), UnitMeshPartKind.Hips,
 			["hips", "hip", "pelvis", "legs_hips"]),
-		new(CustomizationKitSlot.LeftLeg, ArmorPart.LeftLeg, "left_leg", "左腿", UnitMeshPartKind.LeftLeg,
+		new(CustomizationKitSlot.LeftLeg, ArmorPart.LeftLeg, "left_leg", L.T("左腿"), UnitMeshPartKind.LeftLeg,
 			["leftleg", "left_leg", "l_leg", "leg_l", "leg_left", "lft_leg", "g_leg_l"]),
-		new(CustomizationKitSlot.RightLeg, ArmorPart.RightLeg, "right_leg", "右腿", UnitMeshPartKind.RightLeg,
+		new(CustomizationKitSlot.RightLeg, ArmorPart.RightLeg, "right_leg", L.T("右腿"), UnitMeshPartKind.RightLeg,
 			["rightleg", "right_leg", "r_leg", "leg_r", "leg_right", "rgt_leg", "g_leg_r"]),
-		new(CustomizationKitSlot.LeftArm, ArmorPart.LeftArm, "left_arm", "左臂", UnitMeshPartKind.LeftArm,
+		new(CustomizationKitSlot.LeftArm, ArmorPart.LeftArm, "left_arm", L.T("左臂"), UnitMeshPartKind.LeftArm,
 			["leftarm", "left_arm", "l_arm", "arm_l", "arm_left", "lft_arm", "torso_arm_l"]),
-		new(CustomizationKitSlot.RightArm, ArmorPart.RightArm, "right_arm", "右臂", UnitMeshPartKind.RightArm,
+		new(CustomizationKitSlot.RightArm, ArmorPart.RightArm, "right_arm", L.T("右臂"), UnitMeshPartKind.RightArm,
 			["rightarm", "right_arm", "r_arm", "arm_r", "arm_right", "rgt_arm", "torso_arm_r"]),
-		new(CustomizationKitSlot.LeftShoulder, ArmorPart.LeftShoulder, "left_shoulder", "左肩", UnitMeshPartKind.LeftShoulder,
+		new(CustomizationKitSlot.LeftShoulder, ArmorPart.LeftShoulder, "left_shoulder", L.T("左肩"), UnitMeshPartKind.LeftShoulder,
 			["leftshoulder", "left_shoulder", "l_shoulder", "shoulder_l", "shoulder_left"]),
-		new(CustomizationKitSlot.RightShoulder, ArmorPart.RightShoulder, "right_shoulder", "右肩", UnitMeshPartKind.RightShoulder,
+		new(CustomizationKitSlot.RightShoulder, ArmorPart.RightShoulder, "right_shoulder", L.T("右肩"), UnitMeshPartKind.RightShoulder,
 			["rightshoulder", "right_shoulder", "r_shoulder", "shoulder_r", "shoulder_right"]),
 	];
 
@@ -241,7 +242,7 @@ public static class ArmorStructure
 
 	/// <summary>唯一的中文显示名。别处不要再写 switch。</summary>
 	public static string Display(ArmorPart part)
-		=> Rows.FirstOrDefault(row => row.Part == part)?.Display ?? "未标注部位";
+		=> Rows.FirstOrDefault(row => row.Part == part)?.Display ?? L.T("未标注部位");
 
 	/// <summary>显示顺序（越小越靠前）。未知部位排在最后。</summary>
 	public static int Order(ArmorPart part)
@@ -353,11 +354,11 @@ public static class ArmorStructure
 	/// <summary>唯一的中文身形名。</summary>
 	public static string DisplayBody(UnitMeshBodyVariant body) => body switch
 	{
-		UnitMeshBodyVariant.Stocky => "健壮",
-		UnitMeshBodyVariant.Slim => "纤细",
-		UnitMeshBodyVariant.Any => "通用",
-		UnitMeshBodyVariant.Other => "其他体型",
-		_ => "未标注身形",
+		UnitMeshBodyVariant.Stocky => L.T("健壮"),
+		UnitMeshBodyVariant.Slim => L.T("纤细"),
+		UnitMeshBodyVariant.Any => L.T("通用", "body"),
+		UnitMeshBodyVariant.Other => L.T("其他体型"),
+		_ => L.T("未标注身形"),
 	};
 
 	/// <summary>身形显示顺序：健壮 → 纤细 → 通用 → 其他。别处不要再排一次。</summary>
@@ -395,15 +396,15 @@ public static class ArmorStructure
 	/// </summary>
 	public static string DisplayPieceSlot(uint pieceType) => pieceType switch
 	{
-		0 => "内层",
-		1 => "护甲",
-		2 => "装饰",
-		_ => $"第 {pieceType} 槽",
+		0 => L.T("内层"),
+		1 => L.T("护甲"),
+		2 => L.T("装饰"),
+		_ => L.F($"第 {pieceType} 槽"),
 	};
 
 	/// <summary>组件卡/表格里用的一行完整描述：<c>第 0 槽 · 内层</c>。</summary>
 	public static string DescribePieceSlot(uint pieceType)
-		=> $"第 {pieceType} 槽 · {DisplayPieceSlot(pieceType)}";
+		=> L.F($"第 {pieceType} 槽 · {DisplayPieceSlot(pieceType)}");
 
 	/// <summary>
 	/// pieceType（部位内的第几个 unit 槽）→ 层级。<b>这是唯一允许做这个转换的地方。</b>
@@ -424,27 +425,27 @@ public static class ArmorStructure
 	/// <summary>唯一的中文层级名。</summary>
 	public static string DisplayLayer(UnitMeshPartLayer layer) => layer switch
 	{
-		UnitMeshPartLayer.Undergarment => "内衣",
-		UnitMeshPartLayer.Armor => "护甲",
-		UnitMeshPartLayer.Accessory => "附件",
-		UnitMeshPartLayer.Culling => "隐藏壳",
-		UnitMeshPartLayer.Static => "静态",
-		_ => "未分类",
+		UnitMeshPartLayer.Undergarment => L.T("内衣"),
+		UnitMeshPartLayer.Armor => L.T("护甲"),
+		UnitMeshPartLayer.Accessory => L.T("附件"),
+		UnitMeshPartLayer.Culling => L.T("隐藏壳"),
+		UnitMeshPartLayer.Static => L.T("静态"),
+		_ => L.T("未分类"),
 	};
 
 	/// <summary>件级 PieceType 字符串（Undergarment / Armor）的中文名。</summary>
 	public static string DisplayPieceType(string? pieceType)
 	{
 		if (string.IsNullOrWhiteSpace(pieceType))
-			return "未标注套组";
+			return L.T("未标注套组");
 		var value = pieceType.Trim();
 		if (value.StartsWith("HelldiverCustomizationPieceType_", StringComparison.OrdinalIgnoreCase))
 			value = value["HelldiverCustomizationPieceType_".Length..];
 		return value.ToLowerInvariant() switch
 		{
-			"undergarment" => "内衣",
-			"armor" or "armour" => "护甲",
-			"accessory" => "附件",
+			"undergarment" => L.T("内衣"),
+			"armor" or "armour" => L.T("护甲"),
+			"accessory" => L.T("附件"),
 			_ => pieceType,
 		};
 	}

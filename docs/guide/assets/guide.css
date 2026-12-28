@@ -1030,3 +1030,6 @@ code {
     color: var(--ink-secondary);
   }
 }
+
+/* 单文件版的标签页 */
+.tab-panel[hidden] { display: none !important; }

@@ -1,6 +1,7 @@
 <UserControl x:Class="HD2ModManager.Views.VpkBulkRebuildBottomBarContent"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </UserControl.Resources>
@@ -13,8 +14,8 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
                     Visibility="{Binding IsOptions, Converter={StaticResource BoolToVis}}">
             <TextBlock VerticalAlignment="Center" Foreground="{StaticResource TextSecondary}"
-                       Text="{Binding Operation.TotalCount, StringFormat=将重构 {0} 个 Mod}"/>
-            <TextBlock Text="· 并发数量" VerticalAlignment="Center" Margin="14,0,6,0" Foreground="{StaticResource TextSecondary}"/>
+                       Text="{Binding Operation.TotalCount, StringFormat={l:T '将重构 {0} 个 Mod'}}"/>
+            <TextBlock Text="{l:T '· 并发数量'}" VerticalAlignment="Center" Margin="14,0,6,0" Foreground="{StaticResource TextSecondary}"/>
             <TextBox Style="{StaticResource AppTextBox}" Width="46" TextAlignment="Center"
                      IsEnabled="{Binding Operation.CanEditConcurrency}"
                      Text="{Binding Operation.ConcurrencyText, UpdateSourceTrigger=PropertyChanged}"/>

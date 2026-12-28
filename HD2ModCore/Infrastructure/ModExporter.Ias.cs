@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using HD2ModCore.Domain;
 using HD2ModCore.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -116,7 +117,7 @@ public sealed partial class ModExporter
 			{
 				Exclusive = exclusive.Contains(i.Option.ParentKey),
 				Required = i.Option.GroupTitle is null && i.Option.Notes?.Trim().ToUpperInvariant() is "MUST SELECT" or "REQUIRED" or "必选",
-				Unavailable = assets[i.Option.Key].All(Supported) ? null : "含 IAS 不支持的非护甲资源"
+				Unavailable = assets[i.Option.Key].All(Supported) ? null : L.T("含 IAS 不支持的非护甲资源")
 			}
 		})];
 	}

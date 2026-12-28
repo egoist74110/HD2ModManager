@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -7,7 +8,7 @@ public static class ModAssetSummaryFormatter
 {
 	public static string Format(ModAssetSummary? summary, int maxItems = 3)
 	{
-		if (summary is null) return "资产信息正在更新";
+		if (summary is null) return L.T("资产信息正在更新");
 		if (maxItems <= 0) throw new ArgumentOutOfRangeException(nameof(maxItems));
 
 		var semanticTargets = summary.TargetGroups
@@ -46,11 +47,11 @@ public static class ModAssetSummaryFormatter
 			if (categories.Count > 0) return string.Join(" · ", categories);
 		}
 
-		if (summary.Assets.Count == 0) return "未发现可解析资产";
+		if (summary.Assets.Count == 0) return L.T("未发现可解析资产");
 		// Target archives are optional GameData enrichment. Imported patch facts still carry
 		// stable semantic tags and must remain useful while no archive mapping is available.
 		var tags = summary.DerivedTags.Where(IsReadable).Take(maxItems).ToArray();
-		return tags.Length != 0 ? string.Join(" · ", tags) : "已解析资产";
+		return tags.Length != 0 ? string.Join(" · ", tags) : L.T("已解析资产");
 	}
 
 	private static bool IsReadable(string value)

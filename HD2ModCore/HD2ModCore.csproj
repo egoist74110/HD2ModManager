@@ -13,6 +13,8 @@
     <EmbeddedResource Include="..\HD2RuntimeArmorOverride\src\armor_refresh_multisite.lua"
                       Link="RuntimeArmorRegistry\armor_refresh_multisite.lua" />
     <Compile Remove="artifacts\**\*.cs" />
+    <EmbeddedResource Include="Localization\en.json" LogicalName="HD2ModCore.Localization.en.json" />
+    <EmbeddedResource WithCulture="false" Include="Localization\messages.en.json" LogicalName="HD2ModCore.Localization.messages.en.json" />
   </ItemGroup>
 
   <ItemGroup>

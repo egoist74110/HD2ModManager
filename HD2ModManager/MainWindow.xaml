@@ -2,6 +2,7 @@
     x:Name="RootWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:views="clr-namespace:HD2ModManager.Views"
         xmlns:nav="clr-namespace:HD2ModManager.Controls.Nav"
@@ -12,7 +13,7 @@
         AllowsTransparency="False"
         Icon="Resources/helldivers2.ico"
         Background="{StaticResource AppSurfaceBrush}"
-        Title="HD2 Mod Manager · 泡沫居二开版" Height="720" Width="1200" MinHeight="720" MinWidth="1200">
+        Title="{l:T 'HD2 Mod Manager · 泡沫居二开版'}" Height="720" Width="1200" MinHeight="720" MinWidth="1200">
     <Window.Resources>
         <localVM:NotificationBrushConverter x:Key="NotificationBrushConverter"/>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -29,8 +30,8 @@
                     <Path Grid.Row="0" Grid.RowSpan="2" Width="14" Height="14" VerticalAlignment="Center" Data="M7,1.5 A5.5,5.5 0 1 0 7,12.5 A5.5,5.5 0 1 0 7,1.5 M7,4 L7,7.5 M7,9.5 L7,9.7" Stroke="{StaticResource Accent}" StrokeThickness="1.3" StrokeStartLineCap="Round"/>
                     <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="42" TextTrimming="CharacterEllipsis"/>
                     <StackPanel Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource AppHeaderTextButton}" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" ToolTip="复制消息" Command="{Binding DataContext.CopyMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"><Path Width="12" Height="12" Data="M4,4 L11,4 11,11 4,11 Z M2,8 L2,2 8,2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" StrokeLineJoin="Round"/></Button>
-                        <Button Style="{StaticResource AppHeaderTextButton}" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" ToolTip="我知道了，移除消息" Command="{Binding DataContext.DismissMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"><Path Width="12" Height="12" Data="M2,6.5 L5,9.5 10.5,3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
+                        <Button Style="{StaticResource AppHeaderTextButton}" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" ToolTip="{l:T 复制消息}" Command="{Binding DataContext.CopyMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}"><Path Width="12" Height="12" Data="M4,4 L11,4 11,11 4,11 Z M2,8 L2,2 8,2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" StrokeLineJoin="Round"/></Button>
+                        <Button Style="{StaticResource AppHeaderTextButton}" Width="24" Height="24" MinWidth="0" MinHeight="0" Padding="0" ToolTip="{l:T 我知道了，移除消息}" Command="{Binding DataContext.DismissMessageCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"><Path Width="12" Height="12" Data="M2,6.5 L5,9.5 10.5,3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
                     </StackPanel>
                     <TextBlock Grid.Row="1" Grid.Column="1" Foreground="{StaticResource TextSecondary}" FontSize="11" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,2,4,0"/>
                     <ProgressBar Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Value="{Binding Progress, Mode=OneWay}" Maximum="1" Height="3" Margin="0,4,4,0" Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}"/>
@@ -182,7 +183,7 @@
             </Grid.ColumnDefinitions>
             <Grid Margin="16,0,18,0" VerticalAlignment="Center">
                 <TextBlock VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold">
-                    <Run Text="HD2 Mod Manager"/><Run Text=" 泡沫居二开版" FontSize="13" FontWeight="Normal"/>
+                    <Run Text="HD2 Mod Manager"/><Run Text="{l:T ' 泡沫居二开版'}" FontSize="13" FontWeight="Normal"/>
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Visible"/>
@@ -190,7 +191,7 @@
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
-                <Button Content="启动游戏" Command="{Binding LaunchGameCommand}" Padding="14,5">
+                <Button Content="{l:T 启动游戏}" Command="{Binding LaunchGameCommand}" Padding="14,5">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource AppPrimaryButton}">
                             <Setter Property="Visibility" Value="Collapsed"/>
@@ -211,8 +212,8 @@
                                 TrailingItems="{Binding TrailingNavItems}">
                     <nav:NavBarHost.CenterContent>
                         <localViews:CapsuleButtonGroup Width="168" Height="40" Margin="10,0"
-                                                       MiddleContent="配置页  |  模组库"
-                                                       LeftToolTip="只打开配置页" MiddleToolTip="合并为左右双页" RightToolTip="只打开模组库"
+                                                       MiddleContent="{l:T '配置页  |  模组库'}"
+                                                       LeftToolTip="{l:T 只打开配置页}" MiddleToolTip="{l:T 合并为左右双页}" RightToolTip="{l:T 只打开模组库}"
                                                        LeftCommand="{Binding ShowProfileCommand}"
                                                        MiddleCommand="{Binding ShowSplitCommand}"
                                                        RightCommand="{Binding ShowLibraryCommand}"
@@ -228,14 +229,14 @@
                     <Grid>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Width="15" Height="15" Margin="0,0,6,0" Data="M3,4 L13,4 L13,14 L3,14 Z M5,7 L11,7 M5,10 L9,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                            <TextBlock Text="消息" VerticalAlignment="Center"/>
+                            <TextBlock Text="{l:T 消息}" VerticalAlignment="Center"/>
                         </StackPanel>
-                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-8,0" MinWidth="14" Height="14" Padding="3,0" CornerRadius="7" Background="#D94B56" Visibility="{Binding HasUnreadTaskHubEvents, Converter={StaticResource BoolToVis}}">
+                        <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-6,-15,0" MinWidth="14" Height="14" Padding="3,0" CornerRadius="7" Background="#D94B56" Visibility="{Binding HasUnreadTaskHubEvents, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="{Binding MessageBadgeText}" Foreground="White" FontWeight="SemiBold" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                     </Grid>
                     <Button.ToolTip>
-                        <TextBlock Text="查看任务状态与最近消息"/>
+                        <TextBlock Text="{l:T 查看任务状态与最近消息}"/>
                     </Button.ToolTip>
                 </Button>
                 <Button Style="{StaticResource CaptionButtonGreyHover}" Click="MinButton_Click"><Path Width="12" Height="12" StrokeThickness="1.5" Stroke="Black" Data="M 1,5 L 11,5"/></Button>
@@ -324,9 +325,9 @@
                 <Grid>
 					<Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                     <DockPanel Margin="4,2,2,6">
-						<TextBlock Text="消息中心" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <TextBlock Text="本次运行的消息" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource AppHeaderTextButton}" Padding="8,3" Content="清理已读" Command="{Binding ClearReadMessagesCommand}" ToolTip="移除所有已读消息"/>
+						<TextBlock Text="{l:T 消息中心}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Text="{l:T 本次运行的消息}" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                        <Button DockPanel.Dock="Right" Style="{StaticResource AppHeaderTextButton}" Padding="8,3" Content="{l:T 清理已读}" Command="{Binding ClearReadMessagesCommand}" ToolTip="{l:T 移除所有已读消息}"/>
 					</DockPanel>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>

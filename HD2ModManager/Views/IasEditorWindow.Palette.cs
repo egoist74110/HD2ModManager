@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using HD2SourceMigration.IasConversion;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -21,7 +22,7 @@ internal sealed partial class IasEditorWindow
         private readonly Dictionary<ulong,MaterialColor> colors = [];
         private IReadOnlyDictionary<ulong,MaterialColor> saved = new Dictionary<ulong,MaterialColor>();
         private bool loading;
-        public Expander Section { get; } = new() { Header="局部调色", IsEnabled=false, Margin=new Thickness(0,6,0,6) };
+        public Expander Section { get; } = new() { Header=L.T("局部调色"), IsEnabled=false, Margin=new Thickness(0,6,0,6) };
         public event Action? Changed;
         public bool IsChanged => saved.Count!=colors.Count || colors.Any(p=>saved.GetValueOrDefault(p.Key)!=p.Value);
         public Dictionary<ulong,MaterialColor> Snapshot() => new(colors);
@@ -30,14 +31,14 @@ internal sealed partial class IasEditorWindow
         {
             var panel=new StackPanel { Margin=new Thickness(0,6,0,0) };
             Section.Content=panel;
-            panel.Children.Add(IasChoiceSearch.Wrap(choices, "搜索调色材质或槽位"));
+            panel.Children.Add(IasChoiceSearch.Wrap(choices, L.T("搜索调色材质或槽位")));
             panel.Children.Add(hint);
             panel.Children.Add(controls);
-            temperature=parameter("色温 · 冷 → 暖",-1,1,controls);
-            tint=parameter("色调 · 绿 → 洋红",-1,1,controls);
-            saturation=parameter("局部饱和度",0,2,controls);
-            brightness=parameter("局部亮度",0,2,controls);
-            var reset=new Button { Content="清除此底图调色" };
+            temperature=parameter(L.T("色温 · 冷 → 暖"),-1,1,controls);
+            tint=parameter(L.T("色调 · 绿 → 洋红"),-1,1,controls);
+            saturation=parameter(L.T("局部饱和度"),0,2,controls);
+            brightness=parameter(L.T("局部亮度"),0,2,controls);
+            var reset=new Button { Content=L.T("清除此底图调色") };
             controls.Children.Add(reset);
             reset.Click+=(_,_)=> { SetValues(MaterialColor.Neutral); Apply(); };
             choices.SelectionChanged+=(_,_)=>Select();
@@ -69,8 +70,8 @@ internal sealed partial class IasEditorWindow
             foreach (var (number,id,slot) in slots)
                 if (maps.TryGetValue(id,out var map) && map.Editable)
                 {
-                    string suffix=uses[map.ColorId]>1 ? $" · {uses[map.ColorId]} 个材质共用" : "";
-                    items.Add(new(number,map.ColorId,$"材质 {number} · {slot:x8}{suffix}"));
+                    string suffix=uses[map.ColorId]>1 ? L.F($" · {uses[map.ColorId]} 个材质共用") : "";
+                    items.Add(new(number,map.ColorId,L.F($"材质 {number} · {slot:x8}{suffix}")));
                 }
             choices.ItemsSource=items;
             Section.IsEnabled=items.Count>0;
@@ -81,15 +82,15 @@ internal sealed partial class IasEditorWindow
         public void Pick(int number)
         {
             choices.SelectedItem=choices.Items.Cast<Choice>().FirstOrDefault(c=>c.Number==number);
-            if (choices.SelectedIndex<0) hint.Text="此材质没有可编辑的本地底图。";
+            if (choices.SelectedIndex<0) hint.Text=L.T("此材质没有可编辑的本地底图。");
         }
 
         private void Select()
         {
-            Section.Header=colors.Count==0 ? "局部调色" : $"局部调色 · 已调整 {colors.Count} 张底图";
+            Section.Header=colors.Count==0 ? L.T("局部调色") : L.F($"局部调色 · 已调整 {colors.Count} 张底图");
             var choice=choices.SelectedItem as Choice;
             controls.IsEnabled=choice!=null;
-            hint.Text=choice==null ? "从列表选择材质，或左键点击模型。" : "共用此底图的部件和其他外观会同步变化。";
+            hint.Text=choice==null ? L.T("从列表选择材质，或左键点击模型。") : L.T("共用此底图的部件和其他外观会同步变化。");
             SetValues(choice==null ? MaterialColor.Neutral : colors.GetValueOrDefault(choice.ColorId,MaterialColor.Neutral));
         }
 
@@ -109,7 +110,7 @@ internal sealed partial class IasEditorWindow
             var color=new MaterialColor((float)temperature.Value,(float)tint.Value,(float)saturation.Value,(float)brightness.Value);
             if (color==MaterialColor.Neutral) colors.Remove(choice.ColorId);
             else colors[choice.ColorId]=color;
-            Section.Header=colors.Count==0 ? "局部调色" : $"局部调色 · 已调整 {colors.Count} 张底图";
+            Section.Header=colors.Count==0 ? L.T("局部调色") : L.F($"局部调色 · 已调整 {colors.Count} 张底图");
             Changed?.Invoke();
         }
     }

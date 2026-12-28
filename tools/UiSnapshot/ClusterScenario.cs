@@ -7,6 +7,7 @@ using System.Windows.Media;
 using HD2ModManager.Controls.Actions;
 using HD2ModManager.ViewModels;
 using HD2ModManager.Views;
+using HD2ModCore.Localization;
 
 namespace UiSnapshot;
 
@@ -15,48 +16,48 @@ internal static class ClusterScenario
 {
     private static ObservableCollection<PageActionViewModel> ProfileActions() =>
     [
-        new(PageActionKind.CreateProfile, "新建配置", new AlwaysCommand(), tone: PageActionTone.Primary, order: 10),
-        new(PageActionKind.SwitchProfile, "切换当前配置", new AlwaysCommand(), order: 12),
-        new(PageActionKind.ActivateProfile, "设为活动配置", new AlwaysCommand(), tone: PageActionTone.Primary, order: 15),
-        new(PageActionKind.DeactivateProfile, "停用活动配置", new AlwaysCommand(), order: 16),
-        new(PageActionKind.RenameProfile, "重命名配置", new AlwaysCommand(), order: 20),
-        new(PageActionKind.RemoveProfile, "删除当前配置", new AlwaysCommand(), tone: PageActionTone.Danger, order: 30),
+        new(PageActionKind.CreateProfile, L.T("新建配置"), new AlwaysCommand(), tone: PageActionTone.Primary, order: 10),
+        new(PageActionKind.SwitchProfile, L.T("切换当前配置"), new AlwaysCommand(), order: 12),
+        new(PageActionKind.ActivateProfile, L.T("设为活动配置"), new AlwaysCommand(), tone: PageActionTone.Primary, order: 15),
+        new(PageActionKind.DeactivateProfile, L.T("停用活动配置"), new AlwaysCommand(), order: 16),
+        new(PageActionKind.RenameProfile, L.T("重命名配置"), new AlwaysCommand(), order: 20),
+        new(PageActionKind.RemoveProfile, L.T("删除当前配置"), new AlwaysCommand(), tone: PageActionTone.Danger, order: 30),
     ];
 
     // 14 个动作：用来证明"列高自适应 + 挤压"能装下详情页那种规模。
     private static ObservableCollection<PageActionViewModel> ManyActions() =>
     [
-        new(PageActionKind.OpenFolder, "打开文件夹", new AlwaysCommand(), order: 10),
-        new(PageActionKind.RenameProfile, "修改名称", new AlwaysCommand(), order: 11),
-        new(PageActionKind.RefreshProfile, "修改图像", new AlwaysCommand(), order: 12),
-        new(PageActionKind.Export, "修改备注", new AlwaysCommand(), order: 13),
-        new(PageActionKind.ValidateLibrary, "详情表格", new AlwaysCommand(), order: 20),
-        new(PageActionKind.Refresh, "修复 patch", new AlwaysCommand(), tone: PageActionTone.Primary, order: 30),
-        new(PageActionKind.CreateLogicalMod, "生成替换其他护甲的模组", new AlwaysCommand(), order: 31),
-        new(PageActionKind.OpenFolder, "规整护甲 patch 包", new AlwaysCommand(), order: 32),
-        new(PageActionKind.Export, "Patch 资源重打包", new AlwaysCommand(), order: 33),
-        new(PageActionKind.CreateLogicalMod, "批量生成装饰", new AlwaysCommand(), order: 40),
-        new(PageActionKind.CreateLogicalMod, "生成装饰 Mod", new AlwaysCommand(), order: 41),
-        new(PageActionKind.SwitchProfile, "头盔合并到盔甲", new AlwaysCommand(), order: 50),
-        new(PageActionKind.DeactivateProfile, "关闭头盔合并", new AlwaysCommand(), order: 51),
-        new(PageActionKind.RemoveProfile, "删除当前配置", new AlwaysCommand(), tone: PageActionTone.Danger, order: 90),
+        new(PageActionKind.OpenFolder, L.T("打开文件夹"), new AlwaysCommand(), order: 10),
+        new(PageActionKind.RenameProfile, L.T("修改名称"), new AlwaysCommand(), order: 11),
+        new(PageActionKind.RefreshProfile, L.T("修改图像"), new AlwaysCommand(), order: 12),
+        new(PageActionKind.Export, L.T("修改备注"), new AlwaysCommand(), order: 13),
+        new(PageActionKind.ValidateLibrary, L.T("详情表格"), new AlwaysCommand(), order: 20),
+        new(PageActionKind.Refresh, L.T("修复 patch"), new AlwaysCommand(), tone: PageActionTone.Primary, order: 30),
+        new(PageActionKind.CreateLogicalMod, L.T("生成替换其他护甲的模组"), new AlwaysCommand(), order: 31),
+        new(PageActionKind.OpenFolder, L.T("规整护甲 patch 包"), new AlwaysCommand(), order: 32),
+        new(PageActionKind.Export, L.T("Patch 资源重打包"), new AlwaysCommand(), order: 33),
+        new(PageActionKind.CreateLogicalMod, L.T("批量生成装饰"), new AlwaysCommand(), order: 40),
+        new(PageActionKind.CreateLogicalMod, L.T("生成装饰 Mod"), new AlwaysCommand(), order: 41),
+        new(PageActionKind.SwitchProfile, L.T("头盔合并到盔甲"), new AlwaysCommand(), order: 50),
+        new(PageActionKind.DeactivateProfile, L.T("关闭头盔合并"), new AlwaysCommand(), order: 51),
+        new(PageActionKind.RemoveProfile, L.T("删除当前配置"), new AlwaysCommand(), tone: PageActionTone.Danger, order: 90),
     ];
 
     // 抽屉宽度自适应：短文案停在最短宽度，中等文案按文字长，超长文案被 3 倍上限截断。
     private static ObservableCollection<PageActionViewModel> LabelLengthActions() =>
     [
-        new(PageActionKind.OpenFolder, "打开文件夹", new AlwaysCommand(), order: 10),
-        new(PageActionKind.CrossArmor, "生成替换其他护甲的模组", new AlwaysCommand(), order: 20),
+        new(PageActionKind.OpenFolder, L.T("打开文件夹"), new AlwaysCommand(), order: 10),
+        new(PageActionKind.CrossArmor, L.T("生成替换其他护甲的模组"), new AlwaysCommand(), order: 20),
         // 动作类型只为显示文案（都走 AlwaysCommand），这里只需要一个仍然存在的详情页动作。
-        new(PageActionKind.Compact, "批量生成装饰（以主体 Mod）并写入活动配置的派生目录，同时刷新资产标签与兼容性报告", new AlwaysCommand(), order: 30),
+        new(PageActionKind.Compact, L.T("批量生成装饰（以主体 Mod）并写入活动配置的派生目录，同时刷新资产标签与兼容性报告"), new AlwaysCommand(), order: 30),
     ];
 
     public static Scenario BuildLabelLengths(string name, string focusLabelPrefix = "生成替换")
     {
         var list = new ModListPanel
         {
-            HeaderTitle = "抽屉宽度自适应",
-            HeaderSummary = "最短 168 · 按文字 · 最长 504",
+            HeaderTitle = L.T("抽屉宽度自适应"),
+            HeaderSummary = L.T("最短 168 · 按文字 · 最长 504"),
             ItemsSource = FakeRow.Sample(),
             SelectionPolicy = ModListSelectionPolicy.Multiple,
         };
@@ -107,8 +108,8 @@ internal static class ClusterScenario
         var actions = many ? ManyActions() : ProfileActions();
         var list = new ModListPanel
         {
-            HeaderTitle = "配置文件",
-            HeaderSummary = many ? "14 个动作 · 悬停主按钮" : "6 个动作 · 悬停主按钮",
+            HeaderTitle = L.T("配置文件"),
+            HeaderSummary = many ? L.T("14 个动作 · 悬停主按钮") : L.T("6 个动作 · 悬停主按钮"),
             ItemsSource = FakeRow.Sample(),
             SelectionPolicy = ModListSelectionPolicy.Multiple,
         };
@@ -143,7 +144,7 @@ internal static class ClusterScenario
                 var main = VisualTree.All<Button>(cluster).FirstOrDefault(button => button.Name == "MainButton");
                 if (main is null)
                 {
-                    Console.WriteLine("[all-labels] 没找到主按钮");
+                    Console.WriteLine(L.T("[all-labels] 没找到主按钮"));
                     return;
                 }
 
@@ -166,8 +167,8 @@ internal static class ClusterScenario
     {
         var list = new ModListPanel
         {
-            HeaderTitle = "配置文件",
-            HeaderSummary = "点击主按钮展开，指针不动",
+            HeaderTitle = L.T("配置文件"),
+            HeaderSummary = L.T("点击主按钮展开，指针不动"),
             ItemsSource = FakeRow.Sample(),
             SelectionPolicy = ModListSelectionPolicy.Multiple,
         };
@@ -199,7 +200,7 @@ internal static class ClusterScenario
                 var main = VisualTree.All<Button>(cluster).FirstOrDefault(button => button.Name == "MainButton");
                 if (main is null)
                 {
-                    Console.WriteLine("[by-click] 没找到主按钮");
+                    Console.WriteLine(L.T("[by-click] 没找到主按钮"));
                     return;
                 }
 
@@ -216,8 +217,8 @@ internal static class ClusterScenario
 
         var list = new ModListPanel
         {
-            HeaderTitle = "配置文件",
-            HeaderSummary = many ? "14 个动作 · 挤压到一列" : "显示 12 / 12 个 Mod",
+            HeaderTitle = L.T("配置文件"),
+            HeaderSummary = many ? L.T("14 个动作 · 挤压到一列") : L.T("显示 12 / 12 个 Mod"),
             ItemsSource = FakeRow.Sample(),
             SelectionPolicy = ModListSelectionPolicy.Multiple,
         };

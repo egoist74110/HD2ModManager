@@ -4,6 +4,7 @@ using System.Net.Http;
 using HD2ModCore.Ias;
 using HD2ModCore.Updates;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -43,13 +44,13 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
     }
 
     public string Plan() => findWorker() != null
-        ? "优先复用本机 IAS 的 Python 和 NumPy，另需约 1.9 MB 的 lupa。不兼容时改用独立包。"
-        : "未找到兼容的 IAS 运行时，下载 Python、NumPy 和 lupa 共约 25 MB。";
+        ? L.T("优先复用本机 IAS 的 Python 和 NumPy，另需约 1.9 MB 的 lupa。不兼容时改用独立包。")
+        : L.T("未找到兼容的 IAS 运行时，下载 Python、NumPy 和 lupa 共约 25 MB。");
 
     private static void RejectLink(string path)
     {
         if (new DirectoryInfo(path).LinkTarget != null)
-            throw new IOException("环境目录是链接，已停止操作。");
+            throw new IOException(L.T("环境目录是链接，已停止操作。"));
     }
 
     private FileStream Lock()
@@ -59,7 +60,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         RejectLink(Runtime);
         RejectLink(Cache);
         if (Directory.Exists(Runtime) && !File.Exists(Path.Combine(Runtime,Marker)))
-            throw new IOException("此目录没有管理器安装标记，无法替换或移除。");
+            throw new IOException(L.T("此目录没有管理器安装标记，无法替换或移除。"));
         return File.Open(Path.Combine(root,"install.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
     }
 
@@ -97,9 +98,9 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         {
             var input = offline.FirstOrDefault(f=>Path.GetFileName(f).Equals(asset.Name,StringComparison.OrdinalIgnoreCase));
             if (input == null || !await Valid(input))
-                throw new InvalidDataException($"缺少文件或校验失败，请选择 {asset.Name}。");
+                throw new InvalidDataException(L.F($"缺少文件或校验失败，请选择 {asset.Name}。"));
             File.Copy(input,file,true);
-            if (!await Valid(file)) throw new InvalidDataException("复制后的组件未通过 SHA-256 校验。");
+            if (!await Valid(file)) throw new InvalidDataException(L.T("复制后的组件未通过 SHA-256 校验。"));
             return file;
         }
 
@@ -114,7 +115,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
         {
             ct.ThrowIfCancellationRequested();
             var host = new Uri(url).Host;
-            report.Report($"正在连接 {host} …");
+            report.Report(L.F($"正在连接 {host} …"));
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(45));
             try
@@ -137,7 +138,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
             catch (UpdateException e) when (e.Code != UpdateErrorCode.DiskSpace) { }
         }
         ct.ThrowIfCancellationRequested();
-        throw new IOException($"下载未完成，请重试或离线导入 {asset.Name}。");
+        throw new IOException(L.F($"下载未完成，请重试或离线导入 {asset.Name}。"));
     }
 
     private enum Component { Worker, Embed, Lupa, Numpy }
@@ -166,7 +167,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
             else if (name.Contains('/') || name.EndsWith("._pth",StringComparison.OrdinalIgnoreCase)) continue;
             if (entry.Name.Length == 0) continue;
             if (name.Contains('\\') || name.Contains(':') || name.Split('/').Any(s=>s is "." or ".." or "") ||
-                (budget-=entry.Length)<0) throw new InvalidDataException("组件路径或大小无效。");
+                (budget-=entry.Length)<0) throw new InvalidDataException(L.T("组件路径或大小无效。"));
             var dest = Path.Combine(dir,name);
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             entry.ExtractToFile(dest);
@@ -206,7 +207,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
     {
         using var lease = Lock();
         if (Directory.Exists(Cache) && !File.Exists(Path.Combine(Cache,Marker)))
-            throw new IOException("组件缓存目录缺少管理器标记。");
+            throw new IOException(L.T("组件缓存目录缺少管理器标记。"));
         Directory.CreateDirectory(Cache);
         File.WriteAllText(Path.Combine(Cache,Marker),"HD2ModManager");
         var wheel = await AcquireAsync(Wheel,offline,progress,ct).ConfigureAwait(false);
@@ -219,7 +220,7 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
             var stage = Directory.CreateDirectory(Path.Combine(root,"prepare-"+Guid.NewGuid().ToString("N"))).FullName;
             try
             {
-                progress.Report("正在准备独立环境并验证 LuaJIT 和 NumPy…");
+                progress.Report(L.T("正在准备独立环境并验证 LuaJIT 和 NumPy…"));
                 try
                 {
                     Extract(python,stage,worker!=null ? Component.Worker : Component.Embed,ct);
@@ -227,8 +228,8 @@ internal sealed class IasPythonInstaller(string root, HttpClient http, Func<stri
                     if (numpy != null) Extract(numpy,stage,Component.Numpy,ct);
                     File.WriteAllText(Path.Combine(stage,"python312._pth"),"python312.zip\n.\n");
                     var probe = await IasPreviewPython.ProbeAsync(Path.Combine(stage,"python.exe"),ct).ConfigureAwait(false);
-                    if (!probe.Lua) throw new InvalidDataException("Python 或 LuaJIT 自检失败。");
-                    if (!probe.Numpy) throw new InvalidDataException("NumPy 运算库自检失败。");
+                    if (!probe.Lua) throw new InvalidDataException(L.T("Python 或 LuaJIT 自检失败。"));
+                    if (!probe.Numpy) throw new InvalidDataException(L.T("NumPy 运算库自检失败。"));
                 }
                 catch (Exception e) when (worker!=null && e is (IOException or InvalidDataException or UnauthorizedAccessException))
                 {

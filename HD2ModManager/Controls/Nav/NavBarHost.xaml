@@ -11,13 +11,15 @@
         滚动盒刻意不显示滚动条：两侧用渐隐遮罩提示"还有内容"，而不是画一条横条。
     -->
     <UserControl.Resources>
+        <!-- 英文导航名更长，NavBarHost.xaml.cs 会收窄这里，保证最小窗口放得下。 -->
+        <Thickness x:Key="NavItemPadding">16,0</Thickness>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <nav:NavItemTemplateSelector x:Key="NavItemTemplate"/>
         <nav:NavIconGeometryConverter x:Key="NavIconGeometry"/>
 
         <Style x:Key="NavItemButton" TargetType="Button">
             <Setter Property="Height" Value="32"/>
-            <Setter Property="Padding" Value="16,0"/>
+            <Setter Property="Padding" Value="{DynamicResource NavItemPadding}"/>
             <Setter Property="Margin" Value="4,0"/>
             <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
             <Setter Property="Background" Value="Transparent"/>

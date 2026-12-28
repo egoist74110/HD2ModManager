@@ -10,6 +10,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -30,7 +31,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 	private CancellationTokenSource? planCancellation;
 	private int planGeneration;
 	private bool isPlanning;
-	private string planState = "正在准备跨护甲计划。";
+	private string planState = L.T("正在准备跨护甲计划。");
 	private CrossArmorTransferMapping? selectedTargetMapping;
 	private EquipmentUnitPart? selectedManualSource;
 	private CrossArmorTargetArchiveFilterOption? selectedTargetArchiveFilter;
@@ -242,9 +243,9 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		set { if (candidateGenerationRunning == value) return; candidateGenerationRunning = value; OnPropertyChanged(); OnPropertyChanged(nameof(CanGenerateCandidate)); }
 	}
 	public string Summary => plan is null
-		? "请选择来源装备和至少一个目标装备。"
-		: $"来源逻辑部件 {SourceParts.Count}；目标 Unit {TargetMappings.Count}；预计命中 {TargetMappings.Sum(mapping => mapping.HitCount)} 次，替换 {TargetMappings.Count(mapping => mapping.WillReplace)} 个 Unit；预计极小化 {TargetMappings.Count(mapping => !mapping.WillReplace)} 个 Unit；受影响装备 {Impacts.Select(impact => impact.ArchiveId).Distinct().Count()}。";
-	public string Issues => plan is null ? string.Empty : string.Join(Environment.NewLine, plan.Issues.Select(issue => $"{issue.Severity}: {issue.Message}"));
+		? L.T("请选择来源装备和至少一个目标装备。")
+		: L.F($"来源逻辑部件 {SourceParts.Count}；目标 Unit {TargetMappings.Count}；预计命中 {TargetMappings.Sum(mapping => mapping.HitCount)} 次，替换 {TargetMappings.Count(mapping => mapping.WillReplace)} 个 Unit；预计极小化 {TargetMappings.Count(mapping => !mapping.WillReplace)} 个 Unit；受影响装备 {Impacts.Select(impact => impact.ArchiveId).Distinct().Count()}。");
+	public string Issues => plan is null ? string.Empty : string.Join(Environment.NewLine, plan.Issues.Select(issue => $"{issue.Severity}: {L.Message(issue.Message)}"));
 
 	private readonly IEquipmentUnitCatalogService catalogService;
 	private IReadOnlyList<EquipmentUnitCatalogEntry> sourceCandidates;
@@ -257,7 +258,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 	private IReadOnlyList<CrossArmorTransferEquipmentRow>? sourceArmorChoices;
 	private IReadOnlyList<CrossArmorTransferEquipmentRow>? sourceHelmetChoices;
 	private bool isScanningSourceUnits;
-	private string sourceScanState = "待计算可见部件";
+	private string sourceScanState = L.T("待计算可见部件");
 	/// <summary>最近一次重测的失败原因；有值时汇总条显示失败，而不是"0 / N"。</summary>
 	private string? sourceScanFailure;
 
@@ -283,7 +284,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		// library's shared invalidation and diagnostics boundary.
 		this.informationReader = informationReader ?? throw new ArgumentNullException(nameof(informationReader));
 		this.sourceScan = sourceScan;
-		Title = "跨护甲计划";
+		Title = L.T("跨护甲计划");
 		SourcePatchTocPath = sourcePatchTocPath;
 		GameDataDirectory = gameDataDirectory;
 		Paths = paths ?? throw new ArgumentNullException(nameof(paths));
@@ -354,11 +355,11 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 
 		foreach (var row in rows)
 		{
-			if (row.IsCape) row.MarkUnscanned("披风不参与");
-			else if (row.IsUnplaced) row.MarkUnscanned("注册表里没有这个 unit");
-			else if (transferable.Contains(row.UnitAssetKey)) row.ApplyScan(true, "可转移");
+			if (row.IsCape) row.MarkUnscanned(L.T("披风不参与"));
+			else if (row.IsUnplaced) row.MarkUnscanned(L.T("注册表里没有这个 unit"));
+			else if (transferable.Contains(row.UnitAssetKey)) row.ApplyScan(true, L.T("可转移"));
 			else if (unreadableUnits is not null)
-				row.ApplyScan(false, unreadableUnits.Contains(row.UnitAssetKey) ? "读不出几何" : "极小化占位");
+				row.ApplyScan(false, unreadableUnits.Contains(row.UnitAssetKey) ? L.T("读不出几何") : L.T("极小化占位"));
 		}
 
 		SourceUnitRows.ReplaceWith(rows, ListTransitionKind.Replace);
@@ -379,7 +380,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		// 按钮永远可点，所以两种"不能算"都在这里说清，而不是把按钮灰掉。
 		if (sourceScan is null)
 		{
-			SourceScanState = "这个计划页没有接上来源解析，没有可重算的来源；请从 Mod 详情的「生成替换其他护甲的模组」重新打开计划。";
+			SourceScanState = L.T("这个计划页没有接上来源解析，没有可重算的来源；请从 Mod 详情的「生成替换其他护甲的模组」重新打开计划。");
 			return;
 		}
 
@@ -387,7 +388,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		if (IsScanningSourceUnits) return;
 		IsScanningSourceUnits = true;
 		sourceScanFailure = null;
-		SourceScanState = "正在计算可见部件…";
+		SourceScanState = L.T("正在计算可见部件…");
 		foreach (var row in SourceUnitRows) row.BeginScan();
 		try
 		{
@@ -425,8 +426,8 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 			LogService.Error($"替换护甲：计算来源可见部件失败：{exception}");
 			// 只记在字段里，让 finally 的汇总去渲染——否则这里写的"计算失败"会被
 			// UpdateSourceScanState 立刻覆盖掉，用户永远看不到失败原因。
-			sourceScanFailure = exception.Message;
-			foreach (var row in SourceUnitRows) row.MarkUnscanned("计算失败");
+			sourceScanFailure = L.Message(exception);
+			foreach (var row in SourceUnitRows) row.MarkUnscanned(L.T("计算失败"));
 		}
 		finally
 		{
@@ -449,7 +450,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		if (IsScanningSourceUnits) return;
 		if (sourceScanFailure is { Length: > 0 } failure)
 		{
-			SourceScanState = $"计算失败：{failure}";
+			SourceScanState = L.F($"计算失败：{failure}");
 			return;
 		}
 
@@ -457,21 +458,21 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		var total = SourceUnitRows.Count;
 		if (total == 0)
 		{
-			SourceScanState = "来源 Patch 里没有 unit";
+			SourceScanState = L.T("来源 Patch 里没有 unit");
 			return;
 		}
 
 		var unplaced = SourceUnitRows.Count(row => row.IsUnplaced);
-		var summary = $"{enabled} / {total} 个 unit 作为来源";
+		var summary = L.F($"{enabled} / {total} 个 unit 作为来源");
 		// 一个都选不了时要说清是哪一种"选不了"：没归属（注册表查不到部位）和
 		// 有归属但不可转移（极小化占位 / 读不出几何）是两条完全不同的排查路径。
 		var decided = SourceUnitRows.Count(row => row.IsScanned || row.IsUnplaced || row.IsCape);
 		SourceScanState = unplaced == total
-			? $"{summary} · 这 {total} 个 unit 在注册表里查不到部位归属，不能作为来源"
+			? L.F($"{summary} · 这 {total} 个 unit 在注册表里查不到部位归属，不能作为来源")
 			: unplaced != 0
-				? $"{summary}（{unplaced} 个查不到部位归属，不能作为来源）"
+				? L.F($"{summary}（{unplaced} 个查不到部位归属，不能作为来源）")
 				: enabled == 0 && decided != 0
-					? $"{summary} · 这些 unit 都不可转移：极小化占位，或来源 Patch 里读不出几何"
+					? L.F($"{summary} · 这些 unit 都不可转移：极小化占位，或来源 Patch 里读不出几何")
 					: summary;
 	}
 
@@ -539,8 +540,8 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		if (result.Data is null)
 		{
 			var message = result.State.Diagnostics.Count == 0
-				? "无法读取来源 Patch TOC。"
-				: string.Join("；", result.State.Diagnostics.Select(issue => issue.Message));
+				? L.T("无法读取来源 Patch TOC。")
+				: string.Join(L.T("；"), result.State.Diagnostics.Select(issue => L.Message(issue.Message)));
 			throw new InvalidDataException(message);
 		}
 		PreparedSourceEntries = result.Data.Entries;
@@ -653,7 +654,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 	public void ExportAuditJson(string outputPath)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
-		if (plan is null) throw new InvalidOperationException("请先生成跨护甲计划。");
+		if (plan is null) throw new InvalidOperationException(L.T("请先生成跨护甲计划。"));
 		var audit = new
 		{
 			format = "hd2-cross-armor-plan-audit-v1",
@@ -787,7 +788,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		var cancellationToken = currentCancellation.Token;
 		var generation = ++planGeneration;
 		IsPlanning = true;
-		PlanState = "正在重新规划来源与目标 Unit 部件。";
+		PlanState = L.T("正在重新规划来源与目标 Unit 部件。");
 		RefreshPlanCommand.RaiseCanExecuteChanged();
 		var targetIds = TargetChoices.Where(row => row.IsSelected).Select(row => row.Entry.ArchiveId).ToArray();
 		try
@@ -800,7 +801,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 				// 代次检查必须在 UI 线程上重做一次：规划在池线程跑完之后，用户可能已经又点了一次。
 				if (!ReferenceEquals(planCancellation, currentCancellation) || cancellationToken.IsCancellationRequested || generation != planGeneration) return;
 				plan = nextPlan;
-				PlanState = "计划已更新。";
+				PlanState = L.T("计划已更新。");
 				OnPropertyChanged(nameof(SourceParts));
 				OnPropertyChanged(nameof(TargetMappings));
 				RefreshTargetArchiveFilters();
@@ -819,7 +820,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 			if (ReferenceEquals(planCancellation, currentCancellation) && !cancellationToken.IsCancellationRequested)
 			{
 				plan = null;
-				PlanState = $"计划读取失败：{exception.Message}";
+				PlanState = L.F($"计划读取失败：{L.Message(exception)}");
 				LogService.Error($"替换护甲计划：重新规划失败。原因={exception}");
 			}
 		}
@@ -857,7 +858,7 @@ public sealed class CrossArmorTransferPlanWindowViewModel : PageViewModel
 		var selectedArchiveIds = TargetChoices.Where(row => row.IsSelected).Select(row => row.Entry.ArchiveId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		var filters = new List<CrossArmorTargetArchiveFilterOption>
 		{
-			new CrossArmorTargetArchiveFilterOption("全部", null)
+			new CrossArmorTargetArchiveFilterOption(L.T("全部"), null)
 		};
 		foreach (var archive in TargetMappings
 			.Where(mapping => mapping.UsedByArchiveIds.Any(selectedArchiveIds.Contains))
@@ -935,8 +936,8 @@ public sealed class CrossArmorTransferEquipmentRow : INotifyPropertyChanged
 	public event PropertyChangedEventHandler? PropertyChanged;
 	public EquipmentUnitCatalogEntry Entry { get; }
 	public string Display => Entry.IsCustomModel
-		? $"{Entry.DisplayName}（自定义素体，{Entry.Parts.Count} 个启用组件）"
-		: $"{Entry.DisplayName}（{Entry.Category}，{Entry.Parts.Count} 个可见部件）";
+		? L.F($"{Entry.DisplayName}（自定义素体，{Entry.Parts.Count} 个启用组件）")
+		: L.F($"{Entry.DisplayName}（{Entry.Category}，{Entry.Parts.Count} 个可见部件）");
 	public bool IsConfirmedUnreplaced { get; internal set; }
 	public bool IsSelected
 	{
@@ -965,7 +966,7 @@ public sealed class CrossArmorSourcePartRow
 	public EquipmentUnitPart Part { get; }
 	public string PartText => $"{PartName(Part.PartKind)} / {LayerName(Part.Layer)}";
 	public string UnitText => $"0x{Part.UnitAssetKey.FileId:x16}";
-	public string Detail => $"Unit 0x{Part.UnitAssetKey.FileId:x16}，{VariantName(Part.BodyVariant)}，{Part.SemanticName}";
+	public string Detail => L.F($"Unit 0x{Part.UnitAssetKey.FileId:x16}，{VariantName(Part.BodyVariant)}，{Part.SemanticName}");
 	private static string PartName(UnitMeshPartKind kind) => kind.ToString();
 	private static string LayerName(UnitMeshPartLayer layer) => layer.ToString();
 	private static string VariantName(UnitMeshBodyVariant variant) => variant.ToString();

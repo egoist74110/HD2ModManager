@@ -7,6 +7,7 @@ using HD2ModCore.Application;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -21,7 +22,7 @@ namespace HD2ModManager.ViewModels
         private string _outputDirectory = SettingsService.GetResolvedDefaultExportPath();
         private bool _isGenerating;
         private bool _autoImport = true;
-        private string _state = "先在左侧确认计划；候选将写入输出目录下自动命名的子文件夹。";
+        private string _state = L.T("先在左侧确认计划；候选将写入输出目录下自动命名的子文件夹。");
 
         /// <summary>
         /// 生成完成后把候选作为新 Mod 导入模组库（与补丁重打包、材质打包、Same-key 重建同一套做法）。
@@ -44,13 +45,13 @@ namespace HD2ModManager.ViewModels
             }
         }
         public bool IsGenerating { get => _isGenerating; private set { if (SetField(ref _isGenerating, value)) GenerateCommand.RaiseCanExecuteChanged(); } }
-        public string State { get => _state; private set => SetField(ref _state, value); }
+        public string State { get => _state; private set => SetField(ref _state, L.Message(value)); }
         public bool CanGenerate => !IsGenerating && _plan.CanGenerateCandidate && !string.IsNullOrWhiteSpace(OutputDirectory);
         public RelayCommand GenerateCommand { get; }
 
         public CrossArmorCandidateOutputPageViewModel(CrossArmorTransferPlanWindowViewModel plan, NotificationService notifications, BackgroundTaskService backgroundTasks, ModLibraryService library)
         {
-            Title = "验证候选输出";
+            Title = L.T("验证候选输出");
             _plan = plan;
             _notifications = notifications;
             _backgroundTasks = backgroundTasks;
@@ -78,11 +79,11 @@ namespace HD2ModManager.ViewModels
             var operationId = Guid.NewGuid();
             var task = _backgroundTasks.Enqueue(
                 BackgroundTaskKind.Other,
-                "生成跨护甲验证候选",
+                L.T("生成跨护甲验证候选"),
                 candidateDirectory,
-                origin: "跨护甲工作区",
-                userVisibleReason: "重建目标 Unit 并写出隔离验证候选。",
-                suggestedAction: "完成后按输出目录中的报告验收。",
+                origin: L.T("跨护甲工作区"),
+                userVisibleReason: L.T("重建目标 Unit 并写出隔离验证候选。"),
+                suggestedAction: L.T("完成后按输出目录中的报告验收。"),
                 canCancel: true,
                 presentation: BackgroundTaskPresentation.Foreground);
             var uiContext = SynchronizationContext.Current
@@ -97,7 +98,7 @@ namespace HD2ModManager.ViewModels
 			// generic Canonical route remains owned by Same-key reconstruction and
 			// other Patch workflows, not this production entry point.
 			const bool directReuse = true;
-			State = "正在直接复用来源 Unit 并写出验证候选。";
+			State = L.T("正在直接复用来源 Unit 并写出验证候选。");
 			LogService.Info($"替换护甲生成开始：源Patch={_plan.SourcePatchTocPath}，输出={candidateDirectory}，目标数={plan.SelectedTargets.Count}，自动隐藏其余部件={_plan.AutoHideUnmappedTargetUnits}，快速复用来源Unit={directReuse}。");
             _plan.CandidateGenerationRunning = true;
             try
@@ -111,7 +112,7 @@ namespace HD2ModManager.ViewModels
 						var fresh = current.SingleOrDefault(entry => entry.CustomModelKey == target.CustomModelKey);
 						if (fresh is null || !fresh.Parts.Select(part => (part.UnitAssetKey, part.PartKind, part.BodyVariant, part.PieceType))
 							.SequenceEqual(target.Parts.Select(part => (part.UnitAssetKey, part.PartKind, part.BodyVariant, part.PieceType))))
-							throw new InvalidOperationException("自定义素体组件已变化，请重新打开替换护甲计划。");
+							throw new InvalidOperationException(L.T("自定义素体组件已变化，请重新打开替换护甲计划。"));
 					}
 				}
 				await _plan.EnsurePreparedSourceEntriesAsync(task.CancellationToken).ConfigureAwait(false);
@@ -139,57 +140,57 @@ namespace HD2ModManager.ViewModels
                     task.SetOutputArtifacts(result.OutputDirectory, result.ReportPath);
                     var firstIssue = result.Issues.FirstOrDefault();
                     bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Failed, OperationState.Failed,
-                        message: firstIssue?.Message ?? "候选生成失败",
+                        message: firstIssue?.Message ?? L.T("候选生成失败"),
                         issueCode: firstIssue?.Code,
                         sequence: sequence++));
-                    State = $"生成失败：{string.Join("；", result.Issues.Select(issue => issue.Message).Take(3))}";
+                    State = L.F($"生成失败：{string.Join(L.T("；"), result.Issues.Select(issue => L.Message(issue.Message)).Take(3))}");
                     LogService.Error($"替换护甲生成失败：输出={candidateDirectory}，问题={string.Join(" | ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"))}");
-                    task.MarkFailed(firstIssue?.Message ?? "候选生成失败");
+                    task.MarkFailed(firstIssue?.Message ?? L.T("候选生成失败"));
                     return;
                 }
 
                 bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Completed, OperationState.Completed, message: presentation.StatusText, sequence: sequence++));
                 task.SetOutputArtifacts(result.OutputDirectory, result.ReportPath);
                 task.MarkCompleted();
-				const string routeName = "快速来源 Unit 验证候选";
+				var routeName = L.T("快速来源 Unit 验证候选");
                 State = result.HasWarnings
-                    ? $"{routeName}已提交，但报告不完整/有告警：{candidateDirectory}。Unit {result.OutputUnitCount}；报告：{result.ReportPath ?? "未生成"}"
-                    : $"{routeName}已生成到：{candidateDirectory}。Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。报告：{result.ReportPath}";
+                    ? L.F($"{routeName}已提交，但报告不完整/有告警：{candidateDirectory}。Unit {result.OutputUnitCount}；报告：{result.ReportPath ?? L.T("未生成")}")
+                    : L.F($"{routeName}已生成到：{candidateDirectory}。Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。报告：{result.ReportPath}");
                 LogService.Info($"替换护甲生成完成：输出={candidateDirectory}，Unit={result.OutputUnitCount}，替换Mesh={result.ReplacementMeshCount}，极小化Mesh={result.MinifiedMeshCount}，报告={result.ReportPath}。");
 
                 if (AutoImport && !string.IsNullOrWhiteSpace(result.OutputDirectory))
                 {
-                    State = "候选已生成，正在导入模组库…";
+                    State = L.T("候选已生成，正在导入模组库…");
                     try
                     {
                         var importer = new ImportService(_library, informationCenter: _library.InformationCenter);
                         var imported = await importer.ImportPathAsync(result.OutputDirectory, task.CancellationToken).ConfigureAwait(true);
                         LogService.Info($"替换护甲候选已导入模组库：条目={imported.Count}，来源={result.OutputDirectory}。");
-                        State = $"{State} 已导入模组库 {imported.Count} 个条目（未启用、未部署）。";
-                        _notifications?.Show($"替换护甲候选已导入模组库：{imported.Count} 个条目。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+                        State = L.F($"{State} 已导入模组库 {imported.Count} 个条目（未启用、未部署）。");
+                        _notifications?.Show(L.F($"替换护甲候选已导入模组库：{imported.Count} 个条目。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
                     }
                     catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
                     {
                         // 导入失败不该抹掉"候选已经生成好了"这个事实：产物在磁盘上，用户可以直接去拖。
                         LogService.Error($"替换护甲候选导入模组库失败：{exception}");
-                        State = $"{State} 但导入模组库失败：{exception.Message}。产物仍在：{result.OutputDirectory}";
-                        _notifications?.Show($"候选已生成，但导入模组库失败：{exception.Message}", NotificationLevel.Warning, TimeSpan.FromSeconds(10));
+                        State = L.F($"{State} 但导入模组库失败：{L.Message(exception)}。产物仍在：{result.OutputDirectory}");
+                        _notifications?.Show(L.F($"候选已生成，但导入模组库失败：{L.Message(exception)}"), NotificationLevel.Warning, TimeSpan.FromSeconds(10));
                     }
                 }
             }
             catch (OperationCanceledException)
             {
-                bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Canceled, OperationState.Canceled, message: "生成已取消", sequence: sequence++));
+                bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Canceled, OperationState.Canceled, message: L.T("生成已取消"), sequence: sequence++));
                 task.MarkCanceled();
-                State = "生成已取消。";
+                State = L.T("生成已取消。");
                 LogService.Info($"替换护甲生成已取消：输出={candidateDirectory}。");
             }
             catch (Exception exception)
             {
                 task.SetOutputArtifacts(candidateDirectory, Path.Combine(candidateDirectory, "canonical-report.md"));
-                bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Failed, OperationState.Failed, message: exception.Message, sequence: sequence++));
+                bridge.Apply(new OperationProgressEvent(operationId, OperationKind.CrossArmorTransfer, OperationStage.Failed, OperationState.Failed, message: L.Message(exception), sequence: sequence++));
                 task.MarkFailed(exception.Message);
-                State = $"生成候选失败：{exception.Message}";
+                State = L.F($"生成候选失败：{L.Message(exception)}");
                 LogService.Error($"替换护甲生成异常：输出={candidateDirectory}，错误={exception}");
             }
             finally
@@ -201,19 +202,19 @@ namespace HD2ModManager.ViewModels
 
         private string BuildCandidateDirectory(CrossArmorTransferPlan plan)
         {
-            var sourceName = SanitizeDirectoryName(plan.SelectedSource?.DisplayName ?? "未知来源");
+            var sourceName = SanitizeDirectoryName(plan.SelectedSource?.DisplayName ?? L.T("未知来源"));
             var armorTargets = plan.SelectedTargets.Where(target => target.IsCustomModel || string.Equals(target.Category, "Armor", StringComparison.OrdinalIgnoreCase)).ToArray();
             var targetName = armorTargets.Length == 0
-                ? "无护甲目标"
-                : SanitizeDirectoryName(armorTargets[0].DisplayName) + (armorTargets.Length > 1 ? $"以及更多的{armorTargets.Length - 1}个" : string.Empty);
-            return Path.Combine(OutputDirectory, $"{sourceName}+{DateTime.Now:yyyyMMdd-HHmmss}+替换{targetName}");
+                ? L.T("无护甲目标")
+                : SanitizeDirectoryName(armorTargets[0].DisplayName) + (armorTargets.Length > 1 ? L.F($"以及更多的{armorTargets.Length - 1}个") : string.Empty);
+            return Path.Combine(OutputDirectory, L.F($"{sourceName}+{DateTime.Now:yyyyMMdd-HHmmss}+替换{targetName}"));
         }
 
         private static string SanitizeDirectoryName(string value)
         {
             var invalidCharacters = Path.GetInvalidFileNameChars();
             var safe = new string(value.Select(character => invalidCharacters.Contains(character) ? '_' : character).ToArray()).Trim();
-            return string.IsNullOrWhiteSpace(safe) ? "未命名" : safe;
+            return string.IsNullOrWhiteSpace(safe) ? L.T("未命名") : safe;
         }
     }
 }

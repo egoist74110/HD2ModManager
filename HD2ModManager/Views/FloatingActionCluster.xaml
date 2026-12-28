@@ -2,6 +2,7 @@
              x:Name="Root"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              xmlns:actions="clr-namespace:HD2ModManager.Controls.Actions"
              xmlns:vm="clr-namespace:HD2ModManager.ViewModels">
     <UserControl.Resources>
@@ -125,14 +126,14 @@
 
         <DataTemplate DataType="{x:Type vm:ProfileSwitchActionViewModel}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="切换配置：" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                <TextBlock Text="{l:T 切换配置：}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
                 <ComboBox Style="{StaticResource AppCompactComboBox}" Width="112" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"/>
             </StackPanel>
         </DataTemplate>
 
         <DataTemplate DataType="{x:Type vm:ProfileRenameActionViewModel}">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="重命名为：" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                <TextBlock Text="{l:T 重命名为：}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
                 <TextBox Style="{StaticResource AppTextBox}" Width="118" Text="{Binding NewName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
             </StackPanel>
         </DataTemplate>

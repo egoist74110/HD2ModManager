@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -88,31 +89,31 @@ public sealed class VpkGroupItemViewModel : BaseViewModel
 		{
 			var origin = entry.Source switch
 			{
-				SectionGroupSource.DonorUnit => "来自附加部件",
-				SectionGroupSource.Manual => "手工建立",
-				_ => "来自源侧开关包",
+				SectionGroupSource.DonorUnit => L.T("来自附加部件"),
+				SectionGroupSource.Manual => L.T("手工建立"),
+				_ => L.T("来自源侧开关包"),
 			};
 			// 有具体来源名就写它：sectional 产物的组名本来就是部件名（`尾巴` / `大衣 健壮`），
 			// 再补一句"来自「尾巴」"能直接回答"这条开关是谁带来的"。
 			if (!string.IsNullOrWhiteSpace(entry.SourceVpk)
 				&& !string.Equals(entry.SourceVpk, origin, StringComparison.Ordinal))
 			{
-				origin = $"来自「{entry.SourceVpk}」";
+				origin = L.F($"来自「{entry.SourceVpk}」");
 			}
 
 			var materials = entry.Materials.Count == 0
 				? string.Empty
-				: " · " + string.Join("、", entry.Materials);
-			return $"{entry.SectionCount} 块 · {origin}{materials}";
+				: " · " + string.Join(L.T("、"), entry.Materials);
+			return L.F($"{entry.SectionCount} 块 · {origin}{materials}");
 		}
 	}
 
 	/// <summary>状态提示。空字符串表示一切正常（界面据此隐藏那行小字）。</summary>
 	public string StateHint => state switch
 	{
-		VpkGroupState.Shared when entry.Source == SectionGroupSource.MaterialMorph => "作者的选项涉及同一部件。切换配色时保留配饰的开关状态。",
-		VpkGroupState.Shared => "与别的组共用同一块几何：只能一起开关。",
-		VpkGroupState.Stale => "这块在当前产物里找不到——多半换过目标护甲，或者重新转换过。",
+		VpkGroupState.Shared when entry.Source == SectionGroupSource.MaterialMorph => L.T("作者的选项涉及同一部件。切换配色时保留配饰的开关状态。"),
+		VpkGroupState.Shared => L.T("与别的组共用同一块几何：只能一起开关。"),
+		VpkGroupState.Stale => L.T("这块在当前产物里找不到——多半换过目标护甲，或者重新转换过。"),
 		_ => string.Empty,
 	};
 

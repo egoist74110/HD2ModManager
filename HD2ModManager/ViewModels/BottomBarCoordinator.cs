@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -73,7 +74,7 @@ namespace HD2ModManager.ViewModels
         public bool IsArmorRegistryTargetSelection => HasSelection && string.Equals(_selection.Scope, ArmorRegistryScopes.Targets, StringComparison.Ordinal);
         public bool IsRelationshipSourceSelection => IsLibrarySelection || IsProfileSelection;
         public string? RelationshipHostId => _relationshipHostId;
-        public string RelationshipHostName => _relationshipHostName ?? "当前 Mod";
+        public string RelationshipHostName => _relationshipHostName ?? L.T("当前 Mod");
         // 装饰包已不再支持：`HasSelectedDecorations` 已删除（恒为 false）。
         private bool HasSelectedOptions => _selection.SelectedIds.Any(id => _library.Get(id)?.IsOption == true);
         private bool HasSelectedStandardMods => _selection.SelectedIds.Any(id => _library.Get(id)?.Capabilities.CanJoinProfile == true);
@@ -102,8 +103,8 @@ namespace HD2ModManager.ViewModels
         public bool ShowDeleteFromLibrary => IsProfileSelection;
         public bool ShowMove => IsProfileSelection || TryGetSelectedDirectHostOptions(out _, out _);
         public bool ShowInsert => IsLibrarySelection && _isLibraryProfileCompanionVisible && HasSelectedStandardMods;
-        public string MoveButtonText => IsDecorationHostSelection ? "调整顺序" : "移动";
-        public string SetAsOptionText => $"设为“{RelationshipHostName}”的选项";
+        public string MoveButtonText => IsDecorationHostSelection ? L.T("调整顺序") : L.T("移动");
+        public string SetAsOptionText => L.F($"设为“{RelationshipHostName}”的选项");
 
         public bool ShowPromoteArmorProviders => IsArmorRegistryAvailableSelection;
         public bool ShowRegisterArmorTargets => IsArmorRegistryAvailableTargetSelection;
@@ -120,22 +121,22 @@ namespace HD2ModManager.ViewModels
                 || string.Equals(_selection.Scope, ArmorRegistryScopes.Providers, StringComparison.Ordinal)
                 || string.Equals(_selection.Scope, ArmorRegistryScopes.Targets, StringComparison.Ordinal));
         public string SelectionSummary => IsArmorRegistrySelection
-            ? $"已选择 {_selection.SelectedIds.Count} 个目标"
+            ? L.F($"已选择 {_selection.SelectedIds.Count} 个目标")
             : _selection.Summary;
         public string EditLabel => IsPositionEditor ? string.Empty
-            : _editMode == "CreateProfile" ? "新建配置："
-            : _editMode == "CreateLogicalMod" ? "新建逻辑 Mod："
-            : _editMode == "SwitchProfile" ? "选择配置："
-            : _editMode == "RenameProfile" ? "重命名配置："
-            : string.Equals(_editMode, "Description", StringComparison.Ordinal) ? "修改备注：" : "修改名称：";
-        public string PositionLabel => _editMode == "Move" ? "移动到配置顺序："
-            : _editMode == "Insert" ? "插入到配置顺序："
-            : _editMode == "OptionMove" ? "调整到选项顺序："
+            : _editMode == "CreateProfile" ? L.T("新建配置：")
+            : _editMode == "CreateLogicalMod" ? L.T("新建逻辑 Mod：")
+            : _editMode == "SwitchProfile" ? L.T("选择配置：")
+            : _editMode == "RenameProfile" ? L.T("重命名配置：")
+            : string.Equals(_editMode, "Description", StringComparison.Ordinal) ? L.T("修改备注：") : L.T("修改名称：");
+        public string PositionLabel => _editMode == "Move" ? L.T("移动到配置顺序：")
+            : _editMode == "Insert" ? L.T("插入到配置顺序：")
+            : _editMode == "OptionMove" ? L.T("调整到选项顺序：")
             : string.Empty;
         public string PositionHint => IsPositionEditor
-            ? $"允许范围：1..{Math.Max(1, GetPositionMaximum())}"
+            ? L.F($"允许范围：1..{Math.Max(1, GetPositionMaximum())}")
             : string.Empty;
-        public string EditConfirmText => "确定";
+        public string EditConfirmText => L.T("确定");
         public bool IsProfileSwitchEditor => _editMode == "SwitchProfile";
         public bool IsTextEditor => HasTemporaryEditor && !IsProfileSwitchEditor;
         public IEnumerable<string> ProfileOptions => _profiles.All().Select(profile => profile.Name);
@@ -245,8 +246,8 @@ namespace HD2ModManager.ViewModels
             }
 
             ReportNothingToDo(IsProfileSelection
-                ? "这一侧还没有正在编辑的配置，所以没有顺序可调。请先在配置页里选中一个配置（没有的话点「新建配置」），再回来点「移动」。"
-                : "「移动」只对配置项、或某个 Mod 的直属选项生效。请先在配置页里选中条目，或打开一个 Mod 的选项列表再选中它们。");
+                ? L.T("这一侧还没有正在编辑的配置，所以没有顺序可调。请先在配置页里选中一个配置（没有的话点「新建配置」），再回来点「移动」。")
+                : L.T("「移动」只对配置项、或某个 Mod 的直属选项生效。请先在配置页里选中条目，或打开一个 Mod 的选项列表再选中它们。"));
         }
 
         public void BeginInsert()
@@ -254,8 +255,8 @@ namespace HD2ModManager.ViewModels
             if (!IsLibrarySelection || _profiles.SelectedProfile is not { } profile)
             {
                 ReportNothingToDo(IsLibrarySelection
-                    ? "现在没有可插入的配置：配置页那边没有选中任何配置。请先在配置页里选中一个配置（没有的话点「新建配置」），再回来点「插入」。"
-                    : "「插入」只对模组库页的选择生效。请先在模组库页选中要插入的 Mod，再点这个按钮。");
+                    ? L.T("现在没有可插入的配置：配置页那边没有选中任何配置。请先在配置页里选中一个配置（没有的话点「新建配置」），再回来点「插入」。")
+                    : L.T("「插入」只对模组库页的选择生效。请先在模组库页选中要插入的 Mod，再点这个按钮。"));
                 return;
             }
 
@@ -312,8 +313,8 @@ namespace HD2ModManager.ViewModels
             {
                 // 防御性兜底（按当前绑定基本走不到）：但"点了没反应"是最难诊断的那类，宁可多说一句。
                 ReportNothingToDo(mode is "Move" or "Insert"
-                    ? "没有拿到可以排序的配置项：这次选择与当前配置里的条目对不上。请重新选中配置里的条目，再点一次。"
-                    : "没有拿到可以排序的选项：这次选择与这个 Mod 的选项列表对不上。请重新选中它下面的选项，再点一次。");
+                    ? L.T("没有拿到可以排序的配置项：这次选择与当前配置里的条目对不上。请重新选中配置里的条目，再点一次。")
+                    : L.T("没有拿到可以排序的选项：这次选择与这个 Mod 的选项列表对不上。请重新选中它下面的选项，再点一次。"));
                 return;
             }
 
@@ -341,7 +342,7 @@ namespace HD2ModManager.ViewModels
                 }
                 catch (Exception exception)
                 {
-                    _notifications.Show($"重命名失败：{exception.Message}", NotificationLevel.Error);
+                    _notifications.Show(L.F($"重命名失败：{L.Message(exception)}"), NotificationLevel.Error);
                 }
                 return;
             }
@@ -367,14 +368,14 @@ namespace HD2ModManager.ViewModels
                 try
                 {
                     var created = await _library.CreateLogicalContainerAsync(EditText.Trim());
-                    _notifications.Show($"已新建逻辑 Mod：{created.Name}");
+                    _notifications.Show(L.F($"已新建逻辑 Mod：{created.Name}"));
                     EndEditWithoutRefresh();
                     RefreshState();
                     _refresh();
                 }
                 catch (Exception exception)
                 {
-                    _notifications.Show($"新建逻辑 Mod 失败：{exception.Message}", NotificationLevel.Error);
+                    _notifications.Show(L.F($"新建逻辑 Mod 失败：{L.Message(exception)}"), NotificationLevel.Error);
                 }
                 return;
             }
@@ -400,13 +401,13 @@ namespace HD2ModManager.ViewModels
             {
                 if (string.IsNullOrWhiteSpace(EditText)) return;
                 if (!await _library.RenameAsync(mod.Guid, EditText.Trim())) return;
-                _notifications.Show($"已重命名：{EditText.Trim()}");
+                _notifications.Show(L.F($"已重命名：{EditText.Trim()}"));
             }
             else
             {
                 mod.Description = EditText;
                 if (!await _library.AddAsync(mod)) return;
-                _notifications.Show($"已更新备注：{mod.Name}");
+                _notifications.Show(L.F($"已更新备注：{mod.Name}"));
             }
             CancelEdit();
             _refresh();
@@ -442,7 +443,7 @@ namespace HD2ModManager.ViewModels
             }
             if (await _profiles.ReplaceSelectedEntriesAsync(ordered))
             {
-                _notifications.Show(_editMode == "Move" ? "已移动配置项。" : "已插入配置项。");
+                _notifications.Show(_editMode == "Move" ? L.T("已移动配置项。") : L.T("已插入配置项。"));
                 CancelEdit();
             }
         }
@@ -480,7 +481,7 @@ namespace HD2ModManager.ViewModels
                 return;
             }
 
-            _notifications.Show("已调整选项顺序。");
+            _notifications.Show(L.T("已调整选项顺序。"));
             CancelEdit();
             _refresh();
         }

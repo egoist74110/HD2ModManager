@@ -1,5 +1,6 @@
 using HD2ModCore.Ias;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -60,9 +61,9 @@ public interface IIasModuleService
     Task<IasVpkTargetCatalog> GetVpkTargetCatalogAsync(CancellationToken ct);
     Task<IasStandardTargetCatalog> GetStandardTargetCatalogAsync(string characterId, CancellationToken ct);
     Task<IasRetargetAnalysis> GetRetargetChoicesAsync(string characterId, CancellationToken ct) =>
-        Task.FromResult(new IasRetargetAnalysis(null, null, [], "当前没有可读取的护甲选项。"));
+        Task.FromResult(new IasRetargetAnalysis(null, null, [], L.T("当前没有可读取的护甲选项。")));
     Task<IasOperationResult> RetargetAsync(string characterId, IasRetargetChoice choice, IProgress<IasPageProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new IasOperationResult(false, "当前无法换护甲。", []));
+        Task.FromResult(new IasOperationResult(false, L.T("当前无法换护甲。"), []));
     IasDropClassification Classify(IReadOnlyList<string> paths);
 
     Task<IasOperationResult> InstallOrUpdateAsync(IProgress<IasPageProgress> progress, CancellationToken ct);
@@ -74,18 +75,18 @@ public interface IIasModuleService
     Task<IasOperationResult> SetDlssAsync(IasDlssMode mode, IProgress<IasPageProgress> progress, CancellationToken ct);
     /// <summary>IAS 2.0 的画面增强（官方客户端的画面组件 + DLSS 启动包）。1.x 与测试替身不支持。</summary>
     Task<IasOperationResult> InstallOfficialGraphicsAsync(bool shader, bool fog, bool cape, IProgress<IasPageProgress> progress,
-        CancellationToken ct) => Task.FromResult(new IasOperationResult(false, "当前不支持安装画面组件。", []));
+        CancellationToken ct) => Task.FromResult(new IasOperationResult(false, L.T("当前不支持安装画面组件。"), []));
     /// <summary>只开关画面增强（撤下或加回 DLSS 启动包），不动已装的组件。</summary>
     Task<IasOperationResult> SetOfficialGraphicsEnabledAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new IasOperationResult(false, "当前不支持开关画面增强。", []));
+        Task.FromResult(new IasOperationResult(false, L.T("当前不支持开关画面增强。"), []));
     Task<IasOperationResult> UninstallOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new IasOperationResult(false, "当前不支持卸载画面组件。", []));
+        Task.FromResult(new IasOperationResult(false, L.T("当前不支持卸载画面组件。"), []));
     /// <summary>用选定的前置（MDL3 或 IAS 自带）重新部署 IAS 官方引导包。</summary>
     Task<IasOperationResult> RedeployBootstrapAsync(bool useMdl, IProgress<IasPageProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new IasOperationResult(false, "当前不支持重新部署 IAS。", []));
+        Task.FromResult(new IasOperationResult(false, L.T("当前不支持重新部署 IAS。"), []));
     /// <summary>成功时 Message 是官方逐项检查的结果（多行）。</summary>
     Task<IasOperationResult> CheckOfficialGraphicsAsync(IProgress<IasPageProgress> progress, CancellationToken ct) =>
-        Task.FromResult(new IasOperationResult(false, "当前不支持检查画面组件。", []));
+        Task.FromResult(new IasOperationResult(false, L.T("当前不支持检查画面组件。"), []));
     Task<IasOperationResult> TurnOffManagerFeaturesAsync(bool physics, bool builtInLua, CancellationToken ct);
     Task<IasOperationResult> AddAsync(IReadOnlyList<string> paths, IProgress<IasPageProgress> progress, CancellationToken ct,
         IasVpkTargets? vpkTargets = null);
@@ -171,26 +172,26 @@ public sealed record IasLibraryCandidate(string ModId, string Name, string? Thum
     public bool IsBody => Input?.IsBody ?? Source == IasLibrarySource.CustomModel;
     public bool HasOriginal => Source is IasLibrarySource.L4d2Vpk or IasLibrarySource.SourceModel;
     public bool MissingOriginal => Input?.MissingOriginal == true;
-    public string ActionText => UnavailableReason ?? (MissingOriginal ? "未找到原件，使用补丁" :
-        HasOriginal ? $"使用 {(Source == IasLibrarySource.L4d2Vpk ? "VPK" : SourceText)} 原件转换" : "使用普通 Mod 补丁");
+    public string ActionText => UnavailableReason ?? (MissingOriginal ? L.T("未找到原件，使用补丁") :
+        HasOriginal ? L.F($"使用 {(Source == IasLibrarySource.L4d2Vpk ? "VPK" : SourceText)} 原件转换") : L.T("使用普通 Mod 补丁"));
 
     public string ConfirmationText => Input is not { Files.Count: > 0 } ? ActionText :
-        $"{ActionText}\n{string.Join("、", Input.Files.Select(System.IO.Path.GetFileName))}";
+        $"{ActionText}\n{string.Join(L.T("、"), Input.Files.Select(System.IO.Path.GetFileName))}";
 
     public string SourceText => Source switch
     {
         IasLibrarySource.L4d2Vpk => "求生 VPK",
-        IasLibrarySource.SourceModel => SourceFormat is { Length: > 0 } format ? format : "源模型",
-        IasLibrarySource.CustomModel => "素体",
+        IasLibrarySource.SourceModel => SourceFormat is { Length: > 0 } format ? format : L.T("源模型"),
+        IasLibrarySource.CustomModel => L.T("素体"),
         _ => "普通 Mod",
     };
 
     /// <summary>卡片第二行：套在哪件护甲、材质包数、选项数；一项都没有时为空。</summary>
     public string MetaText => string.Join(" · ", new[]
     {
-        ArmorName is { Length: > 0 } armor ? $"套在 {armor}" : null,
-        MaterialPackCount is > 0 ? $"{MaterialPackCount} 个材质包" : null,
-        OptionCount is > 0 ? $"{OptionCount} 个选项" : null,
+        ArmorName is { Length: > 0 } armor ? L.F($"套在 {armor}") : null,
+        MaterialPackCount is > 0 ? L.F($"{MaterialPackCount} 个材质包") : null,
+        OptionCount is > 0 ? L.F($"{OptionCount} 个选项") : null,
     }.Where(part => part is not null));
 
     public bool HasMeta => MetaText.Length != 0;
@@ -224,4 +225,6 @@ public sealed record IasOperationResult(bool Success, string Message, IReadOnlyL
     public string? FlashRoleId { get; init; }
     public string? UpdatedRoleId { get; init; }
     public bool SkipLibraryReload { get; init; }
+    /// <summary>整体成功，但有来源没能添加；仍要生成失败报告。</summary>
+    public bool HasAddFailure { get; init; }
 }

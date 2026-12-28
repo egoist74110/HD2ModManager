@@ -1,25 +1,26 @@
 <UserControl x:Class="HD2ModManager.Views.ModExportBottomBarContent"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </UserControl.Resources>
     <Grid>
         <!-- 第一行：目标路径 + 浏览 + 取消 + 导出 -->
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding IsTarget, Converter={StaticResource BoolToVis}}">
-            <TextBlock Text="{Binding Operation.RootName, StringFormat=导出“{0}”：}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <TextBlock Text="{Binding Operation.RootName, StringFormat={l:T '导出“{0}”：'}}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
             <TextBox Style="{StaticResource AppTextBox}" Width="420" VerticalAlignment="Center"
                      Text="{Binding Operation.TargetPath, UpdateSourceTrigger=PropertyChanged}"/>
-            <Button Style="{StaticResource AppSecondaryButton}" Content="浏览" Command="{Binding Operation.BrowseCommand}" Margin="8,0,0,0"/>
-            <Button Style="{StaticResource AppSecondaryButton}" Content="取消" Command="{Binding Operation.CancelCommand}" Margin="8,0,0,0"/>
-            <Button Style="{StaticResource AppPrimaryButton}" Content="导出" Command="{Binding Operation.ExportCommand}" Margin="8,0,0,0"/>
+            <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 浏览}" Command="{Binding Operation.BrowseCommand}" Margin="8,0,0,0"/>
+            <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 取消}" Command="{Binding Operation.CancelCommand}" Margin="8,0,0,0"/>
+            <Button Style="{StaticResource AppPrimaryButton}" Content="{l:T 导出}" Command="{Binding Operation.ExportCommand}" Margin="8,0,0,0"/>
         </StackPanel>
 
         <!-- 第二行：Overwrite 开关 + 状态 + 收尾动作 -->
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Visibility="{Binding IsOptions, Converter={StaticResource BoolToVis}}">
-            <CheckBox Style="{StaticResource AppCheckBox}" Content="导出 Overwrite 版" Margin="0,0,16,0"
+            <CheckBox Style="{StaticResource AppCheckBox}" Content="{l:T '导出 Overwrite 版'}" Margin="0,0,16,0"
                       IsChecked="{Binding Operation.IncludeOverwrite}"
-                      ToolTip="勾选后：有 Overwrite 的节点只输出 Overwrite 版 patch（VPK 版 Mod 尤其明显）。"/>
+                      ToolTip="{l:T '勾选后：有 Overwrite 的节点只输出 Overwrite 版 patch（VPK 版 Mod 尤其明显）。'}"/>
             <TextBlock Text="{Binding Operation.StatusText}" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"
                        MaxWidth="460" TextTrimming="CharacterEllipsis"
                        Visibility="{Binding Operation.HasStatus, Converter={StaticResource BoolToVis}}"/>
@@ -27,7 +28,7 @@
                 「打开所在文件夹」的出现条件是"这次真的导出出了文件"（放置），
                 不是"有没有状态文案"——以前一出现失败文案它就冒出来并且是灰的。
             -->
-            <Button Style="{StaticResource AppSecondaryButton}" Content="打开所在文件夹" Command="{Binding Operation.OpenFolderCommand}" Margin="12,0,0,0"
+            <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 打开所在文件夹}" Command="{Binding Operation.OpenFolderCommand}" Margin="12,0,0,0"
                     Visibility="{Binding Operation.HasExportPath, Converter={StaticResource BoolToVis}}"/>
         </StackPanel>
     </Grid>

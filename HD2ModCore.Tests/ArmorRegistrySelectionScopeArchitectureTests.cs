@@ -120,8 +120,8 @@ public sealed class ArmorRegistrySelectionScopeArchitectureTests
 		}
 
 		// 两颗"解除映射目标"分别属于来源卡与目标卡；标签相同是刻意的，作用域不同。
-		Assert.Contains("Content=\"注册为映射目标\"", xaml);
-		Assert.Equal(2, CountOccurrences(xaml, "Content=\"解除映射目标\""));
+		Assert.Contains("Content=\"{l:T 注册为映射目标}\"", xaml);
+		Assert.Equal(2, CountOccurrences(xaml, "Content=\"{l:T 解除映射目标}\""));
 	}
 
 	private static int CountOccurrences(string source, string value)

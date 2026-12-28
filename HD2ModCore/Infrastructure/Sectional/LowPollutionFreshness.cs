@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -197,32 +198,32 @@ public static class LowPollutionFreshness
 			if (hasLayout)
 			{
 				if (!LowPollutionLayoutReader.TryRead(modDirectory, out var layout, out _) || layout is null)
-					reason = "布局文件读不出来";
+					reason = L.T("布局文件读不出来");
 				else if (layout.Fingerprint is null)
-					reason = "布局文件是旧版本写的（没有指纹）";
+					reason = L.T("布局文件是旧版本写的（没有指纹）");
 				else if (layout.HeadMerge != wardrobe.HeadMergeIntoBody)
-					reason = "头身合并设置变了";
+					reason = L.T("头身合并设置变了");
 				else if (!string.Equals(layout.Fingerprint, current, StringComparison.Ordinal))
-					reason = "来源或勾选变了";
+					reason = L.T("来源或勾选变了");
 				else if (MissesBodyArms(layout))
-					reason = "布局里缺「身体+手臂」合体 unit（新版低污染需要），重新压缩一次";
+					reason = L.T("布局里缺「身体+手臂」合体 unit（新版低污染需要），重新压缩一次");
 				else if (NpcVariantsMismatch(layout, mappedNpcs))
-					reason = "NPC 映射或补丁格式变了，重新生成对应的 unit";
+					reason = L.T("NPC 映射或补丁格式变了，重新生成对应的 unit");
 				else
-					return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, "已是最新的压缩产物");
+					return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, L.T("已是最新的压缩产物"));
 			}
 			else if (hasMarker && markerVersion < PlannerVersion)
-				reason = "「不能压缩」标记是旧版规划器写的（不认按体型分开的素体），按新规则重新压缩一次";
+				reason = L.T("「不能压缩」标记是旧版规划器写的（不认按体型分开的素体），按新规则重新压缩一次");
 			else if (hasMarker && markerFingerprint is not null && string.Equals(markerFingerprint, current, StringComparison.Ordinal))
-				return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, "这个素体不能压缩（已记录），按普通素体映射");
+				return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, L.T("这个素体不能压缩（已记录），按普通素体映射"));
 			else
-				reason = hasMarker ? "来源或勾选变了" : "还没有压缩过";
+				reason = hasMarker ? L.T("来源或勾选变了") : L.T("还没有压缩过");
 		}
 		else
 		{
 			if (!hasLayout && !hasMarker)
-				return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, "已是普通产物");
-			reason = "关闭低污染模式，恢复成普通产物";
+				return new(modelKey, modDirectory, name, LowPollutionPrepStatus.UpToDate, L.T("已是普通产物"));
+			reason = L.T("关闭低污染模式，恢复成普通产物");
 		}
 
 		// 只对「目标是自己的素体」的 Mod 自动重编；目标是游戏护甲的不替用户改意图。
@@ -230,7 +231,7 @@ public static class LowPollutionFreshness
 		var target = wardrobe.TargetArmorArchiveId;
 		if (!string.IsNullOrWhiteSpace(target) && !string.Equals(target, own, StringComparison.OrdinalIgnoreCase))
 			return new(modelKey, modDirectory, name, LowPollutionPrepStatus.Blocked,
-				$"需要重编（{reason}），但这个 Mod 的目标不是自己的素体，请先在详情页切回「自己的素体」");
+				L.F($"需要重编（{reason}），但这个 Mod 的目标不是自己的素体，请先在详情页切回「自己的素体」"));
 		return new(modelKey, modDirectory, name, LowPollutionPrepStatus.NeedsRecompile, reason);
 	}
 
@@ -271,10 +272,10 @@ public static class LowPollutionFreshness
 				var ownTarget = string.IsNullOrWhiteSpace(wardrobe.TargetArmorArchiveId)
 					|| string.Equals(wardrobe.TargetArmorArchiveId, own, StringComparison.OrdinalIgnoreCase);
 				items.Add(reason is null
-					? new(key, entry.ModDirectory, name, LowPollutionPrepStatus.UpToDate, "当前形态的输入与完整产物均匹配")
+					? new(key, entry.ModDirectory, name, LowPollutionPrepStatus.UpToDate, L.T("当前形态的输入与完整产物均匹配"))
 					: ownTarget
 						? new(key, entry.ModDirectory, name, LowPollutionPrepStatus.NeedsRecompile, reason)
-						: new(key, entry.ModDirectory, name, LowPollutionPrepStatus.Blocked, $"需要重编（{reason}），请先在详情页切回「自己的素体」"));
+						: new(key, entry.ModDirectory, name, LowPollutionPrepStatus.Blocked, L.F($"需要重编（{reason}），请先在详情页切回「自己的素体」")));
 			}
 			else
 				items.Add(Assess(key, entry.ModDirectory, lowPollution, wardrobe, npcs));
@@ -308,7 +309,7 @@ public static class LowPollutionFreshness
 			var own = RuntimeArmorRegistryService.CustomModelArchiveId(item.ModelKey);
 			if (!string.IsNullOrWhiteSpace(wardrobe.TargetArmorArchiveId)
 				&& !string.Equals(wardrobe.TargetArmorArchiveId, own, StringComparison.OrdinalIgnoreCase))
-				throw new InvalidOperationException("这个 Mod 的目标已变更，请先切回「自己的素体」。");
+				throw new InvalidOperationException(L.T("这个 Mod 的目标已变更，请先切回「自己的素体」。"));
 			var inputs = await ReadArtifactInputsAsync(directory, wardrobe, context.LowPollutionMode, context, cancellationToken).ConfigureAwait(false);
 			if (!LowPollutionArtifactCache.Matches(slot, context.LowPollutionMode, inputs, cancellationToken)) return false;
 			LowPollutionArtifactCache.Publish(directory, slot, context.LowPollutionMode, inputs, cancellationToken);

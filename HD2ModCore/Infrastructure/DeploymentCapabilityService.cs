@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -9,7 +10,7 @@ public sealed class DeploymentCapabilityService
 	public DeploymentCapability Probe(string modsDirectory, string gameDataDirectory)
 	{
 		if (string.IsNullOrWhiteSpace(modsDirectory) || string.IsNullOrWhiteSpace(gameDataDirectory))
-			return DeploymentCapability.Unavailable("Mod 库或游戏 Data 目录尚未设置。");
+			return DeploymentCapability.Unavailable(L.T("Mod 库或游戏 Data 目录尚未设置。"));
 		try
 		{
 			Directory.CreateDirectory(modsDirectory);
@@ -26,13 +27,13 @@ public sealed class DeploymentCapabilityService
 		try
 		{
 			File.WriteAllText(source, token);
-			string? hardLinkError = "源目录与目标目录不在同一卷。";
+			string? hardLinkError = L.T("源目录与目标目录不在同一卷。");
 			if (AreOnSameVolume(source, target) && TryCreateHardLink(target, source, out hardLinkError))
-				return new DeploymentCapability(true, DeploymentMethod.HardLink, "Mod 库与游戏 Data 位于同一卷，硬链接测试通过。", null);
+				return new DeploymentCapability(true, DeploymentMethod.HardLink, L.T("Mod 库与游戏 Data 位于同一卷，硬链接测试通过。"), null);
 			TryDelete(target);
 			if (TryCreateSymbolicLink(target, source, out var symbolicLinkError, out var symbolicLinkPermissionDenied))
-				return new DeploymentCapability(true, DeploymentMethod.SymbolicLink, "符号链接测试通过。", null);
-			return DeploymentCapability.Unavailable($"硬链接不可用：{hardLinkError}; 符号链接不可用：{symbolicLinkError}", symbolicLinkPermissionDenied);
+				return new DeploymentCapability(true, DeploymentMethod.SymbolicLink, L.T("符号链接测试通过。"), null);
+			return DeploymentCapability.Unavailable(L.F($"硬链接不可用：{hardLinkError}; 符号链接不可用：{symbolicLinkError}"), symbolicLinkPermissionDenied);
 		}
 		catch (Exception exception)
 		{
@@ -85,5 +86,5 @@ public sealed class DeploymentCapabilityService
 public sealed record DeploymentCapability(bool IsAvailable, DeploymentMethod? Method, string Summary, string? Error, bool SymbolicLinkPermissionDenied = false)
 {
 	public static DeploymentCapability Unavailable(string error, bool symbolicLinkPermissionDenied = false)
-		=> new(false, null, "当前无法部署 Mod。", error, symbolicLinkPermissionDenied);
+		=> new(false, null, L.T("当前无法部署 Mod。"), error, symbolicLinkPermissionDenied);
 }

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.Diagnostics;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -212,17 +213,24 @@ namespace HD2ModManager.Services
             return Path.Combine(root, "HD2ModManager", "LuaPackages");
         }
 
-        public static string? GetLanguage()
+        /// <summary>英文界面是否开放。关闭时始终用中文，设置页也不显示语言选项。</summary>
+        public static bool IsEnglishAvailable => true;
+
+        /// <summary>
+        /// 启动时确定界面语言。只有全新安装会把检测结果写进设置；旧版升级的用户不写，
+        /// 因为资产索引的指纹包含语言，写入会让他们的索引无故过期。
+        /// </summary>
+        public static void InitializeLanguage(string systemLanguage)
         {
-            try
-            {
-                if (!File.Exists(SettingsPath)) return null;
-                var json = File.ReadAllText(SettingsPath);
-                var model = JsonSerializer.Deserialize<SettingsModel>(json);
-                return model?.Language;
-            }
-            catch { return null; }
+            if (!IsEnglishAvailable) return;
+            var saved = GetLanguage();
+            var hasSettings = File.Exists(SettingsPath);
+            var language = L.Resolve(saved, hasSettings, systemLanguage);
+            L.Use(language);
+            if (!hasSettings) SetLanguage(language);
         }
+
+        public static string? GetLanguage() => LoadAll()?.Language is { Length: > 0 } language ? language : null;
 
         public static bool GetAutoUpdateAssetMetadata()
         {

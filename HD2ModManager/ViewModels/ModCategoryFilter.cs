@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -60,7 +61,8 @@ namespace HD2ModManager.ViewModels
             if (string.IsNullOrEmpty(trimmed)) return null;
             if (trimmed.Length > MaxNameLength) return null;
             if (ModCategoryClassifier.Ordered.Any(category => string.Equals(ModCategoryClassifier.DisplayName(category), trimmed, StringComparison.OrdinalIgnoreCase))) return null;
-            if (string.Equals(trimmed, "全部", StringComparison.Ordinal) || string.Equals(trimmed, "待分类", StringComparison.Ordinal)) return null;
+            // 保留名两种语言都要挡，否则切换语言后会和内置分类重名。
+            if (new[] { L.T("全部"), L.T("待分类"), L.T("全部"), L.T("待分类") }.Contains(trimmed, StringComparer.OrdinalIgnoreCase)) return null;
             lock (Gate)
             {
                 EnsureLoaded();
@@ -285,7 +287,7 @@ namespace HD2ModManager.ViewModels
                 Chip(desired, key, ModCategoryClassifier.DisplayName(category), CategoryChipKind.BuiltIn, counts.GetValueOrDefault(key));
             }
             if (counts.GetValueOrDefault(CategoryKey.Pending) > 0)
-                Chip(desired, CategoryKey.Pending, "待分类", CategoryChipKind.Pending, counts[CategoryKey.Pending]);
+                Chip(desired, CategoryKey.Pending, L.T("待分类"), CategoryChipKind.Pending, counts[CategoryKey.Pending]);
             foreach (var item in custom)
             {
                 var key = CategoryKey.OfCustom(item.Id);
@@ -329,11 +331,11 @@ namespace HD2ModManager.ViewModels
             var chip = Chips.FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
             if (chip is not null) return chip.Label;
             if (CategoryKey.TryParseBuiltIn(key, out var category)) return ModCategoryClassifier.DisplayName(category);
-            if (string.Equals(key, CategoryKey.Pending, StringComparison.Ordinal)) return "待分类";
+            if (string.Equals(key, CategoryKey.Pending, StringComparison.Ordinal)) return L.T("待分类");
             if (CategoryKey.IsCustom(key))
             {
                 var id = CategoryKey.CustomId(key);
-                return CategoryStore.Custom.FirstOrDefault(item => item.Id == id)?.Name ?? "已删除的分类";
+                return CategoryStore.Custom.FirstOrDefault(item => item.Id == id)?.Name ?? L.T("已删除的分类");
             }
             return key;
         }

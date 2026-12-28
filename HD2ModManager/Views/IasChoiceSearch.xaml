@@ -1,6 +1,7 @@
 <UserControl x:Class="HD2ModManager.Views.IasChoiceSearch"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              Focusable="False" VerticalAlignment="Center" Margin="4,0,0,0">
     <Grid>
         <Button x:Name="SearchButton" Style="{DynamicResource AppSearchToggleButton}" Click="OpenSearch"/>
@@ -13,7 +14,7 @@
                     <Grid>
                         <TextBox x:Name="Query" Style="{DynamicResource AppSearchBox}" TextChanged="Filter" Padding="8,0,32,0"/>
                         <Button x:Name="Clear" Style="{DynamicResource AppIconButton}" HorizontalAlignment="Right" Margin="0,0,2,0"
-                                Content="×" ToolTip="清空搜索" AutomationProperties.Name="清空搜索" Click="ClearQuery"/>
+                                Content="×" ToolTip="{l:T 清空搜索}" AutomationProperties.Name="{l:T 清空搜索}" Click="ClearQuery"/>
                     </Grid>
                     <TextBlock x:Name="Count" Style="{DynamicResource AppSupportingText}" Margin="6,7,0,4"/>
                     <ListBox x:Name="Results" MaxHeight="280" ScrollViewer.HorizontalScrollBarVisibility="Disabled"

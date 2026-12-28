@@ -7,6 +7,7 @@ using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -20,21 +21,21 @@ namespace HD2ModManager.ViewModels
         private CancellationTokenSource? _loadCancellation;
         private CancellationTokenSource? _detailsCancellation;
         private string _searchText = string.Empty;
-        private string _statusFilter = "全部";
-        private string _categoryFilter = "全部";
+        private string _statusFilter = GameDataFilter.All;
+        private string _categoryFilter = GameDataFilter.All;
         private GameDataArchiveRowViewModel? _selectedArchive;
         private GameDataArchiveDetailsPageViewModel? _selectedDetails;
         private bool _isLoading;
-        private string _loadState = "正在准备资产浏览。";
+        private string _loadState = L.T("正在准备资产浏览。");
 
         public BulkObservableCollection<GameDataArchiveRowViewModel> Archives { get; } = new();
         public ICollectionView ArchivesView { get; }
-        public IReadOnlyList<string> StatusFilters { get; } = new[] { "全部", "未替换", "Mod 库中存在", "当前配置启用", "已生效", "竞争生效", "异常" };
-        public ObservableCollection<string> CategoryFilters { get; } = new() { "全部" };
-        public string Summary { get; private set; } = "尚未读取资产索引。";
+        public IReadOnlyList<string> StatusFilters { get; } = new[] { GameDataFilter.All, GameDataFilter.NotReplaced, GameDataFilter.InLibrary, GameDataFilter.EnabledInProfile, GameDataFilter.Active, GameDataFilter.Contested, GameDataFilter.Error };
+        public ObservableCollection<string> CategoryFilters { get; } = new() { GameDataFilter.All };
+        public string Summary { get; private set; } = L.T("尚未读取资产索引。");
         public string BuiltText { get; private set; } = string.Empty;
         public string SourceText { get; private set; } = string.Empty;
-        public string ProfileText => $"当前配置：{_profiles.ActiveKey ?? "未启用"}";
+        public string ProfileText => L.F($"当前配置：{_profiles.ActiveKey ?? L.T("未启用")}");
         public bool IsLoading { get => _isLoading; private set => SetField(ref _isLoading, value); }
         public string LoadState { get => _loadState; private set => SetField(ref _loadState, value); }
         public string SearchText { get => _searchText; set { if (SetField(ref _searchText, value)) ArchivesView.Refresh(); } }
@@ -52,7 +53,7 @@ namespace HD2ModManager.ViewModels
 
         public GameDataBrowserPageViewModel(ModLibraryService library, ProfileService profiles, IModInformationCenter informationCenter)
         {
-            Title = "Game Data 资产";
+            Title = L.T("Game Data 资产");
             _library = library;
             _profiles = profiles;
             _informationCenter = informationCenter ?? throw new ArgumentNullException(nameof(informationCenter));
@@ -72,13 +73,13 @@ namespace HD2ModManager.ViewModels
             _loadCancellation = loadCancellation;
             var cancellationToken = loadCancellation.Token;
             IsLoading = true;
-            LoadState = "正在读取 archive 索引摘要。";
+            LoadState = L.T("正在读取 archive 索引摘要。");
             try
             {
                 var gameData = SettingsService.GetGameDataFolder();
                 if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
                 {
-                    LoadState = "请先在设置中配置有效的 Game Data 目录。";
+                    LoadState = L.T("请先在设置中配置有效的 Game Data 目录。");
                     return;
                 }
 
@@ -87,7 +88,7 @@ namespace HD2ModManager.ViewModels
                 if (!ReferenceEquals(_loadCancellation, loadCancellation) || cancellationToken.IsCancellationRequested) return;
                 if (snapshot is null || snapshot.Archives.Count == 0)
                 {
-                    LoadState = "当前资产索引不可用或没有 archive；请先在设置中建立资产索引。";
+                    LoadState = L.T("当前资产索引不可用或没有 archive；请先在设置中建立资产索引。");
                     return;
                 }
 
@@ -96,17 +97,17 @@ namespace HD2ModManager.ViewModels
                     .ToList();
                 Archives.ReplaceWith(archiveRows);
                 CategoryFilters.Clear();
-                CategoryFilters.Add("全部");
+                CategoryFilters.Add(GameDataFilter.All);
                 foreach (var category in archiveRows.Select(row => row.Category).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)) CategoryFilters.Add(category);
                 ResetFilters();
-                Summary = $"Archive {snapshot.Fingerprint.ArchivesIndexed}/{snapshot.Fingerprint.ArchivesTotal}，AssetKey {snapshot.Fingerprint.AssetKeysTotal} · 已生效 {archiveRows.Count(row => row.ReplacementStatus == "已生效")} · 竞争 {archiveRows.Count(row => row.ReplacementStatus == "竞争生效")} · 异常 {archiveRows.Count(row => row.ReplacementStatus == "异常")}";
-                BuiltText = $"构建时间：{snapshot.Fingerprint.BuiltUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
-                SourceText = $"来源：{snapshot.Fingerprint.GameDataDirectory}";
-                LoadState = "选择左侧 archive 查看 AssetKey 详情。";
+                Summary = L.F($"Archive {snapshot.Fingerprint.ArchivesIndexed}/{snapshot.Fingerprint.ArchivesTotal}，AssetKey {snapshot.Fingerprint.AssetKeysTotal} · 已生效 {archiveRows.Count(row => row.ReplacementStatus == GameDataFilter.Active)} · 竞争 {archiveRows.Count(row => row.ReplacementStatus == GameDataFilter.Contested)} · 异常 {archiveRows.Count(row => row.ReplacementStatus == GameDataFilter.Error)}");
+                BuiltText = L.F($"构建时间：{snapshot.Fingerprint.BuiltUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+                SourceText = L.F($"来源：{snapshot.Fingerprint.GameDataDirectory}");
+                LoadState = L.T("选择左侧 archive 查看 AssetKey 详情。");
                 OnPropertyChanged(nameof(Summary)); OnPropertyChanged(nameof(BuiltText)); OnPropertyChanged(nameof(SourceText)); OnPropertyChanged(nameof(ProfileText));
             }
             catch (OperationCanceledException) { }
-            catch (Exception exception) { LoadState = $"读取 Game Data 资产索引失败：{exception.Message}"; }
+            catch (Exception exception) { LoadState = L.F($"读取 Game Data 资产索引失败：{L.Message(exception)}"); }
             finally
             {
                 if (ReferenceEquals(_loadCancellation, loadCancellation))
@@ -136,7 +137,7 @@ namespace HD2ModManager.ViewModels
             catch (Exception exception)
             {
                 if (ReferenceEquals(_detailsCancellation, detailsCancellation) && !cancellationToken.IsCancellationRequested)
-                    SelectedDetails = GameDataArchiveDetailsPageViewModel.Failed(row, exception.Message);
+                    SelectedDetails = GameDataArchiveDetailsPageViewModel.Failed(row, L.Message(exception));
             }
             finally
             {
@@ -154,8 +155,8 @@ namespace HD2ModManager.ViewModels
 
         private void ResetFilters()
         {
-            _categoryFilter = "全部";
-            _statusFilter = "全部";
+            _categoryFilter = GameDataFilter.All;
+            _statusFilter = GameDataFilter.All;
             OnPropertyChanged(nameof(CategoryFilter));
             OnPropertyChanged(nameof(StatusFilter));
             ArchivesView.Refresh();
@@ -164,8 +165,8 @@ namespace HD2ModManager.ViewModels
         private bool FilterArchive(object value)
         {
             if (value is not GameDataArchiveRowViewModel row) return false;
-            if (StatusFilter != "全部" && StatusFilter != row.ReplacementStatus) return false;
-            if (CategoryFilter != "全部" && !string.Equals(CategoryFilter, row.Category, StringComparison.OrdinalIgnoreCase)) return false;
+            if (StatusFilter != GameDataFilter.All && StatusFilter != row.ReplacementStatus) return false;
+            if (CategoryFilter != GameDataFilter.All && !string.Equals(CategoryFilter, row.Category, StringComparison.OrdinalIgnoreCase)) return false;
             return string.IsNullOrWhiteSpace(SearchText) || row.DisplayName.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || row.PackageName.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || row.Category.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || row.EffectiveMod.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -181,20 +182,20 @@ namespace HD2ModManager.ViewModels
     {
         private string _copyStatus = string.Empty;
         private string _searchText = string.Empty;
-        private string _typeFilter = "全部";
-        private string _replacementFilter = "全部";
-        public string DisplayName { get; private set; } = "未选择 archive";
+        private string _typeFilter = GameDataFilter.All;
+        private string _replacementFilter = GameDataFilter.All;
+        public string DisplayName { get; private set; } = L.T("未选择 archive");
         public string PackageName { get; private set; } = "—";
         public string Category { get; private set; } = "—";
         public string ReplacementStatus { get; private set; } = "—";
         public string EffectivePatchGroup { get; private set; } = "—";
         public string EffectiveMod { get; private set; } = "—";
-        public string ContentSummary { get; private set; } = "从左侧选择 archive 后显示 AssetKey。";
-        public string LoadState { get; private set; } = "等待选择";
+        public string ContentSummary { get; private set; } = L.T("从左侧选择 archive 后显示 AssetKey。");
+        public string LoadState { get; private set; } = L.T("等待选择");
         public BulkObservableCollection<GameDataArchiveAssetRowViewModel> Assets { get; } = new();
         public ICollectionView AssetsView { get; }
-        public ObservableCollection<string> TypeFilters { get; } = new() { "全部" };
-        public IReadOnlyList<string> ReplacementFilters { get; } = new[] { "全部", "已生效", "未生效" };
+        public ObservableCollection<string> TypeFilters { get; } = new() { GameDataFilter.All };
+        public IReadOnlyList<string> ReplacementFilters { get; } = new[] { GameDataFilter.All, GameDataFilter.Active, GameDataFilter.Inactive };
         public string CopyStatus { get => _copyStatus; private set => SetField(ref _copyStatus, value); }
         public string SearchText { get => _searchText; set { if (SetField(ref _searchText, value)) AssetsView.Refresh(); } }
         public string TypeFilter { get => _typeFilter; set { if (SetField(ref _typeFilter, value)) AssetsView.Refresh(); } }
@@ -213,24 +214,24 @@ namespace HD2ModManager.ViewModels
                 .ToList();
             Assets.ReplaceWith(assetRows);
             foreach (var typeName in assetRows.Select(asset => asset.TypeName).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)) TypeFilters.Add(typeName);
-            ContentSummary = $"共 {assetRows.Count} 个 AssetKey"; LoadState = "详情已加载。";
+            ContentSummary = L.F($"共 {assetRows.Count} 个 AssetKey"); LoadState = L.T("详情已加载。");
         }
-        public static GameDataArchiveDetailsPageViewModel Loading(GameDataArchiveRowViewModel row) => CreateState(row, "正在读取 AssetKey 详情。");
-        public static GameDataArchiveDetailsPageViewModel NotFound(GameDataArchiveRowViewModel row) => CreateState(row, "未找到该 archive 的详情。");
-        public static GameDataArchiveDetailsPageViewModel Failed(GameDataArchiveRowViewModel row, string message) => CreateState(row, $"读取详情失败：{message}");
+        public static GameDataArchiveDetailsPageViewModel Loading(GameDataArchiveRowViewModel row) => CreateState(row, L.T("正在读取 AssetKey 详情。"));
+        public static GameDataArchiveDetailsPageViewModel NotFound(GameDataArchiveRowViewModel row) => CreateState(row, L.T("未找到该 archive 的详情。"));
+        public static GameDataArchiveDetailsPageViewModel Failed(GameDataArchiveRowViewModel row, string message) => CreateState(row, L.F($"读取详情失败：{message}"));
         private static GameDataArchiveDetailsPageViewModel CreateState(GameDataArchiveRowViewModel row, string state) => new() { DisplayName = row.DisplayName, PackageName = row.PackageName, Category = row.Category, ReplacementStatus = row.ReplacementStatus, EffectivePatchGroup = row.EffectivePatchGroup, EffectiveMod = row.EffectiveMod, LoadState = state, ContentSummary = state };
         public void CopyAsset(GameDataArchiveAssetRowViewModel row)
         {
             var text = $"Type={row.TypeName}\nTypeID={row.TypeId}\nFileID={row.FileId}\nPart={row.PartSummary}\nPackage={PackageName}\nDisplayName={DisplayName}\nEffectivePatchGroup={row.EffectivePatchGroup}\nEffectiveMod={row.EffectiveMod}\nSharedPackages={string.Join(", ", row.SharedPackages)}\nSharedObjects={string.Join(", ", row.SharedObjects)}";
             CopyStatus = ClipboardService.TrySetText(text)
-                ? "已复制 AssetKey 信息"
-                : "复制失败：剪贴板正被其他程序占用，请稍后重试";
+                ? L.T("已复制 AssetKey 信息")
+                : L.T("复制失败：剪贴板正被其他程序占用，请稍后重试");
         }
         private bool FilterAsset(object value)
         {
             if (value is not GameDataArchiveAssetRowViewModel asset) return false;
-            if (TypeFilter != "全部" && !string.Equals(TypeFilter, asset.TypeName, StringComparison.OrdinalIgnoreCase)) return false;
-            if (ReplacementFilter != "全部" && ReplacementFilter != asset.ReplacementStatus) return false;
+            if (TypeFilter != GameDataFilter.All && !string.Equals(TypeFilter, asset.TypeName, StringComparison.OrdinalIgnoreCase)) return false;
+            if (ReplacementFilter != GameDataFilter.All && ReplacementFilter != asset.ReplacementStatus) return false;
             return string.IsNullOrWhiteSpace(SearchText) || asset.TypeName.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.Hash.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.FriendlyName.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.PartSummary.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.EffectiveMod.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.SharedPackagesFullText.Contains(SearchText, StringComparison.OrdinalIgnoreCase) || asset.SharedObjectsFullText.Contains(SearchText, StringComparison.OrdinalIgnoreCase);
         }
     }
@@ -243,7 +244,7 @@ namespace HD2ModManager.ViewModels
 
         public GameDataArchiveDetailsHostPageViewModel(GameDataBrowserPageViewModel? browser)
         {
-            Title = "Archive 详情";
+            Title = L.T("Archive 详情");
             _browser = browser;
             if (_browser is not null)
             {
@@ -279,22 +280,22 @@ namespace HD2ModManager.ViewModels
             var archive = item.Archive;
             var overlay = item.Overlay;
             PackageName = archive.PackageName; DisplayName = archive.DisplayName; Category = archive.Category; EntryCount = archive.EntryCount;
-            ReplacementStatus = archive.Status == "存在问题" || overlay.Issues.Any(issue => issue.Severity == CoreIssueSeverity.Error) ? "异常"
-                : overlay.HasEffectiveReplacement ? overlay.HasCompetition ? "竞争生效" : "已生效"
-                : overlay.HasActiveReplacement ? "当前配置启用" : overlay.HasLibraryReplacement ? "Mod 库中存在" : "未替换";
-            EffectivePatchGroup = overlay.EffectiveTargetPatchIndexes.Count == 0 ? "—" : overlay.EffectiveTargetPatchIndexes.Count == 1 ? $"目标 patch_{overlay.EffectiveTargetPatchIndexes[0]}" : $"{overlay.EffectiveTargetPatchIndexes.Count} 个 patch 组";
-            var effectiveNames = overlay.EffectiveModIds.Select(id => modNames.GetValueOrDefault(id) ?? "未知 Mod").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var activeNames = overlay.ActiveModIds.Select(id => modNames.GetValueOrDefault(id) ?? "未知 Mod").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var libraryNames = overlay.LibraryModIds.Select(id => modNames.GetValueOrDefault(id) ?? "未知 Mod").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            ReplacementStatus = archive.Status == "存在问题" || overlay.Issues.Any(issue => issue.Severity == CoreIssueSeverity.Error) ? GameDataFilter.Error
+                : overlay.HasEffectiveReplacement ? overlay.HasCompetition ? GameDataFilter.Contested : GameDataFilter.Active
+                : overlay.HasActiveReplacement ? GameDataFilter.EnabledInProfile : overlay.HasLibraryReplacement ? GameDataFilter.InLibrary : GameDataFilter.NotReplaced;
+            EffectivePatchGroup = overlay.EffectiveTargetPatchIndexes.Count == 0 ? "—" : overlay.EffectiveTargetPatchIndexes.Count == 1 ? L.F($"目标 patch_{overlay.EffectiveTargetPatchIndexes[0]}") : L.F($"{overlay.EffectiveTargetPatchIndexes.Count} 个 patch 组");
+            var effectiveNames = overlay.EffectiveModIds.Select(id => modNames.GetValueOrDefault(id) ?? L.T("未知 Mod")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var activeNames = overlay.ActiveModIds.Select(id => modNames.GetValueOrDefault(id) ?? L.T("未知 Mod")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var libraryNames = overlay.LibraryModIds.Select(id => modNames.GetValueOrDefault(id) ?? L.T("未知 Mod")).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var names = effectiveNames.Count > 0 ? effectiveNames : activeNames.Count > 0 ? activeNames : libraryNames;
-            EffectiveMod = names.Count == 0 ? "—" : names.Count == 1 ? names[0] : $"{names.Count} 个 Mod";
+            EffectiveMod = names.Count == 0 ? "—" : names.Count == 1 ? names[0] : L.F($"{names.Count} 个 Mod");
             EffectiveByAsset = overlay.EffectiveAssets.GroupBy(asset => asset.AssetKey).ToDictionary(
                 group => group.Key,
                 group =>
                 {
                     var winner = group.OrderBy(asset => asset.TargetPatchIndex).Last();
-                    var modName = winner.WinnerNodeId is { } nodeId ? modNames.GetValueOrDefault(nodeId) ?? "未知 Mod" : "未知 Mod";
-                    return new EffectivePatch(modName, $"目标 patch_{winner.TargetPatchIndex}", winner.TargetPatchIndex, winner.AssetKey, winner.HasCompetition);
+                    var modName = winner.WinnerNodeId is { } nodeId ? modNames.GetValueOrDefault(nodeId) ?? L.T("未知 Mod") : L.T("未知 Mod");
+                    return new EffectivePatch(modName, L.F($"目标 patch_{winner.TargetPatchIndex}"), winner.TargetPatchIndex, winner.AssetKey, winner.HasCompetition);
                 });
         }
     }
@@ -310,11 +311,11 @@ namespace HD2ModManager.ViewModels
         public string PartSummary { get; }
         public string EffectivePatchGroup { get; }
         public string EffectiveMod { get; }
-        public string ReplacementStatus => EffectivePatchGroup == "—" ? "未生效" : "已生效";
+        public string ReplacementStatus => EffectivePatchGroup == "—" ? GameDataFilter.Inactive : GameDataFilter.Active;
         public IReadOnlyList<string> SharedPackages { get; }
         public IReadOnlyList<string> SharedObjects { get; }
-        public string SharedPackagesText => SharedPackages.Count == 0 ? "—" : SharedPackages.Count == 1 ? SharedPackages[0] : $"{SharedPackages.Count} 个 Package";
-        public string SharedObjectsText => SharedObjects.Count == 0 ? "—" : SharedObjects.Count == 1 ? SharedObjects[0] : $"{SharedObjects.Count} 个对象";
+        public string SharedPackagesText => SharedPackages.Count == 0 ? "—" : SharedPackages.Count == 1 ? SharedPackages[0] : L.F($"{SharedPackages.Count} 个 Package");
+        public string SharedObjectsText => SharedObjects.Count == 0 ? "—" : SharedObjects.Count == 1 ? SharedObjects[0] : L.F($"{SharedObjects.Count} 个对象");
         public string SharedPackagesFullText => SharedPackages.Count == 0 ? "—" : string.Join("\n", SharedPackages);
         public string SharedObjectsFullText => SharedObjects.Count == 0 ? "—" : string.Join("\n", SharedObjects);
 
@@ -328,4 +329,17 @@ namespace HD2ModManager.ViewModels
     }
 
     internal sealed record EffectivePatch(string ModName, string PatchGroup, int LoadOrder, AssetKey AssetKey, bool HasCompetition);
+
+    // 作用：筛选项和行状态共用的文字。筛选靠两边相等，必须都从这里取，翻译时才不会对不上。
+    internal static class GameDataFilter
+    {
+        public static string All => L.T("全部");
+        public static string NotReplaced => L.T("未替换");
+        public static string InLibrary => L.T("Mod 库中存在");
+        public static string EnabledInProfile => L.T("当前配置启用");
+        public static string Active => L.T("已生效");
+        public static string Inactive => L.T("未生效");
+        public static string Contested => L.T("竞争生效");
+        public static string Error => L.T("异常");
+    }
 }

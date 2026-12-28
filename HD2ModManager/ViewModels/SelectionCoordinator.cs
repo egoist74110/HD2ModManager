@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -81,10 +82,10 @@ namespace HD2ModManager.ViewModels
         public bool HasSelection => _selectedIds.Count > 0;
         public string Summary => Scope switch
         {
-            "Library" => $"已选择 {_selectedIds.Count} 个库内 Mod",
-            "Profile" => $"已选择 {_selectedIds.Count} 个配置项",
-            var scope when scope?.StartsWith("DecorationHost:", StringComparison.Ordinal) == true => $"已选择 {_selectedIds.Count} 个附加 Mod",
-            _ => $"已选择 {_selectedIds.Count} 项",
+            "Library" => L.F($"已选择 {_selectedIds.Count} 个库内 Mod"),
+            "Profile" => L.F($"已选择 {_selectedIds.Count} 个配置项"),
+            var scope when scope?.StartsWith("DecorationHost:", StringComparison.Ordinal) == true => L.F($"已选择 {_selectedIds.Count} 个附加 Mod"),
+            _ => L.F($"已选择 {_selectedIds.Count} 项"),
         };
 
         public void Replace(string scope, IEnumerable<string> ids)

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using HD2ModCore.Infrastructure.Diagnostics;
+using HD2ModCore.Localization;
 using HD2ModManager.Services;
 using HD2ModManager.ViewModels;
 
@@ -22,6 +23,8 @@ namespace HD2ModManager
 
         protected override void OnStartup(StartupEventArgs e)
         {
+            // 必须最先执行：判断是否全新安装要看 settings.json，后面的步骤会创建它。
+            SettingsService.InitializeLanguage(CultureInfo.CurrentUICulture.Name);
             if (Array.Exists(e.Args, argument => string.Equals(argument, SoftwareRenderingArgument, StringComparison.OrdinalIgnoreCase)))
             {
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
@@ -69,14 +72,11 @@ namespace HD2ModManager
             // AppDialog 拿不到 owner，弹出来会被主窗口盖住。
             if (SettingsService.LastMappingModeWasMigrated)
             {
-                var caption = "外观映射设置已转换";
+                var caption = L.T("外观映射设置已转换");
                 var text =
-                    "游戏这一版改了护甲注册表文件的校验方式：写过的文件一进游戏就会闪退。"
-                    + "因此「真映射」这一档已停用，外观映射改为三档：关闭 / 独占 boot / 外置加载器兼容。\n\n"
-                    + "你原来的设置已经自动换算到新口径，当前实际生效的是："
+                    L.T("游戏这一版改了护甲注册表文件的校验方式：写过的文件一进游戏就会闪退。因此「真映射」这一档已停用，外观映射改为三档：关闭 / 独占 boot / 外置加载器兼容。\n\n你原来的设置已经自动换算到新口径，当前实际生效的是：")
                     + HD2ModCore.Domain.ArmorMappingModes.DisplayName(HD2ModCore.Infrastructure.LuaDeploymentService.MappingMode)
-                    + "。映射内容没有丢失。\n\n"
-                    + "如果这不是你想要的那一档，去设置页的 lua 卡片里改。";
+                    + L.T("。映射内容没有丢失。\n\n如果这不是你想要的那一档，去设置页的 lua 卡片里改。");
                 Dispatcher.InvokeAsync(
                     () => Views.AppDialog.Show(MainWindow, text, caption, MessageBoxButton.OK, MessageBoxImage.Information),
                     System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -136,9 +136,9 @@ namespace HD2ModManager
 
         private static void ApplyLocalization()
         {
-            var lang = HD2ModManager.Services.SettingsService.GetLanguage() ?? System.Globalization.CultureInfo.CurrentUICulture.IetfLanguageTag;
-            var culture = new CultureInfo(lang);
-            HD2ModManager.Resources.Strings.Culture = culture;
+            var culture = new CultureInfo(L.Language);
+            if (L.Language == L.English)
+                CultureInfo.CurrentUICulture = CultureInfo.DefaultThreadCurrentUICulture = culture;
             FrameworkElement.LanguageProperty.OverrideMetadata(
                 typeof(FrameworkElement),
                 new FrameworkPropertyMetadata(
@@ -152,14 +152,14 @@ namespace HD2ModManager
             internal string? GetMessage(Exception exception)
             {
                 if (exception.HResult != RenderThreadFailureHResult)
-                    return $"管理器遇到未处理错误，详情已写入 logs：{exception.Message}";
+                    return L.F($"管理器遇到未处理错误，详情已写入 logs：{L.Message(exception)}");
 
                 // The native dialog pumps window messages and WPF can report the failed renderer again.
                 if (_renderThreadFailureReported)
                     return null;
 
                 _renderThreadFailureReported = true;
-                return "管理器的界面渲染失败，请关闭并重新打开管理器。错误代码 0x88980406，详情已写入日志。";
+                return L.T("管理器的界面渲染失败，请关闭并重新打开管理器。错误代码 0x88980406，详情已写入日志。");
             }
         }
     }

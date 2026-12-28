@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services;
 
@@ -39,10 +40,10 @@ public sealed class VpkBulkRebuildResult
 	{
 		get
 		{
-			var text = $"共 {TotalCount} 个：成功 {SucceededCount} 个";
-			if (FailedCount != 0) text += $"，失败 {FailedCount} 个";
-			if (SkippedCount != 0) text += $"，未执行 {SkippedCount} 个";
-			return text + (Canceled ? "（已取消，未执行的保持原产物）" : string.Empty);
+			var text = L.F($"共 {TotalCount} 个：成功 {SucceededCount} 个");
+			if (FailedCount != 0) text += L.F($"，失败 {FailedCount} 个");
+			if (SkippedCount != 0) text += L.F($"，未执行 {SkippedCount} 个");
+			return text + (Canceled ? L.T("（已取消，未执行的保持原产物）") : string.Empty);
 		}
 	}
 }
@@ -161,18 +162,18 @@ public static class VpkBulkRebuildService
 					// 两档 sectional 系列只在"来源 → sectional/"这一段不同；之后共用编译与部署。
 					if (kind == ModStorageKind.Sectional)
 					{
-						onStage?.Invoke($"{target.Name}：正在从来源 patch 重出 sectional…");
+						onStage?.Invoke(L.F($"{target.Name}：正在从来源 patch 重出 sectional…"));
 						var legacy = await Legacy2SectionalConverter.RunAsync(
 							target.NodeId.Value.ToString("N"),
 							target.Directory,
 							context,
-							stage => onStage?.Invoke($"{target.Name}：{stage}"),
+							stage => onStage?.Invoke(L.F($"{target.Name}：{stage}")),
 							token).ConfigureAwait(false);
 						entry = new VpkBulkRebuildEntry(target, legacy.Ok, legacy.Error, null);
 					}
 					else
 					{
-						onStage?.Invoke($"{target.Name}：正在重新转换…");
+						onStage?.Invoke(L.F($"{target.Name}：正在重新转换…"));
 						// 目标与勾选都给 null ⇒ 用 wardrobe.json 里记着的那套（= 这个 Mod 上次的配置）。
 						var outcome = await VpkRebuildService.RunAsync(
 							target.NodeId.Value.ToString("N"),
@@ -180,7 +181,7 @@ public static class VpkBulkRebuildService
 							context,
 							targetArchiveIds: null,
 							disabledSections: null,
-							stage => onStage?.Invoke($"{target.Name}：{stage}"),
+							stage => onStage?.Invoke(L.F($"{target.Name}：{stage}")),
 							token).ConfigureAwait(false);
 						entry = new VpkBulkRebuildEntry(target, outcome.Ok, outcome.Error, outcome);
 					}
@@ -221,8 +222,8 @@ public static class VpkBulkRebuildService
 			var state = batch.Items[index];
 			var reason = state.State switch
 			{
-				ParallelBatchItemState.Failed => state.Error ?? "重构建失败。",
-				_ => "已取消：这一项没有开始，产物保持原样。",
+				ParallelBatchItemState.Failed => state.Error ?? L.T("重构建失败。"),
+				_ => L.T("已取消：这一项没有开始，产物保持原样。"),
 			};
 			final.Add(new VpkBulkRebuildEntry(target, false, reason, null));
 		}
@@ -241,23 +242,23 @@ public static class VpkBulkRebuildService
 		{
 			var directory = Path.Combine(Path.GetTempPath(), "hd2modmanager-rebuild");
 			Directory.CreateDirectory(directory);
-			var path = Path.Combine(directory, $"批量重构-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+			var path = Path.Combine(directory, L.F($"批量重构-{DateTime.Now:yyyyMMdd-HHmmss}.txt"));
 
 			var lines = new List<string>
 			{
-				"批量重构 · 报告",
-				$"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}",
-				$"并发：{concurrency}",
-				$"耗时：{elapsed.TotalMinutes:F1} 分钟",
+				L.T("批量重构 · 报告"),
+				L.F($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}"),
+				L.F($"并发：{concurrency}"),
+				L.F($"耗时：{elapsed.TotalMinutes:F1} 分钟"),
 				string.Empty,
 				result.Summary,
 				string.Empty,
-				"逐条结果：",
+				L.T("逐条结果："),
 			};
 
 			foreach (var entry in result.Entries)
 			{
-				var state = entry.Ok ? "成功" : entry.Outcome is null ? "未执行" : "失败";
+				var state = entry.Ok ? L.T("成功") : entry.Outcome is null ? L.T("未执行") : L.T("失败");
 				var detail = entry.Ok
 					? DescribeOutcome(entry.Outcome)
 					: entry.Error;
@@ -286,13 +287,13 @@ public static class VpkBulkRebuildService
 	/// </summary>
 	private static string DescribeOutcome(VpkRebuildOutcome? outcome)
 	{
-		if (outcome is null) return "产物已替换";
+		if (outcome is null) return L.T("产物已替换");
 		if (outcome.Units == 0)
-			return $"材质包：写出 {outcome.Materials} 个材质";
+			return L.F($"材质包：写出 {outcome.Materials} 个材质");
 
-		return $"{outcome.Units} 个 Unit，引用 {outcome.Materials} 种材质"
-			+ (outcome.Rekeyed ? "，换甲产物已重新生成" : string.Empty)
+		return L.F($"{outcome.Units} 个 Unit，引用 {outcome.Materials} 种材质")
+			+ (outcome.Rekeyed ? L.T("，换甲产物已重新生成") : string.Empty)
 			// 该重建却没重建：必须挂在这一行上，不能只躺在 Notes 里当细节。
-			+ (outcome.IncompleteReason is { } reason ? $"；**生效层未重建**：{reason}" : string.Empty);
+			+ (outcome.IncompleteReason is { } reason ? L.F($"；**生效层未重建**：{reason}") : string.Empty);
 	}
 }

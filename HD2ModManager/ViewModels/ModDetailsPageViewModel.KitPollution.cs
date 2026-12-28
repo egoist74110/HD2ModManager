@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -69,7 +70,7 @@ public partial class ModDetailsPageViewModel
             RunOnUiThread(() =>
             {
                 if (!_disposed && version == _kitPollutionVersion)
-                    SetKitPollution(true, "正在分析这个 Mod 会影响哪些护甲……", string.Empty, Array.Empty<string>());
+                    SetKitPollution(true, L.T("正在分析这个 Mod 会影响哪些护甲……"), string.Empty, Array.Empty<string>());
             });
 
             var result = await service.AnalyzeAsync(assets, gameData).ConfigureAwait(false);
@@ -107,7 +108,7 @@ public partial class ModDetailsPageViewModel
                 if (value is not null && !value.IsPolluted && materialPending)
                 {
                     // Unit 部分没有结论、材质还在算：保持「分析中」，别让卡片消失又出现。
-                    SetKitPollution(true, "正在分析这个 Mod 会影响哪些护甲（材质影响分析中）……", string.Empty, Array.Empty<string>());
+                    SetKitPollution(true, L.T("正在分析这个 Mod 会影响哪些护甲（材质影响分析中）……"), string.Empty, Array.Empty<string>());
                     return;
                 }
                 if (value is null || !value.IsPolluted)
@@ -121,7 +122,7 @@ public partial class ModDetailsPageViewModel
     }
 
     internal static string BuildKitPollutionHeadline(KitPollutionResult result)
-        => $"这个 Mod 会影响 {result.Kits.Count} 套护甲";
+        => L.F($"这个 Mod 会影响 {result.Kits.Count} 套护甲");
 
     // 先说原因（替换了什么、最大的那个原因一个就波及几套），再举几个看得懂的名字，最后是附加说明。
     internal static string BuildKitPollutionNote(KitPollutionResult result, bool materialPending)
@@ -130,21 +131,21 @@ public partial class ModDetailsPageViewModel
         var replaced = KitPollutionAnalyzer.DescribeReplaced(result);
         if (replaced.Length > 0)
         {
-            var reason = $"原因：它替换了 {replaced}，这些资源原版护甲也在用，替换后用到它们的护甲会一起变样。";
+            var reason = L.F($"原因：它替换了 {replaced}，这些资源原版护甲也在用，替换后用到它们的护甲会一起变样。");
             var top = result.CauseList.FirstOrDefault();
             if (top is not null && result.CauseList.Count > 1)
-                reason += $"其中{top.KindLabel} {top.ShortId} 一个就影响 {top.Kits.Count} 套。";
+                reason += L.F($"其中{top.KindLabel} {top.ShortId} 一个就影响 {top.Kits.Count} 套。");
             lines.Add(reason);
         }
 
         var names = KitPollutionAnalyzer.PickLabels(result.Kits, KitPollutionHeadlineKits, out var complete);
         if (names.Count > 0)
-            lines.Add($"包括 {string.Join("、", names)}{(complete ? string.Empty : $" 等 {result.Kits.Count} 套")}。");
+            lines.Add(L.F($"包括 {string.Join(L.T("、"), names)}{(complete ? string.Empty : L.F($" 等 {result.Kits.Count} 套"))}。"));
 
         if (!result.MaterialAnalysisAvailable)
-            lines.Add(materialPending ? "材质影响分析中，目前只列出了部件部分的结论。" : "材质影响暂时无法分析，目前只列出了部件部分的结论。");
+            lines.Add(materialPending ? L.T("材质影响分析中，目前只列出了部件部分的结论。") : L.T("材质影响暂时无法分析，目前只列出了部件部分的结论。"));
         if (result.VanillaTextureCount > 0)
-            lines.Add($"另有 {result.VanillaTextureCount} 张原版贴图被全局替换，影响范围未分析。");
+            lines.Add(L.F($"另有 {result.VanillaTextureCount} 张原版贴图被全局替换，影响范围未分析。"));
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -153,7 +154,7 @@ public partial class ModDetailsPageViewModel
         => result.CauseList.Select(cause =>
         {
             var names = KitPollutionAnalyzer.PickLabels(cause.Kits, KitPollutionDetailKits, out var complete);
-            var tail = complete ? string.Empty : " 等";
-            return $"{cause.KindLabel} {cause.ShortId}：{cause.Kits.Count} 套（{string.Join("、", names)}{tail}）";
+            var tail = complete ? string.Empty : L.T(" 等");
+            return L.F($"{cause.KindLabel} {cause.ShortId}：{cause.Kits.Count} 套（{string.Join(L.T("、"), names)}{tail}）");
         }).ToArray();
 }

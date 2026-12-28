@@ -6,25 +6,26 @@ using HD2ModCore.Ias;
 using HD2ModManager.Services;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
 public sealed class IasPageViewModel : FullWorkspacePageViewModel
 {
     private const string InstallerDownloadKey = "ias:official-installer";
-    private const string DropPrompt = "把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/FBX/VRM/Unity 包/VRChat 模型拖到窗口任意位置";
-    private static readonly IasConfirmation PhysicsConfirmation = new("关掉管理器物理？",
-        "IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。以后可以在设置里重新打开。",
-        "关掉物理", CancelLabel: "先不关");
-    private static readonly IasConfirmation LuaConfirmation = new("关掉管理器内置 Lua？",
-        "IAS 启用时，也建议关掉管理器的内置 Lua。以后可以在设置里重新打开。",
-        "关掉内置 Lua", CancelLabel: "先不关");
-    private static readonly IasConfirmation CombinedConfirmation = new("关掉管理器的物理和内置 Lua？",
-        "IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。也建议关掉管理器的内置 Lua。以后可以在设置里重新打开这两项。",
-        "全部关掉", CancelLabel: "先不关");
-    private static readonly IasConfirmation GraphicsRiskConfirmation = new("打开 ReShade 滤镜？",
-        "ReShade 和 DLSS 是 IAS 作者提供的可选/实验功能，会注入游戏画面；联网游戏存在被反作弊误判的可能，出问题请关闭。",
-        "我知道了，打开");
+    private static string DropPrompt => L.T("把 IAS Mod、普通护甲 Mod、求生 VPK 或 GMod/PMX/GLB/FBX/VRM/Unity 包/VRChat 模型拖到窗口任意位置");
+    private static readonly IasConfirmation PhysicsConfirmation = new(L.T("关掉管理器物理？"),
+        L.T("IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。以后可以在设置里重新打开。"),
+        L.T("关掉物理"), CancelLabel: L.T("先不关"));
+    private static readonly IasConfirmation LuaConfirmation = new(L.T("关掉管理器内置 Lua？"),
+        L.T("IAS 启用时，也建议关掉管理器的内置 Lua。以后可以在设置里重新打开。"),
+        L.T("关掉内置 Lua"), CancelLabel: L.T("先不关"));
+    private static readonly IasConfirmation CombinedConfirmation = new(L.T("关掉管理器的物理和内置 Lua？"),
+        L.T("IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。也建议关掉管理器的内置 Lua。以后可以在设置里重新打开这两项。"),
+        L.T("全部关掉"), CancelLabel: L.T("先不关"));
+    private static readonly IasConfirmation GraphicsRiskConfirmation = new(L.T("打开 ReShade 滤镜？"),
+        L.T("ReShade 和 DLSS 是 IAS 作者提供的可选/实验功能，会注入游戏画面；联网游戏存在被反作弊误判的可能，出问题请关闭。"),
+        L.T("我知道了，打开"));
     private readonly IIasModuleService _service;
     private readonly IIasPageDialogs _dialogs;
     private readonly NotificationService _notifications;
@@ -93,8 +94,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         _openMod = openMod;
         _savedVpkTargets = savedVpkTargets;
         _saveVpkTargets = saveVpkTargets;
-        VpkArmor = new("护甲", choice => SaveVpkTarget(false, choice));
-        VpkHelmet = new("头盔", choice => SaveVpkTarget(true, choice));
+        VpkArmor = new(L.T("护甲"), choice => SaveVpkTarget(false, choice));
+        VpkHelmet = new(L.T("头盔"), choice => SaveVpkTarget(true, choice));
         ResetVpkTargetsCommand = new(_ =>
         {
             _savedVpkTargets = new(null, null);
@@ -110,7 +111,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                 picker.SetChoices(choices, choices.FirstOrDefault(), choices.Length == 0);
             }
         });
-        Title = "IAS 综合护甲系统";
+        Title = L.T("IAS 综合护甲系统");
         _service.OptionChooser = ChooseOptionsAsync;
 
         PrimaryCommand = new(_ => ExecutePrimaryAsync(), _ => CanWrite && PrimaryActionText is not null);
@@ -218,9 +219,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public IasTargetPickerViewModel VpkHelmet { get; }
     public RelayCommand ResetVpkTargetsCommand { get; }
     public bool HasManualTargets => _savedVpkTargets?.Body is not null || _savedVpkTargets?.Helmet is not null;
-    public string? VpkTargetWarning => _loadVpkTargets is not null && !_vpkTargetsResolved ? "正在读取 IAS 底子装备…"
+    public string? VpkTargetWarning => _loadVpkTargets is not null && !_vpkTargetsResolved ? L.T("正在读取 IAS 底子装备…")
         : _vpkTargetError ?? (VpkArmor.NeedsSelection || VpkHelmet.NeedsSelection
-            ? $"底子{(VpkArmor.NeedsSelection && VpkHelmet.NeedsSelection ? "护甲和头盔" : VpkArmor.NeedsSelection ? "护甲" : "头盔")} 在当前 IAS 或游戏中已失效，请重选。"
+            ? L.F($"底子{(VpkArmor.NeedsSelection && VpkHelmet.NeedsSelection ? L.T("护甲和头盔") : VpkArmor.NeedsSelection ? L.T("护甲") : L.T("头盔"))} 在当前 IAS 或游戏中已失效，请重选。")
             : null);
     public AsyncRelayCommand RemoveCharacterCommand { get; }
     public RelayCommand CancelCommand { get; }
@@ -231,7 +232,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public RelayCommand ToggleFeaturesCommand { get; }
     public bool FeaturesOpen { get; private set; }
     public bool ShowFeatures => UsesOfficialBootstrap || ShowFirstPerson || ShowStock || ShowSquad;
-    public string FeaturesLabel => FeaturesOpen ? "收起功能设置 ▴" : "功能设置 ▾";
+    public string FeaturesLabel => FeaturesOpen ? L.T("收起功能设置 ▴") : L.T("功能设置 ▾");
     public bool CanSetAnimeRendering => UsesOfficialBootstrap && CanWrite;
     public bool AnimeRendering
     {
@@ -275,7 +276,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private bool CanAct => _active && !_disposed && !_queue.IsStopping && !IsBusy;
     private bool CanWrite => CanAct && !GameRunning;
     public bool GameRunning { get; private set; }
-    public string GameRunningNotice => "检测到 Helldivers 2 正在运行。请先退出游戏再部署或修改 IAS。";
+    public string GameRunningNotice => L.T("检测到 Helldivers 2 正在运行。请先退出游戏再部署或修改 IAS。");
     public bool ShowIasToggle => _status.UsesOfficialBootstrap || HasInstalledVersion && _status.Kind is
         IasStatusKind.Installed or IasStatusKind.UpdateAvailable or IasStatusKind.FeedUnavailable or IasStatusKind.NotInProfile;
     public bool CanToggleIas => CanWrite && ShowIasToggle;
@@ -318,7 +319,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool SquadEnabled => _status.OfficialComponents?.SquadEnabled == true;
     public bool ShowSquad => SquadEnabled || _status.OfficialComponents?.SquadAvailable == true;
     public string SquadHint => _status.OfficialComponents?.SquadWarning ??
-        "F10 给队友换装，仅自己可见。F4 可改键，队友物理默认关闭。";
+        L.T("F10 给队友换装，仅自己可见。F4 可改键，队友物理默认关闭。");
     private bool CanToggleSquad => CanWrite && ShowSquad && (SquadEnabled || (IsReady && !ShowBootstrapWarning));
 
     public bool ShowClientTools => UsesOfficialBootstrap || HasOfficialClient;
@@ -326,7 +327,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     internal Task OpenPanelToolsAsync(Action<string, string?> show) => RunExclusiveAsync(() =>
     {
         var root = _service.OfficialRoot;
-        if (!Directory.Exists(root)) throw new InvalidOperationException("找不到 IAS 安装目录，请检查官方客户端。");
+        if (!Directory.Exists(root)) throw new InvalidOperationException(L.T("找不到 IAS 安装目录，请检查官方客户端。"));
         show(root, _service.GameRoot);
         _refreshPending = true;
         return Task.CompletedTask;
@@ -337,15 +338,15 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (!ShowClientTools) return;
         await ExecuteOperationAsync(async (progress, ct) =>
         {
-            progress.Report(new("正在校验 IAS 离线包", null, null, true));
+            progress.Report(new(L.T("正在校验 IAS 离线包"), null, null, true));
             var info = await _service.InspectUpdateAsync(file, ct);
             ct.ThrowIfCancellationRequested();
-            if (!_active || !_dialogs.Confirm(new($"更新到 IAS {info.Version}？",
-                "请先退出官方 IAS 客户端。官方更新助手将更新客户端文件。完成后，请重新部署 IAS 引导包并重启游戏。", "启动更新")).HasValue)
-                return new(true, "已取消离线更新。", []);
-            progress.Report(new("正在准备官方更新助手", null, null, false));
+            if (!_active || !_dialogs.Confirm(new(L.F($"更新到 IAS {info.Version}？"),
+                L.T("请先退出官方 IAS 客户端。官方更新助手将更新客户端文件。完成后，请重新部署 IAS 引导包并重启游戏。"), L.T("启动更新"))).HasValue)
+                return new(true, L.T("已取消离线更新。"), []);
+            progress.Report(new(L.T("正在准备官方更新助手"), null, null, false));
             await _service.StartUpdateAsync(file, info);
-            return new(true, "已启动官方更新助手。请等待更新完成，再检查版本并重新部署 IAS。", []);
+            return new(true, L.T("已启动官方更新助手。请等待更新完成，再检查版本并重新部署 IAS。"), []);
         });
     });
 
@@ -355,8 +356,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var enable = !SquadEnabled;
         return RunExclusiveAsync(async () =>
         {
-            if (enable && !_dialogs.Confirm(new("启用队友幻化？",
-                "将导入本机 IAS 队友幻化组件并部署到当前配置。请同时启用 IAS 角色。重启游戏后按 F10 给队友换装，效果仅自己可见。", "启用并部署")).HasValue) return;
+            if (enable && !_dialogs.Confirm(new(L.T("启用队友幻化？"),
+                L.T("将导入本机 IAS 队友幻化组件并部署到当前配置。请同时启用 IAS 角色。重启游戏后按 F10 给队友换装，效果仅自己可见。"), L.T("启用并部署"))).HasValue) return;
             if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetSquadAsync(enable, progress, ct));
         });
     }
@@ -367,8 +368,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var enable = !StockEnabled;
         return RunExclusiveAsync(async () =>
         {
-            if (enable && !_dialogs.Confirm(new("启用老 Mod 免转换幻化？",
-                "官方警告：此组件采用注入方式，可能导致游戏账号被封禁。\n\n将调用本机 IAS 客户端生成组件并部署到当前配置。普通护甲原包改在模组库启用，不再转换成 IAS 角色。已有角色保持不变。", "了解风险并启用")).HasValue) return;
+            if (enable && !_dialogs.Confirm(new(L.T("启用老 Mod 免转换幻化？"),
+                L.T("官方警告：此组件采用注入方式，可能导致游戏账号被封禁。\n\n将调用本机 IAS 客户端生成组件并部署到当前配置。普通护甲原包改在模组库启用，不再转换成 IAS 角色。已有角色保持不变。"), L.T("了解风险并启用"))).HasValue) return;
             if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetStockAsync(enable, progress, ct));
         });
     }
@@ -379,8 +380,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var enable = !FirstPersonEnabled;
         return RunExclusiveAsync(async () =>
         {
-            if (enable && !_dialogs.Confirm(new("启用手动第一人称？",
-                "将导入本机 IAS 的第一人称组件并部署到当前配置。请先停用其他第一人称 Mod。进游戏按 F9 切换，可在 F4 面板改键。", "启用并部署")).HasValue) return;
+            if (enable && !_dialogs.Confirm(new(L.T("启用手动第一人称？"),
+                L.T("将导入本机 IAS 的第一人称组件并部署到当前配置。请先停用其他第一人称 Mod。进游戏按 F9 切换，可在 F4 面板改键。"), L.T("启用并部署"))).HasValue) return;
             if (_active) await ExecuteOperationAsync((progress, ct) => _service.SetFirstPersonAsync(enable, progress, ct));
         });
     }
@@ -393,8 +394,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool CanToggleReShade => CanWrite && IsReady && _status.Graphics is not null && (_status.HasGraphicsPackages || ReShadeEnabled);
     public bool CanToggleDlss => CanWrite && IsReady && ReShadeEnabled;
     // ---- IAS 2.0 画面增强：官方客户端的画面组件 + DLSS 启动包 ----
-    private static readonly IasConfirmation OfficialGraphicsRiskConfirmation = new("安装画面组件？",
-        "ReShade 和 DLSS 会注入游戏画面；联网游戏存在被反作弊误判的可能，出问题请卸载。确认后才会写入文件。", "我了解，继续");
+    private static readonly IasConfirmation OfficialGraphicsRiskConfirmation = new(L.T("安装画面组件？"),
+        L.T("ReShade 和 DLSS 会注入游戏画面；联网游戏存在被反作弊误判的可能，出问题请卸载。确认后才会写入文件。"), L.T("我了解，继续"));
     private bool? _gfxShader, _gfxFog, _gfxCape;   // 还没应用的开关改动；null 表示跟随官方状态
     private string? _gfxCheckText;
 
@@ -420,33 +421,33 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool ShowGfxError => OfficialGraphics is null && GraphicsError is not null;
     public string? GfxCheckText => _gfxCheckText;
     public bool HasGfxCheckText => _gfxCheckText is not null;
-    public string GfxInstallLabel => GfxInstalled ? "应用更改" : "安装组件";
-    public string GfxComponentText => OfficialGraphics is not { } graphics ? "正在读取…" : graphics.Components.Variant switch
+    public string GfxInstallLabel => GfxInstalled ? L.T("应用更改") : L.T("安装组件");
+    public string GfxComponentText => OfficialGraphics is not { } graphics ? L.T("正在读取…") : graphics.Components.Variant switch
     {
-        null => "未安装",
-        "NeuralRendering" => "已安装 · DLSS5 神经渲染",
-        "EffectsOnly" => "已安装 · 仅 ReShade 效果",
-        _ => "已安装 · 旧版帧生成组件（点「应用更改」换成 DLSS5）"
+        null => L.T("未安装"),
+        "NeuralRendering" => L.T("已安装 · DLSS5 神经渲染"),
+        "EffectsOnly" => L.T("已安装 · 仅 ReShade 效果"),
+        _ => L.T("已安装 · 旧版帧生成组件（点「应用更改」换成 DLSS5）")
     };
-    public string GfxPackText => OfficialGraphics is null ? "—" : GfxPackDeployed ? "已部署（画面增强已打开）" :
-        GfxInstalled ? "已关闭（组件仍保留）" : "等待组件";
+    public string GfxPackText => OfficialGraphics is null ? "—" : GfxPackDeployed ? L.T("已部署（画面增强已打开）") :
+        GfxInstalled ? L.T("已关闭（组件仍保留）") : L.T("等待组件");
     public bool GfxLoaderIsMdl => OfficialGraphics?.Components.Loader == "Mdl";
     public string GfxLoaderText => OfficialGraphics?.Components.Loader switch
     {
-        "Mdl" => "当前生效：MDL3 前置",
-        "IasGraphics" => "当前生效：支持 DLSS5 的 IAS 自带前置",
-        "Ias" => "当前生效：IAS 自带前置",
+        "Mdl" => L.T("当前生效：MDL3 前置"),
+        "IasGraphics" => L.T("当前生效：支持 DLSS5 的 IAS 自带前置"),
+        "Ias" => L.T("当前生效：IAS 自带前置"),
         null => "—",
-        _ => "当前生效：未识别的前置"
+        _ => L.T("当前生效：未识别的前置")
     };
     public bool ShowGfxLoaderWarning => GfxInstalled && !GfxLoaderIsMdl &&
         (OfficialGraphics?.Components.Loader != "IasGraphics" || GfxPackNeedsUpdate);
     private bool GfxPackNeedsUpdate => OfficialGraphics?.Components.Package is "Different" or "SettingsOnly";
     public string GfxLoaderWarningText => OfficialGraphics?.Components.Loader switch
     {
-        "IasGraphics" => "请用本机 IAS 重新生成并部署 DLSS5 启动包。",
-        "Ias" => "检测到旧版 IAS 前置。请重新部署新版「不用 MDL」引导包，并用本机 IAS 重新生成 DLSS5 启动包。",
-        _ => "未检测到支持画面增强的前置。请部署新版 IAS 自带前置或 MDL3 前置。"
+        "IasGraphics" => L.T("请用本机 IAS 重新生成并部署 DLSS5 启动包。"),
+        "Ias" => L.T("检测到旧版 IAS 前置。请重新部署新版「不用 MDL」引导包，并用本机 IAS 重新生成 DLSS5 启动包。"),
+        _ => L.T("未检测到支持画面增强的前置。请部署新版 IAS 自带前置或 MDL3 前置。")
     };
     private bool Mdl3Enabled => _status.Mdl3Enabled;
 
@@ -475,7 +476,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     }
 
     private Task UninstallGraphicsAsync() => !CanEditGraphics ? Task.CompletedTask : ConfirmAndRunAsync(
-        new("卸载画面组件", "将卸载 ReShade、DLSS 组件，并把 DLSS 启动包从模组库和配置里移除。", "卸载"),
+        new(L.T("卸载画面组件"), L.T("将卸载 ReShade、DLSS 组件，并把 DLSS 启动包从模组库和配置里移除。"), L.T("卸载")),
         async (_, progress, ct) =>
         {
             var result = await _service.UninstallOfficialGraphicsAsync(progress, ct);
@@ -491,47 +492,47 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             var result = await _service.CheckOfficialGraphicsAsync(progress, ct);
             if (!result.Success) return result;
             _gfxCheckText = result.Message;
-            return new(true, "检查完成。", []);
+            return new(true, L.T("检查完成。"), []);
         });
     });
 
     public bool ShowGraphicsRepair =>HasInstalledVersion && !_status.HasGraphicsPackages && _status.Graphics is not null;
-    public string? GraphicsError => _status.GraphicsError;
+    public string? GraphicsError => _status.GraphicsError is { } error ? L.Message(error) : null;
     public bool HasGraphicsError => GraphicsError is not null;
     private bool CanSelectDlss(IasDlssMode mode) => CanToggleDlss &&
         (mode == IasDlssMode.Off || _status.HasGraphicsPackages && Enum.IsDefined(mode));
     public bool HasInstalledVersion => !string.IsNullOrWhiteSpace(_status.InstalledVersion);
     public string InstalledCompatibility => IasModuleState.IsVerifiedVersion(_status.InstalledVersion)
-        ? $"IAS {_status.InstalledVersion} · 已验证" : $"IAS {_status.InstalledVersion} · 未经验证的新版本";
+        ? L.F($"IAS {_status.InstalledVersion} · 已验证") : L.F($"IAS {_status.InstalledVersion} · 未经验证的新版本");
     public bool ShowConflictWarning => HasInstalledVersion && _status.EnabledInActiveProfile;
     public bool ShowTurnOffPhysics => ShowConflictWarning && _status.PhysicsOn;
     public bool ShowTurnOffLua => ShowConflictWarning && _status.BuiltInLuaOn;
     public bool ShowMappingWarning => ShowConflictWarning && _status.MappingInUse;
     public IReadOnlyList<IasCharacterRow> Characters => _characters;
     public IReadOnlyList<IasCharacterGroup> CharacterGroups => _characterGroups;
-    public string CharacterTitle => $"IAS 角色（{Characters.Count}）";
+    public string CharacterTitle => L.F($"IAS 角色（{Characters.Count}）");
     public bool IsScanningRoles { get; private set; }
-    public string RoleScanText => IsScanningRoles ? "正在扫描 Mod 库…" :
-        _lastRoleScan is { } timestamp ? $"已同步 · {timestamp:HH:mm:ss}" : "等待同步";
+    public string RoleScanText => IsScanningRoles ? L.T("正在扫描 Mod 库…") :
+        _lastRoleScan is { } timestamp ? L.F($"已同步 · {timestamp:HH:mm:ss}") : L.T("等待同步");
     public double DropHeight => Characters.Count == 0 ? 180 : 72;
     public bool IsWindowDropHighlighted => _windowDropHint is not null;
     public string DropText => _windowDropHint ?? DropStatusText;
     public string DropHelp => StockEnabled && ShowStock
-        ? "在模组库启用原包并部署，重启游戏后按 F4 选择。切换到不支持幻化的版本后，原包保留，F4 外观不可用。"
-        : "IAS Mod 直接安装，普通护甲 Mod 和源模型先转成 IAS 再安装";
-    private string DropStatusText => _status.Kind == IasStatusKind.Checking ? "正在检查 IAS 状态…"
+        ? L.T("在模组库启用原包并部署，重启游戏后按 F4 选择。切换到不支持幻化的版本后，原包保留，F4 外观不可用。")
+        : L.T("IAS Mod 直接安装，普通护甲 Mod 和源模型先转成 IAS 再安装");
+    private string DropStatusText => _status.Kind == IasStatusKind.Checking ? L.T("正在检查 IAS 状态…")
         : GameRunning ? GameRunningNotice
-        : IsReady ? IsBusy ? "IAS 正在处理，可以继续拖入排队" : StockEnabled && ShowStock
-            ? "普通护甲拖入后只导入模组库，IAS 包和源模型照常处理"
+        : IsReady ? IsBusy ? L.T("IAS 正在处理，可以继续拖入排队") : StockEnabled && ShowStock
+            ? L.T("普通护甲拖入后只导入模组库，IAS 包和源模型照常处理")
             : DropPrompt
-        : IsDisabledInProfile ? "先打开 IAS"
-        : ShouldDeployInstalled && _status.Kind != IasStatusKind.Error ? "点上面的「部署 IAS」后就能添加角色"
+        : IsDisabledInProfile ? L.T("先打开 IAS")
+        : ShouldDeployInstalled && _status.Kind != IasStatusKind.Error ? L.T("点上面的「部署 IAS」后就能添加角色")
         : _status.Kind switch
     {
-        IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容，无法添加旧版角色",
-        IasStatusKind.MissingMdl3 => "先把 MDL3 加进当前配置",
-        IasStatusKind.Error => "先重试检查 IAS 状态",
-        _ => "先安装 IAS 才能添加角色"
+        IasStatusKind.GameMismatch => L.T("旧版 IAS 与当前游戏不兼容，无法添加旧版角色"),
+        IasStatusKind.MissingMdl3 => L.T("先把 MDL3 加进当前配置"),
+        IasStatusKind.Error => L.T("先重试检查 IAS 状态"),
+        _ => L.T("先安装 IAS 才能添加角色")
     };
     public string? ReleaseNotes => _installerUpdates?.LatestNotes ?? _status.ReleaseNotes;
     public bool HasReleaseNotes => !string.IsNullOrWhiteSpace(ReleaseNotes);
@@ -543,7 +544,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool IsIndeterminate => CurrentPercent is null;
     public double ProgressValue => CurrentPercent is double value && double.IsFinite(value) ? Math.Clamp(value, 0, 100) : 0;
     public string? ProgressText => IsIndeterminate ? null : $"{ProgressValue:0}%";
-    public string? ProgressDetail => CurrentQueueItem?.Task.Stage ?? _progress?.Detail;
+    public string? ProgressDetail => CurrentQueueItem?.Task.Stage ?? (_progress?.Detail is { } detail ? L.Message(detail) : null);
     public bool HasResult => _result is not null && !ShowProgress;
     public bool ResultSuccess => _result?.Success == true;
     public bool ResultWarning => _result?.Warning == true;
@@ -554,7 +555,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public IReadOnlyList<string> ResultWarnings => _result?.Warnings ?? [];
     public bool HasResultWarnings => ResultWarnings.Count > 0;
     public bool AreWarningsExpanded { get => _areWarningsExpanded; set => SetField(ref _areWarningsExpanded, value); }
-    public string? ResultText => HasResultWarnings ? $"{_result?.Message}（{ResultWarnings.Count} 条提示）" : _result?.Message;
+    public string? ResultText => HasResultWarnings ? L.F($"{_result?.Message}（{ResultWarnings.Count} 条提示）") : _result?.Message;
     public bool CanOpenCreatedMod => _result is { Success: true, CreatedModId: { } id } && _findModName(id) is not null;
 
     public string StatusColor => ShowProgress ? "Blue" : IsDisabledInProfile ? "Gray" : _status.Kind switch
@@ -566,36 +567,36 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         _ => "Gray",
     };
 
-    public string StatusText => CurrentQueueItem?.Task.Name ?? _progress?.Title ?? (IsDisabledInProfile ? "IAS 已停用（当前配置）" : _status.Kind switch
+    public string StatusText => CurrentQueueItem?.Task.Name ?? (_progress is { } running ? L.Message(running.Title) : null) ?? (IsDisabledInProfile ? L.T("IAS 已停用（当前配置）") : _status.Kind switch
     {
-        IasStatusKind.Checking => "正在检查…",
-        IasStatusKind.NotInstalled => "旧版 IAS 未安装",
-        IasStatusKind.Installed => $"已安装 {_status.InstalledVersion}",
-        IasStatusKind.UpdateAvailable => $"旧版组件可更新至 {_status.LatestVersion}",
-        IasStatusKind.GameMismatch => "旧版 IAS 与当前游戏不兼容",
-        IasStatusKind.MissingMdl3 => "缺少前置 MDL3",
-        IasStatusKind.FeedUnavailable => HasInstalledVersion ? $"已安装 {_status.InstalledVersion}" : "旧版 IAS 未安装",
-        _ => "出错了",
+        IasStatusKind.Checking => L.T("正在检查…"),
+        IasStatusKind.NotInstalled => L.T("旧版 IAS 未安装"),
+        IasStatusKind.Installed => L.F($"已安装 {_status.InstalledVersion}"),
+        IasStatusKind.UpdateAvailable => L.F($"旧版组件可更新至 {_status.LatestVersion}"),
+        IasStatusKind.GameMismatch => L.T("旧版 IAS 与当前游戏不兼容"),
+        IasStatusKind.MissingMdl3 => L.T("缺少前置 MDL3"),
+        IasStatusKind.FeedUnavailable => HasInstalledVersion ? L.F($"已安装 {_status.InstalledVersion}") : L.T("旧版 IAS 未安装"),
+        _ => L.T("出错了"),
     });
 
     public string? StatusDetail => ShowProgress ? null : IsDisabledInProfile
-        ? "IAS 和角色都已从当前配置撤下，部件和角色都还在，打开开关即可恢复。" : _status.Kind switch
+        ? L.T("IAS 和角色都已从当前配置撤下，部件和角色都还在，打开开关即可恢复。") : _status.Kind switch
     {
-        IasStatusKind.NotInstalled => $"安装旧版时会下载约 {FormatSize(_status.DownloadBytes)}，默认仅启用护甲部件。",
-        IasStatusKind.UpdateAvailable => $"当前 {_status.InstalledVersion}。",
-        IasStatusKind.GameMismatch => _status.Detail,
-        IasStatusKind.MissingMdl3 => "先在首页把 MDL3 加进当前配置。",
-        IasStatusKind.FeedUnavailable => $"暂时连不上 IAS 旧版更新源：{_status.Message}",
-        IasStatusKind.Error => _status.Message,
+        IasStatusKind.NotInstalled => L.F($"安装旧版时会下载约 {FormatSize(_status.DownloadBytes)}，默认仅启用护甲部件。"),
+        IasStatusKind.UpdateAvailable => L.F($"当前 {_status.InstalledVersion}。"),
+        IasStatusKind.GameMismatch => L.Message(_status.Detail),
+        IasStatusKind.MissingMdl3 => L.T("先在首页把 MDL3 加进当前配置。"),
+        IasStatusKind.FeedUnavailable => L.F($"暂时连不上 IAS 旧版更新源：{L.Message(_status.Message)}"),
+        IasStatusKind.Error => L.Message(_status.Message),
         _ => null,
     };
     public bool HasStatusDetail => !string.IsNullOrWhiteSpace(StatusDetail);
 
     public string? PrimaryActionText => ShowProgress ? null : _status.Kind switch
     {
-        IasStatusKind.NotInstalled => "安装旧版 IAS",
-        IasStatusKind.UpdateAvailable => "更新旧版 IAS",
-        IasStatusKind.FeedUnavailable or IasStatusKind.Error => "重试",
+        IasStatusKind.NotInstalled => L.T("安装旧版 IAS"),
+        IasStatusKind.UpdateAvailable => L.T("更新旧版 IAS"),
+        IasStatusKind.FeedUnavailable or IasStatusKind.Error => L.T("重试"),
         _ => null,
     };
     public bool HasPrimaryAction => PrimaryActionText is not null;
@@ -604,15 +605,15 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public bool ShowRedeploy => HasOfficialClient && UsesOfficialBootstrap;
     private bool ShouldDeployInstalled => HasOfficialClient && !UsesOfficialBootstrap;
     public bool ShowUpdateAlongsideDeploy => ShouldDeployInstalled && _installerUpdates?.HasUpdate == true;
-    public string UpdateAlongsideText => $"更新到 {_installerUpdates?.LatestVersion}";
-    public string? StatusErrorText => !ShowProgress && _status.Kind == IasStatusKind.Error ? _status.Message : null;
+    public string UpdateAlongsideText => L.F($"更新到 {_installerUpdates?.LatestVersion}");
+    public string? StatusErrorText => !ShowProgress && _status is { Kind: IasStatusKind.Error, Message: { } message } ? L.Message(message) : null;
     public bool HasStatusError => StatusErrorText is not null;
     public bool ShowInstallerAction => !HasOfficialClient || !UsesOfficialBootstrap || _installerUpdates?.HasUpdate == true;
     public bool ShowUninstallIas => HasOfficialClient || HasInstalledVersion || UsesOfficialBootstrap;
     private bool CanDownloadInstaller => !_disposed && !_queue.IsStopping && _installerUpdates is not null && ShowInstallerAction &&
         !_queue.Contains([InstallerDownloadKey]);
-    public string InstallerActionText => ShouldDeployInstalled ? "部署 IAS" : _installerUpdates?.HasUpdate == true ||
-        (_installerUpdates?.InstalledVersion is null && HasInstalledVersion) ? "更新 IAS" : "下载 IAS";
+    public string InstallerActionText => ShouldDeployInstalled ? L.T("部署 IAS") : _installerUpdates?.HasUpdate == true ||
+        (_installerUpdates?.InstalledVersion is null && HasInstalledVersion) ? L.T("更新 IAS") : L.T("下载 IAS");
     public string InstallerStatusColor => ShowProgress ? "Blue" : ShowBootstrapWarning ? "Yellow"
         : _status.Kind == IasStatusKind.Error || ShouldDeployInstalled ? "Yellow"
         : _installerUpdates?.HasUpdate == true ? "Blue"
@@ -620,22 +621,22 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         : _installerUpdates?.InstalledVersion is not null ? "Green" : "Gray";
     public string InstallerStatusText => ShowProgress ? StatusText : _installerUpdates switch
     {
-        { IsChecking: true } => "正在检查 IAS 更新…",
-        _ when ShowBootstrapWarning => "IAS 引导包待核对",
-        _ when _status.Kind == IasStatusKind.Error => "读取 IAS 状态失败",
-        { InstalledVersion: { } version } when ShouldDeployInstalled => $"IAS {version} 已安装，还没部署",
-        { HasUpdate: true, LatestVersion: { } version } => $"可更新至 IAS {version}",
-        _ when UsesOfficialBootstrap && IasEnabled => "IAS 已部署到当前配置",
-        _ when UsesOfficialBootstrap => "IAS 已在当前配置停用",
-        _ => "下载官方 IAS 安装器"
+        { IsChecking: true } => L.T("正在检查 IAS 更新…"),
+        _ when ShowBootstrapWarning => L.T("IAS 引导包待核对"),
+        _ when _status.Kind == IasStatusKind.Error => L.T("读取 IAS 状态失败"),
+        { InstalledVersion: { } version } when ShouldDeployInstalled => L.F($"IAS {version} 已安装，还没部署"),
+        { HasUpdate: true, LatestVersion: { } version } => L.F($"可更新至 IAS {version}"),
+        _ when UsesOfficialBootstrap && IasEnabled => L.T("IAS 已部署到当前配置"),
+        _ when UsesOfficialBootstrap => L.T("IAS 已在当前配置停用"),
+        _ => L.T("下载官方 IAS 安装器")
     };
     private DateTime? _lastManualCheck;
     public string? InstallerStatusDetail => ShowProgress ? null : _installerUpdates switch
     {
-        { Error: { } error } => $"检查更新失败：{error}",
+        { Error: { } error } => L.F($"检查更新失败：{error}"),
         { IsChecking: false, LatestVersion: { } latest } updates when _lastManualCheck is { } time =>
-            updates.IsInstalled(latest) ? $"{time:HH:mm:ss} 检查完成，IAS {latest} 已是最新版本。" :
-                $"{time:HH:mm:ss} 检查完成，官方最新版本为 IAS {latest}。",
+            updates.IsInstalled(latest) ? L.F($"{time:HH:mm:ss} 检查完成，IAS {latest} 已是最新版本。") :
+                L.F($"{time:HH:mm:ss} 检查完成，官方最新版本为 IAS {latest}。"),
         _ => null
     };
     public bool HasInstallerStatusDetail => InstallerStatusDetail is not null;
@@ -643,11 +644,11 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private bool _loadingVersions;
     private IasInstallerRelease? _selectedRelease;
     public string VersionSummary =>
-        (_installerUpdates?.InstalledVersion is { } installed ? $"当前版本 {installed}" : "未检测到官方客户端") +
-        (_installerUpdates?.LatestVersion is { } latest ? $"    ·    官方最新 {latest}" : "") +
-        $"    ·    管理器适配版本 {IasInstallerUpdateService.ReferenceVersion}";
+        (_installerUpdates?.InstalledVersion is { } installed ? L.F($"当前版本 {installed}") : L.T("未检测到官方客户端")) +
+        (_installerUpdates?.LatestVersion is { } latest ? L.F($"    ·    官方最新 {latest}") : "") +
+        L.F($"    ·    管理器适配版本 {IasInstallerUpdateService.ReferenceVersion}");
     public bool VersionsOpen { get; private set; }
-    public string VersionButtonText => VersionsOpen ? "收起" : "切换版本";
+    public string VersionButtonText => VersionsOpen ? L.T("收起") : L.T("切换版本");
     public string? VersionMessage { get; private set; }
     public IasInstallerRelease[] Releases { get; private set; } = [];
     public bool HasReleases => Releases.Length > 0;
@@ -666,7 +667,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private bool CanChooseVersion => !_disposed && !_queue.IsStopping && _installerUpdates is not null &&
         !_queue.Contains([InstallerDownloadKey]);
     private bool SelectedInstalled => SelectedRelease is { } release && _installerUpdates?.IsInstalled(release.Version) == true;
-    public string VersionActionText => SelectedInstalled ? (UsesOfficialBootstrap ? "重新部署" : "部署 IAS") : "安装并部署";
+    public string VersionActionText => SelectedInstalled ? (UsesOfficialBootstrap ? L.T("重新部署") : L.T("部署 IAS")) : L.T("安装并部署");
     private bool CanSwitchVersion => CanChooseVersion && VersionsOpen && !_loadingVersions && !GameRunning &&
         SelectedRelease is { } release && Releases.Contains(release) && (!SelectedInstalled || CanWrite);
 
@@ -678,7 +679,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SelectedRelease = null;
         if (!VersionsOpen) { NotifyState(); return; }
         _loadingVersions = true;
-        VersionMessage = "正在读取 IAS 官方稳定版…";
+        VersionMessage = L.T("正在读取 IAS 官方稳定版…");
         NotifyState();
         try
         {
@@ -686,9 +687,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             SelectedRelease = Releases.FirstOrDefault(r => _installerUpdates.IsInstalled(r.Version))
                 ?? Releases.FirstOrDefault(r => r.Version == IasInstallerUpdateService.ReferenceVersion)
                 ?? Releases.First();
-            VersionMessage = "切换前请退出游戏和 IAS 客户端。";
+            VersionMessage = L.T("切换前请退出游戏和 IAS 客户端。");
         }
-        catch (Exception e) { VersionMessage = $"获取版本失败，收起后可重试。{e.Message}"; }
+        catch (Exception e) { VersionMessage = L.F($"获取版本失败，收起后可重试。{L.Message(e)}"); }
         finally { _loadingVersions = false; if (!_disposed) NotifyState(); }
     }
 
@@ -702,13 +703,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             return;
         }
         var warning = release.Version == IasInstallerUpdateService.ReferenceVersion ? "" :
-            $"管理器按 IAS {IasInstallerUpdateService.ReferenceVersion} 适配，所选版本的角色转换和游戏内表现可能有差异。";
-        if (!_dialogs.Confirm(new($"切换至 IAS {release.Version}？",
-            $"将安装官方客户端并替换共用引导包。各配置中不兼容的第一人称和老 Mod 幻化组件将停用。普通护甲原包仍在模组库，幻化停用后 F4 不再显示这些外观。{warning}", "安装并部署")).HasValue ||
+            L.F($"管理器按 IAS {IasInstallerUpdateService.ReferenceVersion} 适配，所选版本的角色转换和游戏内表现可能有差异。");
+        if (!_dialogs.Confirm(new(L.F($"切换至 IAS {release.Version}？"),
+            L.F($"将安装官方客户端并替换共用引导包。各配置中不兼容的第一人称和老 Mod 幻化组件将停用。普通护甲原包仍在模组库，幻化停用后 F4 不再显示这些外观。{warning}"), L.T("安装并部署"))).HasValue ||
             !CanSwitchVersion || SelectedRelease != release) return;
         VersionsOpen = false;
         NotifyState();
-        await _queue.Enqueue("切换 IAS 版本", release.Version, [InstallerDownloadKey],
+        await _queue.Enqueue(L.T("切换 IAS 版本"), release.Version, [InstallerDownloadKey],
             (progress, token) => _installerUpdates!.InstallReleaseAsync(release, progress, token));
     }
 
@@ -841,9 +842,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
         var accept = CanAcceptDrop && _hoverHasSupportedFile;
         SetWindowDropHint(!CanAcceptDrop ? DropStatusText
-            : !accept ? "不支持这些文件" : StockEnabled && ShowStock
-                ? "松开后识别文件。普通护甲只导入模组库，不转为 IAS 角色。"
-                : "松开后加入 IAS 队列");
+            : !accept ? L.T("不支持这些文件") : StockEnabled && ShowStock
+                ? L.T("松开后识别文件。普通护甲只导入模组库，不转为 IAS 角色。")
+                : L.T("松开后加入 IAS 队列"));
         return accept;
     }
 
@@ -868,10 +869,10 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (!accept) return Task.CompletedTask;
         var inputs = paths.Select(path => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var name = string.Join("、", inputs.Select(path => Path.GetFileName(path) is { Length: > 0 } leaf ? leaf : path));
+        var name = string.Join(L.T("、"), inputs.Select(path => Path.GetFileName(path) is { Length: > 0 } leaf ? leaf : path));
         var service = _service;
         var targets = RequestedTargets();
-        return QueueAsync("添加 IAS 角色", name, inputs.Select(path => "file:" + path).ToArray(),
+        return QueueAsync(L.T("添加 IAS 角色"), name, inputs.Select(path => "file:" + path).ToArray(),
             // 拖入直接排队，不弹确认；有问题由识别/转换/安装结果在消息中心报告。
             null,
             (progress, ct) => service.AddAsync(inputs, progress, ct, targets));
@@ -914,7 +915,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         character.ShowPendingEnabled(enabled);
         try
         {
-            await QueueAsync(character.IsLibraryOnly ? "登记 IAS 角色" : enabled ? "启用 IAS 角色" : "停用 IAS 角色",
+            await QueueAsync(character.IsLibraryOnly ? L.T("登记 IAS 角色") : enabled ? L.T("启用 IAS 角色") : L.T("停用 IAS 角色"),
                 character.Name, ["role:" + id], null, (progress, ct) => character.LibraryModId is { } modId
                     ? service.AdoptLibraryRoleAsync(modId, progress, ct)
                     : service.SetCharacterEnabledAsync(id, enabled, progress, ct));
@@ -945,7 +946,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (!CanWrite || !ShowUninstallIas) return Task.CompletedTask;
         if (HasOfficialClient || UsesOfficialBootstrap)
         {
-            return ConfirmAndRunAsync(new("卸载 IAS", "将卸载 IAS 客户端、撤下引导包和角色的配置项。库里的角色文件会保留。", "卸载"),
+            return ConfirmAndRunAsync(new(L.T("卸载 IAS"), L.T("将卸载 IAS 客户端、撤下引导包和角色的配置项。库里的角色文件会保留。"), L.T("卸载")),
                 async (_, progress, ct) =>
                 {
                     if (UsesOfficialBootstrap)
@@ -953,12 +954,12 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                         var result = await _service.UninstallAsync(false, progress, ct);
                         if (!result.Success) return result;
                     }
-                    return _installerUpdates is null ? new(true, "IAS 引导包已移除。", []) :
+                    return _installerUpdates is null ? new(true, L.T("IAS 引导包已移除。"), []) :
                         await _installerUpdates.UninstallClientAsync(ct);
                 });
         }
-        return ConfirmAndRunAsync(new("卸载 IAS", "将移除 IAS 部件，并从所有配置撤下 IAS 和它的角色。角色文件默认保留，重装 IAS 后可恢复。", "卸载",
-            $"同时删除已导入的 {Characters.Count} 个角色"), _service.UninstallAsync);
+        return ConfirmAndRunAsync(new(L.T("卸载 IAS"), L.T("将移除 IAS 部件，并从所有配置撤下 IAS 和它的角色。角色文件默认保留，重装 IAS 后可恢复。"), L.T("卸载"),
+            L.F($"同时删除已导入的 {Characters.Count} 个角色")), _service.UninstallAsync);
     }
 
     public Task ConfirmTurnOffPhysicsAsync()
@@ -983,13 +984,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (_queue.Contains(keys)) return Task.CompletedTask;
         var format = row.Info.SourceBadge;
         var raw = format is "PMX" or "求生 VPK";
-        var choice = _dialogs.Confirm(new($"重构『{row.Name}』？",
-            (raw ? $"选择原始 {format} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。" :
-                $"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。") +
-            (AnimeRendering ? "本次将为支持的材质应用动漫渲染。" : "") +
-            (AutoFitEquipment ? "将自动适配支持的装备挂点。" : "") +
-            "自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。",
-            raw ? "继续" : "重构", raw ? "使用库中的 IAS 包重新转换和调参，保留原骨链与蒙皮" : null));
+        var choice = _dialogs.Confirm(new(L.F($"重构『{row.Name}』？"),
+            (raw ? L.F($"选择原始 {IasDeploymentService.OriginText(format!)} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。") :
+                L.F($"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。")) +
+            (AnimeRendering ? L.T("本次将为支持的材质应用动漫渲染。") : "") +
+            (AutoFitEquipment ? L.T("将自动适配支持的装备挂点。") : "") +
+            L.T("自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。"),
+            raw ? L.T("继续") : L.T("重构"), raw ? L.T("使用库中的 IAS 包重新转换和调参，保留原骨链与蒙皮") : null));
         if (choice is null) return Task.CompletedTask;
         string[]? files = null;
         if (raw && !choice.Value)
@@ -999,7 +1000,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
         CloseArmor();
         CloseConversion();
-        return _queue.Enqueue("重构", row.Name, keys, (progress, ct) => rebuild.RebuildAsync(row.Id, product, progress, ct, files));
+        return _queue.Enqueue(L.T("重构"), row.Name, keys, (progress, ct) => rebuild.RebuildAsync(row.Id, product, progress, ct, files));
     }
 
     private async Task ConvertAsync(IasCharacterRow? character)
@@ -1010,7 +1011,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         CloseConversion();
         if (wasOpen) return;
         _expandedCharacter = character;
-        var panel = new IasConversionPanelViewModel { Message = "正在读取包里的原套和可用装备…" };
+        var panel = new IasConversionPanelViewModel { Message = L.T("正在读取包里的原套和可用装备…") };
         character.Conversion = panel;
         using var cancellation = new CancellationTokenSource();
         _loadTargets = cancellation;
@@ -1020,7 +1021,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (!cancellation.IsCancellationRequested) panel.ShowCatalog(catalog);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) { panel.Message = $"无法读取转换目标：{error.Message}"; }
+        catch (Exception error) { panel.Message = L.F($"无法读取转换目标：{L.Message(error)}"); }
         finally
         {
             if (ReferenceEquals(_loadTargets, cancellation)) _loadTargets = null;
@@ -1052,7 +1053,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             if (!cancellation.IsCancellationRequested) panel.Show(choices);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) { panel.Message = $"无法读取护甲选项：{error.Message}"; }
+        catch (Exception error) { panel.Message = L.F($"无法读取护甲选项：{L.Message(error)}"); }
         finally { if (ReferenceEquals(_loadArmor, cancellation)) _loadArmor = null; }
     }
 
@@ -1070,11 +1071,11 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         string[] keys = ["role:" + character.Id];
         if (_queue.Contains(keys))
         {
-            panel.Message = "这个角色已在队列中。";
+            panel.Message = L.T("这个角色已在队列中。");
             return Task.CompletedTask;
         }
         CloseArmor();
-        return _queue.Enqueue("换护甲", character.Name, keys,
+        return _queue.Enqueue(L.T("换护甲"), character.Name, keys,
             (progress, ct) => _service.RetargetAsync(character.Id, option.Choice, progress, ct));
     }
 
@@ -1086,13 +1087,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         string[] keys = ["role:" + id];
         if (_queue.Contains(keys))
         {
-            panel.Message = "这个角色已在队列中。";
+            panel.Message = L.T("这个角色已在队列中。");
             return Task.CompletedTask;
         }
         var merge = panel.MergeHelmet;
         var fullBodyOnHelmet = panel.FullBodyOnHelmet;
         CloseConversion();
-        return _queue.Enqueue("转为普通 Mod", character.Name, keys,
+        return _queue.Enqueue(L.T("转为普通 Mod"), character.Name, keys,
             (progress, ct) => _service.ConvertToStandardModAsync(id, progress, ct, armor, helmet, merge, fullBodyOnHelmet));
     }
 
@@ -1103,7 +1104,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         Bind(VpkArmor, catalog.Armor, _savedVpkTargets?.Body);
         Bind(VpkHelmet, catalog.Helmet, _savedVpkTargets?.Helmet);
         if (catalog.Armor.Count == 0 || catalog.Helmet.Count == 0)
-            _vpkTargetError = "当前 IAS 绑定目录与游戏护甲目录没有可用的底子护甲或头盔。";
+            _vpkTargetError = L.T("当前 IAS 绑定目录与游戏护甲目录没有可用的底子护甲或头盔。");
         OnPropertyChanged(nameof(VpkTargetWarning));
 
         static void Bind(IasTargetPickerViewModel picker, IReadOnlyList<IasTargetChoice> choices, string? saved)
@@ -1145,7 +1146,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             else
             {
                 ShowVpkTargets(new([], []));
-                _vpkTargetError = ShouldDeployInstalled ? "部署 IAS 后可为源模型选择装备。" : "安装 IAS 后可为源模型选择装备。";
+                _vpkTargetError = ShouldDeployInstalled ? L.T("部署 IAS 后可为源模型选择装备。") : L.T("安装 IAS 后可为源模型选择装备。");
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -1153,7 +1154,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         {
             if (cancellation.IsCancellationRequested) return;
             ShowVpkTargets(new([], []));
-            _vpkTargetError = error.Message;
+            _vpkTargetError = L.Message(error);
         }
         finally
         {
@@ -1171,8 +1172,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (character is null || !CanQueueConversion(character)) return Task.CompletedTask;
         var id = character.Id;
         var service = _service;
-        return QueueAsync("卸载 IAS 角色", character.Name, ["role:" + id],
-            new("卸载角色", $"卸载角色 {character.Name}？会从 IAS 和当前配置里移除。", "卸载"),
+        return QueueAsync(L.T("卸载 IAS 角色"), character.Name, ["role:" + id],
+            new(L.T("卸载角色"), L.F($"卸载角色 {character.Name}？会从 IAS 和当前配置里移除。"), L.T("卸载")),
             (progress, ct) => service.RemoveCharacterAsync(id, progress, ct));
     }
 
@@ -1192,38 +1193,38 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         if (_service is not IIasPhysicsPreviewService service || service.PreviewGameData is not { } game)
             return Task.CompletedTask;
         var roles=Characters.Where(r=>r.IsRegistered).DistinctBy(r=>r.Id).ToArray();
-        return ConfirmAndRunAsync(new("批量补齐装备挂点",
-            $"检查 {roles.Length} 个角色，逐件适配缺失槽位的装备，可能需要几分钟。仅为有变化的角色创建停用副本，保留原角色和作者设置。取消时已完成的副本会保留。",
-            "生成副本"),async (_,progress,ct)=>
+        return ConfirmAndRunAsync(new(L.T("批量补齐装备挂点"),
+            L.F($"检查 {roles.Length} 个角色，逐件适配缺失槽位的装备，可能需要几分钟。仅为有变化的角色创建停用副本，保留原角色和作者设置。取消时已完成的副本会保留。"),
+            L.T("生成副本")),async (_,progress,ct)=>
         {
             var notes=new List<string>();
             int created=0;
             foreach (var role in roles)
             {
                 ct.ThrowIfCancellationRequested();
-                progress.Report(new("拟合装备挂点",null,role.Name,true));
+                progress.Report(new(L.T("拟合装备挂点"),null,role.Name,true));
                 try
                 {
                     var outfit=(await service.ReadEditorPartsAsync(role.Id,ct)).FirstOrDefault(p=>p.IsOutfit)
-                        ?? throw new InvalidDataException("缺少可编辑的角色外观");
+                        ?? throw new InvalidDataException(L.T("缺少可编辑的角色外观"));
                     var session=await Task.Run(async ()=>
                     {
                         var body=await IasStandardConverter.ReadEditorModelAsync(outfit,ct);
                         var editor=await IasStandardConverter.OpenEquipmentAsync(outfit,body,game,ct);
                         var skipped=await editor.FillMissingAsync(ct);
-                        if (skipped.Count>0) notes.Add(role.Name+" · "+string.Join("；",skipped));
+                        if (skipped.Count>0) notes.Add(role.Name+" · "+string.Join(L.T("；"),skipped));
                         return editor;
                     },ct);
                     if (session.Changes.Count==0) continue;
                     var result=await service.ChangeModelAsync(outfit,new(0,0,0,[]) { Sockets=session.Changes },
-                        role.Name+" · 装备挂点",progress,ct);
+                        role.Name+L.T(" · 装备挂点"),progress,ct);
                     if (result.Success) created++;
                     else notes.Add(role.Name+" · "+result.Message);
                     notes.AddRange(result.Warnings);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add(role.Name+" · "+ex.Message); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { notes.Add(role.Name+" · "+L.Message(ex)); }
             }
-            return new(created>0 || notes.Count==0,$"已检查 {roles.Length} 个角色，生成 {created} 个停用副本。",notes);
+            return new(created>0 || notes.Count==0,L.F($"已检查 {roles.Length} 个角色，生成 {created} 个停用副本。"),notes);
         });
     }
 
@@ -1244,7 +1245,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { return; }
         catch (Exception exception)
         {
-            PublishResult(new(false, exception.Message, []));
+            PublishResult(new(false, L.Message(exception), []));
             return;
         }
         finally
@@ -1257,13 +1258,13 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var service = _service;
         var targets = RequestedTargets();
         await QueueManyAsync(selected.Where(item => item.IsConvertible).DistinctBy(item => item.ModId)
-            .Select(item => new QueuedWork("从 Mod 库添加 IAS 角色", item.Name, ["library:" + item.ModId],
+            .Select(item => new QueuedWork(L.T("从 Mod 库添加 IAS 角色"), item.Name, ["library:" + item.ModId],
                 (progress, ct) => service.AddFromLibraryAsync(item, progress, ct, targets), item)).ToArray(),
-            work => new("转为 IAS 并安装", work.Count == 1
-                ? $"把「{work[0].Name}」加入队列，转换为 IAS 角色并安装？\n{work[0].LibraryItem!.ConfirmationText}"
-                : $"把 {work.Count} 个 Mod 加入队列，转换为 IAS 角色并安装？\n" +
+            work => new(L.T("转为 IAS 并安装"), work.Count == 1
+                ? L.F($"把「{work[0].Name}」加入队列，转换为 IAS 角色并安装？\n{work[0].LibraryItem!.ConfirmationText}")
+                : L.F($"把 {work.Count} 个 Mod 加入队列，转换为 IAS 角色并安装？\n") +
                   string.Join("\n", work.OrderByDescending(w => w.LibraryItem!.MissingOriginal)
-                      .Select(w => $"{w.Name} · {w.LibraryItem!.ConfirmationText}")), "加入队列"));
+                      .Select(w => $"{w.Name} · {w.LibraryItem!.ConfirmationText}")), L.T("加入队列")));
     }
 
     private readonly record struct QueuedWork(string Operation, string Name, string[] Keys,
@@ -1281,7 +1282,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         foreach (var item in requested)
         {
             if (_queue.Contains(item.Keys))
-                _notifications.Show($"「{item.Name}」包含正在处理或等待的输入。", NotificationLevel.Info, TimeSpan.FromSeconds(6), "IAS");
+                _notifications.Show(L.F($"「{item.Name}」包含正在处理或等待的输入。"), NotificationLevel.Info, TimeSpan.FromSeconds(6), "IAS");
             else
                 work.Add(item);
         }
@@ -1300,7 +1301,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
         catch (Exception exception)
         {
-            PublishResult(new(false, exception.Message, []));
+            PublishResult(new(false, L.Message(exception), []));
             return Task.CompletedTask;
         }
         finally
@@ -1368,7 +1369,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         _isBusy = true;
         NotifyState();
         try { await action(); }
-        catch (Exception exception) { PublishResult(new(false, exception.Message, [])); }
+        catch (Exception exception) { PublishResult(new(false, L.Message(exception), [])); }
         finally
         {
             _isBusy = false;
@@ -1384,7 +1385,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         _operationCompletion = completion;
         _operation = cancellation;
         ClearResult();
-        _progress = new("正在处理…", null, null, false);
+        _progress = new(L.T("正在处理…"), null, null, false);
         NotifyState();
         var dispatchProgress = (IProgress<IasPageProgress>)new Progress<IasPageProgress>(value =>
         {
@@ -1503,8 +1504,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                     if (!cancellation.IsCancellationRequested)
                     {
                         if (readStatus && _status.Kind == IasStatusKind.Checking)
-                            _status = _status with { Kind = IasStatusKind.Error, Message = exception.Message };
-                        PublishResult(new(false, $"刷新 IAS 角色失败：{exception.Message}", []));
+                            _status = _status with { Kind = IasStatusKind.Error, Message = L.Message(exception) };
+                        PublishResult(new(false, L.F($"刷新 IAS 角色失败：{L.Message(exception)}"), []));
                     }
                     continue;
                 }
@@ -1515,7 +1516,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
                     _offerConflictsAfterRefresh = false;
                     NotifyState();
                     try { await OfferTurnOffFeaturesAsync(ShowTurnOffPhysics, ShowTurnOffLua); }
-                    catch (Exception exception) { PublishResult(new(false, exception.Message, [])); }
+                    catch (Exception exception) { PublishResult(new(false, L.Message(exception), [])); }
                 }
             }
         }
@@ -1561,14 +1562,14 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private void PublishResult(IasOperationResult result, bool notify = true)
     {
         if (result is { Success: true, CreatedModId: { } id } && _findModName(id) is { } name)
-            result = result with { Message = $"已放进 Mod 库：{name}" };
+            result = result with { Message = L.F($"已放进 Mod 库：{name}") };
         if (notify)
             _notifications.Show(result.Message, result.Warning ? NotificationLevel.Warning :
                 result.Success ? NotificationLevel.Info : NotificationLevel.Error,
                 TimeSpan.FromSeconds(6), "IAS");
         if (_disposed) return;
         ClearResult();
-        _result = result;
+        _result = result with { Message = L.Message(result.Message), Warnings = result.Warnings.Select(L.Message).ToArray() };
         if (result is { Success: false, DownloadFailed: true }) OfferChangeDownloadSource(result.Message);
         if (result.Success)
         {
@@ -1581,9 +1582,9 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     // 下载连不上时直接弹窗，让用户去设置里换下载来源（IAS 本体、官方清单、微软运行库都走这里）。
     private void OfferChangeDownloadSource(string message)
     {
-        var confirmation = new IasConfirmation("下载失败",
+        var confirmation = new IasConfirmation(L.T("下载失败"),
             $"{message}\n\n{IasDownloadFailure.Hint}",
-            _openSettings is null ? "知道了" : "去设置", CancelLabel: "关闭");
+            _openSettings is null ? L.T("知道了") : L.T("去设置"), CancelLabel: L.T("关闭"));
         if (_dialogs.Confirm(confirmation).HasValue) _openSettings?.Invoke();
     }
 
@@ -1619,7 +1620,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     {
         // 官方页面只是浏览器链接，游戏运行中也能开。
         try { Process.Start(new ProcessStartInfo(IasModuleService.OfficialReleaseUrl) { UseShellExecute = true })?.Dispose(); }
-        catch (Exception exception) { PublishResult(new(false, exception.Message, [])); }
+        catch (Exception exception) { PublishResult(new(false, L.Message(exception), [])); }
     }
 
     private void NotifyState()
@@ -1664,7 +1665,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         SwapCharacterCommand.RaiseCanExecuteChanged();
     }
 
-    private static string FormatSize(long? bytes) => bytes is { } value ? $"{value / (1024d * 1024):0.##} MB" : "未知大小";
+    private static string FormatSize(long? bytes) => bytes is { } value ? $"{value / (1024d * 1024):0.##} MB" : L.T("未知大小");
 
 }
 
@@ -1678,9 +1679,9 @@ public sealed record IasCharacterGroup(string Title, string Description, string 
         var disabled = rows.Where(row => row.Enabled != true).OrderBy(row => row.IsLibraryOnly).ToArray();
         return
         [
-            new($"已启用（{enabled.Length}）", "进游戏按 F4 在 IAS 面板里选", "还没有启用的角色", enabled),
-            new($"未启用（{disabled.Length}）", "打开开关就启用；和已启用的抢同一件护甲时，自动停用那个",
-                "没有未启用的角色", disabled)
+            new(L.F($"已启用（{enabled.Length}）"), L.T("进游戏按 F4 在 IAS 面板里选"), L.T("还没有启用的角色"), enabled),
+            new(L.F($"未启用（{disabled.Length}）"), L.T("打开开关就启用；和已启用的抢同一件护甲时，自动停用那个"),
+                L.T("没有未启用的角色"), disabled)
         ];
     }
 }
@@ -1692,14 +1693,14 @@ internal sealed record IasCharacterScanDiff(int Discovered, int Changed, int Mis
     {
         get
         {
-            if (!HasChanges) return "刷新完成：Mod 库和 IAS 一致，没有变化。";
+            if (!HasChanges) return L.T("刷新完成：Mod 库和 IAS 一致，没有变化。");
             var details = new List<string>();
-            if (Discovered > 0) details.Add($"发现 {Discovered} 个库里的 IAS Mod");
-            if (Changed > 0) details.Add($"发现 {Changed} 个角色的库内文件有变化");
-            if (Missing > 0) details.Add($"{Missing} 个角色的库内文件已删除");
-            if (Restored > 0) details.Add($"{Restored} 个角色的库内文件已恢复");
-            if (Removed > 0) details.Add($"库里移除了 {Removed} 个未登记的 IAS Mod");
-            return $"刷新完成：{string.Join("，", details)}。";
+            if (Discovered > 0) details.Add(L.F($"发现 {Discovered} 个库里的 IAS Mod"));
+            if (Changed > 0) details.Add(L.F($"发现 {Changed} 个角色的库内文件有变化"));
+            if (Missing > 0) details.Add(L.F($"{Missing} 个角色的库内文件已删除"));
+            if (Restored > 0) details.Add(L.F($"{Restored} 个角色的库内文件已恢复"));
+            if (Removed > 0) details.Add(L.F($"库里移除了 {Removed} 个未登记的 IAS Mod"));
+            return L.F($"刷新完成：{string.Join(L.T("，"), details)}。");
         }
     }
 
@@ -1756,9 +1757,9 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
     }
     public bool IsArmorOpen => ArmorPanel is not null;
     public bool CanRebuild => IsRegistered && character.RebuildSource != null && Guid.TryParseExact(character.RegisteredModId, "N", out _);
-    public string RebuildHint => !CanRebuild ? "没有独立的来源和成品，无法重构。请先导入原包并完成转换。" :
-        character.SourceBadge is "求生 VPK" or "PMX" ? $"选择原始 {character.SourceBadge} 包重建骨链与蒙皮，回放后自动调参" :
-        $"从{character.RebuildSource}重新转换，回放后自动调参";
+    public string RebuildHint => !CanRebuild ? L.T("没有独立的来源和成品，无法重构。请先导入原包并完成转换。") :
+        character.SourceBadge is "求生 VPK" or "PMX" ? L.F($"选择原始 {IasDeploymentService.OriginText(character.SourceBadge)} 包重建骨链与蒙皮，回放后自动调参") :
+        L.F($"从{character.RebuildSource}重新转换，回放后自动调参");
     public bool CanRetarget => IsRegistered && character.CanRetarget &&
         (character.Source == IasCharacterSource.IasPackage || Id.StartsWith("official:", StringComparison.Ordinal));
 
@@ -1778,17 +1779,17 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
     public bool HasConflict => character.Conflict is not null;
     public string? Conflict => character.Conflict;
     public string? MetaText => string.Join(" · ", new[] { character.LibraryOrigin, ArmorText,
-        character.Armor?.Author is { Length: > 0 } author ? $"原作者 {author}" : null }.OfType<string>());
+        character.Armor?.Author is { Length: > 0 } author ? L.F($"原作者 {author}") : null }.OfType<string>());
     private string? ArmorText => character.Armor is { } armor
-        ? armor.CurrentArchive == armor.OriginalArchive ? $"套在 {armor.CurrentName}" : $"套在 {armor.CurrentName}（原本 {armor.OriginalName}）"
-        : character.Equipment is { } equipment ? $"套在 {equipment}" : null;
+        ? armor.CurrentArchive == armor.OriginalArchive ? L.F($"套在 {armor.CurrentName}") : L.F($"套在 {armor.CurrentName}（原本 {armor.OriginalName}）")
+        : character.Equipment is { } equipment ? L.F($"套在 {equipment}") : null;
     public bool IsChecked
     {
         get => IsLibraryOnly ? false : _pendingEnabled ?? Enabled ?? false;
         set => _ = setEnabled(this, value);
     }
-    public string ToggleHint => IsToggling ? IsLibraryOnly ? "正在登记…" : "正在切换…" :
-        IsLibraryOnly ? "登记进 IAS 并启用" : IsChecked ? "停用这个角色" : "启用这个角色";
+    public string ToggleHint => IsToggling ? IsLibraryOnly ? L.T("正在登记…") : L.T("正在切换…") :
+        IsLibraryOnly ? L.T("登记进 IAS 并启用") : IsChecked ? L.T("停用这个角色") : L.T("启用这个角色");
 
     internal void ShowUpdated(bool updated)
     {
@@ -1817,11 +1818,11 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         PropertyChanged?.Invoke(this, new(string.Empty));
     }
 
-    public string SourceText => character.SourceBadge ?? character.Source switch
+    public string SourceText => character.SourceBadge is { } badge ? IasDeploymentService.OriginText(badge) : character.Source switch
     {
         IasCharacterSource.IasPackage => "IAS Mod",
-        IasCharacterSource.PatchMod => "由普通 Mod 转",
-        IasCharacterSource.L4d2Vpk => "由源模型转",
+        IasCharacterSource.PatchMod => L.T("由普通 Mod 转"),
+        IasCharacterSource.L4d2Vpk => L.T("由源模型转"),
         _ => string.Empty,
     };
 }

@@ -1,4 +1,5 @@
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -8,7 +9,7 @@ namespace HD2ModManager.ViewModels
         public AdvancedModDetailsPageViewModel(ModLibraryService library, ProfileService profiles, DerivedStateCoordinator derivedState, string modId, NotificationService? notifications = null, BackgroundTaskService? backgroundTasks = null)
             : base(library, profiles, derivedState, modId, notifications, backgroundTasks)
         {
-            Title = "高级 Mod 详情";
+            Title = L.T("高级 Mod 详情");
         }
 
         public override bool RequiresSingleSlot => true;

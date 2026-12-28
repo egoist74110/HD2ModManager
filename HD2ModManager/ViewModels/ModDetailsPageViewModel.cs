@@ -16,6 +16,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Models;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -67,32 +68,32 @@ namespace HD2ModManager.ViewModels
 
         public string ModId { get; }
         public ModEntity? Mod { get; private set; }
-        public string Name => Mod?.Name ?? "未找到 Mod";
+        public string Name => Mod?.Name ?? L.T("未找到 Mod");
         public string Description => Mod?.Description ?? string.Empty;
         public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
         public string SourcePath => Mod?.SourcePath ?? string.Empty;
         public string Image => Mod?.Image ?? string.Empty;
         public int FileGroupCount => Mod?.FileGroups?.Count ?? 0;
-        public string ProfileStatus { get; private set; } = "未加入当前配置";
-        public string FileIntegritySummary { get; private set; } = "未检查";
-        public string ConflictSummary { get; private set; } = "未检查";
-        public string AssetTagsString { get; private set; } = "未解析";
-        public string AssetListSummary { get; private set; } = "未解析";
-        public string AssetOverrideSummary { get; private set; } = "未检查";
-		public string MaterialDiagnosticSummary { get; private set; } = "当前没有活动配置或材质诊断正在更新。";
-        public string UnitCompatibilitySummary { get; private set; } = "模型版本尚未检测。";
+        public string ProfileStatus { get; private set; } = L.T("未加入当前配置");
+        public string FileIntegritySummary { get; private set; } = L.T("未检查");
+        public string ConflictSummary { get; private set; } = L.T("未检查");
+        public string AssetTagsString { get; private set; } = L.T("未解析");
+        public string AssetListSummary { get; private set; } = L.T("未解析");
+        public string AssetOverrideSummary { get; private set; } = L.T("未检查");
+		public string MaterialDiagnosticSummary { get; private set; } = L.T("当前没有活动配置或材质诊断正在更新。");
+        public string UnitCompatibilitySummary { get; private set; } = L.T("模型版本尚未检测。");
         public bool IsModelOutdated { get; private set; }
-        public string DataIndexSummary { get; private set; } = "跨 Mod 资产索引尚未读取。";
-        public string UserStatusTitle { get; private set; } = "状态未知";
-        public string UserStatusSummary { get; private set; } = "正在读取状态。";
+        public string DataIndexSummary { get; private set; } = L.T("跨 Mod 资产索引尚未读取。");
+        public string UserStatusTitle { get; private set; } = L.T("状态未知");
+        public string UserStatusSummary { get; private set; } = L.T("正在读取状态。");
         public bool ShowUserStatusCard => CanUsePatchTools && _userStatus?.Kind == ModUserStatusKind.Overridden;
         public bool ShowOutdatedCompatibility => CanUsePatchTools && IsModelOutdated;
-        public string MaterialPackagingSummary { get; private set; } = "材质操作基于导入后的轻量引用图；无需执行高级分析。";
-        public string MaterialDeliverySummary { get; private set; } = "导入后的轻量引用图完成后即可读取材质交付事实。";
-        public string SameKeyReconstructionSummary { get; private set; } = "仅更新失效 Unit，并将结果直接写入 Manager 的 Output 文件夹；不会自动导入或部署。";
-        public string AdvancedAnalysisSummary { get; private set; } = "尚未执行高级分析；点击“模型解析”后才读取 Unit 完整结构。";
-        public string DependencyGraphTestSummary { get; private set; } = "仅读取 Unit 材质绑定表与 Material 贴图表；结果会写入 logs。";
-        public string DependencyGraphComparisonSummary { get; private set; } = "可用完整 Unit 解析对比轻量引用链的去重关系集合。";
+        public string MaterialPackagingSummary { get; private set; } = L.T("材质操作基于导入后的轻量引用图；无需执行高级分析。");
+        public string MaterialDeliverySummary { get; private set; } = L.T("导入后的轻量引用图完成后即可读取材质交付事实。");
+        public string SameKeyReconstructionSummary { get; private set; } = L.T("仅更新失效 Unit，并将结果直接写入 Manager 的 Output 文件夹；不会自动导入或部署。");
+        public string AdvancedAnalysisSummary { get; private set; } = L.T("尚未执行高级分析；点击“模型解析”后才读取 Unit 完整结构。");
+        public string DependencyGraphTestSummary { get; private set; } = L.T("仅读取 Unit 材质绑定表与 Material 贴图表；结果会写入 logs。");
+        public string DependencyGraphComparisonSummary { get; private set; } = L.T("可用完整 Unit 解析对比轻量引用链的去重关系集合。");
         public bool CanRunAdvancedAnalysis => !_disposed && !_advancedAnalysisRunning && HasPatchGroups && TryGetCurrentNode(out _);
 		public bool CanRunDependencyGraphTest => !_disposed && !_dependencyGraphTestRunning && TryGetCurrentNode(out _);
         public bool CanCompareDependencyGraph => !_disposed && !_dependencyGraphComparisonRunning && TryGetCurrentNode(out _);
@@ -115,7 +116,7 @@ namespace HD2ModManager.ViewModels
         public bool CanRebuildSameKey => !_disposed && CanRepairPatch && !_sameKeyReconstructionRunning && TryGetCurrentNode(out _);
         public bool CanPlanCrossArmorTransfer => !_disposed && CanUsePatchTools && TryGetCurrentNode(out _);
         public bool IsHelmetToArmorMerged => Mod?.IsHelmetToArmorMerged == true;
-        public string HelmetMergeToggleText => IsHelmetToArmorMerged ? "取消将头盔合并到盔甲" : "临时将头盔合并到盔甲";
+        public string HelmetMergeToggleText => IsHelmetToArmorMerged ? L.T("取消将头盔合并到盔甲") : L.T("临时将头盔合并到盔甲");
         public bool CanPlanHelmetToArmorMerge => !_disposed && CanUsePatchTools && TryGetCurrentNode(out _);
         public bool CanToggleHelmetToArmorMerge => !_disposed && CanUsePatchTools && !_helmetMergeRunning && TryGetCurrentNode(out _);
         public bool IsDecoration => Mod?.IsDecoration == true;
@@ -133,9 +134,9 @@ namespace HD2ModManager.ViewModels
         public BulkObservableCollection<AdvancedModAssetRowViewModel> AdvancedAssets { get; } = new();
         public string AdvancedAssetQuery { get => _advancedAssetQuery; set { if (SetField(ref _advancedAssetQuery, value)) ApplyAdvancedAssetFilter(); } }
         public bool AdvancedOnlyIssues { get => _advancedOnlyIssues; set { if (SetField(ref _advancedOnlyIssues, value)) ApplyAdvancedAssetFilter(); } }
-        public string AdvancedAssetState { get; private set; } = "正在加载稳定资产事实。";
+        public string AdvancedAssetState { get; private set; } = L.T("正在加载稳定资产事实。");
         public string PatchSummary => Mod?.FileGroups == null || Mod.FileGroups.Count == 0
-            ? "没有 patch 文件组"
+            ? L.T("没有 patch 文件组")
             : string.Join(Environment.NewLine, Mod.FileGroups.Select(g => $"{g.HexPrefix}.patch_{g.PatchN}"));
 
         public RelayCommand RefreshCommand { get; }
@@ -160,7 +161,7 @@ namespace HD2ModManager.ViewModels
 
         public ModDetailsPageViewModel(ModLibraryService library, ProfileService profiles, DerivedStateCoordinator derivedState, string modId, NotificationService? notifications = null, BackgroundTaskService? backgroundTasks = null, SelectionCoordinator? selection = null)
         {
-            Title = "Mod 详情";
+            Title = L.T("Mod 详情");
             _library = library;
             _profiles = profiles;
             _derivedState = derivedState;
@@ -244,8 +245,8 @@ namespace HD2ModManager.ViewModels
                     else
                     {
                         UnitCompatibilitySummary = unitVersion.Status == ModInformationStatus.Unavailable
-                            ? "模型版本检测不可用。"
-                            : "模型版本检测失败。";
+                            ? L.T("模型版本检测不可用。")
+                            : L.T("模型版本检测失败。");
                         IsModelOutdated = false;
                     }
                     OnPropertyChanged(nameof(UnitCompatibilitySummary));
@@ -260,7 +261,7 @@ namespace HD2ModManager.ViewModels
                 RunOnUiThread(() =>
                 {
                     if (_disposed) return;
-                    UnitCompatibilitySummary = $"模型版本检测失败：{exception.Message}";
+                    UnitCompatibilitySummary = L.F($"模型版本检测失败：{L.Message(exception)}");
                     IsModelOutdated = false;
                     OnPropertyChanged(nameof(UnitCompatibilitySummary));
                     OnPropertyChanged(nameof(IsModelOutdated));
@@ -290,13 +291,13 @@ namespace HD2ModManager.ViewModels
                     if (TryGetCurrentNode(out var updatedNode))
                         _ = _derivedState.InformationCenter.InvalidateNodeAsync(updatedNode.Id);
                     Refresh();
-                    _notifications?.Show($"已更新图像：{updatedMod.Name}");
+                    _notifications?.Show(L.F($"已更新图像：{updatedMod.Name}"));
                     _ = RenderThumbnailAfterImageChangeAsync();
                 });
             }
             catch (Exception exception)
             {
-                RunOnUiThread(() => _notifications?.Show($"更新图像失败：{exception.Message}", NotificationLevel.Error));
+                RunOnUiThread(() => _notifications?.Show(L.F($"更新图像失败：{L.Message(exception)}"), NotificationLevel.Error));
             }
         }
 
@@ -347,7 +348,7 @@ namespace HD2ModManager.ViewModels
                 {
                     await RunOnUiThreadAsync(() =>
                     {
-                        MaterialPackagingSummary = $"材质分析失败：{exception.Message}";
+                        MaterialPackagingSummary = L.F($"材质分析失败：{L.Message(exception)}");
                         OnPropertyChanged(nameof(MaterialPackagingSummary));
                     });
                 }
@@ -370,7 +371,7 @@ namespace HD2ModManager.ViewModels
             await RunOnUiThreadAsync(() =>
             {
                 _advancedAnalysisRunning = true;
-                AdvancedAnalysisSummary = "正在读取 Unit 完整结构、材质和贴图引用…";
+                AdvancedAnalysisSummary = L.T("正在读取 Unit 完整结构、材质和贴图引用…");
                 OnPropertyChanged(nameof(AdvancedAnalysisSummary));
                 OnPropertyChanged(nameof(CanRunAdvancedAnalysis));
                 RunAdvancedAnalysisCommand.RaiseCanExecuteChanged();
@@ -381,8 +382,8 @@ namespace HD2ModManager.ViewModels
                 await RunOnUiThreadAsync(() =>
                 {
                     AdvancedAnalysisSummary = result.Issues.Count == 0
-                        ? $"高级分析完成：{result.BuiltUtc:yyyy-MM-dd HH:mm:ss}。"
-                        : $"高级分析完成，但发现 {result.Issues.Count} 项读取提醒。";
+                        ? L.F($"高级分析完成：{result.BuiltUtc:yyyy-MM-dd HH:mm:ss}。")
+                        : L.F($"高级分析完成，但发现 {result.Issues.Count} 项读取提醒。");
                     _advancedAnalysisReady = result.IsReady;
                 });
                 await RefreshAdvancedEquipmentStateAsync(node).ConfigureAwait(false);
@@ -393,7 +394,7 @@ namespace HD2ModManager.ViewModels
                 {
                     _advancedAnalysisReady = false;
 					_advancedAnalysisHasEquipment = false;
-                    AdvancedAnalysisSummary = $"高级分析失败：{exception.Message}";
+                    AdvancedAnalysisSummary = L.F($"高级分析失败：{L.Message(exception)}");
                     _notifications?.Show(AdvancedAnalysisSummary, NotificationLevel.Error, TimeSpan.FromSeconds(10));
                 });
             }
@@ -437,7 +438,7 @@ namespace HD2ModManager.ViewModels
             if (!TryGetCurrentNode(out var node)) return;
             var requestGeneration = _detailRequestGeneration;
             _dependencyGraphTestRunning = true;
-            DependencyGraphTestSummary = "正在执行轻量引用链测试…";
+            DependencyGraphTestSummary = L.T("正在执行轻量引用链测试…");
             OnPropertyChanged(nameof(DependencyGraphTestSummary));
             OnPropertyChanged(nameof(CanRunDependencyGraphTest));
             RunDependencyGraphTestCommand.RaiseCanExecuteChanged();
@@ -453,13 +454,13 @@ namespace HD2ModManager.ViewModels
                 var issues = analyses.SelectMany(analysis => analysis.Issues).ToArray();
                 var reportPath = WriteDependencyGraphTestReport(node, analyses, stopwatch.Elapsed, issues);
                 var health = AssessDependencyGraph(analyses);
-                DependencyGraphTestSummary = $"轻量引用链{(health.IsNormal ? "正常" : "发现异常")}：{assets} 个资源，Unit→Material {unitMaterials} 条，Material→Texture {materialTextures} 条，耗时 {stopwatch.ElapsedMilliseconds} ms。已写入 JSON 报告。";
+                DependencyGraphTestSummary = L.F($"轻量引用链{(health.IsNormal ? L.T("正常") : L.T("发现异常"))}：{assets} 个资源，Unit→Material {unitMaterials} 条，Material→Texture {materialTextures} 条，耗时 {stopwatch.ElapsedMilliseconds} ms。已写入 JSON 报告。");
                 LogService.Info($"轻量引用链测试：Mod={node.Metadata.Name} ({node.Id.Value:N})，Patch组={analyses.Count}，资源={assets}，Unit→Material={unitMaterials}，Material→Texture={materialTextures}，问题={issues.Length}，耗时={stopwatch.ElapsedMilliseconds}ms。JSON={reportPath}。详情页未写入缓存。" + (issues.Length == 0 ? string.Empty : $" 问题：{string.Join(" | ", issues.Take(10).Select(issue => $"{issue.Code}: {issue.Message}"))}"));
             }
             catch (Exception exception)
             {
                 stopwatch.Stop();
-                DependencyGraphTestSummary = $"轻量引用链测试失败：{exception.Message}";
+                DependencyGraphTestSummary = L.F($"轻量引用链测试失败：{L.Message(exception)}");
                 LogService.Error($"轻量引用链测试失败：Mod={node.Metadata.Name}，耗时={stopwatch.ElapsedMilliseconds}ms，错误={exception}");
             }
             finally
@@ -476,7 +477,7 @@ namespace HD2ModManager.ViewModels
             if (!TryGetCurrentNode(out var node)) return;
             var requestGeneration = _detailRequestGeneration;
             _dependencyGraphComparisonRunning = true;
-            DependencyGraphComparisonSummary = "正在分别读取轻量与完整引用链并比较去重关系…";
+            DependencyGraphComparisonSummary = L.T("正在分别读取轻量与完整引用链并比较去重关系…");
             OnPropertyChanged(nameof(DependencyGraphComparisonSummary));
             try
             {
@@ -488,13 +489,13 @@ namespace HD2ModManager.ViewModels
                 var comparison = CompareReferenceSets(lightweight, full);
                 var reportPath = WriteDependencyGraphComparisonReport(node, lightweight, full, comparison, stopwatch.Elapsed);
                 DependencyGraphComparisonSummary = comparison.IsMatch
-                    ? $"轻量链与完整分析的去重引用集合一致，耗时 {stopwatch.ElapsedMilliseconds} ms。"
-                    : $"发现差异：仅轻量 {comparison.OnlyLightweight.Length} 条、仅完整 {comparison.OnlyFull.Length} 条；请查看 JSON。";
+                    ? L.F($"轻量链与完整分析的去重引用集合一致，耗时 {stopwatch.ElapsedMilliseconds} ms。")
+                    : L.F($"发现差异：仅轻量 {comparison.OnlyLightweight.Length} 条、仅完整 {comparison.OnlyFull.Length} 条；请查看 JSON。");
                 LogService.Info($"轻量/完整引用链对比：Mod={node.Metadata.Name}，一致={comparison.IsMatch}，仅轻量={comparison.OnlyLightweight.Length}，仅完整={comparison.OnlyFull.Length}，耗时={stopwatch.ElapsedMilliseconds}ms，JSON={reportPath}。");
             }
             catch (Exception exception)
             {
-                DependencyGraphComparisonSummary = $"引用链对比失败：{exception.Message}";
+                DependencyGraphComparisonSummary = L.F($"引用链对比失败：{L.Message(exception)}");
                 LogService.Error($"轻量/完整引用链对比失败：Mod={node.Metadata.Name}，错误={exception}");
             }
             finally
@@ -556,10 +557,10 @@ namespace HD2ModManager.ViewModels
                 Normality = new
                 {
                     IsNormal = isNormal,
-                    Judgment = isNormal ? "正常" : "存在需要检查的引用链读取或语义问题",
+                    Judgment = isNormal ? L.T("正常") : L.T("存在需要检查的引用链读取或语义问题"),
                     Explanation = isNormal
-                        ? "所有 Patch 组均已完成轻量引用链读取，引用类型与目标资源类型一致，且未返回诊断问题。"
-						: $"读取或语义校验发现问题：读取诊断 {issueDetails.Length} 项，引用语义问题 {health.Problems.Length} 项。"
+                        ? L.T("所有 Patch 组均已完成轻量引用链读取，引用类型与目标资源类型一致，且未返回诊断问题。")
+						: L.F($"读取或语义校验发现问题：读取诊断 {issueDetails.Length} 项，引用语义问题 {health.Problems.Length} 项。")
                 },
                 Summary = new
                 {
@@ -682,7 +683,7 @@ namespace HD2ModManager.ViewModels
             {
                 await RunOnUiThreadAsync(() =>
                 {
-                    AdvancedAssetState = "稳定资产事实不可用：当前 Mod 标识无效。";
+                    AdvancedAssetState = L.T("稳定资产事实不可用：当前 Mod 标识无效。");
                     AdvancedAssets.ReplaceWith(Array.Empty<AdvancedModAssetRowViewModel>());
                     OnPropertyChanged(nameof(AdvancedAssetState));
                 });
@@ -691,7 +692,7 @@ namespace HD2ModManager.ViewModels
 
             await RunOnUiThreadAsync(() =>
             {
-                AdvancedAssetState = "正在读取稳定资产事实…";
+                AdvancedAssetState = L.T("正在读取稳定资产事实…");
                 OnPropertyChanged(nameof(AdvancedAssetState));
             });
             try
@@ -704,8 +705,8 @@ namespace HD2ModManager.ViewModels
                 await RunOnUiThreadAsync(() =>
                 {
                     AdvancedAssetState = _allAdvancedAssets.Count == 0
-                        ? "稳定资产事实读取完成，但当前没有 AssetKey（轻量引用图可能尚未完成）。"
-                        : $"稳定资产事实读取完成：共 {_allAdvancedAssets.Count} 个 AssetKey（轻量引用图）";
+                        ? L.T("稳定资产事实读取完成，但当前没有 AssetKey（轻量引用图可能尚未完成）。")
+                        : L.F($"稳定资产事实读取完成：共 {_allAdvancedAssets.Count} 个 AssetKey（轻量引用图）");
                     ApplyAdvancedAssetFilter();
                 });
             }
@@ -713,7 +714,7 @@ namespace HD2ModManager.ViewModels
             {
                 await RunOnUiThreadAsync(() =>
                 {
-                    AdvancedAssetState = "稳定资产事实读取已取消。";
+                    AdvancedAssetState = L.T("稳定资产事实读取已取消。");
                     OnPropertyChanged(nameof(AdvancedAssetState));
                 });
                 throw;
@@ -722,7 +723,7 @@ namespace HD2ModManager.ViewModels
             {
                 await RunOnUiThreadAsync(() =>
                 {
-                    AdvancedAssetState = $"稳定资产事实读取失败：{exception.Message}";
+                    AdvancedAssetState = L.F($"稳定资产事实读取失败：{L.Message(exception)}");
                     AdvancedAssets.ReplaceWith(Array.Empty<AdvancedModAssetRowViewModel>());
                     OnPropertyChanged(nameof(AdvancedAssetState));
                 });
@@ -810,23 +811,23 @@ namespace HD2ModManager.ViewModels
 
         private void RefreshAssetStatus()
         {
-            AssetTagsString = "未解析";
-            AssetListSummary = "未解析";
-            AssetOverrideSummary = "未检查";
-            DataIndexSummary = "跨 Mod 资产索引尚未读取。";
+            AssetTagsString = L.T("未解析");
+            AssetListSummary = L.T("未解析");
+            AssetOverrideSummary = L.T("未检查");
+            DataIndexSummary = L.T("跨 Mod 资产索引尚未读取。");
 
             if (Mod == null)
             {
-                AssetTagsString = "未找到 Mod";
-                AssetListSummary = "未找到 Mod";
-                AssetOverrideSummary = "未找到 Mod";
+                AssetTagsString = L.T("未找到 Mod");
+                AssetListSummary = L.T("未找到 Mod");
+                AssetOverrideSummary = L.T("未找到 Mod");
                 return;
             }
             if (!TryParseNodeId(Mod.Guid, out var nodeId) || !_library.Snapshot.Nodes.TryGetValue(nodeId, out var node))
             {
-                AssetTagsString = "无法识别 Mod ID";
-                AssetListSummary = "无法识别 Mod ID";
-                AssetOverrideSummary = "无法识别 Mod ID";
+                AssetTagsString = L.T("无法识别 Mod ID");
+                AssetListSummary = L.T("无法识别 Mod ID");
+                AssetOverrideSummary = L.T("无法识别 Mod ID");
                 return;
             }
 
@@ -840,8 +841,8 @@ namespace HD2ModManager.ViewModels
             else
             {
                 _userStatus = null;
-                UserStatusTitle = "状态未知";
-                UserStatusSummary = "正在读取状态。";
+                UserStatusTitle = L.T("状态未知");
+                UserStatusSummary = L.T("正在读取状态。");
             }
             OnPropertyChanged(nameof(ShowUserStatusCard));
             var derived = _library.GetDerivedData(Mod.Guid);
@@ -852,15 +853,15 @@ namespace HD2ModManager.ViewModels
 				if (facts is not null)
 				{
 					var assets = facts.Structure.Assets.Select(asset => asset.AssetKey).ToArray();
-					AssetTagsString = "稳定 Patch 事实";
+					AssetTagsString = L.T("稳定 Patch 事实");
                     AssetListSummary = assets.Length == 0
-                        ? "未发现可解析资产"
-                        : $"共 {assets.Length} 个 AssetKey：Unit {assets.Count(asset => asset.TypeId == 0xe0a48d0be9a7453f)}，Material {assets.Count(asset => asset.TypeId == 0xeac0b497876adedf)}，Texture {assets.Count(asset => asset.TypeId == 0xcd4238c6a0c69e32)}。高级详情可查看完整稳定资产表。";
+                        ? L.T("未发现可解析资产")
+                        : L.F($"共 {assets.Length} 个 AssetKey：Unit {assets.Count(asset => asset.TypeId == 0xe0a48d0be9a7453f)}，Material {assets.Count(asset => asset.TypeId == 0xeac0b497876adedf)}，Texture {assets.Count(asset => asset.TypeId == 0xcd4238c6a0c69e32)}。高级详情可查看完整稳定资产表。");
                 }
                 else
                 {
-                    AssetTagsString = "资产未解析";
-                    AssetListSummary = "稳定资产事实正在导入分析。";
+                    AssetTagsString = L.T("资产未解析");
+                    AssetListSummary = L.T("稳定资产事实正在导入分析。");
                 }
                 AssetOverrideSummary = BuildCachedAssetOverrideSummary(nodeId);
                 _ = RefreshDataIndexSummaryAsync(nodeId, facts);
@@ -868,9 +869,9 @@ namespace HD2ModManager.ViewModels
             }
             AssetTagsString = BuildAssetTagTreeText(summary);
             AssetListSummary = summary.Assets.Count == 0
-                ? "未发现可解析资产"
+                ? L.T("未发现可解析资产")
                 : string.Join(Environment.NewLine, summary.Assets.Take(80).Select(a => a.DisplayName));
-            if (summary.Assets.Count > 80) AssetListSummary += Environment.NewLine + $"... 另有 {summary.Assets.Count - 80} 个资产";
+            if (summary.Assets.Count > 80) AssetListSummary += Environment.NewLine + L.F($"... 另有 {summary.Assets.Count - 80} 个资产");
             AssetOverrideSummary = BuildCachedAssetOverrideSummary(nodeId);
             MaterialDiagnosticSummary = BuildMaterialDiagnosticSummary(nodeId);
             _ = RefreshDataIndexSummaryAsync(nodeId, _detailContentFacts ?? derived?.ContentFacts ?? _derivedState.Snapshot.ContentFacts.GetValueOrDefault(nodeId));
@@ -889,9 +890,9 @@ namespace HD2ModManager.ViewModels
                     if (_disposed) return;
                     DataIndexSummary = summary.Status switch
                     {
-                        ModDataIndexStatus.Unavailable => "跨 Mod 资产索引尚未就绪/不可用。",
-                        ModDataIndexStatus.Partial => "跨 Mod 资产索引正在补齐。",
-                        _ => $"跨 Mod 索引：关联提供者 {summary.ProviderCount} 个，引用消费者 {summary.ConsumerCount} 个。"
+                        ModDataIndexStatus.Unavailable => L.T("跨 Mod 资产索引尚未就绪/不可用。"),
+                        ModDataIndexStatus.Partial => L.T("跨 Mod 资产索引正在补齐。"),
+                        _ => L.F($"跨 Mod 索引：关联提供者 {summary.ProviderCount} 个，引用消费者 {summary.ConsumerCount} 个。")
                     };
                     OnPropertyChanged(nameof(DataIndexSummary));
                 });
@@ -901,7 +902,7 @@ namespace HD2ModManager.ViewModels
                 RunOnUiThread(() =>
                 {
                     if (_disposed) return;
-                    DataIndexSummary = $"跨 Mod 资产索引不可用：{exception.Message}";
+                    DataIndexSummary = L.F($"跨 Mod 资产索引不可用：{L.Message(exception)}");
                     OnPropertyChanged(nameof(DataIndexSummary));
                 });
             }
@@ -910,13 +911,13 @@ namespace HD2ModManager.ViewModels
         private string BuildMaterialDiagnosticSummary(ModNodeId nodeId)
         {
             var active = _profiles.ActiveProfile;
-            if (active is null) return "当前没有活动配置。";
+            if (active is null) return L.T("当前没有活动配置。");
             var diagnostics = _derivedState.Snapshot.MaterialDiagnostics;
-            if (diagnostics is null || diagnostics.ProfileId != active.Id || diagnostics.ProfileRevision != active.Revision) return "材质诊断正在后台更新。";
+            if (diagnostics is null || diagnostics.ProfileId != active.Id || diagnostics.ProfileRevision != active.Revision) return L.T("材质诊断正在后台更新。");
             var items = diagnostics.Items.Where(item => item.NodeId == nodeId).ToArray();
             return items.Length == 0
-                ? "未发现当前有效资源图中的材质依赖异常。"
-                : string.Join(Environment.NewLine, items.Take(20).Select(item => $"{MaterialDiagnosticPrefix(item.Kind)}{item.Summary}：{item.Detail}")) + (items.Length > 20 ? $"{Environment.NewLine}... 另有 {items.Length - 20} 项" : string.Empty);
+                ? L.T("未发现当前有效资源图中的材质依赖异常。")
+                : string.Join(Environment.NewLine, items.Take(20).Select(item => L.F($"{MaterialDiagnosticPrefix(item.Kind)}{L.Message(item.Summary)}：{L.Message(item.Detail)}"))) + (items.Length > 20 ? L.F($"{Environment.NewLine}... 另有 {items.Length - 20} 项") : string.Empty);
         }
 
         private static string MaterialDiagnosticPrefix(ProfileMaterialDiagnosticKind kind) => kind switch
@@ -930,7 +931,7 @@ namespace HD2ModManager.ViewModels
         {
             if (summary.TargetGroups.Count == 0)
             {
-                return summary.DerivedTags.Count == 0 ? "无资产标签" : string.Join("，", summary.DerivedTags);
+                return summary.DerivedTags.Count == 0 ? L.T("无资产标签") : string.Join(L.T("，"), summary.DerivedTags);
             }
 
             var builder = new StringBuilder();
@@ -941,13 +942,13 @@ namespace HD2ModManager.ViewModels
                     builder.AppendLine();
                 }
 
-                builder.AppendLine($"{group.Category}（{group.AssetCount}）");
+                builder.AppendLine(L.F($"{group.Category}（{group.AssetCount}）"));
                 for (var i = 0; i < group.Items.Count; i++)
                 {
                     var item = group.Items[i];
                     var marker = i == group.Items.Count - 1 ? "└─" : "├─";
-                    var typeSummary = item.TypeNames.Count == 0 ? "类型未知" : string.Join("，", item.TypeNames);
-                    builder.AppendLine($"{marker} {item.DisplayName}（{item.AssetCount}，{typeSummary}）");
+                    var typeSummary = item.TypeNames.Count == 0 ? L.T("类型未知") : string.Join(L.T("，"), item.TypeNames);
+                    builder.AppendLine(L.F($"{marker} {item.DisplayName}（{item.AssetCount}，{typeSummary}）"));
                 }
             }
 
@@ -957,37 +958,37 @@ namespace HD2ModManager.ViewModels
         private string BuildCachedAssetOverrideSummary(ModNodeId nodeId)
         {
             var active = _profiles.ActiveProfile;
-            if (active == null) return "当前没有活动配置";
-            if (!active.Entries.Any(e => e.NodeId == nodeId)) return "当前 Mod 未加入活动配置";
+            if (active == null) return L.T("当前没有活动配置");
+            if (!active.Entries.Any(e => e.NodeId == nodeId)) return L.T("当前 Mod 未加入活动配置");
             var graph = _derivedState.Snapshot.ExpectedGraph;
-            if (graph is null || graph.ProfileId != active.Id || graph.ProfileRevision != active.Revision) return "预计覆盖数据正在后台更新。";
+            if (graph is null || graph.ProfileId != active.Id || graph.ProfileRevision != active.Revision) return L.T("预计覆盖数据正在后台更新。");
             var coverage = graph.Coverages.FirstOrDefault(c => c.NodeId == nodeId);
             var relatedChains = graph.AssetChains.Where(c => c.Entries.Any(e => e.NodeId == nodeId)).ToList();
             if (relatedChains.Count == 0)
             {
-                return coverage == null ? "未发现资产级覆盖" : $"未发现资产级覆盖；共 {coverage.TotalAssetKeys} 个 AssetKey";
+                return coverage == null ? L.T("未发现资产级覆盖") : L.F($"未发现资产级覆盖；共 {coverage.TotalAssetKeys} 个 AssetKey");
             }
 
             var lost = relatedChains.Count(c => c.Winner.NodeId != nodeId);
             var won = relatedChains.Count(c => c.Winner.NodeId == nodeId);
             var status = coverage is { FullyOverridden: true }
-                ? "当前 Mod 的 AssetKey 已全部被后加载 Mod 覆盖"
+                ? L.T("当前 Mod 的 AssetKey 已全部被后加载 Mod 覆盖")
                 : coverage is { PartiallyOverridden: true }
-                    ? $"当前 Mod 有 {coverage.OverriddenAssetKeys}/{coverage.TotalAssetKeys} 个 AssetKey 被覆盖"
-                    : "当前 Mod 覆盖了其他 Mod 的资产";
+                    ? L.F($"当前 Mod 有 {coverage.OverriddenAssetKeys}/{coverage.TotalAssetKeys} 个 AssetKey 被覆盖")
+                    : L.T("当前 Mod 覆盖了其他 Mod 的资产");
 
-            var lines = new List<string> { $"{status}；胜出 {won}，失效 {lost}" };
+            var lines = new List<string> { L.F($"{status}；胜出 {won}，失效 {lost}") };
             lines.AddRange(relatedChains.Take(20).Select(chain =>
             {
                 var current = chain.Entries.First(e => e.NodeId == nodeId);
-                var displayName = $"{current.Mapping.FileDisplayName}（{current.Mapping.TypeDisplayName}）";
+                var displayName = L.F($"{current.Mapping.FileDisplayName}（{current.Mapping.TypeDisplayName}）");
                 return current.IsWinner
-                    ? $"覆盖 {string.Join(" -> ", chain.Entries.Where(e => e.NodeId != nodeId).Select(e => e.ModName))}：{displayName}"
-                    : $"被 {chain.Winner.ModName} 覆盖：{displayName}";
+                    ? L.F($"覆盖 {string.Join(" -> ", chain.Entries.Where(e => e.NodeId != nodeId).Select(e => e.ModName))}：{displayName}")
+                    : L.F($"被 {chain.Winner.ModName} 覆盖：{displayName}");
             }));
             if (relatedChains.Count > 20)
             {
-                lines.Add($"... 另有 {relatedChains.Count - 20} 条覆盖关系");
+                lines.Add(L.F($"... 另有 {relatedChains.Count - 20} 条覆盖关系"));
             }
 
             return string.Join(Environment.NewLine, lines);
@@ -1017,14 +1018,14 @@ namespace HD2ModManager.ViewModels
             {
                 _materialState = await _materialPackaging.InspectAsync(node, _library.ModsRootDirectory, cancellationToken);
                 if (_disposed || cancellationToken.IsCancellationRequested) return;
-                MaterialPackagingSummary = $"需要材质 {_materialState.RequiredMaterialCount}；内嵌 {_materialState.EmbeddedMaterialCount}；外部 {_materialState.ExternalMaterialCount}；内嵌贴图 {_materialState.EmbeddedTextureCount}";
+                MaterialPackagingSummary = L.F($"需要材质 {_materialState.RequiredMaterialCount}；内嵌 {_materialState.EmbeddedMaterialCount}；外部 {_materialState.ExternalMaterialCount}；内嵌贴图 {_materialState.EmbeddedTextureCount}");
                 if (_materialState.Blockers.Count != 0) MaterialPackagingSummary += Environment.NewLine + string.Join(Environment.NewLine, _materialState.Blockers);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception exception)
             {
                 _materialState = null;
-                MaterialPackagingSummary = $"材质分析失败：{exception.Message}";
+                MaterialPackagingSummary = L.F($"材质分析失败：{L.Message(exception)}");
             }
             RunOnUiThread(() => { OnPropertyChanged(nameof(MaterialPackagingSummary)); RaiseMaterialCommandStates(); });
         }
@@ -1040,21 +1041,21 @@ namespace HD2ModManager.ViewModels
                 if (_disposed || cancellationToken.IsCancellationRequested) return;
                 var lines = new List<string>
                 {
-                    $"交付模式：{MaterialDeliveryModeName(facts.Mode)}",
-                    $"Unit {facts.UnitCount}；需要材质 {facts.RequiredMaterialCount}；内嵌 {facts.EmbeddedMaterialCount}；外部 {facts.ExternalMaterialCount}；缺失内嵌贴图 {facts.MissingEmbeddedTextureCount}"
+                    L.F($"交付模式：{MaterialDeliveryModeName(facts.Mode)}"),
+                    L.F($"Unit {facts.UnitCount}；需要材质 {facts.RequiredMaterialCount}；内嵌 {facts.EmbeddedMaterialCount}；外部 {facts.ExternalMaterialCount}；缺失内嵌贴图 {facts.MissingEmbeddedTextureCount}")
                 };
                 if (facts.Candidates.Count != 0)
                 {
-                    lines.Add("库内材质候选：" + string.Join("；", facts.Candidates.Take(3).Select(candidate => $"{candidate.Name}（覆盖 {candidate.CoveredMaterialCount}，缺贴图 {candidate.MissingTextureCount}{(candidate.IsComplete ? "，完整" : string.Empty)}）")) + (facts.Candidates.Count > 3 ? $"；另有 {facts.Candidates.Count - 3} 个" : string.Empty));
+                    lines.Add(L.T("库内材质候选：") + string.Join(L.T("；"), facts.Candidates.Take(3).Select(candidate => L.F($"{candidate.Name}（覆盖 {candidate.CoveredMaterialCount}，缺贴图 {candidate.MissingTextureCount}{(candidate.IsComplete ? L.T("，完整") : string.Empty)}）"))) + (facts.Candidates.Count > 3 ? L.F($"；另有 {facts.Candidates.Count - 3} 个") : string.Empty));
                 }
-                lines.Add($"纯材质 Mod：{(facts.IsMaterialOnly ? "是" : "否")}；可映射原版材质 {facts.GameDataMappedMaterialKeys?.Count ?? 0} 个；自身材质引用 {facts.SelfMaterialReferences?.Count ?? 0} 条");
+                lines.Add(L.F($"纯材质 Mod：{(facts.IsMaterialOnly ? L.T("是") : L.T("否"))}；可映射原版材质 {facts.GameDataMappedMaterialKeys?.Count ?? 0} 个；自身材质引用 {facts.SelfMaterialReferences?.Count ?? 0} 条"));
                 lines.AddRange(facts.Notices);
                 MaterialDeliverySummary = string.Join(Environment.NewLine, lines);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception exception)
             {
-                MaterialDeliverySummary = $"稳定材质交付事实读取失败：{exception.Message}";
+                MaterialDeliverySummary = L.F($"稳定材质交付事实读取失败：{L.Message(exception)}");
             }
             RunOnUiThread(() =>
             {
@@ -1065,14 +1066,14 @@ namespace HD2ModManager.ViewModels
 
         private static string MaterialDeliveryModeName(MaterialDeliveryMode mode) => mode switch
         {
-            MaterialDeliveryMode.NoMaterialDependencies => "无材质依赖",
-            MaterialDeliveryMode.MaterialOnly => "纯材质 Mod",
-            MaterialDeliveryMode.EmbeddedComplete => "内嵌闭包完整（整体重建）",
-            MaterialDeliveryMode.EmbeddedIncomplete => "内嵌闭包不完整",
-            MaterialDeliveryMode.ExternalResolved => "外部材质已解析（仅重建模型）",
-            MaterialDeliveryMode.ExternalUnresolved => "外部材质未解析",
-            MaterialDeliveryMode.Mixed => "内嵌与外部混用",
-            _ => "未知"
+            MaterialDeliveryMode.NoMaterialDependencies => L.T("无材质依赖"),
+            MaterialDeliveryMode.MaterialOnly => L.T("纯材质 Mod"),
+            MaterialDeliveryMode.EmbeddedComplete => L.T("内嵌闭包完整（整体重建）"),
+            MaterialDeliveryMode.EmbeddedIncomplete => L.T("内嵌闭包不完整"),
+            MaterialDeliveryMode.ExternalResolved => L.T("外部材质已解析（仅重建模型）"),
+            MaterialDeliveryMode.ExternalUnresolved => L.T("外部材质未解析"),
+            MaterialDeliveryMode.Mixed => L.T("内嵌与外部混用"),
+            _ => L.T("未知")
         };
 
         private void OpenSameKeyRebuild()
@@ -1111,7 +1112,7 @@ namespace HD2ModManager.ViewModels
             if (!await _library.ReorderDirectOptionsForHostAsync(Mod.Guid, draggedKeys, insertionIndex).ConfigureAwait(true))
                 return;
 
-            _notifications?.Show("已调整选项顺序。");
+            _notifications?.Show(L.T("已调整选项顺序。"));
             RefreshHostDecorations();
         }
 
@@ -1219,8 +1220,8 @@ namespace HD2ModManager.ViewModels
                 || !routes.HasActiveProfile)
             {
                 return isEnabledForCurrentHost
-                    ? new OptionRoutePresentation(true, "已为当前主体启用", ModListRowTone.Success, null)
-                    : new OptionRoutePresentation(false, "未为当前主体启用", ModListRowTone.Warning, null);
+                    ? new OptionRoutePresentation(true, L.T("已为当前主体启用"), ModListRowTone.Success, null)
+                    : new OptionRoutePresentation(false, L.T("未为当前主体启用"), ModListRowTone.Warning, null);
             }
 
             var otherHostNames = routes.ReachableRelations
@@ -1232,27 +1233,27 @@ namespace HD2ModManager.ViewModels
             var isReachableForCurrentHost = routes.IsRelationReachable(parsedHostId, parsedOptionId);
             if (!isEnabledForCurrentHost && otherHostNames.Length != 0)
             {
-                var names = string.Join("、", otherHostNames.Take(2));
-                if (otherHostNames.Length > 2) names += " 等";
+                var names = string.Join(L.T("、"), otherHostNames.Take(2));
+                if (otherHostNames.Length > 2) names += L.T(" 等");
                 return new OptionRoutePresentation(
                     false,
-                    "已由其他主体启用",
+                    L.T("已由其他主体启用"),
                     ModListRowTone.Accent,
-                    $"当前主体设置不影响部署：已由 {names} 决定。 ");
+                    L.F($"当前主体设置不影响部署：已由 {names} 决定。 "));
             }
 
             if (isEnabledForCurrentHost && !isReachableForCurrentHost)
             {
                 return new OptionRoutePresentation(
                     true,
-                    "已设置启用",
+                    L.T("已设置启用"),
                     ModListRowTone.Accent,
-                    "当前选定配置尚未通过该主体展开。 ");
+                    L.T("当前选定配置尚未通过该主体展开。 "));
             }
 
             return isEnabledForCurrentHost
-                ? new OptionRoutePresentation(true, "已为当前主体启用", ModListRowTone.Success, null)
-                : new OptionRoutePresentation(false, "未为当前主体启用", ModListRowTone.Warning, null);
+                ? new OptionRoutePresentation(true, L.T("已为当前主体启用"), ModListRowTone.Success, null)
+                : new OptionRoutePresentation(false, L.T("未为当前主体启用"), ModListRowTone.Warning, null);
         }
 
         private static ModCardViewModel CreateHostAttachmentCard(HostAttachmentListState state)
@@ -1323,7 +1324,7 @@ namespace HD2ModManager.ViewModels
             var sourcePatchPaths = FindBasePatchPaths(source);
             if (sourcePatchPaths.Length == 0)
             {
-                var message = "尚未进行当前 Mod 的高级分析，请先点击“模型解析”建立高级 Unit 分析缓存。";
+                var message = L.T("尚未进行当前 Mod 的高级分析，请先点击“模型解析”建立高级 Unit 分析缓存。");
                 message = "Current Mod has no usable base Patch file.";
                 _notifications?.Show(message, NotificationLevel.Info, TimeSpan.FromSeconds(10));
                 SameKeyReconstructionSummary = message;
@@ -1332,7 +1333,7 @@ namespace HD2ModManager.ViewModels
             }
             if (!await HasCurrentGameDataIndexAsync().ConfigureAwait(false))
             {
-                const string message = "请在设置页重建资产索引";
+                var message = L.T("请在设置页重建资产索引");
                 SameKeyReconstructionSummary = message;
                 OnPropertyChanged(nameof(SameKeyReconstructionSummary));
                 _notifications?.Show(message, NotificationLevel.Error, TimeSpan.FromSeconds(10));
@@ -1341,9 +1342,9 @@ namespace HD2ModManager.ViewModels
             var outputRoot = string.IsNullOrWhiteSpace(outputRootDirectory)
                 ? SettingsService.GetResolvedDefaultExportPath()
                 : outputRootDirectory;
-            var destination = Path.Combine(outputRoot, $"{SanitizeFileName(source.Metadata.Name)}+{DateTime.Now:yyyyMMdd-HHmmssfff}+SameKey重建");
+            var destination = Path.Combine(outputRoot, L.F($"{SanitizeFileName(source.Metadata.Name)}+{DateTime.Now:yyyyMMdd-HHmmssfff}+SameKey重建"));
             _sameKeyReconstructionRunning = true;
-            SameKeyReconstructionSummary = "正在读取 Payload 并生成 Same-key 重建结果…";
+            SameKeyReconstructionSummary = L.T("正在读取 Payload 并生成 Same-key 重建结果…");
             LogService.Info($"修复 patch 开始：Mod={source.Metadata.Name}，节点={source.Id.Value:N}，输出={destination}。");
             OnPropertyChanged(nameof(SameKeyReconstructionSummary));
             RaiseSameKeyReconstructionCommandState();
@@ -1353,13 +1354,13 @@ namespace HD2ModManager.ViewModels
             {
                 task = _backgroundTasks?.Enqueue(
                     BackgroundTaskKind.RepairMods,
-                    "重建 Same-key Mod",
-                    "单项修复",
-                    "Mod 详情",
-                    "重建并验证当前版本 Unit。",
+                    L.T("重建 Same-key Mod"),
+                    L.T("单项修复"),
+                    L.T("Mod 详情"),
+                    L.T("重建并验证当前版本 Unit。"),
                     canCancel: false,
                     presentation: BackgroundTaskPresentation.Foreground);
-                task?.MarkRunning("正在生成同 ID Canonical 重建计划");
+                task?.MarkRunning(L.T("正在生成同 ID Canonical 重建计划"));
                 await using var resourceMonitor = ResourceUsageMonitor.Start(operationId, "Same-key重建");
                 var uiContext = SynchronizationContext.Current
                     ?? (System.Windows.Application.Current?.Dispatcher is { } dispatcher
@@ -1375,8 +1376,8 @@ namespace HD2ModManager.ViewModels
                 if (!result.IsSuccessful)
                 {
                     task?.SetOutputArtifacts(result.OutputDirectory, result.ReportMarkdownPath);
-                    task?.MarkFailed(string.Join("；", result.Issues.Select(issue => issue.Message).Take(3)));
-                    SameKeyReconstructionSummary = $"重建失败：{string.Join("；", result.Issues.Select(issue => issue.Message).Take(3))}";
+                    task?.MarkFailed(string.Join(L.T("；"), result.Issues.Select(issue => issue.Message).Take(3)));
+                    SameKeyReconstructionSummary = L.F($"重建失败：{string.Join(L.T("；"), result.Issues.Select(issue => L.Message(issue.Message)).Take(3))}");
                     LogService.Error($"修复 patch 失败：Mod={source.Metadata.Name}，输出={destination}，问题={string.Join(" | ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"))}");
                     if (bridge is null) _notifications?.Show(SameKeyReconstructionSummary, NotificationLevel.Error, TimeSpan.FromSeconds(12));
                     return;
@@ -1384,8 +1385,8 @@ namespace HD2ModManager.ViewModels
 
                 var warningCount = result.Issues.Count(issue => issue.Severity == CoreIssueSeverity.Warning);
                 SameKeyReconstructionSummary = warningCount == 0
-                    ? $"重建完成：Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。输出：{result.OutputDirectory}"
-                    : $"重建完成，但有 {warningCount} 项 Unit 保留/兼容提醒：Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。请查看报告：{result.ReportMarkdownPath ?? result.OutputDirectory}";
+                    ? L.F($"重建完成：Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。输出：{result.OutputDirectory}")
+                    : L.F($"重建完成，但有 {warningCount} 项 Unit 保留/兼容提醒：Unit {result.OutputUnitCount}；替换 mesh {result.ReplacementMeshCount}；极小化 mesh {result.MinifiedMeshCount}。请查看报告：{result.ReportMarkdownPath ?? result.OutputDirectory}");
                 if (importToLibrary && !string.IsNullOrWhiteSpace(result.OutputDirectory))
                 {
                     await _library.ReplaceStoredFilesAsync(source.Id, result.OutputDirectory, CancellationToken.None);
@@ -1393,21 +1394,21 @@ namespace HD2ModManager.ViewModels
                 task?.SetOutputArtifacts(result.OutputDirectory, result.ReportMarkdownPath);
                 task?.MarkCompleted();
                 LogService.Info($"修复 patch 完成：Mod={source.Metadata.Name}，Unit={result.OutputUnitCount}，替换Mesh={result.ReplacementMeshCount}，极小化Mesh={result.MinifiedMeshCount}，警告={warningCount}，输出={result.OutputDirectory}。");
-                if (bridge is null) _notifications?.Show(importToLibrary ? "Same-key 重建结果已替换当前 Mod，并开始重建缓存。" : "Same-key 重建结果已写入 Output 文件夹。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+                if (bridge is null) _notifications?.Show(importToLibrary ? L.T("Same-key 重建结果已替换当前 Mod，并开始重建缓存。") : L.T("Same-key 重建结果已写入 Output 文件夹。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException)
             {
                 task?.SetOutputArtifacts(destination, Path.Combine(destination, "canonical-report.md"));
                 task?.MarkFailed(exception.Message);
-                SameKeyReconstructionSummary = $"重建失败：{exception.Message}";
+                SameKeyReconstructionSummary = L.F($"重建失败：{L.Message(exception)}");
                 LogService.Error($"修复 patch 异常：Mod={source.Metadata.Name}，输出={destination}，错误={exception}");
                 if (task is null) _notifications?.Show(SameKeyReconstructionSummary, NotificationLevel.Error, TimeSpan.FromSeconds(12));
             }
             catch (OperationCanceledException)
             {
                 task?.MarkCanceled();
-                SameKeyReconstructionSummary = "重建已取消。";
-                if (task is null) _notifications?.Show("Same-key 重建已取消。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+                SameKeyReconstructionSummary = L.T("重建已取消。");
+                if (task is null) _notifications?.Show(L.T("Same-key 重建已取消。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
             }
             finally
             {
@@ -1424,11 +1425,11 @@ namespace HD2ModManager.ViewModels
             {
 				var preparationTimer = System.Diagnostics.Stopwatch.StartNew();
                 LogService.Info($"替换护甲计划开始：Mod={source.Metadata.Name}，节点={source.Id.Value:N}。");
-                _notifications?.Show("替换护甲：正在读取 GameData 装备部件目录…", NotificationLevel.Info, TimeSpan.FromSeconds(30));
-                _notifications?.Show("替换护甲：正在读取来源 Patch 并匹配 GameData 部位目录…", NotificationLevel.Info, TimeSpan.FromSeconds(30));
+                _notifications?.Show(L.T("替换护甲：正在读取 GameData 装备部件目录…"), NotificationLevel.Info, TimeSpan.FromSeconds(30));
+                _notifications?.Show(L.T("替换护甲：正在读取来源 Patch 并匹配 GameData 部位目录…"), NotificationLevel.Info, TimeSpan.FromSeconds(30));
 				if (!await HasCurrentGameDataIndexAsync().ConfigureAwait(false))
 				{
-					const string message = "请在设置页重建资产索引";
+					var message = L.T("请在设置页重建资产索引");
                     LogService.Info($"替换护甲计划结束：Mod={source.Metadata.Name}，基础 GameData 资产索引不可用或已过期。");
                     _notifications?.Show(message, NotificationLevel.Error, TimeSpan.FromSeconds(10));
                     return;
@@ -1463,13 +1464,13 @@ namespace HD2ModManager.ViewModels
 					LogService.Info($"替换护甲来源读取诊断：{string.Join(" | ", sourceFacts.Issues.Take(6).Select(issue => $"{issue.Code}: {issue.Message}"))}");
 				if (sourcePatchPaths.Length == 0)
 				{
-					const string message = "当前 Mod 没有可读取的 Patch 主文件。";
+					var message = L.T("当前 Mod 没有可读取的 Patch 主文件。");
 					_notifications?.Show(message, NotificationLevel.Info, TimeSpan.FromSeconds(10));
 					return;
 				}
 				if (allCandidates.Count == 0)
 				{
-					const string message = "请在设置页重建 Unit 部位";
+					var message = L.T("请在设置页重建 Unit 部位");
 					LogService.Info($"替换护甲计划结束：Mod={source.Metadata.Name}，GameData 护甲 Unit 部位目录为空。");
 					_notifications?.Show(message, NotificationLevel.Error, TimeSpan.FromSeconds(10));
 					return;
@@ -1477,13 +1478,13 @@ namespace HD2ModManager.ViewModels
                 if (sourceFacts.SourceUnitKeys.Count == 0)
                 {
                     LogService.Info($"替换护甲计划结束：Mod={source.Metadata.Name}，Patch 里没有 Unit。");
-                    _notifications?.Show("当前 Mod 的 Patch 里没有 Unit：可能没有替换任何装备模型。", NotificationLevel.Info, TimeSpan.FromSeconds(10));
+                    _notifications?.Show(L.T("当前 Mod 的 Patch 里没有 Unit：可能没有替换任何装备模型。"), NotificationLevel.Info, TimeSpan.FromSeconds(10));
                     return;
                 }
                 if (sourcePatchPaths.Length != 1)
                 {
                     LogService.Info($"替换护甲计划结束：Mod={source.Metadata.Name}，Patch组数={sourcePatchPaths.Length}，当前流程要求一个 Patch 主文件组。");
-                    _notifications?.Show("跨护甲验证候选目前仅支持源 Mod 含一个 Patch 主文件组。", NotificationLevel.Info, TimeSpan.FromSeconds(10));
+                    _notifications?.Show(L.T("跨护甲验证候选目前仅支持源 Mod 含一个 Patch 主文件组。"), NotificationLevel.Info, TimeSpan.FromSeconds(10));
                     return;
                 }
                 var browser = CoreServices.CreateGameDataArchiveBrowserService(_paths, _derivedState.InformationCenter);
@@ -1512,12 +1513,12 @@ namespace HD2ModManager.ViewModels
 					sourceScan: sourceScan)).ConfigureAwait(false);
 				preparationTimer.Stop();
                 LogService.Info($"替换护甲计划已打开：Mod={source.Metadata.Name}，来源Unit={sourceFacts.SourceUnitKeys.Count}，目标候选={allCandidates.Count}，源Patch={sourcePatchPaths[0]}，打开耗时={preparationTimer.ElapsedMilliseconds}ms（网格解析在页面内后台进行）。");
-                _notifications?.Show("替换护甲：映射计划已打开，正在后台计算来源可见部件。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+                _notifications?.Show(L.T("替换护甲：映射计划已打开，正在后台计算来源可见部件。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
             {
                 LogService.Error($"替换护甲计划异常：Mod={source.Metadata.Name}，错误={exception}");
-                RunOnUiThread(() => _notifications?.Show($"读取跨护甲计划失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(12)));
+                RunOnUiThread(() => _notifications?.Show(L.F($"读取跨护甲计划失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(12)));
             }
         }
 
@@ -1615,7 +1616,7 @@ namespace HD2ModManager.ViewModels
             if (Mod == null) return;
             if (Mod.IsDecoration || Mod.IsOption)
             {
-                _notifications?.Show(Mod.IsDecoration ? "装饰 Mod 不能加入配置；请在目标主 Mod 中启用它。" : "选项 Mod 不能加入配置；请在目标主 Mod 中启用它。", NotificationLevel.Info);
+                _notifications?.Show(Mod.IsDecoration ? L.T("装饰 Mod 不能加入配置；请在目标主 Mod 中启用它。") : L.T("选项 Mod 不能加入配置；请在目标主 Mod 中启用它。"), NotificationLevel.Info);
                 return;
             }
             if (System.Windows.Application.Current?.MainWindow?.DataContext is ShellViewModel shell)
@@ -1641,21 +1642,21 @@ namespace HD2ModManager.ViewModels
             ToggleHelmetToArmorMergeCommand.RaiseCanExecuteChanged();
             var task = _backgroundTasks?.Enqueue(
                 BackgroundTaskKind.Other,
-                enable ? "临时将头盔合并到盔甲" : "取消头盔合并",
+                enable ? L.T("临时将头盔合并到盔甲") : L.T("取消头盔合并"),
                 Mod.Name,
-                origin: "Mod 详情",
-                userVisibleReason: enable ? "生成并启用当前 Mod 的头盔合并 Overwrite。" : "移除头盔合并状态并恢复当前 Mod 的原始/装饰 Overwrite。",
+                origin: L.T("Mod 详情"),
+                userVisibleReason: enable ? L.T("生成并启用当前 Mod 的头盔合并 Overwrite。") : L.T("移除头盔合并状态并恢复当前 Mod 的原始/装饰 Overwrite。"),
                 canCancel: true,
                 presentation: BackgroundTaskPresentation.Foreground);
             await using var resourceMonitor = ResourceUsageMonitor.Start(
                 Guid.NewGuid(),
-                enable ? "临时头盔合并" : "取消临时头盔合并");
+                enable ? L.T("临时头盔合并") : L.T("取消临时头盔合并"));
             try
             {
-                task?.MarkRunning(enable ? "正在合并" : "正在恢复");
+                task?.MarkRunning(enable ? L.T("正在合并") : L.T("正在恢复"));
                 var progress = task is null ? null : new Progress<HelmetToArmorMergeProgress>(value =>
                 {
-                    task.UpdateStage(value.Total > 0 ? $"{value.Stage}（{value.Completed}/{value.Total}）" : value.Stage);
+                    task.UpdateStage(value.Total > 0 ? L.F($"{value.Stage}（{value.Completed}/{value.Total}）") : value.Stage);
                     task.UpdateProgress(value.Fraction);
                 });
                 var result = await _library.SetHelmetToArmorMergedAsync(
@@ -1666,19 +1667,19 @@ namespace HD2ModManager.ViewModels
                 task?.MarkCompleted();
                 Refresh();
                 _notifications?.Show(enable
-                    ? $"已临时将头盔合并到盔甲：胸部 Unit {result.MergedArmorUnitCount}，隐藏头盔 {result.HiddenHelmetUnitCount}。"
-                    : "已取消将头盔合并到盔甲。", NotificationLevel.Info, TimeSpan.FromSeconds(10));
+                    ? L.F($"已临时将头盔合并到盔甲：胸部 Unit {result.MergedArmorUnitCount}，隐藏头盔 {result.HiddenHelmetUnitCount}。")
+                    : L.T("已取消将头盔合并到盔甲。"), NotificationLevel.Info, TimeSpan.FromSeconds(10));
             }
             catch (OperationCanceledException)
             {
                 task?.MarkCanceled();
-                _notifications?.Show("头盔合并操作已取消。", NotificationLevel.Info);
+                _notifications?.Show(L.T("头盔合并操作已取消。"), NotificationLevel.Info);
             }
             catch (Exception exception)
             {
                 task?.MarkFailed(exception.Message);
                 LogService.Error($"头盔合并操作失败：Mod={Mod.Guid}，启用={enable}，异常={exception}");
-                _notifications?.Show($"头盔合并操作失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(12));
+                _notifications?.Show(L.F($"头盔合并操作失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(12));
             }
             finally
             {
@@ -1698,7 +1699,7 @@ namespace HD2ModManager.ViewModels
             var targets = ModDeletionConfirmation.ConfirmTargets(
                 _library,
                 [Mod.Guid],
-                $"确定删除 Mod“{name}”？\n这会同时删除库中的已存储文件。");
+                L.F($"确定删除 Mod“{name}”？\n这会同时删除库中的已存储文件。"));
             if (targets is null) return;
             // DeleteCommand 是 AsyncRelayCommand，它是 async void 且不吞异常（见 RelayCommand.cs），
             // 这里不接住的话异常会直接逸出到 Dispatcher，用户看到的就是"按钮点了没反应"。
@@ -1710,7 +1711,7 @@ namespace HD2ModManager.ViewModels
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                _notifications?.Show($"删除失败：{exception.Message}", NotificationLevel.Error);
+                _notifications?.Show(L.F($"删除失败：{L.Message(exception)}"), NotificationLevel.Error);
                 return;
             }
             _notifications?.Show(
@@ -1725,16 +1726,16 @@ namespace HD2ModManager.ViewModels
 
         private string BuildProfileStatus()
         {
-            if (Mod == null) return "未找到 Mod";
+            if (Mod == null) return L.T("未找到 Mod");
             var active = _profiles.ActiveProfile;
-            if (active == null) return "当前没有活动配置";
-            if (!TryParseNodeId(Mod.Guid, out var nodeId)) return "无法识别 Mod ID";
+            if (active == null) return L.T("当前没有活动配置");
+            if (!TryParseNodeId(Mod.Guid, out var nodeId)) return L.T("无法识别 Mod ID");
             var directEntry = active.Entries.FirstOrDefault(e => e.NodeId == nodeId);
             if (directEntry is not null)
             {
                 return Mod.IsLogicalContainer
-                    ? $"已作为结构锚点加入活动配置：{active.Name}"
-                    : $"已启用在活动配置：{active.Name}，顺序 {directEntry.LoadOrder + 1}";
+                    ? L.F($"已作为结构锚点加入活动配置：{active.Name}")
+                    : L.F($"已启用在活动配置：{active.Name}，顺序 {directEntry.LoadOrder + 1}");
             }
 
             if (Mod.IsOption)
@@ -1750,22 +1751,22 @@ namespace HD2ModManager.ViewModels
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .Take(2)
                         .ToArray();
-                    var source = routeNames.Length == 0 ? "其父级" : string.Join("、", routeNames);
-                    return $"已由 {source} 展开到活动配置：{active.Name}，实际顺序 {effectiveEntry.LoadOrder + 1}";
+                    var source = routeNames.Length == 0 ? L.T("其父级") : string.Join(L.T("、"), routeNames);
+                    return L.F($"已由 {source} 展开到活动配置：{active.Name}，实际顺序 {effectiveEntry.LoadOrder + 1}");
                 }
             }
 
-            return $"未加入活动配置：{active.Name}";
+            return L.F($"未加入活动配置：{active.Name}");
         }
 
         private string BuildFileIntegritySummary()
         {
-            if (Mod == null) return "未找到 Mod";
+            if (Mod == null) return L.T("未找到 Mod");
             var derived = _library.GetDerivedData(Mod.Guid);
             var modDirectory = derived?.AbsoluteDirectory ?? _library.ResolveAbsolutePath(Mod.SourcePath);
-            if (string.IsNullOrWhiteSpace(modDirectory) || !System.IO.Directory.Exists(modDirectory)) return "目录不存在";
+            if (string.IsNullOrWhiteSpace(modDirectory) || !System.IO.Directory.Exists(modDirectory)) return L.T("目录不存在");
             var patchFiles = derived?.PatchFiles ?? Array.Empty<IndexedPatchFile>();
-            if (patchFiles.Count == 0) return "没有 patch 文件组";
+            if (patchFiles.Count == 0) return L.T("没有 patch 文件组");
 
             var lines = new List<string>();
             foreach (var group in patchFiles.Where(f => f.SidecarKind == PatchSidecarKind.Base).OrderBy(f => f.ArchiveHex16, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.NormalizedOrder))
@@ -1774,21 +1775,21 @@ namespace HD2ModManager.ViewModels
                 var baseExists = System.IO.File.Exists(System.IO.Path.Combine(modDirectory, baseName));
                 var streamExists = System.IO.File.Exists(System.IO.Path.Combine(modDirectory, baseName + ".stream"));
                 var gpuExists = System.IO.File.Exists(System.IO.Path.Combine(modDirectory, baseName + ".gpu_resources"));
-                lines.Add($"{baseName}：{(baseExists ? "主体存在" : "缺少主体")}，stream {(streamExists ? "存在" : "无")}，gpu_resources {(gpuExists ? "存在" : "无")}");
+                lines.Add(L.F($"{baseName}：{(baseExists ? L.T("主体存在") : L.T("缺少主体"))}，stream {(streamExists ? L.T("存在") : L.T("无"))}，gpu_resources {(gpuExists ? L.T("存在") : L.T("无"))}"));
             }
             return string.Join(Environment.NewLine, lines);
         }
 
         private string BuildConflictSummary()
         {
-            if (Mod == null) return "未找到 Mod";
+            if (Mod == null) return L.T("未找到 Mod");
             var active = _profiles.ActiveProfile;
-            if (active == null) return "当前没有活动配置，无法检测冲突";
-            if (!TryParseNodeId(Mod.Guid, out var nodeId)) return "无法识别 Mod ID";
+            if (active == null) return L.T("当前没有活动配置，无法检测冲突");
+            if (!TryParseNodeId(Mod.Guid, out var nodeId)) return L.T("无法识别 Mod ID");
             var graph = _derivedState.Snapshot.ExpectedGraph;
-            if (graph is null || graph.ProfileId != active.Id || graph.ProfileRevision != active.Revision) return "冲突数据正在后台更新。";
+            if (graph is null || graph.ProfileId != active.Id || graph.ProfileRevision != active.Revision) return L.T("冲突数据正在后台更新。");
             var overlaps = graph.ArchiveOverlaps.Where(overlap => overlap.NodeIds.Contains(nodeId)).ToList();
-            return overlaps.Count == 0 ? "未发现与当前配置的潜在重叠" : $"与 {overlaps.Sum(overlap => overlap.NodeIds.Count - 1)} 个 Mod 存在 {overlaps.Count} 个 archive 级潜在重叠";
+            return overlaps.Count == 0 ? L.T("未发现与当前配置的潜在重叠") : L.F($"与 {overlaps.Sum(overlap => overlap.NodeIds.Count - 1)} 个 Mod 存在 {overlaps.Count} 个 archive 级潜在重叠");
         }
 
         private static bool TryParseNodeId(string value, out ModNodeId nodeId)
@@ -1855,7 +1856,7 @@ namespace HD2ModManager.ViewModels
             string? activationSummary = null)
         {
             var decorationStatus = activationSummary
-                ?? (isEnabled ? "已为当前 Mod 启用。" : "未为当前 Mod 启用。");
+                ?? (isEnabled ? L.T("已为当前 Mod 启用。") : L.T("未为当前 Mod 启用。"));
             var assetSummary = ModCardViewModel.AppendDirectOptionSummary(
                 ModCardViewModel.BuildAssetSummaryText(mod, null),
                 directOptionCount);
@@ -1864,11 +1865,11 @@ namespace HD2ModManager.ViewModels
                 assetSummary,
                 null,
                 null,
-                activationLabel ?? (isEnabled ? "已为当前主体启用" : "未为当前主体启用"),
+                activationLabel ?? (isEnabled ? L.T("已为当前主体启用") : L.T("未为当前主体启用")),
                 activationLabel is null
                     ? (isEnabled ? ModListRowTone.Success : ModListRowTone.Warning)
                     : activationTone,
-                mod.IsOption && optionOrder.HasValue ? $"选项顺序 {optionOrder.Value + 1}" : null,
+                mod.IsOption && optionOrder.HasValue ? L.F($"选项顺序 {optionOrder.Value + 1}") : null,
                 ModListRowTone.Accent);
             var contentVersion = string.Join('\u001f',
                 mod.Guid,

@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Net.Sockets;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -9,7 +10,7 @@ namespace HD2ModManager.Services.Ias;
 /// </summary>
 public static class IasDownloadFailure
 {
-    public const string Hint = "可能是当前下载来源连不上。请到「设置 → 程序更新 → 下载来源」换一个来源（例如镜像），再重试。";
+    public static string Hint => L.T("可能是当前下载来源连不上。请到「设置 → 程序更新 → 下载来源」换一个来源（例如镜像），再重试。");
 
     public static bool Is(Exception? error)
     {

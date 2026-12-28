@@ -1,5 +1,6 @@
 using HD2ModCore.Application;
 using HD2ModManager.Models;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services;
 
@@ -10,8 +11,9 @@ public static class ModDeletionConfirmation
         ModLibraryService library,
         IEnumerable<string> requestedIds,
         string primaryPrompt,
-        string primaryTitle = "删除 Mod")
+        string? primaryTitle = null)
     {
+        primaryTitle ??= L.T("删除 Mod");
         ArgumentNullException.ThrowIfNull(library);
         var targets = requestedIds
             .Where(id => !string.IsNullOrWhiteSpace(id) && library.Get(id) is not null)
@@ -37,8 +39,8 @@ public static class ModDeletionConfirmation
         if (attachedOptions.Length == 0) return targets;
 
         var related = HD2ModManager.Views.AppDialog.Show(
-            $"所选主体关联了 {attachedOptions.Length} 个未选中的选项。\n\n是否同时删除这些选项？\n选择“否”将仅删除原先选中的 Mod。",
-            "删除关联选项",
+            L.F($"所选主体关联了 {attachedOptions.Length} 个未选中的选项。\n\n是否同时删除这些选项？\n选择“否”将仅删除原先选中的 Mod。"),
+            L.T("删除关联选项"),
             System.Windows.MessageBoxButton.YesNo,
             System.Windows.MessageBoxImage.Warning);
             if (related == System.Windows.MessageBoxResult.Yes)
@@ -73,9 +75,9 @@ public static class ModDeletionConfirmation
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             if (hostNames.Length == 0) continue;
-            var shown = string.Join("、", hostNames.Take(3));
-            var rest = hostNames.Length > 3 ? $" 等 {hostNames.Length} 个主体" : string.Empty;
-            notes.Add($"“{option.Name}”仍被 {shown}{rest} 引用，删除后它们会失去这个选项（主体本身保留）。");
+            var shown = string.Join(L.T("、"), hostNames.Take(3));
+            var rest = hostNames.Length > 3 ? L.F($" 等 {hostNames.Length} 个主体") : string.Empty;
+            notes.Add(L.F($"“{option.Name}”仍被 {shown}{rest} 引用，删除后它们会失去这个选项（主体本身保留）。"));
         }
 
         return notes.Count == 0 ? string.Empty : "\n\n" + string.Join("\n", notes);

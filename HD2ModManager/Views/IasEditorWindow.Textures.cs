@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -71,11 +72,11 @@ internal sealed partial class IasEditorWindow
                 if (rows[i].Model.Material != focus && rows[i].Model.Material != heatMaterial)
                     RestoreTexture(i);
             label.Text = enabled
-                ? $"已加载 {next.Count} 组底色 · 固定曝光预览，不含游戏灯光和泛光。"
-                : "素模预览 · 不影响保存";
+                ? L.F($"已加载 {next.Count} 组底色 · 固定曝光预览，不含游戏灯光和泛光。")
+                : L.T("素模预览 · 不影响保存");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception ex) { label.Text = $"底色预览失败。{ex.Message}"; }
+        catch (Exception ex) { label.Text = L.F($"底色预览失败。{L.Message(ex)}"); }
         finally { if (repaint == request) repaint = null; }
     }
 }

@@ -32,7 +32,7 @@ if (-not $NoLaunch -and (Get-Process -Name 'HD2ModManager' -ErrorAction Silently
 }
 
 $excludeDir = '(?i)\\(bin|obj|\.[^\\]+|outputs|docs|artifacts|node_modules|publish)(\\|$)'
-$watchFile  = '(?i)\.(cs|xaml|csproj|props|targets|resx)$'
+$watchFile  = '(?i)(\.(cs|xaml|csproj|props|targets|resx)|\\Localization\\(messages\.)?en\.json)$'
 
 # Hash every watched source file (pruning excluded directories) -> 'path' = 'sha1'.
 function Get-Snapshot {
@@ -73,6 +73,13 @@ function Stop-App {
         if (-not $script:app.WaitForExit(4000)) { $script:app.Kill(); $script:app.WaitForExit() }
     }
     $script:app = $null
+    # An in-app restart (language or library switch) replaces our process with one we did not launch.
+    # It is still this checkout's exe and locks the build output, so stop it as well. Other installs are untouched.
+    foreach ($other in Get-Process -Name 'HD2ModManager' -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) {
+        Write-Host "[$(Get-Date -Format HH:mm:ss)] stopping restarted app (PID $($other.Id))"
+        $null = $other.CloseMainWindow()
+        if (-not $other.WaitForExit(4000)) { $other.Kill(); $other.WaitForExit() }
+    }
 }
 
 function Build-And-Start {
@@ -101,7 +108,7 @@ if (-not $created) {
 
 $action = {
     $path = $Event.SourceEventArgs.FullPath
-    if ($path -match '\.(cs|xaml|csproj|props|targets|resx)$' -and
+    if ($path -match '(?i)(\.(cs|xaml|csproj|props|targets|resx)|\\Localization\\(messages\.)?en\.json)$' -and
         $path -notmatch '(?i)\\(bin|obj|\.[^\\]+|outputs|docs|artifacts|node_modules|publish)\\' -and
         $path -notmatch '\.Tests\\') {
         $s = $Event.MessageData

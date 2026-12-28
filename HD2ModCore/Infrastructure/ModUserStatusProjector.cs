@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -50,15 +51,15 @@ public static class ModUserStatusProjector
 						.ToArray()
 					: Array.Empty<string>();
 				var allMaterialsMissing = diagnosticsAreCurrent
-					&& nodeDiagnostics.Any(item => item.Kind == ProfileMaterialDiagnosticKind.MissingMaterial && item.Summary == "无可用材质");
+					&& nodeDiagnostics.Any(item => item.AllMaterialsMissing);
 				statuses[node.Id] = allMaterialsMissing
-					? new ModUserStatus(node.Id, ModUserStatusKind.MissingMaterial, "缺材质", "没有任何可用材质。", inSelected, true, coveredBy)
+					? new ModUserStatus(node.Id, ModUserStatusKind.MissingMaterial, L.T("缺材质"), L.T("没有任何可用材质。"), inSelected, true, coveredBy)
 					: coverage?.OverriddenAssetKeys > 0
-						? new ModUserStatus(node.Id, ModUserStatusKind.Overridden, "被覆盖", FormatCoverageSummary(coverage, coveredBy), inSelected, true, coveredBy)
-						: new ModUserStatus(node.Id, ModUserStatusKind.Enabled, "已启用", "已加入活动配置。", inSelected, true);
+						? new ModUserStatus(node.Id, ModUserStatusKind.Overridden, L.T("被覆盖"), FormatCoverageSummary(coverage, coveredBy), inSelected, true, coveredBy)
+						: new ModUserStatus(node.Id, ModUserStatusKind.Enabled, L.T("已启用"), L.T("已加入活动配置。"), inSelected, true);
 				continue;
 			}
-			statuses[node.Id] = new ModUserStatus(node.Id, ModUserStatusKind.Stored, "仅存储", "尚未启用。", inSelected, false);
+			statuses[node.Id] = new ModUserStatus(node.Id, ModUserStatusKind.Stored, L.T("仅存储"), L.T("尚未启用。"), inSelected, false);
 		}
 		return statuses;
 	}
@@ -66,9 +67,9 @@ public static class ModUserStatusProjector
 	private static string FormatCoverageSummary(ProfileModCoverage coverage, IReadOnlyList<string> coveredBy)
 	{
 		var names = coveredBy.Take(2).ToArray();
-		var owner = names.Length == 0 ? "后加载 Mod" : string.Join("、", names) + (coveredBy.Count > names.Length ? " 等" : string.Empty);
+		var owner = names.Length == 0 ? L.T("后加载 Mod") : string.Join(L.T("、"), names) + (coveredBy.Count > names.Length ? L.T(" 等") : string.Empty);
 		return coverage.FullyOverridden
-			? $"全部资产已被 {owner} 覆盖。"
-			: $"{coverage.OverriddenAssetKeys}/{coverage.TotalAssetKeys} 个资产被 {owner} 覆盖。";
+			? L.F($"全部资产已被 {owner} 覆盖。")
+			: L.F($"{coverage.OverriddenAssetKeys}/{coverage.TotalAssetKeys} 个资产被 {owner} 覆盖。");
 	}
 }

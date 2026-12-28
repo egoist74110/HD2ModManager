@@ -1,3 +1,5 @@
+using HD2ModCore.Localization;
+
 namespace HD2ModCore.Domain;
 
 /// <summary>
@@ -45,20 +47,20 @@ public static class PhysicsModes
 
 	public static string DisplayName(this PhysicsMode mode) => mode switch
 	{
-		PhysicsMode.ExclusiveLuaEntry => "独占 boot",
-		PhysicsMode.ExternalLuaEntry => "外置加载器兼容",
-		PhysicsMode.Off => "关闭",
+		PhysicsMode.ExclusiveLuaEntry => L.T("独占 boot"),
+		PhysicsMode.ExternalLuaEntry => L.T("外置加载器兼容"),
+		PhysicsMode.Off => L.T("关闭", "off"),
 		_ => mode.ToString(),
 	};
 
 	public static string Description(this PhysicsMode mode) => mode switch
 	{
 		PhysicsMode.ExclusiveLuaEntry =>
-			"物理运行时合并进管理器自己的启动补丁，由游戏自身的 Lua VM 加载，不需要第三方加载器。",
+			L.T("物理运行时合并进管理器自己的启动补丁，由游戏自身的 Lua VM 加载，不需要第三方加载器。"),
 		PhysicsMode.ExternalLuaEntry =>
-			"部署时自动把物理运行时作为独立补丁投放，交给外置 Lua 加载器（如 MDL3）加载，不用再手动加包。管理器不占用 boot 入口。",
+			L.T("部署时自动把物理运行时作为独立补丁投放，交给外置 Lua 加载器（如 MDL3）加载，不用再手动加包。管理器不占用 boot 入口。"),
 		PhysicsMode.Off =>
-			"不投放任何物理 Lua，护甲的头发/裙摆保持静态。",
+			L.T("不投放任何物理 Lua，护甲的头发/裙摆保持静态。"),
 		_ => string.Empty,
 	};
 

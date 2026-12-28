@@ -12,6 +12,7 @@ using HD2ModCore.Decoration;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModManager.Models;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -342,7 +343,7 @@ namespace HD2ModManager.Services
         public OptionActivationSummary GetOptionActivationSummary(string optionId)
         {
             var option = Get(optionId);
-            if (option?.IsOption != true) return new OptionActivationSummary(0, 0, false, "尚未启用。");
+            if (option?.IsOption != true) return new OptionActivationSummary(0, 0, false, L.T("尚未启用。"));
 
             var eligibleHosts = All()
                 .Where(IsOptionHost)
@@ -359,12 +360,12 @@ namespace HD2ModManager.Services
                 available.Length,
                 available.Length != 0 && enabled == available.Length,
                 available.Length == 0
-                    ? "无可用主体。"
+                    ? L.T("无可用主体。")
                     : enabled == 0
-                        ? "尚未启用。"
+                        ? L.T("尚未启用。")
                         : enabled == available.Length
-                            ? $"为 {enabled} 个主体启用了。"
-                            : $"为 {enabled}/{available.Length} 个主体启用了。");
+                            ? L.F($"为 {enabled} 个主体启用了。")
+                            : L.F($"为 {enabled}/{available.Length} 个主体启用了。"));
         }
 
         /// <summary>
@@ -386,7 +387,7 @@ namespace HD2ModManager.Services
         public async Task<string> ToggleOptionForHostAsync(string optionId, string hostId, CancellationToken cancellationToken = default)
         {
             var option = Get(optionId);
-            if (option?.IsOption != true || !option.HostModGuids.Any(host => SameModGuid(host, hostId))) return "当前主体不支持该选项。";
+            if (option?.IsOption != true || !option.HostModGuids.Any(host => SameModGuid(host, hostId))) return L.T("当前主体不支持该选项。");
             var storedHost = option.HostModGuids.First(host => SameModGuid(host, hostId));
             var enabled = !IsOptionEnabledForHost(optionId, storedHost);
             using var diagnostic = BeginOptionChange(optionId, cancellationToken);
@@ -394,17 +395,17 @@ namespace HD2ModManager.Services
             diagnostic.Finish(DiagnosticResult.Completed, enabled ? "Enabled" : "Disabled", count: 1);
             SnapshotChanged?.Invoke(this, EventArgs.Empty);
             OptionActivationChanged?.Invoke(this, EventArgs.Empty);
-            return enabled ? "已为当前主体启用选项。" : "已为当前主体禁用选项。";
+            return enabled ? L.T("已为当前主体启用选项。") : L.T("已为当前主体禁用选项。");
         }
 
         public async Task<string> ToggleOptionForAllAvailableHostsAsync(string optionId, CancellationToken cancellationToken = default)
         {
             var option = Get(optionId);
-            if (option?.IsOption != true) return "当前不是选项 Mod。";
+            if (option?.IsOption != true) return L.T("当前不是选项 Mod。");
             var available = option.HostModGuids
                 .Where(host => All().Any(mod => IsOptionHost(mod) && SameModGuid(mod.Guid, host)))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (available.Count == 0) return "无可用主体。";
+            if (available.Count == 0) return L.T("无可用主体。");
             var enabled = _optionActivations.GetEnabledHosts(optionId);
             var enable = !available.All(enabled.Contains);
             using var diagnostic = BeginOptionChange(optionId, cancellationToken);
@@ -412,21 +413,21 @@ namespace HD2ModManager.Services
             diagnostic.Finish(DiagnosticResult.Completed, enable ? "Enabled" : "Disabled", count: available.Count);
             SnapshotChanged?.Invoke(this, EventArgs.Empty);
             OptionActivationChanged?.Invoke(this, EventArgs.Empty);
-            return enable ? $"为 {available.Count} 个 Mod 启用了。" : "已对全部主体禁用。";
+            return enable ? L.F($"为 {available.Count} 个 Mod 启用了。") : L.T("已对全部主体禁用。");
         }
 
         public async Task<string> SetOptionEnabledForAllAvailableHostsAsync(string optionId, bool enabled, CancellationToken cancellationToken = default)
         {
             var option = Get(optionId);
-            if (option?.IsOption != true) return "当前不是选项 Mod。";
+            if (option?.IsOption != true) return L.T("当前不是选项 Mod。");
             var available = option.HostModGuids.Where(host => All().Any(mod => IsOptionHost(mod) && SameModGuid(mod.Guid, host))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (available.Count == 0) return "无可用主体。";
+            if (available.Count == 0) return L.T("无可用主体。");
             using var diagnostic = BeginOptionChange(optionId, cancellationToken);
             await _optionActivations.SetEnabledForHostsAsync(optionId, available, enabled, cancellationToken).ConfigureAwait(false);
             diagnostic.Finish(DiagnosticResult.Completed, enabled ? "Enabled" : "Disabled", count: available.Count);
             SnapshotChanged?.Invoke(this, EventArgs.Empty);
             OptionActivationChanged?.Invoke(this, EventArgs.Empty);
-            return enabled ? $"为 {available.Count} 个 Mod 启用了。" : "已对全部主体禁用。";
+            return enabled ? L.F($"为 {available.Count} 个 Mod 启用了。") : L.T("已对全部主体禁用。");
         }
 
         private static DiagnosticOperations.Operation BeginOptionChange(string optionId, CancellationToken cancellationToken)
@@ -584,10 +585,10 @@ namespace HD2ModManager.Services
                     .Cleanup(result.Snapshot, _paths.ModsDirectory, cancellationToken);
                 if (residualCleanup.RemovedCount > 0)
                 {
-                    var detail = string.Join("；", residualCleanup.Removals.Take(10).Select(removal =>
+                    var detail = string.Join(L.T("；"), residualCleanup.Removals.Take(10).Select(removal =>
                         removal.FileNames.Count == 0
                             ? removal.RelativePath
-                            : $"{removal.RelativePath}（{string.Join(", ", removal.FileNames.Take(5))}）"));
+                            : L.F($"{removal.RelativePath}（{string.Join(", ", removal.FileNames.Take(5))}）")));
                     LogService.Info($"模组库残留清理：已删除 {residualCleanup.RemovedCount} 个无 Patch、无有效外部资源且未被库引用的残留目录。{detail}");
                 }
                 foreach (var failure in residualCleanup.Failures)
@@ -627,7 +628,7 @@ namespace HD2ModManager.Services
                 if (!Directory.Exists(directory)) continue;
                 ModNodeStorageProtocol.SynchronizeNodeMetadata(directory, addedNode, cancellationToken);
             }
-            await CoreServices.CreateModLibraryStore(_paths).SaveAsync(_snapshot, cancellationToken).ConfigureAwait(false);
+            await CoreServices.CreateModLibraryStore(_paths).SaveNodesOnlyAsync(_snapshot, cancellationToken).ConfigureAwait(false);
 			foreach (var nodeId in result.ChangedNodeIds.Concat(result.MissingNodeIds))
 				await InvalidateContentNodeAsync(nodeId, cancellationToken).ConfigureAwait(false);
             RebuildIndex(buildDerivedData: false);
@@ -887,13 +888,14 @@ namespace HD2ModManager.Services
             return issues;
         }
 
+        // 只写 Mod 清单：这里的快照不跟随配置改动，整份保存会用旧配置覆盖 profiles.json。
         public void Save()
         {
             _libraryMutationGate.Wait();
             try
             {
             var store = CoreServices.CreateModLibraryStore(_paths);
-            store.SaveAsync(_snapshot).AsTask().GetAwaiter().GetResult();
+            store.SaveNodesOnlyAsync(_snapshot).AsTask().GetAwaiter().GetResult();
             Interlocked.Increment(ref _stateVersion);
             RebuildIndex(buildDerivedData: false);
             SnapshotChanged?.Invoke(this, EventArgs.Empty);
@@ -906,7 +908,7 @@ namespace HD2ModManager.Services
             await _libraryMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await CoreServices.CreateModLibraryStore(_paths).SaveAsync(_snapshot, cancellationToken).ConfigureAwait(false);
+                await CoreServices.CreateModLibraryStore(_paths).SaveNodesOnlyAsync(_snapshot, cancellationToken).ConfigureAwait(false);
                 Interlocked.Increment(ref _stateVersion);
                 RebuildIndex(buildDerivedData: false);
                 SnapshotChanged?.Invoke(this, EventArgs.Empty);
@@ -970,27 +972,27 @@ namespace HD2ModManager.Services
         {
             ArgumentNullException.ThrowIfNull(result);
             var messages = new List<string>();
-            if (result.RemovedNodeIds.Count > 0) messages.Add($"已从模组库移除 {result.RemovedNodeIds.Count} 个 Mod。");
+            if (result.RemovedNodeIds.Count > 0) messages.Add(L.F($"已从模组库移除 {result.RemovedNodeIds.Count} 个 Mod。"));
             if (result.PendingRestartCount > 0)
             {
                 // 这一条以前只说"已登记为系统重启后清理"，用户看不出文件夹其实还在原地。
                 // 目录被占用时库节点已经移除，但物理目录会留到重启，必须说清楚。
                 var names = JoinNames(result, ModStorageDeletionState.PendingRestart);
-                messages.Add($"{result.PendingRestartCount} 个目录当时被占用，仍留在模组库目录里（{names}），已登记为系统重启后清理；重启前它们会继续占用磁盘。");
+                messages.Add(L.F($"{result.PendingRestartCount} 个目录当时被占用，仍留在模组库目录里（{names}），已登记为系统重启后清理；重启前它们会继续占用磁盘。"));
             }
             if (result.PendingCleanupCount > 0)
             {
                 var names = JoinNames(result, ModStorageDeletionState.PendingCleanup);
-                messages.Add($"{result.PendingCleanupCount} 个目录已移入受管理回收区但未能立即删除（{names}），将在后续启动继续清理。");
+                messages.Add(L.F($"{result.PendingCleanupCount} 个目录已移入受管理回收区但未能立即删除（{names}），将在后续启动继续清理。"));
             }
             if (result.HasFailures)
             {
                 var details = result.Failures
                     .Take(2)
-                    .Select(item => $"{Path.GetFileName(item.RelativePath)}：{item.Detail ?? "无法删除"}");
-                messages.Add($"{result.FailedNodeIds.Count} 个 Mod 未删除：{string.Join("；", details)}");
+                    .Select(item => L.F($"{Path.GetFileName(item.RelativePath)}：{L.Message(item.Detail ?? L.T("无法删除"))}"));
+                messages.Add(L.F($"{result.FailedNodeIds.Count} 个 Mod 未删除：{string.Join(L.T("；"), details)}"));
             }
-            return messages.Count == 0 ? "没有找到可删除的 Mod。" : string.Join(" ", messages);
+            return messages.Count == 0 ? L.T("没有找到可删除的 Mod。") : string.Join(" ", messages);
         }
 
         private static string JoinNames(ModLibraryDeletionResult result, ModStorageDeletionState state)
@@ -1001,7 +1003,7 @@ namespace HD2ModManager.Services
                 .Where(name => !string.IsNullOrEmpty(name))
                 .Take(3)
                 .ToArray();
-            return names.Length == 0 ? "…" : string.Join("、", names) + (result.StorageResults.Count(item => item.State == state) > 3 ? " 等" : string.Empty);
+            return names.Length == 0 ? "…" : string.Join(L.T("、"), names) + (result.StorageResults.Count(item => item.State == state) > 3 ? L.T(" 等") : string.Empty);
         }
 
         public bool Rename(string guid, string newName)
@@ -1054,14 +1056,14 @@ namespace HD2ModManager.Services
             var replacementCommitted = false;
             try
             {
-                if (!_snapshot.Nodes.TryGetValue(nodeId, out var node)) throw new InvalidOperationException("当前 Mod 已不在库中。");
+                if (!_snapshot.Nodes.TryGetValue(nodeId, out var node)) throw new InvalidOperationException(L.T("当前 Mod 已不在库中。"));
                 var targetDirectory = Path.GetFullPath(Path.Combine(_paths.ModsDirectory, node.RelativePath));
                 var modsRoot = Path.GetFullPath(_paths.ModsDirectory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                if (!targetDirectory.StartsWith(modsRoot, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("当前 Mod 不在受管理的库目录中。");
-                if (string.Equals(sourceDirectory, targetDirectory, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("输出目录不能与当前 Mod 目录相同。");
+                if (!targetDirectory.StartsWith(modsRoot, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(L.T("当前 Mod 不在受管理的库目录中。"));
+                if (string.Equals(sourceDirectory, targetDirectory, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(L.T("输出目录不能与当前 Mod 目录相同。"));
 
                 var sourcePatchFiles = EnumeratePatchFiles(sourceDirectory).ToArray();
-                if (sourcePatchFiles.Length == 0) throw new InvalidOperationException("生成结果中没有可导入的 Patch 文件。");
+                if (sourcePatchFiles.Length == 0) throw new InvalidOperationException(L.T("生成结果中没有可导入的 Patch 文件。"));
 
                 backupDirectory = Path.Combine(_paths.DataDirectory, "mod-replacement-backups", nodeId.Value.ToString("N"), DateTime.Now.ToString("yyyyMMdd-HHmmssfff"));
                 CopyDirectory(targetDirectory, backupDirectory, cancellationToken);
@@ -1157,10 +1159,10 @@ namespace HD2ModManager.Services
                     cancellationToken);
                 if (deletionPlan.IsBlocked)
                 {
-                    var blockers = string.Join("；", deletionPlan.Blockers
+                    var blockers = string.Join(L.T("；"), deletionPlan.Blockers
                         .Where(blocker => blocker.Severity == SafeModDeletionBlockerSeverity.Blocking)
                         .Select(blocker => blocker.Message));
-                    throw new InvalidOperationException($"删除计划被安全检查阻止：{blockers}");
+                    throw new InvalidOperationException(L.F($"删除计划被安全检查阻止：{blockers}"));
                 }
                 nodeIds = deletionPlan.LibraryNodeRemovals
                     .Select(removal => removal.NodeId)
@@ -1297,13 +1299,13 @@ namespace HD2ModManager.Services
             CancellationToken cancellationToken)
         {
             if (!TryParseNodeId(hostId, out var parsedHostId))
-                throw new ModRelationshipMutationException(ModRelationshipMutationFailure.HostNotFound, $"目标主体标识无效：{hostId}。");
+                throw new ModRelationshipMutationException(ModRelationshipMutationFailure.HostNotFound, L.F($"目标主体标识无效：{hostId}。"));
             var parsedOptionIds = optionIds
                 .Where(id => TryParseNodeId(id, out _))
                 .Select(id => new ModNodeId(Guid.Parse(id)))
                 .ToArray();
             if (parsedOptionIds.Length != optionIds.Count)
-                throw new ModRelationshipMutationException(ModRelationshipMutationFailure.SourceNotFound, "选中的 Mod 标识中包含无效 GUID。");
+                throw new ModRelationshipMutationException(ModRelationshipMutationFailure.SourceNotFound, L.T("选中的 Mod 标识中包含无效 GUID。"));
 
             await _libraryMutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -1407,7 +1409,7 @@ namespace HD2ModManager.Services
             try
             {
                 if (!TryParseNodeId(guid, out var nodeId) || !_snapshot.Nodes.TryGetValue(nodeId, out var host))
-                    throw new InvalidOperationException("当前 Mod 不存在。");
+                    throw new InvalidOperationException(L.T("当前 Mod 不存在。"));
                 // 装饰包已不再支持，主体不可能是装饰节点：原来那条守卫不再需要。
                 if (host.Metadata.HelmetToArmorMerged == enabled)
                     return new HelmetToArmorMergeResult(true, Path.Combine(_paths.ModsDirectory, host.RelativePath, "Overwrite"), 0, 0, 0, Array.Empty<CoreIssue>());
@@ -1434,8 +1436,8 @@ namespace HD2ModManager.Services
         {
             if (result.IsSuccessful) return;
             var detail = result.Issues.Count == 0
-                ? "头盔合并没有生成有效输出。"
-                : string.Join("；", result.Issues.Take(4).Select(issue => issue.Message));
+                ? L.T("头盔合并没有生成有效输出。")
+                : string.Join(L.T("；"), result.Issues.Take(4).Select(issue => issue.Message));
             LogService.Error(
                 $"头盔合并失败：输出={result.OutputDirectory ?? "(无输出目录)"}，"
                 + $"Patch={result.ProcessedPatchCount}，胸甲Unit={result.MergedArmorUnitCount}，隐藏头盔={result.HiddenHelmetUnitCount}，"
@@ -1447,8 +1449,8 @@ namespace HD2ModManager.Services
         {
             if (result.Succeeded) return;
             var detail = result.Issues.Count == 0
-                ? "主体派生 Overwrite 没有生成有效输出。"
-                : string.Join("；", result.Issues.Take(4).Select(issue => issue.Message));
+                ? L.T("主体派生 Overwrite 没有生成有效输出。")
+                : string.Join(L.T("；"), result.Issues.Take(4).Select(issue => issue.Message));
             throw new InvalidDataException(detail);
         }
 

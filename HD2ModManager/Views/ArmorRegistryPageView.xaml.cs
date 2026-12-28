@@ -4,6 +4,7 @@ using System.Windows.Media.Animation;
 using HD2ModCore.Infrastructure.Sectional;
 using HD2ModManager.Controls.Lists;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -159,13 +160,13 @@ public partial class ArmorRegistryPageView : UserControl, IModRelationshipDropTa
 	private ModListDropHint DescribeRelationshipDrop(ModRelationshipDragPayload payload)
 	{
 		if (payload.Operation != ModRelationshipDragOperation.ArmorRegistryAssign)
-			return new ModListDropHint("释放以解除管理", "移除视觉来源会同时释放它的全部目标");
+			return new ModListDropHint(L.T("释放以解除管理"), L.T("移除视觉来源会同时释放它的全部目标"));
 
 		if (DataContext is ArmorRegistryPageViewModel { IsProviderDetailOpen: true })
-			return new ModListDropHint("释放以添加映射目标", $"添加 {payload.SelectedKeys.Count} 个未管理护甲");
+			return new ModListDropHint(L.T("释放以添加映射目标"), L.F($"添加 {payload.SelectedKeys.Count} 个未管理护甲"));
 
 		return payload.SelectedKeys.Count == 1
-			? new ModListDropHint("释放以设为视觉来源", "将此护甲设为视觉对象")
-			: new ModListDropHint("释放以设为视觉来源", $"将 {payload.SelectedKeys.Count} 个护甲分别设为视觉对象");
+			? new ModListDropHint(L.T("释放以设为视觉来源"), L.T("将此护甲设为视觉对象"))
+			: new ModListDropHint(L.T("释放以设为视觉来源"), L.F($"将 {payload.SelectedKeys.Count} 个护甲分别设为视觉对象"));
 	}
 }

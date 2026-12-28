@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -58,7 +59,7 @@ public sealed class IasFeedClient(HttpClient httpClient)
 	public async Task<IasFeedResult> GetLatestAsync(IProgress<IasProgress>? progress = null,
 		CancellationToken cancellationToken = default)
 	{
-		progress?.Report(new(IasStage.FetchFeed, 0, 0, "正在读取 IAS 官方清单。"));
+		progress?.Report(new(IasStage.FetchFeed, 0, 0, L.T("正在读取 IAS 官方清单。")));
 		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		timeout.CancelAfter(TimeSpan.FromSeconds(30));
 		try
@@ -172,7 +173,7 @@ public sealed class IasFeedClient(HttpClient httpClient)
 			var release = new IasRelease(latestVersion, latestSequence, minimumSequence,
 				latest.GetProperty("notes").GetString() ?? "", zipUrl, RequiredSha256(latest, "zip_sha256"),
 				zipBytes, files, releaseUrl);
-			return new(release, IasFeedFailure.None, "IAS 官方清单验签通过。");
+			return new(release, IasFeedFailure.None, L.T("IAS 官方清单验签通过。"));
 		}
 		catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
 		{

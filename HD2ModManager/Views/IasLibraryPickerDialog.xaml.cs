@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using HD2ModManager.Services.Ias;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -55,7 +56,7 @@ public partial class IasLibraryPickerDialog : Window
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            _model.SetLoadFailed($"读取 Mod 库失败：{error.Message}");
+            _model.SetLoadFailed(L.F($"读取 Mod 库失败：{L.Message(error)}"));
         }
     }
 

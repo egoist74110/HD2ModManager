@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -91,7 +92,7 @@ public sealed partial class IasDeploymentService
 		var basePlan = new RetargetPreparation(installed, previous?.Id, previous?.LibraryRevision, null, initial, archives,
 			null, null, false, []);
 		if (previous is null && original is not null && conflicts.Any(owner => owner.Archives.Any(archive => !SameArchive(archive, original))))
-			return basePlan with { Hint = "原头盔也被占用，只换身体无法解决" };
+			return basePlan with { Hint = L.T("原头盔也被占用，只换身体无法解决") };
 
 		var previousArmor = previous?.Armor;
 		if (previousArmor is not null && original is not null && SameArchive(previousArmor.CurrentArchive, previousArmor.OriginalArchive))
@@ -120,7 +121,7 @@ public sealed partial class IasDeploymentService
 			}
 		}
 		var detail = inspection.Reason ?? attempts.FirstOrDefault();
-		var hint = previous is null ? "没有能换的空闲护甲" : "新版无法套在当前目标上，已退回原护甲";
+		var hint = previous is null ? L.T("没有能换的空闲护甲") : L.T("新版无法套在当前目标上，已退回原护甲");
 		return basePlan with { Hint = detail is null ? hint : $"{hint}（{detail}）" };
 	}
 
@@ -148,7 +149,7 @@ public sealed partial class IasDeploymentService
 				var isOriginal = SameArchive(choice.Archive, original);
 				var reason = isOriginal ? null : choice.Reason ?? analysis.Reason;
 				if (reason is null && headOwners.Any(head => occupied.All(body => body.Id != head.Id)))
-					reason = $"原头盔被{string.Join("、", headOwners.Select(owner => $"『{owner.Name}』").Distinct())}占用";
+					reason = L.F($"原头盔被{string.Join(L.T("、"), headOwners.Select(owner => L.F($"『{owner.Name}』")).Distinct())}占用");
 				return choice with
 				{
 					Original = isOriginal, Reason = reason, Occupants = occupied.Select(owner => owner.Name).Distinct().ToArray(),

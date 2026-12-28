@@ -1,4 +1,5 @@
 using System.Globalization;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Domain;
 
@@ -261,8 +262,7 @@ public static class WardrobeTree
 				// 有源材质名就以它为主标题：用户认得出"Hair"，认不出"#3"。
 				// 编号与面数退到副标题——排查时仍然要能对回掩码里的下标。
 				var name = section.SourceMaterial;
-				var detail = $"#{section.Index.ToString(CultureInfo.InvariantCulture)} · "
-					+ $"{section.Triangles.ToString(CultureInfo.InvariantCulture)} 面";
+				var detail = L.F($"#{section.Index.ToString(CultureInfo.InvariantCulture)} · {section.Triangles.ToString(CultureInfo.InvariantCulture)} 面");
 				return new WardrobeTreeNode(
 					WardrobeTreeNodeKind.Section,
 					$"{unitKey}/section:{section.Index}",
@@ -337,18 +337,18 @@ public static class WardrobeTree
 	/// <summary>套组显示名。未知值原样显示，不要吞掉——那会让人以为数据丢了。</summary>
 	public static string PieceTypeLabel(string pieceType)
 		=> string.Equals(pieceType, UnknownPieceType, StringComparison.Ordinal)
-			? "未标注套组"
+			? L.T("未标注套组")
 			: ArmorStructure.DisplayPieceType(pieceType);
 
 	/// <summary>身形显示名。唯一的中文名在 ArmorStructure 里。</summary>
 	public static string BodyLabel(string bodyType)
 		=> string.Equals(bodyType, UnknownBodyType, StringComparison.Ordinal)
-			? "未标注身形"
+			? L.T("未标注身形")
 			: ArmorStructure.DisplayBody(ArmorStructure.ParseBody(bodyType));
 
 	/// <summary>槽位显示名。unit 自带的字符串（Hip / Pelvis / Torso…）由 ArmorStructure 归一。</summary>
 	public static string SlotLabel(string slot)
 		=> string.Equals(slot, UnknownSlot, StringComparison.Ordinal)
-			? "未标注槽位"
+			? L.T("未标注槽位")
 			: ArmorStructure.Display(ArmorStructure.TryParse(slot) ?? ArmorPart.Unknown);
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using HD2ModAdaptation.Analysis;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -165,12 +166,12 @@ internal static class LowPollutionMappingPlanner
 		ArgumentNullException.ThrowIfNull(layout);
 		var kit = index.Kits.FirstOrDefault(candidate => candidate.ItemId == itemId);
 		if (kit is null)
-			return LowPollutionMappingPlan.Fail(itemId, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, "索引里找不到目标记录。");
+			return LowPollutionMappingPlan.Fail(itemId, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, L.T("索引里找不到目标记录。"));
 		return kit.Kind switch
 		{
 			GameDataEquipmentKitKind.Armor => PlanArmorGroup(index, layout, [kit.ItemId], modelKey)[kit.ItemId],
 			GameDataEquipmentKitKind.Helmet => PlanHelmet(index, layout, kit, modelKey, armorPlans),
-			_ => LowPollutionMappingPlan.Fail(itemId, kit.DisplayName, modelKey, LowPollutionMappingStatus.Unavailable, "目标不是护甲或头盔。"),
+			_ => LowPollutionMappingPlan.Fail(itemId, kit.DisplayName, modelKey, LowPollutionMappingStatus.Unavailable, L.T("目标不是护甲或头盔。")),
 		};
 	}
 
@@ -178,7 +179,7 @@ internal static class LowPollutionMappingPlanner
 		=> LowPollutionMappingPlan.Fail(kit.ItemId, kit.DisplayName, modelKey, LowPollutionMappingStatus.Unavailable, reason);
 
 	private static string Describe(IReadOnlyList<string> twins)
-		=> $"和 {string.Join("、", twins.Take(3))}{(twins.Count > 3 ? " 等" : string.Empty)} 用的是同一套模型，只有颜色不同，没有部件能把它们分开";
+		=> L.F($"和 {string.Join(L.T("、"), twins.Take(3))}{(twins.Count > 3 ? L.T(" 等") : string.Empty)} 用的是同一套模型，只有颜色不同，没有部件能把它们分开");
 
 	private static int SlotOf(ArmorPart part) => (int)(ArmorStructure.SlotOf(part) ?? 0u);
 
@@ -192,7 +193,7 @@ internal static class LowPollutionMappingPlanner
 	private static bool IsBodySpecific(SectionalExclusivePlanner.Unit unit) => unit.RawBody is 0u or 1u;
 
 	private static string SharedCarrierReason(GameDataAuthorityKit kit, string what)
-		=> $"{kit.DisplayName} 的通用部件两种体型共用，模型的{what}分壮实 / 纤细两份，没法同时放下";
+		=> L.F($"{kit.DisplayName} 的通用部件两种体型共用，模型的{what}分壮实 / 纤细两份，没法同时放下");
 
 	/// <summary>Q2：某体型在这个槽里没有自己的模型，用另一体型顶上。</summary>
 	private static void NoteFallback(LowPollutionLayout layout, string role, string what, IEnumerable<int> bodies, List<string> notes)
@@ -200,7 +201,7 @@ internal static class LowPollutionMappingPlanner
 		foreach (var body in bodies)
 		{
 			if (layout.UsesOtherBody(role, body))
-				notes.Add($"{(body == 0 ? "健壮" : "纤细")}体型没有自己的{what}模型，用{(body == 0 ? "纤细" : "健壮")}体型的顶上，可能穿模。");
+				notes.Add(L.F($"{(body == 0 ? L.T("健壮") : L.T("纤细"))}体型没有自己的{what}模型，用{(body == 0 ? L.T("纤细") : L.T("健壮"))}体型的顶上，可能穿模。"));
 		}
 	}
 
@@ -285,7 +286,7 @@ internal static class LowPollutionMappingPlanner
 				Hide = [],
 				Signature = [],
 				UnitSignature = [],
-				Notes = ["头身合并模型按玩家角色实例挂载，军需库缩略图继续使用原版右肩。"],
+				Notes = [L.T("头身合并模型按玩家角色实例挂载，军需库缩略图继续使用原版右肩。")],
 				PlayerLinks = [.. candidate.Links.Select(link => new LowPollutionPlayerLink(link.Carrier, link.Unit, playerRigs[link.Unit], hide))],
 			};
 		}
@@ -309,7 +310,7 @@ internal static class LowPollutionMappingPlanner
 		{
 			results[npcId] = kitsById.TryGetValue(npcId, out var npcKit) && KitNpcRecords.TryGet(npcId, out var npc)
 				? PlanNpc(layout, npc, npcKit, modelKey)
-				: LowPollutionMappingPlan.Fail(npcId, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, "索引里找不到目标记录。");
+				: LowPollutionMappingPlan.Fail(npcId, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, L.T("索引里找不到目标记录。"));
 		}
 
 		distinctIds = distinctIds.Where(id => !KitNpcRecords.IsNpc(id)).ToArray();
@@ -320,8 +321,8 @@ internal static class LowPollutionMappingPlanner
 			foreach (var id in distinctIds)
 			{
 				results[id] = kitsById.TryGetValue(id, out var kit)
-					? Unavailable(kit, modelKey, "素体的压缩布局里没有躯干槽（body / head-body）。")
-					: LowPollutionMappingPlan.Fail(id, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, "索引里找不到目标记录。");
+					? Unavailable(kit, modelKey, L.T("素体的压缩布局里没有躯干槽（body / head-body）。"))
+					: LowPollutionMappingPlan.Fail(id, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, L.T("索引里找不到目标记录。"));
 			}
 
 			return results;
@@ -342,7 +343,7 @@ internal static class LowPollutionMappingPlanner
 		{
 			if (!kitsById.TryGetValue(id, out var kit))
 			{
-				results[id] = LowPollutionMappingPlan.Fail(id, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, "索引里找不到目标记录。");
+				results[id] = LowPollutionMappingPlan.Fail(id, string.Empty, modelKey, LowPollutionMappingStatus.Unavailable, L.T("索引里找不到目标记录。"));
 				continue;
 			}
 
@@ -350,7 +351,7 @@ internal static class LowPollutionMappingPlanner
 			var bodies = Enumerable.Range(0, 2).Where(body => units.Any(unit => SectionalExclusivePlanner.Covers(unit.RawBody, body))).ToArray();
 			if (bodies.Length == 0)
 			{
-				results[id] = Unavailable(kit, modelKey, "目标记录没有可承载的部件。");
+				results[id] = Unavailable(kit, modelKey, L.T("目标记录没有可承载的部件。"));
 				continue;
 			}
 
@@ -408,7 +409,7 @@ internal static class LowPollutionMappingPlanner
 		LowPollutionLayout layout, KitNpcRecords.NpcRecord npc, GameDataAuthorityKit kit, string modelKey)
 	{
 		if (!layout.HeadMerge)
-			return Unavailable(kit, modelKey, "NPC 的头必须并进身体：这个素体是三槽，请先在 Mod 详情页打开「头身合并」并重新构建");
+			return Unavailable(kit, modelKey, L.T("NPC 的头必须并进身体：这个素体是三槽，请先在 Mod 详情页打开「头身合并」并重新构建"));
 		// 优先用这个 NPC 专用副本（压缩 unit 的 TocData 头部补了 NPC 的骨架引用，NPC 动画才驱动得了它；见 KitNpcRecords）。
 		// 没有（旧版压缩器写的布局，应用时会按新鲜度判断重编）就退回合体 unit：能显示但会是 T 字站姿。
 		var variant = layout.UnitsOf(npc.VariantRole).ToArray();
@@ -416,9 +417,9 @@ internal static class LowPollutionMappingPlanner
 		{
 			var rootUnit = SectionalExclusivePlanner.Hex(npc.RootUnitId);
 			if (variant.Length != 1 || !string.Equals(variant[0], rootUnit, StringComparison.OrdinalIgnoreCase))
-				return Unavailable(kit, modelKey, "缺少 SEAF 士兵原键补丁，请在应用映射时重新构建素体。");
+				return Unavailable(kit, modelKey, L.T("缺少 SEAF 士兵原键补丁，请在应用映射时重新构建素体。"));
 			return new(kit.ItemId, kit.DisplayName, modelKey, LowPollutionMappingStatus.Mapped, null, [], [], [], [],
-				["共用的 SEAF 士兵本体由原键补丁替换。重启游戏后生效。"]);
+				[L.T("共用的 SEAF 士兵本体由原键补丁替换。重启游戏后生效。")]);
 		}
 		var standing = variant.Length != 0;
 		// 其次用「身体 + 手臂」合体 unit（头身合并时里面含头、躯干、腿和两只手臂）：NPC 没有手臂承载件，
@@ -426,14 +427,14 @@ internal static class LowPollutionMappingPlanner
 		var body = standing ? variant : layout.UnitsOf(LowPollutionRoles.BodyArms).ToArray();
 		if (body.Length == 0) body = layout.UnitsOf(LowPollutionRoles.HeadBody).ToArray();
 		if (body.Length == 0)
-			return Unavailable(kit, modelKey, "素体的压缩布局里没有头身合并的躯干 unit。");
+			return Unavailable(kit, modelKey, L.T("素体的压缩布局里没有头身合并的躯干 unit。"));
 		var links = new Dictionary<ulong, string> { [npc.RootUnitId] = body[0] };
 		List<string> notes =
 		[
-			$"{npc.Name}是飞船 NPC，没有护甲记录：模型的整身（头、躯干、腿、手臂合成的 unit）直接覆盖他的根 unit，他的原版脸会按实例隐藏。",
+			L.F($"{npc.Name}是飞船 NPC，没有护甲记录：模型的整身（头、躯干、腿、手臂合成的 unit）直接覆盖他的根 unit，他的原版脸会按实例隐藏。"),
 			standing
-				? "NPC 用自己的骨架（69 根，命名和玩家同一套）：链接的是补了 NPC 骨架引用的专用副本，按骨骼名对应，站姿需实机确认。"
-				: "这个素体是旧版压缩产物，没有 NPC 专用 unit：模型会显示但站成 T 字，请重新构建素体（应用时会自动重编）。",
+				? L.T("NPC 用自己的骨架（69 根，命名和玩家同一套）：链接的是补了 NPC 骨架引用的专用副本，按骨骼名对应，站姿需实机确认。")
+				: L.T("这个素体是旧版压缩产物，没有 NPC 专用 unit：模型会显示但站成 T 字，请重新构建素体（应用时会自动重编）。"),
 		];
 		return Mapped(kit, modelKey, links, npc.ExtraHideUnits, [SectionalExclusivePlanner.Hex(npc.RootUnitId)], body, notes);
 	}
@@ -687,7 +688,7 @@ internal static class LowPollutionMappingPlanner
 			if (layout.HeadMerge && entry.Units.Any(unit => IsArmoryThumbnailShoulder(unit.File)
 				&& missingBodies.Any(body => SectionalExclusivePlanner.Covers(unit.RawBody, body))))
 			{
-				return "B-01 的右肩用于军需库头盔缩略图，当前没有其他安全的部件承载头身合并模型";
+				return L.T("B-01 的右肩用于军需库头盔缩略图，当前没有其他安全的部件承载头身合并模型");
 			}
 
 			if (torsoSplit && entry.Units.Any(unit => unit.Slot != helmetSlot
@@ -695,15 +696,15 @@ internal static class LowPollutionMappingPlanner
 				&& index.Owners.TryGetValue(unit.File, out var owners)
 				&& owners.Where(owner => IsOwnerCheckedForConsensus(owner, kitsById, activeSet)).All(activeSet.Contains)))
 			{
-				return SharedCarrierReason(entry.Kit, "躯干");
+				return SharedCarrierReason(entry.Kit, L.T("躯干"));
 			}
 
 			var twins = SectionalExclusivePlanner.TwinNamesOf(index, activeSet, entry.Units.Select(unit => unit.File));
 			if (twins.Count != 0) return Describe(twins);
 
 			return missingBodies.Length == entry.Bodies.Length
-				? "躯干部件都被别的护甲共用，没有安全的躯干承载件可用"
-				: $"{SectionalExclusivePlanner.BodyLabel(missingBodies[0])}的躯干部件都被别的护甲共用，没有安全的躯干承载件可用";
+				? L.T("躯干部件都被别的护甲共用，没有安全的躯干承载件可用")
+				: L.F($"{SectionalExclusivePlanner.BodyLabel(missingBodies[0])}的躯干部件都被别的护甲共用，没有安全的躯干承载件可用");
 		}
 
 		if (hasArms)
@@ -716,16 +717,16 @@ internal static class LowPollutionMappingPlanner
 					&& index.Owners.TryGetValue(unit.File, out var owners)
 					&& owners.Where(owner => IsOwnerCheckedForConsensus(owner, kitsById, activeSet)).All(activeSet.Contains)))
 				{
-					return SharedCarrierReason(entry.Kit, "手臂");
+					return SharedCarrierReason(entry.Kit, L.T("手臂"));
 				}
 
 				if (hyperedges.Any(h => h.Owners.Contains(entry.Kit.ItemId) && h.RoleKind == 0 && h.HasTorsoOnAll))
-					return "除躯干外没有可安全承载手臂的护甲部件（手臂不能放躯干或头盔上）";
-				return "除躯干外没有别的护甲部件可以放手臂槽（方案 A 不跨槽借用头盔部件）";
+					return L.T("除躯干外没有可安全承载手臂的护甲部件（手臂不能放躯干或头盔上）");
+				return L.T("除躯干外没有别的护甲部件可以放手臂槽（方案 A 不跨槽借用头盔部件）");
 			}
 		}
 
-		return "无法与同模型的其它护甲在全部拥有者上达成一致承载件";
+		return L.T("无法与同模型的其它护甲在全部拥有者上达成一致承载件");
 	}
 
 	private static LowPollutionMappingPlan BuildMappedArmorPlan(
@@ -772,7 +773,7 @@ internal static class LowPollutionMappingPlanner
 					.Select(unit => unit.File));
 			}
 
-			notes.Add("头身合并（2 槽）：原版头盔的部件会在穿这套的角色身上隐藏（0.3 米半径内的同名部件都会隐藏）。");
+			notes.Add(L.T("头身合并（2 槽）：原版头盔的部件会在穿这套的角色身上隐藏（0.3 米半径内的同名部件都会隐藏）。"));
 			// 民主官没有头盔、只有一张脸，脸不属于任何护甲记录：头已并进身体，模型的头会显示，所以把脸一并藏掉。
 			var extra = KitNonPlayerArmors.ExtraHideUnits(entry.Kit.ItemId);
 			if (extra.Count != 0)
@@ -783,23 +784,23 @@ internal static class LowPollutionMappingPlanner
 				hide.AddRange(SectionalExclusivePlanner.UnitsOf(entry.Kit)
 					.Where(unit => unit.Type == UnitTypeId && unit.Slot == capeSlot)
 					.Select(unit => unit.File));
-				notes.Add("头身合并：民主官没有头盔，他的脸（不属于任何护甲记录）和披风会一并隐藏，显示模型的头。");
+				notes.Add(L.T("头身合并：民主官没有头盔，他的脸（不属于任何护甲记录）和披风会一并隐藏，显示模型的头。"));
 			}
 		}
 		else
 		{
-			notes.Add("3 槽：只映射躯干和手臂；模型的头不显示，戴什么头盔就显示什么头盔（想显示模型的头，再映射同名头盔）。");
+			notes.Add(L.T("3 槽：只映射躯干和手臂；模型的头不显示，戴什么头盔就显示什么头盔（想显示模型的头，再映射同名头盔）。"));
 			if (KitNonPlayerArmors.ExtraHideUnits(entry.Kit.ItemId).Count != 0)
-				notes.Add("民主官没有头盔，3 槽下模型的头显示不出来，他保持原版的脸；想显示模型的头，请在 Mod 详情页打开「头身合并」。");
+				notes.Add(L.T("民主官没有头盔，3 槽下模型的头显示不出来，他保持原版的脸；想显示模型的头，请在 Mod 详情页打开「头身合并」。"));
 		}
 
 		if (bodyArmsUnits.Count != 0)
-			notes.Add($"躯干外只有一个安全部件：身体和手臂合成一个 unit 挂在「{string.Join("、", bodyElsewhere)}」上，第一人称下模型的身体和手臂都可能露出来，需实机确认。");
+			notes.Add(L.F($"躯干外只有一个安全部件：身体和手臂合成一个 unit 挂在「{string.Join(L.T("、"), bodyElsewhere)}」上，第一人称下模型的身体和手臂都可能露出来，需实机确认。"));
 		else if (bodyElsewhere.Count != 0)
-			notes.Add($"躯干没有安全部件，身体改挂在「{string.Join("、", bodyElsewhere)}」上：第一人称下游戏只隐藏躯干和头盔，模型的身体可能露出来挡视野，需实机确认。");
+			notes.Add(L.F($"躯干没有安全部件，身体改挂在「{string.Join(L.T("、"), bodyElsewhere)}」上：第一人称下游戏只隐藏躯干和头盔，模型的身体可能露出来挡视野，需实机确认。"));
 
-		NoteFallback(layout, bodyRole, "躯干", entry.Bodies, notes);
-		if (hasArms) NoteFallback(layout, LowPollutionRoles.Arms, "手臂", entry.Bodies, notes);
+		NoteFallback(layout, bodyRole, L.T("躯干"), entry.Bodies, notes);
+		if (hasArms) NoteFallback(layout, LowPollutionRoles.Arms, L.T("手臂"), entry.Bodies, notes);
 
 		var mates = links.Keys
 			.Where(file => index.Owners.TryGetValue(file, out var owners) && owners.Count > 1)
@@ -808,11 +809,11 @@ internal static class LowPollutionMappingPlanner
 			.Distinct()
 			.Select(owner => index.Kits.FirstOrDefault(candidate => candidate.ItemId == owner))
 			.Where(candidate => candidate is not null)
-			.Select(candidate => $"{candidate!.DisplayName}（{candidate.ItemId}）")
+			.Select(candidate => L.F($"{candidate!.DisplayName}（{candidate.ItemId}）"))
 			.Order(StringComparer.Ordinal)
 			.ToArray();
 		if (mates.Length != 0)
-			notes.Add($"承载件同时被同模型且链接一致的记录 {string.Join("、", mates)} 引用：穿它们的角色也会显示这个模型。");
+			notes.Add(L.F($"承载件同时被同模型且链接一致的记录 {string.Join(L.T("、"), mates)} 引用：穿它们的角色也会显示这个模型。"));
 
 		var signature = signatureMap.OrderBy(pair => pair.Key).Select(pair => pair.Value).Distinct().Select(SectionalExclusivePlanner.Hex).ToArray();
 		return Mapped(entry.Kit, modelKey, links, hide, signature, [.. layout.UnitsOf(bodyRole), .. bodyArmsUnits.Distinct(StringComparer.Ordinal)], notes);
@@ -831,8 +832,8 @@ internal static class LowPollutionMappingPlanner
 			&& SectionalExclusivePlanner.HelmetKitsOf(index, armor).Any(helmet => helmet.ItemId == kit.ItemId)) == true;
 		return armorPaired
 			? new LowPollutionMappingPlan(kit.ItemId, kit.DisplayName, modelKey, LowPollutionMappingStatus.Mapped, null, [], [], [], [],
-				["头身合并（2 槽）：模型的头随同套护甲显示，原版头盔部件由护甲规则隐藏。"])
-			: Unavailable(kit, modelKey, "素体头身合并（2 槽），这顶头盔需要同套护甲成功映射");
+				[L.T("头身合并（2 槽）：模型的头随同套护甲显示，原版头盔部件由护甲规则隐藏。")])
+			: Unavailable(kit, modelKey, L.T("素体头身合并（2 槽），这顶头盔需要同套护甲成功映射"));
 	}
 
 	private static LowPollutionMappingPlan PlanHelmet(
@@ -842,7 +843,7 @@ internal static class LowPollutionMappingPlanner
 		if (layout.HeadMerge)
 			return HelmetPlanTwoSlot(index, kit, modelKey, armorPlans);
 		if (layout.UnitOf(LowPollutionRoles.Head) is null)
-			return Unavailable(kit, modelKey, "素体的压缩布局里没有头槽。");
+			return Unavailable(kit, modelKey, L.T("素体的压缩布局里没有头槽。"));
 		var headSplit = layout.IsSplit(LowPollutionRoles.Head);
 
 		var capeSlot = SlotOf(ArmorPart.Cape);
@@ -850,7 +851,7 @@ internal static class LowPollutionMappingPlanner
 		var all = SectionalExclusivePlanner.UnitsOf(kit).Where(unit => unit.Type == UnitTypeId && unit.Slot != capeSlot).ToArray();
 		var heads = all.Where(unit => unit.Slot == helmetSlot).ToArray();
 		if (heads.Length == 0)
-			return Unavailable(kit, modelKey, "这条头盔记录没有头部位的件。");
+			return Unavailable(kit, modelKey, L.T("这条头盔记录没有头部位的件。"));
 
 		// 头盔部件「独有」= 拥有者都在 同套/同名的头盔记录 ∪ 同套/同名的护甲记录 里（口径同专属路线合并那一遍的 HelmetUnique）。
 		var ownerSet = HelmetOwners(index, kit);
@@ -875,7 +876,7 @@ internal static class LowPollutionMappingPlanner
 			var twins = SectionalExclusivePlanner.TwinNamesOf(index, ownerSet, heads.Select(unit => unit.File));
 			return Unavailable(kit, modelKey, twins.Count != 0
 				? Describe(twins)
-				: "头盔的头部件都被别的头盔共用，没有独有部件可以承载模型的头");
+				: L.T("头盔的头部件都被别的头盔共用，没有独有部件可以承载模型的头"));
 		}
 
 		var links = new Dictionary<ulong, string>();
@@ -883,12 +884,12 @@ internal static class LowPollutionMappingPlanner
 		{
 			var headUnit = layout.UnitOf(LowPollutionRoles.Head, body)!;
 			if ((headSplit && !IsBodySpecific(unit)) || (links.TryGetValue(unit.File, out var existing) && existing != headUnit))
-				return Unavailable(kit, modelKey, SharedCarrierReason(kit, "头"));
+				return Unavailable(kit, modelKey, SharedCarrierReason(kit, L.T("头")));
 			links[unit.File] = headUnit;
 		}
 
-		var notes = new List<string> { "头盔映射：模型的头落在这顶头盔的独有部件上，只有戴这顶头盔时才显示；头盔的其余部件由 Hider 隐藏。" };
-		NoteFallback(layout, LowPollutionRoles.Head, "头", bodies, notes);
+		var notes = new List<string> { L.T("头盔映射：模型的头落在这顶头盔的独有部件上，只有戴这顶头盔时才显示；头盔的其余部件由 Hider 隐藏。") };
+		NoteFallback(layout, LowPollutionRoles.Head, L.T("头"), bodies, notes);
 		var signature = carriers.OrderBy(pair => pair.Key).Select(pair => pair.Value.File).Distinct().Select(SectionalExclusivePlanner.Hex).ToArray();
 		return Mapped(kit, modelKey, links, all.Select(unit => unit.File), signature, layout.UnitsOf(LowPollutionRoles.Head), notes);
 	}
@@ -1003,13 +1004,13 @@ internal static class LowPollutionLayoutReader
 				|| !root.TryGetProperty("schema", out var schema)
 					|| schema.GetString() is not (LowPollutionLayoutFile.Schema or LowPollutionLayoutFile.SchemaV2))
 			{
-				error = "布局文件的 schema 不认识。";
+				error = L.T("布局文件的 schema 不认识。");
 				return false;
 			}
 
 			if (!root.TryGetProperty("units", out var units) || units.ValueKind != JsonValueKind.Array)
 			{
-				error = "布局文件没有 units。";
+				error = L.T("布局文件没有 units。");
 				return false;
 			}
 
@@ -1020,7 +1021,7 @@ internal static class LowPollutionLayoutReader
 				var id = unit.TryGetProperty("unit", out var unitElement) ? unitElement.GetString() : null;
 				if (role is null || !KitInstanceRulesProtocol.IsValidId(id))
 				{
-					error = "布局文件里有不合法的 unit 项。";
+					error = L.T("布局文件里有不合法的 unit 项。");
 					return false;
 				}
 
@@ -1029,7 +1030,7 @@ internal static class LowPollutionLayoutReader
 					? bodyElement.GetString() : LowPollutionBodies.Any;
 				if (body is not (LowPollutionBodies.Any or LowPollutionBodies.Stocky or LowPollutionBodies.Slim))
 				{
-					error = "布局文件里有不认识的体型。";
+					error = L.T("布局文件里有不认识的体型。");
 					return false;
 				}
 
@@ -1089,7 +1090,7 @@ public static class LowPollutionMappingService
 			{
 				// 布局文件在、但读不出来：不能当成「没压缩」退回全量映射（那就是污染），要用户重构建。
 				plans.Add(LowPollutionMappingPlan.Fail(kit.ItemId, kit.DisplayName, mapping.ModelKey!, LowPollutionMappingStatus.Unavailable,
-					$"素体的低污染布局文件读不出来（{error}），请对该 Mod 再点一次一键重构建"));
+					L.F($"素体的低污染布局文件读不出来（{error}），请对该 Mod 再点一次一键重构建")));
 				continue;
 			}
 
@@ -1101,7 +1102,7 @@ public static class LowPollutionMappingService
 			if (undeployed.Length != 0)
 			{
 				plans.Add(LowPollutionMappingPlan.Fail(kit.ItemId, kit.DisplayName, mapping.ModelKey!, LowPollutionMappingStatus.NotDeployed,
-					$"素体的压缩 unit 还没部署进游戏（{string.Join("、", undeployed.Take(3).Select(unit => "0x" + unit))}），请先部署再应用映射"));
+					L.F($"素体的压缩 unit 还没部署进游戏（{string.Join(L.T("、"), undeployed.Take(3).Select(unit => "0x" + unit))}），请先部署再应用映射")));
 				continue;
 			}
 

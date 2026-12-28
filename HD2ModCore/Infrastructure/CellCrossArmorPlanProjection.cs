@@ -1,6 +1,7 @@
 using HD2ModAdaptation.Analysis;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -96,7 +97,7 @@ internal static class CellCrossArmorPlanProjection
 				issues.Add(new CoreIssue(
 					CoreIssueSeverity.Warning,
 					"CellAssignmentSourceDropped",
-					$"来源部件 0x{key.FileId:x16}（{part?.Cell.Display ?? "未定位"}）在任何目标护甲里都没有可放置的格子，未写入计划。"));
+					L.F($"来源部件 0x{key.FileId:x16}（{part?.Cell.Display ?? L.T("未定位")}）在任何目标护甲里都没有可放置的格子，未写入计划。")));
 			}
 		}
 
@@ -124,7 +125,7 @@ internal static class CellCrossArmorPlanProjection
 					issues.Add(new CoreIssue(
 						CoreIssueSeverity.Warning,
 						"ManualSourceUnavailable",
-						$"手动来源已不在当前筛选范围：目标 Unit 0x{unitKey.FileId:x16}。"));
+						L.F($"手动来源已不在当前筛选范围：目标 Unit 0x{unitKey.FileId:x16}。")));
 					sources = [];
 					kind = null;
 				}

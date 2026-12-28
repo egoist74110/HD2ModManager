@@ -13,6 +13,7 @@ using HD2ModManager.Enums;
 using HD2ModManager.Services;
 using HD2ModManager.ViewModels;
 using HD2ModManager.Views;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager
 {
@@ -117,7 +118,7 @@ namespace HD2ModManager
             Closing += MainWindow_Closing;
             SourceInitialized += MainWindow_SourceInitialized;
             StateChanged += MainWindow_StateChanged; // 处理最大化时的阴影切换
-            Title = HD2ModManager.Resources.Strings.App_Title;
+            Title = "HD2 Mod Manager";
             AllowDrop = true;
             PreviewDragOver += (sender, args) =>
             {
@@ -219,8 +220,8 @@ namespace HD2ModManager
             catch (Exception exception)
             {
                 LogService.Error($"退出前保存护甲组件失败：{exception}");
-                HD2ModManager.Views.AppDialog.Show("护甲组件尚未成功保存，已暂缓关闭。\n" + exception.Message,
-                    "保存失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                HD2ModManager.Views.AppDialog.Show(L.T("护甲组件尚未成功保存，已暂缓关闭。\n") + L.Message(exception),
+                    L.T("保存失败"), MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally { _workspaceClosePending = false; }
         }

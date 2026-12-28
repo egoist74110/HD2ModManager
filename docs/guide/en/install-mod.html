@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tutorial 1: Install a regular HD2 mod - HD2ModManager</title>
+  <link rel="stylesheet" href="../assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-brand" href="index.html">
+        <span class="brand-mark">HD2</span>
+        <span>HD2ModManager Tutorials</span>
+      </a>
+      <nav class="topbar-nav" aria-label="Tutorials">
+        <a class="nav-pill" href="index.html">Contents</a>
+        <a class="nav-pill is-current" href="install-mod.html">1: Regular mods</a>
+        <a class="nav-pill" href="body-mapping.html">2: Armor mapping</a>
+        <a class="nav-pill" href="l4d2-import.html">3: L4D2 import</a>
+        <a class="nav-pill" href="ias.html">4: IAS characters</a>
+        <a class="nav-pill" href="../install-mod.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article id="install-mod"
+                          data-sources="SettingsPageView*;HomePageView*;LibraryPageView*;ProfilePageView*;ModListPanel*;SelectionActionBarContent*;MainWindow*;ShellViewModel*;ImportService*;ProfileService*">
+
+      <header class="article-header">
+        <div class="article-meta">
+          <span class="badge badge-accent">Tutorial 1</span>
+          <span class="badge">For the English interface</span>
+          <a href="index.html">← Back to contents</a>
+        </div>
+        <h1>Install a regular Helldivers 2 mod (direct replacement)</h1>
+        <p class="article-lead">Import an HD2 armor mod you downloaded, deploy it, and use it in game.</p>
+      </header>
+
+      <section class="overview-grid" aria-label="Who this is for and what you need">
+        <div class="card">
+          <h2 class="section-title">Who this is for</h2>
+          <p>You want to install a downloaded HD2 mod as it is and don't mind which original armor it replaces. To choose the armor yourself, see <a href="body-mapping.html">Tutorial 2</a>.</p>
+        </div>
+        <div class="card">
+          <h2 class="section-title">Before you start</h2>
+          <ul>
+            <li>The manager is open and <strong>the game is closed</strong>.</li>
+            <li>You have a mod archive (<code>.zip</code>, <code>.rar</code> or <code>.7z</code>) or a folder. It must contain <code>.patch_*</code> files.</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="step-pager" aria-label="Steps"></div>
+
+      <section class="step" data-step="1" id="step-1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h3>Check your folders (first time only)</h3>
+        </div>
+        <div class="step-body">
+          <p>Click <span class="ui">Settings</span> in the top right and scroll down to the <span class="ui">Folders</span> card:</p>
+          <ul>
+            <li><span class="ui">Game folder</span> must point to the game's <code>data</code> folder, such as <code>...\Helldivers 2\data</code>. If it is empty or wrong, click <span class="ui">Reset</span> to find it automatically, or <span class="ui">Browse</span> to choose it yourself. The <span class="ui">Asset index</span> card below should say "Ready". If it doesn't, click <span class="ui">Build / rebuild asset index</span>.</li>
+            <li><span class="ui">Mod library folder</span> should be on <strong>the same drive</strong> as the game, for example both on drive D. Deploying is faster and mods don't take up space twice.</li>
+          </ul>
+          <figure class="shot"
+                  data-src="img/t1-01.png"
+                  data-alt="Settings page: folders and asset index"
+                  data-hint="The &quot;Folders&quot; and &quot;Asset index&quot; cards on the Settings page.">
+            <a class="pin" style="left:13.5%;top:12%" data-step="1">"Game folder" points to the data folder</a>
+            <a class="pin" style="left:94.5%;top:11%" data-step="2">If it's wrong, click "Reset" to find it</a>
+            <a class="pin" style="left:17%;top:31%" data-step="3">Keep "Mod library folder" on the same drive as the game</a>
+            <a class="pin" style="left:38%;top:85%" data-step="4">Click here if the asset index isn't ready</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="2" id="step-2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h3>Drag the mod into the manager</h3>
+        </div>
+        <div class="step-body">
+          <p><strong>Drag the mod archive or folder onto the manager window</strong> and drop it.</p>
+          <div class="callout callout-warn"><strong>Not on the IAS page:</strong> files dropped while the <span class="ui">IAS</span> page is open are treated as IAS characters (see <a href="ias.html">Tutorial 4</a>). For a regular mod, switch to another page first.</div>
+          <p>If you'd rather not drag, click <span class="ui">Profile  |  Library</span> in the middle of the top bar, open the menu in the bottom right, click <span class="ui">Import mod</span> and choose the file. The mod then appears in the <span class="ui">Library</span> on the right.</p>
+          <figure class="shot"
+                  data-src="img/t1-02.png"
+                  data-alt="Split view: profile and library"
+                  data-hint="Profile on the left, library on the right.">
+            <a class="pin" style="left:72%;top:45%" data-step="1">Imported mods appear in the "Library" on the right</a>
+            <a class="pin" style="left:25%;top:45%" data-step="2">Only mods in the "Profile" on the left are enabled</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="3" id="step-3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <h3>Check that it's in the profile on the left</h3>
+        </div>
+        <div class="step-body">
+          <p><span class="ui">Add imported mods to the active profile and deploy</span> is on by default in <span class="ui">Settings</span>, so the mod is usually already in the <span class="ui">Profile</span> on the left.</p>
+          <p>If it isn't there, or you want it in another profile, drag it from right to left. You can also hover over it and click <strong>+</strong>, or select it and click <span class="ui">Add to profile</span> in the bottom bar.</p>
+          <div class="callout callout-warn">
+            <strong>Check two things:</strong> 1) The text under the title on the left should say "Editing the active profile". If it doesn't, click <span class="ui">Set as active profile</span> in the bottom-left menu. 2) If several mods change the same armor, <strong>the lowest one in the list wins</strong>. Drag them, or use "↑" and "↓", to change the order.
+          </div>
+          <figure class="shot"
+                  data-src="img/t1-03.png"
+                  data-alt="Profile: active profile and order"
+                  data-hint="The text under the title on the left says &quot;Editing the active profile&quot;.">
+            <a class="pin" style="left:30%;top:15%" data-step="1">It should say "Editing the active profile"</a>
+            <a class="pin" style="left:30%;top:32%" data-step="2">In a conflict, the lower mod wins</a>
+            <a class="pin" style="left:68%;top:32%" data-step="3">If it wasn't added automatically, drag it from right to left</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="4" id="step-4">
+        <div class="step-head">
+          <span class="step-num">4</span>
+          <h3>Wait for it to deploy, then launch the game</h3>
+        </div>
+        <div class="step-body">
+          <p>Changes to the active profile are deployed automatically after a few seconds. A notice appears next to <span class="ui">Messages</span> in the top right. To deploy right away, click <span class="ui">Redeploy now</span> in the bottom right.</p>
+          <p>You can also just click <span class="ui">Launch game</span>. Anything not deployed yet is deployed first. In game, put on the armor the mod replaces to see it.</p>
+          <figure class="shot"
+                  data-src="img/t1-04.png"
+                  data-alt="Home page: status card and Launch game"
+                  data-hint="The status card on the right of the home page and &quot;Launch game&quot;.">
+            <a class="pin" style="left:82.5%;top:59.7%" data-step="1">Check "Deployment method"</a>
+            <a class="pin" style="left:78%;top:65.3%" data-step="2">Check the number of "Enabled mods"</a>
+            <a class="pin" style="left:68%;top:92%" data-step="3">Click "Launch game" (pending changes are deployed first)</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="card" id="pollution-note">
+        <h2 class="section-title">The drawback of regular mods: side effects</h2>
+        <p>A regular mod replaces the game's original files. Many original armors share the same parts, so replacing one can also change or break others that use those parts, even on your teammates. These are the <strong>side effects</strong>.</p>
+        <p>To <strong>change only the armor you choose</strong> and leave the rest alone as far as possible, see <a href="body-mapping.html"><strong>Tutorial 2: Base body + armor mapping (low-impact)</strong></a>.</p>
+        <div class="callout callout-info">
+          <strong>Three terms:</strong> a <strong>base body</strong> is the model taken out of a mod. <strong>Mapping</strong> means choosing which armor it goes on. <strong>Low-impact</strong> means changing only the parts unique to that armor and hiding the shared ones.
+        </div>
+      </section>
+
+      <section class="card" id="faq">
+        <h2 class="section-title">Common questions</h2>
+        <div class="faq-item">
+          <p class="faq-q">Nothing happens when I drop a file, or the import fails</p>
+          <p class="faq-a">Only <code>.zip</code>, <code>.rar</code> and <code>.7z</code> archives or extracted folders work, and they must contain <code>.patch_*</code> files.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">The home page says "Symbolic link (no permission)"</p>
+          <p class="faq-a">The mod library and the game are on different drives. Do one of these: 1) move the mod library to the game's drive in <span class="ui">Settings</span>; 2) click <span class="ui">Developer Mode</span> on the home page and turn it on in Windows; 3) click <span class="ui">Run as administrator</span>.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">The mod is in the library, but the game still shows the original</p>
+          <p class="faq-a">Mods in the library do nothing on their own. The mod must be in the <span class="ui">Profile</span> on the left, and that profile must be active. Also check whether a similar mod below it overrides it.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">The game crashes or armor is invisible after a game update</p>
+          <p class="faq-a">Go to <span class="ui">Home</span> and click <span class="ui">Check and repair outdated mods</span>.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span><a href="index.html">← Back to contents</a></span>
+        <span>Next: <a href="body-mapping.html">Tutorial 2: Base body + armor mapping →</a></span>
+      </footer>
+    </article>
+  </main>
+
+  <script src="../assets/guide.js"></script>
+</body>
+</html>

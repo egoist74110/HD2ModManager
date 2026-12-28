@@ -15,6 +15,7 @@ using HD2ModManager.Models;
 using HD2ModManager.Services;
 using HD2ModManager.Controls.Actions;
 using HD2ModManager.Controls.Lists;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -43,8 +44,8 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 	private bool modelDefinitionsDirty;
 	private bool baselineEnabled;
 	private HashSet<(uint Target, uint Source)> baselineMappings = [];
-	private string statusTitle = "正在读取";
-	private string statusDetail = "正在等待模组库快照与启动部署落定，随后读取护甲目录与覆盖事实。";
+	private string statusTitle = L.T("正在读取");
+	private string statusDetail = L.T("正在等待模组库快照与启动部署落定，随后读取护甲目录与覆盖事实。");
 	private string revisionText = "revision —";
 	private string providersSearchText = string.Empty;
 	private string availableSearchText = string.Empty;
@@ -121,7 +122,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		BackgroundTaskService? backgroundTasks = null)
 	{
 		this.backgroundTasks = backgroundTasks;
-		Title = "运行时护甲注册";
+		Title = L.T("运行时护甲注册");
 		this.library = library ?? throw new ArgumentNullException(nameof(library));
 		this.notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
 		this.deploymentCoordinator = deploymentCoordinator ?? throw new ArgumentNullException(nameof(deploymentCoordinator));
@@ -162,30 +163,30 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		// 「已映射」与「含选项」同一个模型：默认不列，选中才放出来。
 		SearchFilters = new[]
 		{
-			new ModListSearchFilter("set", "套装",
+			new ModListSearchFilter("set", L.T("套装"),
 				() => IsPickerTabSelected(ArmorMappingPickerTab.Set),
 				value => SetPickerTabSelected(ArmorMappingPickerTab.Set, value),
-				() => $"套装 · {CountFilteredTabItems(ArmorMappingPickerTab.Set)} 项"),
-			new ModListSearchFilter("armor", "护甲",
+				() => L.F($"套装 · {CountFilteredTabItems(ArmorMappingPickerTab.Set)} 项")),
+			new ModListSearchFilter("armor", L.T("护甲"),
 				() => IsPickerTabSelected(ArmorMappingPickerTab.Armor),
 				value => SetPickerTabSelected(ArmorMappingPickerTab.Armor, value),
-				() => $"护甲 · {CountFilteredTabItems(ArmorMappingPickerTab.Armor)} 项"),
-			new ModListSearchFilter("helmet", "头盔",
+				() => L.F($"护甲 · {CountFilteredTabItems(ArmorMappingPickerTab.Armor)} 项")),
+			new ModListSearchFilter("helmet", L.T("头盔"),
 				() => IsPickerTabSelected(ArmorMappingPickerTab.Helmet),
 				value => SetPickerTabSelected(ArmorMappingPickerTab.Helmet, value),
-				() => $"头盔 · {CountFilteredTabItems(ArmorMappingPickerTab.Helmet)} 项"),
-			new ModListSearchFilter("occupied", "已映射",
+				() => L.F($"头盔 · {CountFilteredTabItems(ArmorMappingPickerTab.Helmet)} 项")),
+			new ModListSearchFilter("occupied", L.T("已映射"),
 				() => showOccupiedRows,
 				SetShowOccupiedRows,
-				() => $"把已经被占用的护甲（作为视觉来源、或已映射到某个来源）也列出来（默认不列）· {CountOccupiedRows()} 项"),
-			new ModListSearchFilter("unit-hit", "Unit 命中",
+				() => L.F($"把已经被占用的护甲（作为视觉来源、或已映射到某个来源）也列出来（默认不列）· {CountOccupiedRows()} 项")),
+			new ModListSearchFilter("unit-hit", L.T("Unit 命中"),
 				() => IsUnitOverrideSelected(hit: true),
 				value => SetUnitOverrideSelected(hit: true, value),
-				"只看当前活动配置里真的生效了 Unit 覆盖的护甲"),
-			new ModListSearchFilter("unit-miss", "Unit 未命中",
+				L.T("只看当前活动配置里真的生效了 Unit 覆盖的护甲")),
+			new ModListSearchFilter("unit-miss", L.T("Unit 未命中"),
 				() => IsUnitOverrideSelected(hit: false),
 				value => SetUnitOverrideSelected(hit: false, value),
-				"只看当前活动配置里没有生效 Unit 覆盖的护甲"),
+				L.T("只看当前活动配置里没有生效 Unit 覆盖的护甲")),
 		};
 		// **没有"新增自定义素体"这个动作。**
 		//
@@ -196,9 +197,9 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		//   · Mod 详情页的「一键转为自定义素体」
 		//   · 导入 VPK（vpk2patch 转换时）
 		// 归属也由那份文件决定，删掉 Mod 就一起清掉（见 CustomModelOwnershipService）。
-		PageActions.Add(new PageActionViewModel(PageActionKind.OpenFolder, "打开运行时目录", OpenRegistryFolderCommand,
+		PageActions.Add(new PageActionViewModel(PageActionKind.OpenFolder, L.T("打开运行时目录"), OpenRegistryFolderCommand,
 			order: 20));
-		PageActions.Add(new PageActionViewModel(PageActionKind.Refresh, "刷新", RefreshCommand,
+		PageActions.Add(new PageActionViewModel(PageActionKind.Refresh, L.T("刷新"), RefreshCommand,
 			order: 30));
 	}
 
@@ -455,7 +456,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 	public IReadOnlyList<RuntimeArmorRegistryModel> ModelDefinitions => modelDefinitions;
 	public int CustomModelCount => modelDefinitions.Count;
 	public string StatusTitle { get => statusTitle; private set => SetField(ref statusTitle, value); }
-	public string StatusDetail { get => statusDetail; private set => SetField(ref statusDetail, value); }
+	public string StatusDetail { get => statusDetail; private set => SetField(ref statusDetail, L.Message(value)); }
 	public string RevisionText { get => revisionText; private set => SetField(ref revisionText, value); }
 	/// <summary>取数是否还没结束。空列表据此显示"正在读取"而不是"已经没有了"。</summary>
 	public bool IsLoadingCatalog
@@ -469,16 +470,16 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		}
 	}
 	public string ProvidersEmptyMessage => isLoadingCatalog
-		? "正在读取护甲目录…"
-		: catalogEmptyReason ?? "将右侧一个护甲拖到这里，设为视觉来源。";
+		? L.T("正在读取护甲目录…")
+		: catalogEmptyReason ?? L.T("将右侧一个护甲拖到这里，设为视觉来源。");
 	public string AvailableEmptyMessage => isLoadingCatalog
-		? "正在读取护甲目录…"
-		: catalogEmptyReason ?? "所有护甲都已分配为视觉来源或映射目标。";
+		? L.T("正在读取护甲目录…")
+		: catalogEmptyReason ?? L.T("所有护甲都已分配为视觉来源或映射目标。");
 	public string RegistryPath => service.RegistryRoot;
 	public string WorkspacePath => service.WorkspacePath;
 	public string ProvidersSummary => providersSearchText.Length == 0
-		? $"{Providers.Count} 个视觉来源"
-		: $"{ProvidersView.Cast<object>().Count()} / {Providers.Count} 个视觉来源";
+		? L.F($"{Providers.Count} 个视觉来源")
+		: L.F($"{ProvidersView.Cast<object>().Count()} / {Providers.Count} 个视觉来源");
 	// 筛选过就报"可见 / 总数"，没筛选就只报总数——数字自己会说明有没有在筛。
 	public string AvailableSummary
 	{
@@ -487,26 +488,26 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			var visible = AvailableArmorsView.Cast<object>().Count();
 			var total = AvailableArmors.Count;
 			var filtered = availableSearchText.Length != 0 || IsUnitOverrideFilterActive || selectedPickerTabs.Count != 0 || showOccupiedRows;
-			return filtered ? $"{visible} / {total} 项" : $"{total} 项";
+			return filtered ? L.F($"{visible} / {total} 项") : L.F($"{total} 项");
 		}
 	}
 	public string ProviderDetailTitle => selectedProviderId is { } id
 		? Providers.FirstOrDefault(item => item.MemberItemIds.SequenceEqual(selectedProviderMemberIds))?.Name
 			?? (selectedProviderMemberIds.Count > 1
 				? string.Join(" + ", selectedProviderMemberIds.Select(memberId =>
-					Choices.TryGetValue(memberId, out var member) ? member.Name : $"未知护甲 {memberId}"))
-				: Choices.TryGetValue(id, out var choice) ? choice.Name : $"未知护甲 {id}")
-		: "视觉映射目标";
+					Choices.TryGetValue(memberId, out var member) ? member.Name : L.F($"未知护甲 {memberId}")))
+				: Choices.TryGetValue(id, out var choice) ? choice.Name : L.F($"未知护甲 {id}"))
+		: L.T("视觉映射目标");
 	// 标题把"这是谁的映射目标"直接写在卡上：左槽在两张卡之间切换，卡片标题是唯一
 	// 能让用户确认"我现在配的是哪个来源"的东西，所以它必须带角色名 + 来源名。
 	// The card title is the only thing that says whose targets these are; keep both halves.
-	public string ProviderDetailHeaderTitle => $"←  映射目标 · {ProviderDetailTitle}";
-	public string AvailableRowActionToolTip => IsProviderDetailOpen ? "注册到该视觉对象" : "转为视觉对象";
+	public string ProviderDetailHeaderTitle => L.F($"←  映射目标 · {ProviderDetailTitle}");
+	public string AvailableRowActionToolTip => IsProviderDetailOpen ? L.T("注册到该视觉对象") : L.T("转为视觉对象");
 	public string ProviderDetailSummary => BuildProviderDetailSummary();
 
 	private string BuildProviderDetailSummary()
 	{
-		if (selectedProviderId is null) return "选择一个视觉来源";
+		if (selectedProviderId is null) return L.T("选择一个视觉来源");
 		var rawCount = Mappings.Count(row => selectedProviderMemberIds.Contains(row.Source.ItemId));
 		var itemCount = ProviderDetailItems.Count;
 		var filteredCount = providerDetailSearchText.Length == 0
@@ -515,13 +516,13 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		if (itemCount != rawCount)
 		{
 			return providerDetailSearchText.Length == 0
-				? $"{itemCount} 项（共 {rawCount} 条映射）"
-				: $"{filteredCount} / {itemCount} 项（共 {rawCount} 条映射）";
+				? L.F($"{itemCount} 项（共 {rawCount} 条映射）")
+				: L.F($"{filteredCount} / {itemCount} 项（共 {rawCount} 条映射）");
 		}
 
 		return providerDetailSearchText.Length == 0
-			? $"{rawCount} 个映射目标"
-			: $"{filteredCount} / {rawCount} 个映射目标";
+			? L.F($"{rawCount} 个映射目标")
+			: L.F($"{filteredCount} / {rawCount} 个映射目标");
 	}
 	private Dictionary<uint, RuntimeArmorChoiceViewModel> Choices { get; set; } = [];
 
@@ -560,8 +561,8 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			// 用户看到的是"管理器遇到未处理错误"整个弹窗，而页面本身其实完全有状态可以显示。
 			// 所以这里**兜住但不当没发生**：记 Error 日志 + 把失败写进页面状态。
 			LogService.Error($"护甲映射页取数失败：{exception}");
-			StatusTitle = "读取失败";
-			StatusDetail = exception.Message;
+			StatusTitle = L.T("读取失败");
+			StatusDetail = L.Message(exception);
 		}
 		finally
 		{
@@ -577,7 +578,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		await workspaceSaveGate.WaitAsync();
 		workspaceSaveGate.Release();
 		if (workspaceSaveError is not null)
-			throw new IOException("护甲组件自动保存失败，请先解决文件写入问题。", workspaceSaveError);
+			throw new IOException(L.T("护甲组件自动保存失败，请先解决文件写入问题。"), workspaceSaveError);
 	}
 
 	public async Task ReloadWorkspaceAsync()
@@ -588,7 +589,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 
 	public async Task BeginExternalWorkspaceEditAsync()
 	{
-		if (IsBusy) throw new InvalidOperationException("护甲映射正在执行其他操作，请稍后重试。");
+		if (IsBusy) throw new InvalidOperationException(L.T("护甲映射正在执行其他操作，请稍后重试。"));
 		IsBusy = true;
 		try { await FlushWorkspaceAsync(); }
 		catch { IsBusy = false; throw; }
@@ -621,7 +622,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			cachedArmorDisplayFacts = EmptyDisplayFacts;
 			hasLoadedCatalog = true;
 			catalogEmptyReason = loaded.Catalog.Count == 0
-				? "护甲目录是空的：索引数据库里没有装备关系表。请到「设置与资产」建立 / 重建资产索引。"
+				? L.T("护甲目录是空的：索引数据库里没有装备关系表。请到「设置与资产」建立 / 重建资产索引。")
 				: null;
 			ApplySnapshot(loaded.Snapshot, rebuildChoices: true, resetNavigation: true, notifyAutoCompletedTwins: !isWarmUp);
 			IsLoadingCatalog = false;
@@ -638,12 +639,12 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			or InvalidOperationException
 			or Microsoft.Data.Sqlite.SqliteException)
 		{
-			StatusTitle = "读取失败";
-			StatusDetail = exception.Message;
+			StatusTitle = L.T("读取失败");
+			StatusDetail = L.Message(exception);
 			// 预热失败不该给"从没打开过这个页面"的用户弹错误——留一条日志即可。
 			// 状态栏仍然写失败原因，用户真打开时看到的是"读取失败"而不是假装没有护甲被覆盖。
 			if (isWarmUp) LogService.Warn($"预热运行时护甲注册失败：{exception.Message}");
-			else notifications.Show($"读取运行时护甲注册失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(10), "护甲注册");
+			else notifications.Show(L.F($"读取运行时护甲注册失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(10), L.T("护甲注册"));
 		}
 		finally
 		{
@@ -686,7 +687,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			{
 				LogService.Info("护甲注册素体对账：" + message);
 				if (!isWarmUp)
-					notifications.Show(message, NotificationLevel.Warning, TimeSpan.FromSeconds(16), "护甲注册");
+					notifications.Show(message, NotificationLevel.Warning, TimeSpan.FromSeconds(16), L.T("护甲注册"));
 			}
 			return report;
 		}
@@ -909,15 +910,15 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			{
 				notifiedAutoCompletedTwinFingerprint = snapshot.Fingerprint;
 				notifications.Show(
-					$"已自动补齐 {completedTwins.AddedCount + completedTwins.RealignedCount} 条换色孪生映射（{ArmorTwinBundling.TwinBundleReason}），请点「应用」保存。",
+					L.F($"已自动补齐 {completedTwins.AddedCount + completedTwins.RealignedCount} 条换色孪生映射（{ArmorTwinBundling.TwinBundleReason}），请点「应用」保存。"),
 					NotificationLevel.Info,
 					TimeSpan.FromSeconds(8),
-					"护甲映射");
+					L.T("护甲映射"));
 			}
 		}
 		fingerprint = snapshot.Fingerprint;
 		workspaceRevision = snapshot.Document.Revision;
-		RevisionText = $"revision {snapshot.Document.Revision} · {Mappings.Count} 条映射";
+		RevisionText = L.F($"revision {snapshot.Document.Revision} · {Mappings.Count} 条映射");
 		UpdateStatus(snapshot);
 		modelDefinitionsDirty = snapshot.HasUnappliedChanges;
 		HasChanges = snapshot.HasUnappliedChanges;
@@ -1202,10 +1203,10 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		if (removed.Length == 0)
 		{
 			notifications.Show(
-				"所选视觉来源名下没有映射目标，无需解除。",
+				L.T("所选视觉来源名下没有映射目标，无需解除。"),
 				NotificationLevel.Info,
 				TimeSpan.FromSeconds(5),
-				"护甲注册");
+				L.T("护甲注册"));
 			selection.Clear();
 			return;
 		}
@@ -1268,8 +1269,8 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		shell.DismissToolBottomBars();
 		shell.BottomBar.BeginCustomNameEdit(model.Name, async name =>
 		{
-			if (IsBusy) throw new InvalidOperationException("护甲映射正在执行其他操作，请稍后重试。");
-			if (!CustomModels.Contains(model)) throw new InvalidOperationException("该自定义素体已被删除。");
+			if (IsBusy) throw new InvalidOperationException(L.T("护甲映射正在执行其他操作，请稍后重试。"));
+			if (!CustomModels.Contains(model)) throw new InvalidOperationException(L.T("该自定义素体已被删除。"));
 			model.Rename(name);
 			// ⚠️ **改名要同时落到 Mod 目录里那份 `custom-model.json`。**
 			//
@@ -1325,11 +1326,10 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		if (alreadySources.Length > 0)
 		{
 			notifications.Show(
-				$"{alreadySources[0].Name} 已经是视觉来源。要把它改成另一个来源的映射目标，"
-				+ "请先在左侧打开那个来源（点它），再把它拖进目标列表，或用底栏的「注册为映射目标」。",
+				L.F($"{alreadySources[0].Name} 已经是视觉来源。要把它改成另一个来源的映射目标，请先在左侧打开那个来源（点它），再把它拖进目标列表，或用底栏的「注册为映射目标」。"),
 				NotificationLevel.Info,
 				TimeSpan.FromSeconds(10),
-				"护甲映射");
+				L.T("护甲映射"));
 		}
 
 		items = items.Where(item => !IsSourceRow(item)).ToArray();
@@ -1435,11 +1435,10 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		if (unpaired > 0)
 		{
 			notifications.Show(
-				$"{unpaired} 个护甲没能配到该视觉来源：来源里同类型（护甲 / 头盔）的候选不是恰好一个。"
-				+ "请先把来源拆成单个护甲，再逐个添加。",
+				L.F($"{unpaired} 个护甲没能配到该视觉来源：来源里同类型（护甲 / 头盔）的候选不是恰好一个。请先把来源拆成单个护甲，再逐个添加。"),
 				NotificationLevel.Warning,
 				TimeSpan.FromSeconds(8),
-				"护甲映射");
+				L.T("护甲映射"));
 		}
 		RebuildProjections();
 		RecomputeHasChanges();
@@ -1468,13 +1467,13 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 	// 一次可能降级好几个来源：逐条列出来，让用户看清"哪些会被解散、各自带着几个目标"。
 	private bool ConfirmDissolve(IReadOnlyList<RuntimeArmorChoiceViewModel> sources)
 	{
-		var lines = sources.Select(item => $"「{item.Name}」已经作为视觉来源并映射了 {TargetCountOf(item)} 个对象");
+		var lines = sources.Select(item => L.F($"「{item.Name}」已经作为视觉来源并映射了 {TargetCountOf(item)} 个对象"));
 		var message = string.Join(Environment.NewLine, lines)
 			+ Environment.NewLine + Environment.NewLine
-			+ "重定向将会使这些条目被释放（它们名下的映射会被解除，不会跟到新来源去）。";
+			+ L.T("重定向将会使这些条目被释放（它们名下的映射会被解除，不会跟到新来源去）。");
 		return Views.AppDialog.Show(
 			message,
-			"把视觉来源改成映射目标",
+			L.T("把视觉来源改成映射目标"),
 			System.Windows.MessageBoxButton.YesNo,
 			System.Windows.MessageBoxImage.Warning) == System.Windows.MessageBoxResult.Yes;
 	}
@@ -1526,7 +1525,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			var topFolder = node.RelativePath.Replace('\\', '/').Split('/')[0];
 			return !includeFolder || string.Equals(node.Metadata.Name, topFolder, StringComparison.OrdinalIgnoreCase)
 				? node.Metadata.Name
-				: $"{node.Metadata.Name}（文件夹 {topFolder}）";
+				: L.F($"{node.Metadata.Name}（文件夹 {topFolder}）");
 		}
 		catch (ArgumentException)
 		{
@@ -1555,12 +1554,12 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			.ToArray();
 		if (bound.Length == 0) return false;
 
-		var text = string.Join("、", bound.Select(provider => $"「{provider.Name}」"));
+		var text = string.Join(L.T("、"), bound.Select(provider => L.F($"「{provider.Name}」")));
 		notifications.Show(
-			$"{text} 是模组的素体，不能在这里单独解除；请在模组库里移除同名模组。若只想重配目标，请用「解除映射目标」。",
+			L.F($"{text} 是模组的素体，不能在这里单独解除；请在模组库里移除同名模组。若只想重配目标，请用「解除映射目标」。"),
 			NotificationLevel.Warning,
 			TimeSpan.FromSeconds(12),
-			"护甲注册");
+			L.T("护甲注册"));
 		return true;
 	}
 
@@ -2040,8 +2039,8 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		{
 			workspaceSaveError = exception;
 			LogService.Warn($"自动保存护甲注册工作区失败：{exception.Message}");
-			StatusTitle = "自动保存失败";
-			StatusDetail = exception.Message;
+			StatusTitle = L.T("自动保存失败");
+			StatusDetail = L.Message(exception);
 		}
 		finally
 		{
@@ -2115,10 +2114,10 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			.TryGetValue(model.Key, out var ownerName))
 		{
 			notifications.Show(
-				$"{model.Name} 被 {ownerName} 绑定，请移除对应模组。",
+				L.F($"{model.Name} 被 {ownerName} 绑定，请移除对应模组。"),
 				NotificationLevel.Warning,
 				TimeSpan.FromSeconds(12),
-				"护甲注册");
+				L.T("护甲注册"));
 			return;
 		}
 		var syntheticId = SyntheticModelItemId(model.Key);
@@ -2164,7 +2163,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			return;
 		}
 
-		target.SetLowPollutionMark(blocked.Status == "not-deployed" ? "未部署" : "低污染模式下不可", blocked.Reason);
+		target.SetLowPollutionMark(blocked.Status == "not-deployed" ? L.T("未部署") : L.T("低污染模式下不可"), L.Message(blocked.Reason));
 	}
 
 	/// <summary>有素体的 NPC 专用 unit 和现在的映射对不上（没人用了要清，缺了要补）：低污染开着才有意义。</summary>
@@ -2215,12 +2214,12 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		var need = items.Where(item => item.Status == LowPollutionPrepStatus.NeedsRecompile).ToArray();
 		var blocked = items.Where(item => item.Status == LowPollutionPrepStatus.Blocked).ToArray();
 		if (blocked.FirstOrDefault(item => staleSeafKeys.Contains(item.ModelKey)) is { } oldSeaf)
-			throw new InvalidOperationException($"无法清理 {oldSeaf.Name} 中上一次的 SEAF 补丁。{oldSeaf.Reason}");
+			throw new InvalidOperationException(L.F($"无法清理 {oldSeaf.Name} 中上一次的 SEAF 补丁。{oldSeaf.Reason}"));
 		var skipped = new HashSet<string>(blocked.Select(item => item.ModelKey), StringComparer.OrdinalIgnoreCase);
 		foreach (var item in blocked)
 		{
 			LogService.Info($"低污染模式：跳过素体 {item.Name} 的映射：{item.Reason}");
-			notifications.Show($"{item.Name}：{item.Reason}。这次不应用它的映射。", NotificationLevel.Warning, TimeSpan.FromSeconds(14), "护甲注册");
+			notifications.Show(L.F($"{item.Name}：{L.Message(item.Reason)}。这次不应用它的映射。"), NotificationLevel.Warning, TimeSpan.FromSeconds(14), L.T("护甲注册"));
 		}
 		foreach (var item in items.Where(item => item.Status == LowPollutionPrepStatus.UpToDate))
 			LogService.Info($"低污染模式：素体 {item.Name}（{item.ModelKey}）已是最新：{item.Reason}");
@@ -2234,25 +2233,24 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		if (IsGameRunning())
 		{
 			foreach (var item in need) skipped.Add(item.ModelKey);
-			var text = $"游戏正在运行：{need.Length} 个素体需要先重编（{need[0].Name}：{need[0].Reason}），不能编译也不能部署。"
-				+ "这次不应用它们的映射；退出游戏后再点「应用」。";
+			var text = L.F($"游戏正在运行：{need.Length} 个素体需要先重编（{need[0].Name}：{L.Message(need[0].Reason)}），不能编译也不能部署。这次不应用它们的映射；退出游戏后再点「应用」。");
 			LogService.Info("低污染模式：" + text);
-			notifications.Show(text, NotificationLevel.Warning, TimeSpan.FromSeconds(16), "护甲注册");
+			notifications.Show(text, NotificationLevel.Warning, TimeSpan.FromSeconds(16), L.T("护甲注册"));
 			return skipped;
 		}
 
-		var title = lowPollution ? "低污染：准备映射用到的素体" : "关闭低污染：恢复素体普通产物";
+		var title = lowPollution ? L.T("低污染：准备映射用到的素体") : L.T("关闭低污染：恢复素体普通产物");
 		var task = backgroundTasks?.Enqueue(
 			BackgroundTaskKind.RebuildVpk,
 			title,
-			$"{need.Length} 个素体（已是最新的 {items.Count - need.Length - blocked.Length} 个跳过）",
-			origin: "护甲映射",
-			userVisibleReason: "护甲映射会换入仍有效的素体缓存，缺少有效缓存时重新编译。",
-			suggestedAction: "完成后会自动部署并应用映射。",
+			L.F($"{need.Length} 个素体（已是最新的 {items.Count - need.Length - blocked.Length} 个跳过）"),
+			origin: L.T("护甲映射"),
+			userVisibleReason: L.T("护甲映射会换入仍有效的素体缓存，缺少有效缓存时重新编译。"),
+			suggestedAction: L.T("完成后会自动部署并应用映射。"),
 			presentation: BackgroundTaskPresentation.Foreground);
-		task?.MarkRunning("准备中");
+		task?.MarkRunning(L.T("准备中"));
 		var cancellation = task?.CancellationToken ?? CancellationToken.None;
-		StatusTitle = "正在准备素体";
+		StatusTitle = L.T("正在准备素体");
 
 		var changedNodes = new List<ModNodeId>();
 		var pendingSeafCleanup = need.Where(item => staleSeafKeys.Contains(item.ModelKey))
@@ -2281,14 +2279,14 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 					context,
 					[RuntimeArmorRegistryService.CustomModelArchiveId(item.ModelKey)],
 					null,
-					stage => task?.UpdateStage($"{item.Name}：{stage}"),
+					stage => task?.UpdateStage(L.F($"{item.Name}：{stage}")),
 					token).ConfigureAwait(true);
 				if (outcome.Ok) RecordChange(item);
-				return (outcome.Ok, outcome.Error ?? "编译失败。");
+				return (outcome.Ok, outcome.Error ?? L.T("编译失败。"));
 			},
 			(index, total, item) =>
 			{
-				StatusDetail = $"准备素体 {index}/{total}：{item.Name}（{item.Reason}）";
+				StatusDetail = L.F($"准备素体 {index}/{total}：{item.Name}（{L.Message(item.Reason)}）");
 				task?.UpdateStage(StatusDetail);
 				task?.UpdateProgress((double)(index - 1) / total);
 			},
@@ -2296,7 +2294,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			tryRestore: async (item, token) =>
 			{
 				if (pendingSeafCleanup.Count != 0 && seafSources.Contains(item.ModelKey, StringComparer.OrdinalIgnoreCase))
-					throw new InvalidOperationException("上一份 SEAF 补丁还在，先清理旧补丁才能切换素体。");
+					throw new InvalidOperationException(L.T("上一份 SEAF 补丁还在，先清理旧补丁才能切换素体。"));
 				if (!await Task.Run(async () => await LowPollutionFreshness.TryActivateCachedAsync(item, ContextOf(item), token)
 					.ConfigureAwait(false), token).ConfigureAwait(true))
 					return false;
@@ -2322,19 +2320,19 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		{
 			task?.MarkCanceled();
 			notifications.Show(
-				$"已取消：缓存换入 {result.Restored.Count} 个，重编成功 {result.Recompiled.Count} 个。这次没有写映射。",
-				NotificationLevel.Warning, TimeSpan.FromSeconds(14), "护甲注册");
+				L.F($"已取消：缓存换入 {result.Restored.Count} 个，重编成功 {result.Recompiled.Count} 个。这次没有写映射。"),
+				NotificationLevel.Warning, TimeSpan.FromSeconds(14), L.T("护甲注册"));
 			return null;
 		}
 
-		var summary = $"缓存换入 {result.Restored.Count} 个，重编成功 {result.Recompiled.Count} 个（尝试 {result.RecompileCount} 个）"
-			+ (result.Failed.Count > 0 ? $"，{result.Failed.Count} 个失败（{result.Failed[0].Item.Name}：{result.Failed[0].Error}），它们的映射本次跳过" : string.Empty)
-			+ $"，已是最新 {result.UpToDate.Count} 个，跳过 {blocked.Length} 个。";
+		var summary = L.F($"缓存换入 {result.Restored.Count} 个，重编成功 {result.Recompiled.Count} 个（尝试 {result.RecompileCount} 个）")
+			+ (result.Failed.Count > 0 ? L.F($"，{result.Failed.Count} 个失败（{result.Failed[0].Item.Name}：{L.Message(result.Failed[0].Error)}），它们的映射本次跳过") : string.Empty)
+			+ L.F($"，已是最新 {result.UpToDate.Count} 个，跳过 {blocked.Length} 个。");
 		LogService.Info("低污染模式：" + summary);
 		if (result.Failed.Count > 0) task?.MarkFailed(summary); else task?.MarkCompleted();
-		notifications.Show(summary, result.Failed.Count == 0 ? NotificationLevel.Info : NotificationLevel.Warning, TimeSpan.FromSeconds(16), "护甲注册");
+		notifications.Show(summary, result.Failed.Count == 0 ? NotificationLevel.Info : NotificationLevel.Warning, TimeSpan.FromSeconds(16), L.T("护甲注册"));
 		if (result.Failed.FirstOrDefault(failure => staleSeafKeys.Contains(failure.Item.ModelKey)) is { Item: { } staleSeaf, Error: var cleanupError })
-			throw new InvalidOperationException($"无法清理 {staleSeaf.Name} 中上一次的 SEAF 补丁。{cleanupError}");
+			throw new InvalidOperationException(L.F($"无法清理 {staleSeaf.Name} 中上一次的 SEAF 补丁。{cleanupError}"));
 		return skipped;
 	}
 
@@ -2353,7 +2351,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			var sourceIds = Mappings.Select(mapping => mapping.Source.ItemId).ToHashSet();
 			var targetIds = Mappings.Select(mapping => mapping.Target.ItemId).ToHashSet();
 			if (sourceIds.Overlaps(targetIds))
-				throw new InvalidOperationException("当前协议包含“视觉来源同时作为映射目标”的链式关系。请先移除冲突映射；GUI 不会创建或保存此类关系。");
+				throw new InvalidOperationException(L.T("当前协议包含“视觉来源同时作为映射目标”的链式关系。请先移除冲突映射；GUI 不会创建或保存此类关系。"));
 
 			var desired = Mappings
 				.Select(row => row.Source.IsCustomModel
@@ -2370,8 +2368,8 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 				var prepared = await PrepareSourceModelsAsync(desired).ConfigureAwait(true);
 				if (prepared is null)
 				{
-					StatusTitle = "已取消";
-					StatusDetail = "素体重编被取消，没有写映射。";
+					StatusTitle = L.T("已取消");
+					StatusDetail = L.T("素体重编被取消，没有写映射。");
 					return;
 				}
 				skippedModels = prepared;
@@ -2380,7 +2378,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			{
 				var deployment = await deploymentCoordinator.FlushAsync();
 				if (deployment.Stage != ProfileDeploymentStage.Completed)
-					throw new InvalidOperationException(deployment.Message ?? "模型包部署失败，尚未编译护甲注册。");
+					throw new InvalidOperationException(deployment.Message ?? L.T("模型包部署失败，尚未编译护甲注册。"));
 			}
 			var result = await service.ApplyAsync(
 				fingerprint,
@@ -2401,13 +2399,13 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 				LogService.Info($"真映射：{dataMessage}");
 				StatusDetail = dataMessage;
 				if (!dataMapping.Written)
-					notifications.Show(dataMessage, NotificationLevel.Warning, TimeSpan.FromSeconds(16), "护甲注册");
+					notifications.Show(dataMessage, NotificationLevel.Warning, TimeSpan.FromSeconds(16), L.T("护甲注册"));
 			}
 			else if (result.DataMapping is { Written: true } applied)
 			{
 				// 成功也要有结论：换了几格、隐藏了几格。隐藏是**正常结果**（来源没覆盖到的部位），
 				// 但用户得能看见，否则"某个部位不见了"会被当成 bug。
-				var summary = $"真映射：{applied.Applied} 条映射 · 换 {applied.Replaced} 格 · 隐藏 {applied.Hidden} 格";
+				var summary = L.F($"真映射：{applied.Applied} 条映射 · 换 {applied.Replaced} 格 · 隐藏 {applied.Hidden} 格");
 				LogService.Info(summary);
 				StatusDetail = summary;
 			}
@@ -2415,28 +2413,28 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			// 汇总写日志并弹一条，映射不会静默少几套。
 			if (result.LinksError is { Length: > 0 } linksError)
 			{
-				var text = $"映射没有写进游戏（wardrobe.links / 隐藏规则），游戏里还是上一次的映射：{linksError}";
+				var text = L.F($"映射没有写进游戏（wardrobe.links / 隐藏规则），游戏里还是上一次的映射：{linksError}");
 				LogService.Info("护甲注册：" + text);
 				StatusDetail = text;
-				notifications.Show(text, NotificationLevel.Warning, TimeSpan.FromSeconds(20), "护甲注册");
+				notifications.Show(text, NotificationLevel.Warning, TimeSpan.FromSeconds(20), L.T("护甲注册"));
 			}
 			lowPollutionReports = result.LowPollution.GroupBy(report => report.TargetItemId).ToDictionary(group => group.Key, group => group.First());
 			if (result.LowPollution.Count > 0)
 			{
 				var skipped = result.LowPollution.Where(report => !report.IsMapped).ToArray();
-				var summary = $"低污染模式：{result.LowPollution.Count - skipped.Length} 套已映射，Hider 规则 {result.HideRuleCount} 条"
-					+ (skipped.Length > 0 ? $"，{skipped.Length} 套未映射" : string.Empty) + "。";
-				if (result.HideRuleCount > 0) summary += "首次启用需要再部署一次，Hider 才会投放并生效。";
-				if (result.HideRulesDropped > 0) summary += $" 有 {result.HideRulesDropped} 条规则超过协议上限被丢弃。";
+				var summary = L.F($"低污染模式：{result.LowPollution.Count - skipped.Length} 套已映射，Hider 规则 {result.HideRuleCount} 条")
+					+ (skipped.Length > 0 ? L.F($"，{skipped.Length} 套未映射") : string.Empty) + L.T("。");
+				if (result.HideRuleCount > 0) summary += L.T("首次启用需要再部署一次，Hider 才会投放并生效。");
+				if (result.HideRulesDropped > 0) summary += L.F($" 有 {result.HideRulesDropped} 条规则超过协议上限被丢弃。");
 				LogService.Info(summary);
-				notifications.Show(summary, NotificationLevel.Info, TimeSpan.FromSeconds(14), "护甲注册");
+				notifications.Show(summary, NotificationLevel.Info, TimeSpan.FromSeconds(14), L.T("护甲注册"));
 				if (skipped.Length > 0)
 				{
-					var lines = skipped.Take(5).Select(report => $"{report.TargetName}：{report.Reason}");
-					var more = skipped.Length > 5 ? $"（另有 {skipped.Length - 5} 套，见日志）" : string.Empty;
-					var detail = "低污染模式下未映射：" + string.Join("；", lines) + more;
+					var lines = skipped.Take(5).Select(report => L.F($"{report.TargetName}：{L.Message(report.Reason)}"));
+					var more = skipped.Length > 5 ? L.F($"（另有 {skipped.Length - 5} 套，见日志）") : string.Empty;
+					var detail = L.T("低污染模式下未映射：") + string.Join(L.T("；"), lines) + more;
 					foreach (var report in skipped) LogService.Info($"低污染模式未映射 {report.TargetName}（{report.TargetItemId}）：{report.Reason}");
-					notifications.Show(detail, NotificationLevel.Warning, TimeSpan.FromSeconds(20), "护甲注册");
+					notifications.Show(detail, NotificationLevel.Warning, TimeSpan.FromSeconds(20), L.T("护甲注册"));
 				}
 			}
 			modelDefinitions = result.Document.ModelDefinitions;
@@ -2447,7 +2445,7 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			OnPropertyChanged(nameof(ModelDefinitions));
 			OnPropertyChanged(nameof(CustomModelCount));
 			fingerprint = result.Fingerprint;
-			RevisionText = $"revision {result.Document.Revision} · {desired.Length} 条映射";
+			RevisionText = L.F($"revision {result.Document.Revision} · {desired.Length} 条映射");
 			baselineEnabled = Enabled;
 			baselineMappings = GetMappingKeys();
 			HasChanges = false;
@@ -2463,13 +2461,13 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			var gameRunning = IsGameRunning();
 			if (!gameRunning)
 			{
-				StatusTitle = Enabled ? "正在部署运行时" : "正在移除运行时";
+				StatusTitle = Enabled ? L.T("正在部署运行时") : L.T("正在移除运行时");
 				StatusDetail = Enabled
-					? "协议已保存，正在把管理器托管的运行时组件部署到活动配置。"
-					: "停用协议已发布，正在从活动配置移除运行时组件。";
+					? L.T("协议已保存，正在把管理器托管的运行时组件部署到活动配置。")
+					: L.T("停用协议已发布，正在从活动配置移除运行时组件。");
 				var deployment = await deploymentCoordinator.FlushAsync();
 				if (deployment.Stage != ProfileDeploymentStage.Completed)
-					throw new InvalidOperationException(deployment.Message ?? "活动配置部署失败。");
+					throw new InvalidOperationException(deployment.Message ?? L.T("活动配置部署失败。"));
 			}
 			var runtimeReportedApply = RuntimeReportedRevision(snapshot, result.Document.Revision);
 			var runtimeLogSummary = await service.ReadRecentRuntimeLogSummaryAsync();
@@ -2489,26 +2487,26 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 				.ToArray();
 			if (runtimeReportedApply)
 			{
-				StatusTitle = "游戏已同步";
-				StatusDetail = $"运行时状态已报告 revision {result.Document.Revision}，当前为{GetRuntimeMode(snapshot)}。";
+				StatusTitle = L.T("游戏已同步");
+				StatusDetail = L.F($"运行时状态已报告 revision {result.Document.Revision}，当前为{GetRuntimeMode(snapshot)}。");
 				if (skippedSummary.Length > 0)
 				{
-					StatusTitle = "游戏已同步（部分目标跳过）";
-					StatusDetail += $" 本次有 {skippedSummary.Length} 条目标未应用，请查看日志。";
+					StatusTitle = L.T("游戏已同步（部分目标跳过）");
+					StatusDetail += L.F($" 本次有 {skippedSummary.Length} 条目标未应用，请查看日志。");
 					notifications.Show(
-						$"护甲注册已应用，但有 {skippedSummary.Length} 个目标被跳过。请查看运行时日志中的错误汇总。",
+						L.F($"护甲注册已应用，但有 {skippedSummary.Length} 个目标被跳过。请查看运行时日志中的错误汇总。"),
 						NotificationLevel.Warning,
 						TimeSpan.FromSeconds(10),
-						"护甲注册",
+						L.T("护甲注册"),
 						"armor-registry-apply");
 				}
 				else
 				{
 				notifications.Show(
-					$"护甲外观注册已在线应用：revision {result.Document.Revision}。",
+					L.F($"护甲外观注册已在线应用：revision {result.Document.Revision}。"),
 					NotificationLevel.Info,
 					TimeSpan.FromSeconds(6),
-					"护甲注册",
+					L.T("护甲注册"),
 					"armor-registry-apply");
 				}
 			}
@@ -2518,38 +2516,38 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 				if (snapshot.RuntimeProcessRunning)
 				{
 					var detail = runtimeErrorSummary.Length == 0
-						? "协议已保存，但游戏运行时尚未确认；请稍后刷新状态。"
-						: $"运行时报告了 {runtimeErrorSummary.Length} 条错误：{string.Join(" | ", runtimeErrorSummary)}";
+						? L.T("协议已保存，但游戏运行时尚未确认；请稍后刷新状态。")
+						: L.F($"运行时报告了 {runtimeErrorSummary.Length} 条错误：{string.Join(" | ", runtimeErrorSummary)}");
 					notifications.Show(
 						detail,
 						runtimeErrorSummary.Length == 0 ? NotificationLevel.Warning : NotificationLevel.Error,
 						TimeSpan.FromSeconds(8),
-						"护甲注册",
+						L.T("护甲注册"),
 						"armor-registry-apply");
 					StatusDetail = detail;
 				}
 				else if (gameRunning)
 				{
-					StatusTitle = "协议已保存";
-					StatusDetail = $"游戏正在运行，但暂时没有 revision {result.Document.Revision} 的运行时回执。状态文件或进程探测不可用不代表映射未生效，请以游戏内效果为准，稍后可刷新确认。";
+					StatusTitle = L.T("协议已保存");
+					StatusDetail = L.F($"游戏正在运行，但暂时没有 revision {result.Document.Revision} 的运行时回执。状态文件或进程探测不可用不代表映射未生效，请以游戏内效果为准，稍后可刷新确认。");
 					notifications.Show(
-						"护甲映射协议已更新；未取得运行时回执，当前状态无法确认，但这不代表映射未生效。",
+						L.T("护甲映射协议已更新；未取得运行时回执，当前状态无法确认，但这不代表映射未生效。"),
 						NotificationLevel.Info,
 						TimeSpan.FromSeconds(8),
-						"护甲注册",
+						L.T("护甲注册"),
 						"armor-registry-apply");
 				}
 				else
 				{
-					notifications.Show("协议已保存，将在下次启动游戏时应用。", NotificationLevel.Info, TimeSpan.FromSeconds(6), "护甲注册", "armor-registry-apply");
+					notifications.Show(L.T("协议已保存，将在下次启动游戏时应用。"), NotificationLevel.Info, TimeSpan.FromSeconds(6), L.T("护甲注册"), "armor-registry-apply");
 				}
 			}
 		}
 		catch (UndeployedMappedModelsException exception)
 		{
-			notifications.Show($"应用护甲注册失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(10), "护甲注册");
-			StatusTitle = "应用失败";
-			StatusDetail = exception.Message;
+			notifications.Show(L.F($"应用护甲注册失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(10), L.T("护甲注册"));
+			StatusTitle = L.T("应用失败");
+			StatusDetail = L.Message(exception);
 			OfferClearUndeployedMappedModels(exception);
 		}
 		catch (Exception exception) when (exception is IOException
@@ -2557,9 +2555,9 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			or InvalidDataException
 			or InvalidOperationException)
 		{
-			notifications.Show($"应用护甲注册失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(10), "护甲注册");
-			StatusTitle = "应用失败";
-			StatusDetail = exception.Message;
+			notifications.Show(L.F($"应用护甲注册失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(10), L.T("护甲注册"));
+			StatusTitle = L.T("应用失败");
+			StatusDetail = L.Message(exception);
 		}
 		finally
 		{
@@ -2579,15 +2577,14 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 			var key = exception.ModelKeys[i];
 			var name = i < exception.ModelNames.Count ? exception.ModelNames[i] : key;
 			var count = Mappings.Count(row => row.Source.IsCustomModel && string.Equals(row.Source.ModelKey, key, StringComparison.OrdinalIgnoreCase));
-			lines.Add($"• {name}（映射了 {count} 件护甲）");
+			lines.Add(L.F($"• {name}（映射了 {count} 件护甲）"));
 		}
 
-		var message = "以下自定义素体在游戏目录里没有已部署的 Unit，导致无法应用护甲映射：\n\n"
+		var message = L.T("以下自定义素体在游戏目录里没有已部署的 Unit，导致无法应用护甲映射：\n\n")
 			+ string.Join("\n", lines)
-			+ "\n\n是否立即清理这些未部署素体的映射？\n"
-			+ "（选「是」会移除它们的映射并保存；如果这些素体还在模组库里只是还没启用或部署，请选「否」先去启用并部署。）";
+			+ L.T("\n\n是否立即清理这些未部署素体的映射？\n（选「是」会移除它们的映射并保存；如果这些素体还在模组库里只是还没启用或部署，请选「否」先去启用并部署。）");
 
-		if (Views.AppDialog.Show(message, "未部署的素体映射", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
+		if (Views.AppDialog.Show(message, L.T("未部署的素体映射"), System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning) != System.Windows.MessageBoxResult.Yes)
 			return;
 
 		var removed = Mappings.Where(row => row.Source.IsCustomModel && row.Source.ModelKey is not null && keySet.Contains(row.Source.ModelKey)).ToArray();
@@ -2604,9 +2601,9 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		selection.Clear();
 		RebuildProjections();
 		MarkModelDefinitionsDirty();
-		StatusTitle = "已清理未部署映射";
-		StatusDetail = $"已移除 {removed.Length} 条未部署素体的映射，请重新点击「应用」。";
-		notifications.Show(StatusDetail, NotificationLevel.Info, TimeSpan.FromSeconds(8), "护甲注册");
+		StatusTitle = L.T("已清理未部署映射");
+		StatusDetail = L.F($"已移除 {removed.Length} 条未部署素体的映射，请重新点击「应用」。");
+		notifications.Show(StatusDetail, NotificationLevel.Info, TimeSpan.FromSeconds(8), L.T("护甲注册"));
 	}
 
 	private async Task<RuntimeArmorRegistrySnapshot> WaitForRuntimeAsync(int revision)
@@ -2636,9 +2633,9 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 	private static string GetRuntimeMode(RuntimeArmorRegistrySnapshot snapshot)
 		=> snapshot.RuntimeStatus.GetValueOrDefault("deployment_mode") switch
 		{
-			"shared_loader" => "Bingus 插件模式",
-			"direct" => "管理器独占模式",
-			_ => "运行时模式未知",
+			"shared_loader" => L.T("Bingus 插件模式"),
+			"direct" => L.T("管理器独占模式"),
+			_ => L.T("运行时模式未知"),
 		};
 
 	private void UpdateStatus(RuntimeArmorRegistrySnapshot snapshot)
@@ -2647,28 +2644,28 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		{
 			var mode = snapshot.RuntimeStatus.GetValueOrDefault("deployment_mode") switch
 			{
-				"shared_loader" => "Bingus 插件模式",
-				"direct" => "管理器独占模式",
-				_ => "运行时模式未知",
+				"shared_loader" => L.T("Bingus 插件模式"),
+				"direct" => L.T("管理器独占模式"),
+				_ => L.T("运行时模式未知"),
 			};
-			StatusTitle = "游戏已同步";
-			StatusDetail = $"运行中的游戏已确认 revision {snapshot.Document.Revision}，当前为{mode}。";
+			StatusTitle = L.T("游戏已同步");
+			StatusDetail = L.F($"运行中的游戏已确认 revision {snapshot.Document.Revision}，当前为{mode}。");
 		}
 		else if (snapshot.RuntimeProcessRunning)
 		{
-			var runtimeRevision = snapshot.RuntimeStatus.GetValueOrDefault("revision", "未知");
-			var state = snapshot.RuntimeStatus.GetValueOrDefault("state", "未知");
-			StatusTitle = "等待游戏同步";
-			StatusDetail = $"运行时状态 {state}，当前 revision {runtimeRevision}，目标 revision {snapshot.Document.Revision}。";
+			var runtimeRevision = snapshot.RuntimeStatus.GetValueOrDefault("revision", L.T("未知"));
+			var state = snapshot.RuntimeStatus.GetValueOrDefault("state", L.T("未知"));
+			StatusTitle = L.T("等待游戏同步");
+			StatusDetail = L.F($"运行时状态 {state}，当前 revision {runtimeRevision}，目标 revision {snapshot.Document.Revision}。");
 		}
 		else
 		{
-			StatusTitle = snapshot.ProtocolExists ? "等待游戏启动" : "尚未创建协议";
+			StatusTitle = snapshot.ProtocolExists ? L.T("等待游戏启动") : L.T("尚未创建协议");
 			StatusDetail = snapshot.ProtocolExists
 				? snapshot.Document.Enabled
-					? "配置及托管运行时已部署；启动游戏后会自动定位并应用。"
-					: "映射已停用，托管运行时会在部署时从游戏 Data 中移除。"
-				: "拖入视觉来源并添加映射后将创建外置协议。";
+					? L.T("配置及托管运行时已部署；启动游戏后会自动定位并应用。")
+					: L.T("映射已停用，托管运行时会在部署时从游戏 Data 中移除。")
+				: L.T("拖入视觉来源并添加映射后将创建外置协议。");
 		}
 
 		// 追加"我们这边算得准不准"的说明。上面几段讲的是**游戏那边**的状态，
@@ -2683,13 +2680,11 @@ public sealed class ArmorRegistryPageViewModel : FullWorkspacePageViewModel
 		// 但**不再**去读 C 盘协议副本（那是派生文件，换库之后属于上一个库）。
 		if (snapshot.DocumentSource is RuntimeArmorRegistryDocumentSource.Empty)
 		{
-			advisories.Add("当前模组库里没有映射结构文件（.hd2modmanager/armor-registry.workspace.json），"
-				+ "所以映射列表是空的。重新配一份并点「应用」即可；不需要做任何修复操作。");
+			advisories.Add(L.T("当前模组库里没有映射结构文件（.hd2modmanager/armor-registry.workspace.json），所以映射列表是空的。重新配一份并点「应用」即可；不需要做任何修复操作。"));
 		}
 		if (hasLoadedCatalog && cachedCatalog.Count == 0)
 		{
-			advisories.Add("资产索引缺失或为空，护甲名称无法解析（映射会显示为“未知护甲”）；"
-				+ "请到设置页建立资产索引。");
+			advisories.Add(L.T("资产索引缺失或为空，护甲名称无法解析（映射会显示为“未知护甲”）；请到设置页建立资产索引。"));
 		}
 		if (advisories.Count > 0)
 			StatusDetail = $"{StatusDetail} {string.Join(" ", advisories)}";
@@ -2826,7 +2821,7 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 	public void ApplyOccupancy(bool isSource, int sourceTargetCount, string? providerKey, string? providerName)
 	{
 		var occupancy = BuildOccupancyLabel(isSource, sourceTargetCount);
-		var mapping = string.IsNullOrWhiteSpace(providerName) ? null : $"已映射到：{providerName}";
+		var mapping = string.IsNullOrWhiteSpace(providerName) ? null : L.F($"已映射到：{providerName}");
 		if (IsSource == isSource
 			&& this.sourceTargetCount == sourceTargetCount
 			&& string.Equals(MappedProviderKey, providerKey, StringComparison.Ordinal)
@@ -2853,7 +2848,7 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 
 	private static string? BuildOccupancyLabel(bool isSource, int targetCount)
 		=> isSource
-			? targetCount == 0 ? "视觉来源 · 尚无映射目标" : $"视觉来源 · {targetCount} 个目标"
+			? targetCount == 0 ? L.T("视觉来源 · 尚无映射目标") : L.F($"视觉来源 · {targetCount} 个目标")
 			: null;
 
 
@@ -2867,9 +2862,9 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 		=> IsNpc
 			? KitNonPlayerArmors.NpcTag(ItemId) ?? "NPC"
 			: twinBundle
-				? (VersionCount > 1 ? $"换色孪生 · {twinCount} 套 · {VersionCount} 个版本" : $"换色孪生 · {twinCount} 套")
+				? (VersionCount > 1 ? L.F($"换色孪生 · {twinCount} 套 · {VersionCount} 个版本") : L.F($"换色孪生 · {twinCount} 套"))
 				: VersionCount > 1
-					? $"{VersionCount} 个版本"
+					? L.F($"{VersionCount} 个版本")
 					: null;
 
 	/// <summary>低污染模式下的标注（警告标签 + 原因）；传 <c>null</c> 清除。</summary>
@@ -2894,7 +2889,7 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 		this.isTwinBundle = isTwinBundle;
 		this.twinSetCount = twinSetCount;
 		this.twinBundleNote = twinBundleNote;
-		var summary = $"已映射到：{providerName}";
+		var summary = L.F($"已映射到：{providerName}");
 		RowPresentation = new ModListRowPresentation(
 			TypeLabel: typeLabel,
 			TypeTone: ModListRowTone.Accent,
@@ -2920,7 +2915,7 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 				TypeLabel: typeLabel,
 				TypeTone: ModListRowTone.Muted,
 				ActivationLabel: activation,
-				WarningLabel: "不可选",
+				WarningLabel: L.T("不可选"),
 				Summary: BlockedReason,
 				Note: BlockedReason);
 			return;
@@ -2954,25 +2949,40 @@ public sealed class RuntimeArmorChoiceViewModel : BaseViewModel, IModListSelecta
 				: "组合";
 		var summary = role switch
 		{
-			"组合" when count is { } value => value == 0 ? "组合 · 尚无映射目标" : $"组合 · {value} 个目标",
-			"组合视觉来源" when count is { } value => value == 0 ? "组合视觉来源 · 尚无映射目标" : $"组合视觉来源 · {value} 个目标",
-			"头盔视觉来源" when count is { } value => value == 0 ? "头盔视觉来源 · 尚无映射目标" : $"头盔视觉来源 · {value} 个目标",
-			"护甲视觉来源" when count is { } value => value == 0 ? "护甲视觉来源 · 尚无映射目标" : $"护甲视觉来源 · {value} 个目标",
-			"视觉来源" when count is { } value => value == 0 ? "视觉来源 · 尚无映射目标" : $"视觉来源 · {value} 个目标",
-			"自定义视觉来源" when count is { } value => value == 0 ? "自定义视觉来源 · 尚无映射目标" : $"自定义视觉来源 · {value} 个目标",
-			"映射目标" => "映射目标",
-			"组合映射目标" => "组合映射目标",
-			"仅头盔" => "仅头盔",
-			"仅护甲" => "仅护甲",
+			"组合" when count is { } value => value == 0 ? L.T("组合 · 尚无映射目标") : L.F($"组合 · {value} 个目标"),
+			"组合视觉来源" when count is { } value => value == 0 ? L.T("组合视觉来源 · 尚无映射目标") : L.F($"组合视觉来源 · {value} 个目标"),
+			"头盔视觉来源" when count is { } value => value == 0 ? L.T("头盔视觉来源 · 尚无映射目标") : L.F($"头盔视觉来源 · {value} 个目标"),
+			"护甲视觉来源" when count is { } value => value == 0 ? L.T("护甲视觉来源 · 尚无映射目标") : L.F($"护甲视觉来源 · {value} 个目标"),
+			"视觉来源" when count is { } value => value == 0 ? L.T("视觉来源 · 尚无映射目标") : L.F($"视觉来源 · {value} 个目标"),
+			"自定义视觉来源" when count is { } value => value == 0 ? L.T("自定义视觉来源 · 尚无映射目标") : L.F($"自定义视觉来源 · {value} 个目标"),
+			"映射目标" => L.T("映射目标"),
+			"组合映射目标" => L.T("组合映射目标"),
+			"仅头盔" => L.T("仅头盔"),
+			"仅护甲" => L.T("仅护甲"),
 			_ => null,
 		};
+		// role 同时用作判断依据，只在显示时翻译。
+		var label = role switch
+		{
+			"组合" => L.T("组合"),
+			"组合视觉来源" => L.T("组合视觉来源"),
+			"头盔视觉来源" => L.T("头盔视觉来源"),
+			"护甲视觉来源" => L.T("护甲视觉来源"),
+			"视觉来源" => L.T("视觉来源"),
+			"自定义视觉来源" => L.T("自定义视觉来源"),
+			"映射目标" => L.T("映射目标"),
+			"组合映射目标" => L.T("组合映射目标"),
+			"仅头盔" => L.T("仅头盔"),
+			"仅护甲" => L.T("仅护甲"),
+			_ => role,
+		};
 		RowPresentation = new ModListRowPresentation(
-			TypeLabel: role, TypeTone: ModListRowTone.Accent, Summary: summary,
+			TypeLabel: label, TypeTone: ModListRowTone.Accent, Summary: summary,
 			WarningLabel: lowPollutionWarning, Note: lowPollutionNote);
 	}
 
 	public static RuntimeArmorChoiceViewModel Unknown(uint itemId)
-		=> new(itemId, itemId.ToString(CultureInfo.InvariantCulture), $"未知护甲 {itemId}", isUnknown: true);
+		=> new(itemId, itemId.ToString(CultureInfo.InvariantCulture), L.F($"未知护甲 {itemId}"), isUnknown: true);
 
 	public static RuntimeArmorChoiceViewModel CustomModel(uint itemId, string name, string key)
 		=> new(itemId, key, name, isCustomModel: true, modelKey: key);

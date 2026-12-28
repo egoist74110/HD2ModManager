@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:input="clr-namespace:HD2ModManager.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              DataContext="{Binding DataContext.BottomBar, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -15,6 +16,6 @@
                  Text="{Binding EditText, UpdateSourceTrigger=PropertyChanged}"/>
         <ComboBox Width="220" Style="{StaticResource AppCompactComboBox}" ItemsSource="{Binding ProfileOptions}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}" Visibility="{Binding IsProfileSwitchEditor, Converter={StaticResource BoolToVis}}"/>
         <Button Style="{StaticResource AppPrimaryButton}" Content="{Binding EditConfirmText}" Command="{Binding ConfirmEditCommand}" Margin="8,0,0,0" Visibility="{Binding HasTemporaryEditor, Converter={StaticResource BoolToVis}}"/>
-        <Button Style="{StaticResource AppSecondaryButton}" Content="取消" Command="{Binding CancelEditCommand}" Margin="8,0,14,0" Visibility="{Binding HasTemporaryEditor, Converter={StaticResource BoolToVis}}"/>
+        <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 取消}" Command="{Binding CancelEditCommand}" Margin="8,0,14,0" Visibility="{Binding HasTemporaryEditor, Converter={StaticResource BoolToVis}}"/>
     </StackPanel>
 </UserControl>

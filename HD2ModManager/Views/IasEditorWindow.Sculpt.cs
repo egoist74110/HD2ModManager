@@ -5,15 +5,16 @@ using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using HD2SourceMigration.IasConversion;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
 internal sealed partial class IasEditorWindow
 {
-    private readonly ToggleButton pick = new() { Content = "在模型上选点" };
-    private readonly CheckBox mirror = new() { Content = "左右对称", IsChecked = true };
-    private readonly CheckBox nearby = new() { Content = "影响附近其他分件和差分", IsChecked = true };
-    private readonly CheckBox heat = new() { Content = "高亮影响范围", IsChecked = true };
+    private readonly ToggleButton pick = new() { Content = L.T("在模型上选点") };
+    private readonly CheckBox mirror = new() { Content = L.T("左右对称"), IsChecked = true };
+    private readonly CheckBox nearby = new() { Content = L.T("影响附近其他分件和差分"), IsChecked = true };
+    private readonly CheckBox heat = new() { Content = L.T("高亮影响范围"), IsChecked = true };
     private readonly Slider radius = new() { Minimum = 1, Maximum = 35, Value = 10 };
     private readonly Slider inset = new() { Minimum = 0, Maximum = .8, Value = .35 };
     private readonly Slider strength = new() { Minimum = -1, Maximum = 1 };
@@ -28,15 +29,15 @@ internal sealed partial class IasEditorWindow
         var panel = new StackPanel { Margin = new Thickness(6) };
         panel.Children.Add(new TextBlock
         {
-            Text = "点击表面后调节大小。黄红色标出影响范围。默认连同附近衣物和配饰一起调整。取消跨分件后，分开的左右肢体需分别处理。",
+            Text = L.T("点击表面后调节大小。黄红色标出影响范围。默认连同附近衣物和配饰一起调整。取消跨分件后，分开的左右肢体需分别处理。"),
             TextWrapping = TextWrapping.Wrap
         });
         panel.Children.Add(pick);
-        foreach (var (slider,title) in new[] { (radius,"半径"),(inset,"中心内移"),(strength,"局部缩放") })
+        foreach (var (slider,title) in new[] { (radius,L.T("半径")),(inset,L.T("中心内移")),(strength,L.T("局部缩放")) })
         {
             var label = new TextBlock();
             void Update() => label.Text = title + "   " +
-                (slider == radius ? $"{slider.Value:F1} 厘米" : $"{slider.Value:P0}");
+                (slider == radius ? L.F($"{slider.Value:F1} 厘米") : $"{slider.Value:P0}");
             Update();
             panel.Children.Add(label);
             panel.Children.Add(slider);
@@ -48,20 +49,20 @@ internal sealed partial class IasEditorWindow
             check.Click += (_,_) => Schedule();
             panel.Children.Add(check);
         }
-        pick.Checked += (_,_) => pick.Content = "点击目标表面，或再次点击取消";
-        pick.Unchecked += (_,_) => pick.Content = anchor == null ? "在模型上选点" : "重新选点";
+        pick.Checked += (_,_) => pick.Content = L.T("点击目标表面，或再次点击取消");
+        pick.Unchecked += (_,_) => pick.Content = anchor == null ? L.T("在模型上选点") : L.T("重新选点");
         panel.Children.Add(coverageText);
-        var clear = new Button { Content = "清除局部塑形" };
+        var clear = new Button { Content = L.T("清除局部塑形") };
         clear.Click += (_,_) => ClearSculpt();
         panel.Children.Add(clear);
-        return new Expander { Header = "局部塑形（手动）", Content = panel, Margin = new Thickness(0,4,0,10) };
+        return new Expander { Header = L.T("局部塑形（手动）"), Content = panel, Margin = new Thickness(0,4,0,10) };
     }
 
     private void ClearSculpt()
     {
         anchor = null;
         pick.IsChecked = false;
-        pick.Content = "在模型上选点";
+        pick.Content = L.T("在模型上选点");
         strength.Value = 0;
         radius.Value = 10;
         inset.Value = .35;

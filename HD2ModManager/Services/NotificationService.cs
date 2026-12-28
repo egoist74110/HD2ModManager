@@ -1,3 +1,4 @@
+using HD2ModCore.Localization;
 using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -96,6 +97,7 @@ namespace HD2ModManager.Services
 
         public void Show(string message, NotificationLevel level = NotificationLevel.Info, TimeSpan? duration = null, string? source = null, string? aggregationKey = null)
         {
+            message = L.Message(message);
             UiPerformanceDiagnostics.RecordBurst(
                 "Notification.Request",
                 $"level={level}; source={(string.IsNullOrWhiteSpace(source) ? "none" : "set")}",

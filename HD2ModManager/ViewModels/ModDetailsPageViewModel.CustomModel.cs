@@ -4,6 +4,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
 using AdaptationAssetKey = HD2ModAdaptation.PatchReconstruction.AssetKey;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -52,14 +53,14 @@ public partial class ModDetailsPageViewModel
 			// 这里只剩一条它看不到的事实：整条来源链上一个 patch 都没有。
 			if (sourceNodes.Count == 0)
 			{
-				operation.Status = "这个 Mod 与它的子级里都没有来源 patch（都不是 legacy 类），没有可转换的东西。";
+				operation.Status = L.T("这个 Mod 与它的子级里都没有来源 patch（都不是 legacy 类），没有可转换的东西。");
 				return;
 			}
-			var task = _backgroundTasks?.Enqueue(BackgroundTaskKind.Other, "生成sectional版", operation.OutputDirectory,
-				origin: "Mod 详情",
-				userVisibleReason: "把来源 patch 平铺进新条目，再按 sectional 转换出 7 槽 unit 组与材质组。",
+			var task = _backgroundTasks?.Enqueue(BackgroundTaskKind.Other, L.T("生成sectional版"), operation.OutputDirectory,
+				origin: L.T("Mod 详情"),
+				userVisibleReason: L.T("把来源 patch 平铺进新条目，再按 sectional 转换出 7 槽 unit 组与材质组。"),
 				canCancel: true, presentation: BackgroundTaskPresentation.Foreground);
-			task?.MarkRunning("正在检查来源并保存编辑");
+			task?.MarkRunning(L.T("正在检查来源并保存编辑"));
 			var token = task?.CancellationToken ?? CancellationToken.None;
 			var workspaceLocked = false;
 			try
@@ -70,16 +71,16 @@ public partial class ModDetailsPageViewModel
 				var output = operation.OutputDirectory;
 
 				// ① 来源（已按 legacy 过滤好的整条链）。
-				task?.UpdateStage("正在收集来源条目");
+				task?.UpdateStage(L.T("正在收集来源条目"));
 				var candidates = sourceNodes.Select(ToCandidate).ToArray();
 				if (candidates.Length == 0)
-					throw new InvalidOperationException("没有可用的来源：来源条目根上都没有 patch。");
+					throw new InvalidOperationException(L.T("没有可用的来源：来源条目根上都没有 patch。"));
 
 				// ② 干净资产白名单：选中护甲/头盔的 unit → 它们引用的材质 → 那些材质引用的贴图。
 				//
 				// 引用关系要看**整条来源链**的 patch：选中的护甲可能来自某个子级，
 				// 只读主 Mod 的 patch 会算不出它的材质闭包。
-				task?.UpdateStage("正在整理护甲与头盔范围");
+				task?.UpdateStage(L.T("正在整理护甲与头盔范围"));
 				var patchPaths = new List<string>();
 				var allSourceCatalogEntries = new List<EquipmentUnitCatalogEntry>();
 				foreach (var node in sourceNodes)
@@ -122,7 +123,7 @@ public partial class ModDetailsPageViewModel
 				if (whitelistError is not null) throw new InvalidOperationException(whitelistError);
 
 				// ③ 建条目目录 → 平铺拷来源 → 写转换依据（含每个来源 unit 的部位/身形/层坐标）。
-				task?.UpdateStage("正在把来源 patch 拷进新条目");
+				task?.UpdateStage(L.T("正在把来源 patch 拷进新条目"));
 				var safeName = string.Concat(name.Trim().Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
 				var modDirectory = Path.Combine(output, $"{safeName}-{DateTime.Now:yyyyMMdd-HHmmss}");
 				Directory.CreateDirectory(modDirectory);
@@ -135,7 +136,7 @@ public partial class ModDetailsPageViewModel
 					token,
 					_paths).ConfigureAwait(true);
 				if (!assembly.Ok)
-					throw new InvalidOperationException(assembly.Error ?? "装配来源失败。");
+					throw new InvalidOperationException(assembly.Error ?? L.T("装配来源失败。"));
 				var sourceNotes = ResolveSourceNotes(source);
 				CopySourceIconIfPresent(source, sourceNodes, modDirectory);
 				ModSettingsFile.TryWrite(modDirectory, new ModSettingsFile.Document(
@@ -145,12 +146,12 @@ public partial class ModDetailsPageViewModel
 				task?.SetOutputArtifacts(modDirectory, null);
 
 				// ④ 导入：导入之后目录才算"库里的条目"，路径也可能被规范化，所以后面一律用库里的路径。
-				task?.UpdateStage("正在导入新 Mod");
+				task?.UpdateStage(L.T("正在导入新 Mod"));
 				var imported = await new ImportService(_library, informationCenter: _library.InformationCenter,
-					onError: message => operation.Status = "已生成，但导入失败：" + message)
+					onError: message => operation.Status = L.T("已生成，但导入失败：") + message)
 					.ImportPathAsync(modDirectory, token);
 				if (imported.Count == 0)
-					throw new InvalidOperationException("新 Mod 导入失败；请查看输出目录后重试。");
+					throw new InvalidOperationException(L.T("新 Mod 导入失败；请查看输出目录后重试。"));
 
 				var imports = imported
 					.Select(guid => Guid.TryParse(guid, out var id) ? new ModNodeId(id) : (ModNodeId?)null)
@@ -159,7 +160,7 @@ public partial class ModDetailsPageViewModel
 					.Where(id => _library.Snapshot.Nodes.ContainsKey(id))
 					.ToArray();
 				if (imports.Length == 0)
-					throw new InvalidOperationException("导入成功但找不到库里的节点，无法继续转换。");
+					throw new InvalidOperationException(L.T("导入成功但找不到库里的节点，无法继续转换。"));
 				var importedNode = _library.Snapshot.Nodes[imports[0]];
 				var importedDirectory = Path.Combine(_library.ModsRootDirectory, importedNode.RelativePath);
 				CopySourceIconIfPresent(source, sourceNodes, importedDirectory);
@@ -175,7 +176,7 @@ public partial class ModDetailsPageViewModel
 				}
 
 				// ⑤ 立刻转换 + 编译（与 vpk 导入后的自动重构建对称）。
-				task?.UpdateStage("正在转换并编译：按 7 槽拆分 unit 组");
+				task?.UpdateStage(L.T("正在转换并编译：按 7 槽拆分 unit 组"));
 				var converted = await Legacy2SectionalConverter.RunAsync(
 					importedNode.Id.Value.ToString("N"),
 					importedDirectory,
@@ -183,10 +184,10 @@ public partial class ModDetailsPageViewModel
 					stage => System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => task?.UpdateStage(stage)),
 					token).ConfigureAwait(true);
 				if (!converted.Ok)
-					throw new InvalidOperationException(converted.Error ?? "转换失败。");
+					throw new InvalidOperationException(converted.Error ?? L.T("转换失败。"));
 
-				operation.Status = $"已生成 {converted.MaterialGroups} 个材质组 · 1 个 unit 组"
-					+ (assembly.Notes.Count == 0 ? string.Empty : $"（{string.Join("；", assembly.Notes)}）");
+				operation.Status = L.F($"已生成 {converted.MaterialGroups} 个材质组 · 1 个 unit 组")
+					+ (assembly.Notes.Count == 0 ? string.Empty : L.F($"（{string.Join(L.T("；"), assembly.Notes)}）"));
 				await _library.RefreshAssetSummariesAsync(token);
 				task?.MarkCompleted();
 				_notifications?.Show(operation.Status, NotificationLevel.Info, TimeSpan.FromSeconds(12));
@@ -199,9 +200,9 @@ public partial class ModDetailsPageViewModel
 		try
 		{
 			if (!await HasCurrentGameDataIndexAsync())
-				throw new InvalidOperationException("请先在设置页重建游戏资产索引。");
+				throw new InvalidOperationException(L.T("请先在设置页重建游戏资产索引。"));
 			if (sourceNodes.Count == 0)
-				throw new InvalidOperationException("这个 Mod 与它的子级里都没有来源 patch（都不是 legacy 类）。");
+				throw new InvalidOperationException(L.T("这个 Mod 与它的子级里都没有来源 patch（都不是 legacy 类）。"));
 
 			// 候选表覆盖**整条来源链**：主 Mod 与每个 legacy 子级各读一次事实，合并后再按整条链的独占归属筛选。
 			// 子级选项（如 IAS 的衣服/鞋子/连裤袜）往往只包含多套护甲共用的 unit，单独调 InspectAsync 会因缺少独占 unit 被整块过滤掉。
@@ -215,7 +216,7 @@ public partial class ModDetailsPageViewModel
 				.OrderBy(entry => entry.DisplayName, StringComparer.CurrentCultureIgnoreCase)
 				.ToArray());
 		}
-		catch (Exception exception) { bar.Status = "来源无效：" + exception.Message; }
+		catch (Exception exception) { bar.Status = L.T("来源无效：") + L.Message(exception); }
 	}
 
 	/// <summary>底栏里的"不包含"是 <c>Source == null</c>；转成依据文件里的选择记录。</summary>

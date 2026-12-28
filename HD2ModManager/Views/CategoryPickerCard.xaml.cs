@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -20,7 +21,7 @@ namespace HD2ModManager.Views
             _filter = filter;
             _guids = guids;
             _close = close;
-            Subtitle.Text = guids.Count == 1 ? "选一个分类，覆盖自动识别的结果" : $"已选 {guids.Count} 个 Mod，一起归到同一分类";
+            Subtitle.Text = guids.Count == 1 ? L.T("选一个分类，覆盖自动识别的结果") : L.F($"已选 {guids.Count} 个 Mod，一起归到同一分类");
             // 已经全部归在这个分类下的目标打勾（勾是矢量图标，见 CategoryPickerCard.xaml）。
             Pills.ItemsSource = filter.AssignTargets
                 .Select(target =>
@@ -63,7 +64,7 @@ namespace HD2ModManager.Views
         private void OnCreateClick(object sender, RoutedEventArgs e)
         {
             if (_filter.CreateAndAssign(NewBox.Text, _guids)) { _close(); return; }
-            Hint.Text = string.IsNullOrWhiteSpace(NewBox.Text) ? "请输入分类名称" : "名称已存在，或与内置分类重名";
+            Hint.Text = string.IsNullOrWhiteSpace(NewBox.Text) ? L.T("请输入分类名称") : L.T("名称已存在，或与内置分类重名");
             Hint.Visibility = Visibility.Visible;
         }
     }

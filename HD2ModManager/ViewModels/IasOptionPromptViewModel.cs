@@ -1,4 +1,5 @@
 using HD2ModCore.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -11,10 +12,10 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     {
         RoleName = prompt.RoleName;
         _prompt = prompt;
-        Description = prompt.Description ?? (prompt.SingleChoice ? "这次只转换选中的玩家模型。" : "转换前请选一下要转换的外观，选的内容会记在这个角色上。");
+        Description = prompt.Description ?? (prompt.SingleChoice ? L.T("这次只转换选中的玩家模型。") : L.T("转换前请选一下要转换的外观，选的内容会记在这个角色上。"));
         Retry = prompt.Retry;
-        PositionText = total > 1 ? $"第 {position} / {total} 个" : "";
-        Groups = prompt.SingleChoice ? [new("选一个", true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);
+        PositionText = total > 1 ? L.F($"第 {position} / {total} 个") : "";
+        Groups = prompt.SingleChoice ? [new(L.T("选一个"), true, prompt.Options, this)] : BuildAppearanceGroups(prompt.Options);
         // 上次的选择优先；没有时，作者在选项名里标了「必选」的默认勾上（如 Airi 的 RS89 模型和默认配色）。
         foreach (var option in Groups.SelectMany(group => group.Options).Where(option => option.Required ||
             (prompt.Preselected.Count > 0 ? prompt.Preselected.Contains(option.Key) :
@@ -29,14 +30,14 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     {
         if (options.Count > 0 && options.All(item => item.ParentKey != null))
             return [.. options.GroupBy(item => item.ParentKey).Select(group =>
-                new IasOptionGroupViewModel((group.First().GroupTitle ?? "独立选项") +
-                    (group.All(option => option.Required) ? " · 必选" : group.First().Exclusive ? " · 单选" : " · 可多选"),
+                new IasOptionGroupViewModel((group.First().GroupTitle ?? L.T("独立选项")) +
+                    (group.All(option => option.Required) ? L.T(" · 必选") : group.First().Exclusive ? L.T(" · 单选") : L.T(" · 可多选")),
                     group.First().Exclusive, group.ToArray(), this))];
         var groups = IasOptionGroups.Split(options);
         var singles = groups.Where(group => !IasOptionGroups.IsExclusive(group)).SelectMany(group => group).ToArray();
         var list = groups.Where(IasOptionGroups.IsExclusive)
-            .Select(group => new IasOptionGroupViewModel("选一个", true, group, this)).ToList();
-        if (singles.Length > 0) list.Add(new(list.Count == 0 ? "选择要转换的外观（可多选）" : "可叠加（可多选）", false, singles, this));
+            .Select(group => new IasOptionGroupViewModel(L.T("选一个"), true, group, this)).ToList();
+        if (singles.Length > 0) list.Add(new(list.Count == 0 ? L.T("选择要转换的外观（可多选）") : L.T("可叠加（可多选）"), false, singles, this));
         return list;
     }
 
@@ -47,8 +48,8 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
     private readonly IasOptionPrompt _prompt;
     private bool Unchanged => SelectedKeys.ToHashSet().SetEquals(_prompt.Preselected);
     private bool Verified => _prompt.Verified && Unchanged;
-    public string Title => (_prompt.Verified || Retry) && !Unchanged ? "已调整外观，需重新转换" : _prompt.Reason;
-    public string ConfirmText => Verified ? "使用试转成品" : "开始转换";
+    public string Title => (_prompt.Verified || Retry) && !Unchanged ? L.T("已调整外观，需重新转换") : L.Message(_prompt.Reason);
+    public string ConfirmText => Verified ? L.T("使用试转成品") : L.T("开始转换");
     public bool ShowQuickConfirm => Verified && Groups.Count > 3;
     public string Description { get; }
     public bool Retry { get; }
@@ -64,8 +65,8 @@ public sealed class IasOptionPromptViewModel : BaseViewModel
 
     public bool CanConfirm => SelectedKeys.Any() && !(Retry && Unchanged);
 
-    public string HintText => Verified ? "确认后直接使用试转成品。" : Retry && Unchanged ? "上次的选择官方不接受，请调整后再试。" :
-        CanConfirm ? "选好了，点「开始转换」。" : "请先选一项。";
+    public string HintText => Verified ? L.T("确认后直接使用试转成品。") : Retry && Unchanged ? L.T("上次的选择官方不接受，请调整后再试。") :
+        CanConfirm ? L.T("选好了，点「开始转换」。") : L.T("请先选一项。");
 
     internal void Refresh()
     {
@@ -111,7 +112,7 @@ public sealed class IasOptionItemViewModel : BaseViewModel
 
     internal IasOptionGroupViewModel? Group { get; init; }
     public string Key => _option.Key;
-    public string Name => Required ? _option.Name + " · 必选" : _option.Name;
+    public string Name => Required ? _option.Name + L.T(" · 必选") : _option.Name;
     public bool Required => _option.Required;
     internal bool FromLibrary => _option.ParentKey != null;
     public string? PreviewPath => _option.PreviewPath;
@@ -130,7 +131,7 @@ public sealed class IasOptionItemViewModel : BaseViewModel
     /// <summary>已选的项与它互斥（可叠加项的情形）。互斥组内用单选切换，不会置灰。</summary>
     public bool IsBlocked => _option.Unavailable != null || (!IsExclusive && !_selected && OwnerSelectedConflicts());
 
-    public string? BlockedText => _option.Unavailable ?? (IsBlocked ? "与已选的项互斥" : null);
+    public string? BlockedText => _option.Unavailable ?? (IsBlocked ? L.T("与已选的项互斥") : null);
 
     internal void SetSelected(bool value) => IsSelected = value && _option.Unavailable is null;
 

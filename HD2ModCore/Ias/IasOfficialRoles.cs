@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -36,7 +37,7 @@ public sealed partial class IasDeploymentService
 			IasFileTree.Extract(archive,input,ct);
 			var files = IasLibraryScan.ReadFiles(input,ct);
 			var patches = files.Where(IasPackageDetector.IsPatchPayload).ToArray();
-			foreach (var (operation,label) in new[] { (anime,"动漫渲染"), (writer,"装备自动适配") })
+			foreach (var (operation,label) in new[] { (anime,L.T("动漫渲染")), (writer,L.T("装备自动适配")) })
 			{
 				if (operation == null) continue;
 				var stage = Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
@@ -57,7 +58,7 @@ public sealed partial class IasDeploymentService
 				catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
 				{
 					ct.ThrowIfCancellationRequested();
-					warnings.Add($"{label}未完成。{ex.Message}");
+					warnings.Add(L.F($"{label}未完成。{ex.Message}"));
 					continue;
 				}
 				// A failed copy invalidates the whole staging tree. Never import a partial patch.
@@ -70,7 +71,7 @@ public sealed partial class IasDeploymentService
 		catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
 		{
 			ct.ThrowIfCancellationRequested();
-			return (archive,$"附加功能未完成，保留官方转换结果。{ex.Message}");
+			return (archive,L.F($"附加功能未完成，保留官方转换结果。{ex.Message}"));
 		}
 	}
 
@@ -367,7 +368,7 @@ public sealed partial class IasDeploymentService
 			}
 			if (existing is null)
 			{
-				if (!enabled) return (snapshot, false, "角色尚未启用。");
+				if (!enabled) return (snapshot, false, L.T("角色尚未启用。"));
 				if (string.IsNullOrEmpty(officialDirectory) || !snapshot.Nodes.TryGetValue(new(source), out var original))
 					throw new InvalidOperationException("找不到 IAS 2.0 客户端或源模型。");
 				if (replacement is not null)
@@ -457,13 +458,13 @@ public sealed partial class IasDeploymentService
 				foreach (var saved in previousProfiles.Where(p => p.Entries.Any(e => e.NodeId == previous)))
 					next = SetEntries(next, saved, saved.Entries.Select(e => e.NodeId == previous ? existing.Id : e.NodeId));
 				var active = previousProfiles.Single(p => p.Id == profile.Id).Entries.Any(e => e.NodeId == previous);
-				var from = replacement is null ? "库中来源" : $"原始 {replacement.Origin} 包";
-				return (next, active, $"已从{from}重构『{existing.Metadata.Name}』，保留原启停状态。");
+				var from = replacement is null ? L.T("库中来源") : L.F($"原始 {OriginText(replacement.Origin)} 包");
+				return (next, active, L.F($"已从{from}重构『{existing.Metadata.Name}』，保留原启停状态。"));
 			}
 			var entries = profile.Entries.Select(entry => entry.NodeId).Where(id => id != existing.Id && (!enabled || id.Value != source));
 			next = SetEntries(next, RequireActive(next), enabled ? entries.Append(existing.Id) : entries);
-			return (next, true, enabled ? $"{(reconverted ? $"已用 IAS {clientVersion} 重新转换并启用" : "已启用")}『{existing.Metadata.Name}』。" :
-				$"已停用『{existing.Metadata.Name}』。");
+			return (next, true, enabled ? L.F($"{(reconverted ? L.F($"已用 IAS {clientVersion} 重新转换并启用") : L.T("已启用"))}『{existing.Metadata.Name}』。") :
+				L.F($"已停用『{existing.Metadata.Name}』。"));
 		}, token, captureRuntime: false).ConfigureAwait(false);
 		// 转换器版本只在事务成功后记录，回滚时旧成品仍按旧版本处理。
 		if (stamped is { } id && clientVersion is not null) WriteConverterStamp(id, clientVersion);
@@ -498,10 +499,10 @@ public sealed partial class IasDeploymentService
 			{
 				var choose = OptionChooser ?? throw new InvalidOperationException("请在 IAS 页面选择要转换的外观。");
 				var ready = File.Exists(output);
-				var title = rejection ?? (ready ? "当前组合已试转成功" : "选择要转换的外观");
+				var title = rejection ?? (ready ? L.T("当前组合已试转成功") : L.T("选择要转换的外观"));
 				var description = repaired
-					? "已在转换副本中推断缺失的蒙皮权重，动作效果可能有差异。确认后使用修复版，跳过则不安装。"
-					: "必选项已勾选。单选组点击即可换款，其他选项可叠加。灰色项无法用于 IAS。";
+					? L.T("已在转换副本中推断缺失的蒙皮权重，动作效果可能有差异。确认后使用修复版，跳过则不安装。")
+					: L.T("必选项已勾选。单选组点击即可换款，其他选项可叠加。灰色项无法用于 IAS。");
 				var next = await choose(new(original.Metadata.Name, title, options, rejection != null, keys)
 					{ Description = description, Verified = ready }, token).ConfigureAwait(false)
 					?? throw new OperationCanceledException("已跳过这个 Mod。");
@@ -538,7 +539,7 @@ public sealed partial class IasDeploymentService
 				if (failed?.Required == true && e.Message.Contains("蒙皮读取失败"))
 					throw new InvalidOperationException($"必选项「{failed.Name}」的蒙皮无法安全转换。更换配色无法解决。\n{e.Message}", e);
 				rejection = failed is null ? e.Message :
-					$"「{failed.GroupTitle} {failed.Name}」未能转换。请换一个选项，其他选择已保留。\n{e.Message}";
+					L.F($"「{failed.GroupTitle} {failed.Name}」未能转换。请换一个选项，其他选择已保留。\n{e.Message}");
 			}
 			finally { IasFileTree.Delete(selected); }
 			preview = false;

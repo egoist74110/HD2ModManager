@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using HD2ModCore.Infrastructure;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -8,8 +9,8 @@ public enum IasInputKind { IasPackage, PatchMod, L4d2Vpk, Unsupported, Archive, 
 
 public static class IasPackageDetector
 {
-	public const string MissingMainHint = "这是 IAS 配套包（hd2irpack），需要和同一个 Mod 的主包一起拖进来。";
-	public const string MissingCompanionHint = "缺少 IAS 配套包（.hd2irpack.zip），请和主包一起拖进来。";
+	public static string MissingMainHint => L.T("这是 IAS 配套包（hd2irpack），需要和同一个 Mod 的主包一起拖进来。");
+	public static string MissingCompanionHint => L.T("缺少 IAS 配套包（.hd2irpack.zip），请和主包一起拖进来。");
 
 	private static readonly SevenZipArchiveExtractor Extractor = new();
 	private static readonly Application.IPatchFileNameParser PatchParser = CoreServices.CreatePatchFileNameParser();

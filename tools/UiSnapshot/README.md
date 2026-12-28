@@ -8,12 +8,13 @@
 
 ```powershell
 dotnet build tools\UiSnapshot\UiSnapshot.csproj
-tools\UiSnapshot\bin\Debug\net10.0-windows\UiSnapshot.exe <scenario> [--out <dir>] [--scale <n>] [--name <file>]
+tools\UiSnapshot\bin\Debug\net10.0-windows\UiSnapshot.exe <scenario>[,<scenario>...] [--out <dir>] [--scale <n>] [--name <file>]
 ```
 
 - `--scale`：1 = 96 DPI（真实尺寸），2 = 192 DPI（默认，便于看清 1px 细节）
 - `--out`：默认 `artifacts/ui-audit/render`
 - `--name`：输出文件名（不含扩展名），默认用场景名
+- 同时只允许一个实例，固定低优先级；已有一个在跑时直接报错退出（退出码 3）。多张图用逗号连接场景名。
 
 列出场景：
 

@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 using HD2ModCore.Infrastructure.Diagnostics;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -58,7 +59,7 @@ namespace HD2ModManager.Services
     public sealed class BackgroundTaskItem : INotifyPropertyChanged
     {
         private BackgroundTaskStatus _status;
-        private string _stage = "等待执行";
+        private string _stage = L.T("等待执行");
         private string? _error;
         private double? _progress;
         private bool _isSelected;
@@ -76,6 +77,8 @@ namespace HD2ModManager.Services
         public BackgroundTaskKind Kind { get; }
         public string Name { get; }
         public string? Detail { get; }
+        /// <summary>导入流程的来源标记，诊断日志靠它区分导入和手动重构建。只在显示时翻译。</summary>
+        internal const string ImportOrigin = "导入";
         public string Origin { get; }
         public string? UserVisibleReason { get; }
         public string? SuggestedAction { get; private set; }
@@ -118,12 +121,12 @@ namespace HD2ModManager.Services
         public Func<Task>? Retry { get; }
         public string StatusText => Status switch
         {
-            BackgroundTaskStatus.Queued => "排队中",
-            BackgroundTaskStatus.Running => "进行中",
-            BackgroundTaskStatus.Completed => "已完成",
-            BackgroundTaskStatus.Failed => "失败",
-            BackgroundTaskStatus.Canceled => "已取消",
-            _ => "未知",
+            BackgroundTaskStatus.Queued => L.T("排队中"),
+            BackgroundTaskStatus.Running => L.T("进行中"),
+            BackgroundTaskStatus.Completed => L.T("已完成"),
+            BackgroundTaskStatus.Failed => L.T("失败"),
+            BackgroundTaskStatus.Canceled => L.T("已取消"),
+            _ => L.T("未知"),
         };
         public string KindIcon => Kind switch
         {
@@ -156,7 +159,7 @@ namespace HD2ModManager.Services
             Kind = kind;
             Name = name;
             Detail = detail;
-            Origin = string.IsNullOrWhiteSpace(origin) ? "管理器" : origin;
+            Origin = string.IsNullOrWhiteSpace(origin) ? L.T("管理器") : origin;
             UserVisibleReason = userVisibleReason;
             SuggestedAction = suggestedAction;
             Retry = retry;
@@ -186,7 +189,7 @@ namespace HD2ModManager.Services
         public void UpdateStage(string stage)
         {
             if (!IsActive) return;
-            Stage = string.IsNullOrWhiteSpace(stage) ? "处理中" : stage;
+            Stage = string.IsNullOrWhiteSpace(stage) ? L.T("处理中") : L.Message(stage);
         }
 
         public void UpdateProgress(double? progress)
@@ -213,8 +216,9 @@ namespace HD2ModManager.Services
             OnPropertyChanged(nameof(HasReport));
         }
 
-        public void MarkCompleted(string stage = "已完成")
+        public void MarkCompleted(string? stage = null)
         {
+            stage ??= L.T("已完成");
             if (!IsActive) return;
             RecordDiagnosticTransition(DiagnosticResult.Completed);
             Status = BackgroundTaskStatus.Completed;
@@ -237,21 +241,22 @@ namespace HD2ModManager.Services
             IsFocusDismissed = false;
             AttentionViewCount = 0;
             Status = BackgroundTaskStatus.Failed;
-            Error = error;
+            Error = L.Message(error);
             FinishedAt = DateTime.UtcNow;
-            Stage = "处理失败";
+            Stage = L.T("处理失败");
             OnPropertyChanged(nameof(IsActive));
             OnPropertyChanged(nameof(StatusText));
             OnPropertyChanged(nameof(CanCancel));
             OnPropertyChanged(nameof(CanRetry));
         }
 
-        public void MarkCanceled(string stage = "已取消")
+        public void MarkCanceled(string? stage = null)
         {
+            stage ??= L.T("已取消");
             if (!IsActive) return;
             RecordDiagnosticTransition(DiagnosticResult.Canceled);
             FinishedAt = DateTime.UtcNow;
-            Stage = _cancellationReason ?? stage;
+            Stage = L.Message(_cancellationReason ?? stage);
             Status = BackgroundTaskStatus.Canceled;
             IsUnread = IsForeground;
             OnPropertyChanged(nameof(IsActive));
@@ -266,7 +271,7 @@ namespace HD2ModManager.Services
             {
                 BackgroundTaskKind.BuildAssetIndex => DiagnosticAction.BuildAssetIndex,
                 BackgroundTaskKind.UpdateAssetMetadata => DiagnosticAction.UpdateAssets,
-                BackgroundTaskKind.RebuildVpk when Origin != "导入" => DiagnosticAction.RebuildVpk,
+                BackgroundTaskKind.RebuildVpk when Origin != ImportOrigin => DiagnosticAction.RebuildVpk,
                 _ => (DiagnosticAction?)null,
             };
             if (action is not { } value || !Guid.TryParse(Id, out var id)) return;
@@ -285,7 +290,7 @@ namespace HD2ModManager.Services
             }
             else
             {
-                UpdateStage(_cancellationReason ?? "正在取消");
+                UpdateStage(_cancellationReason ?? L.T("正在取消"));
                 OnPropertyChanged(nameof(CanCancel));
             }
         }

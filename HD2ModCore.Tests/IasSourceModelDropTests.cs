@@ -192,7 +192,7 @@ public sealed class IasSourceModelDropTests : IDisposable
         Assert.Equal(2, shown.Length);
         Assert.Contains(shown, item => item.Name == "泳装");
         Assert.Equal("GMod", shown.Single(item => item.Name == "米库").SourceText);
-        Assert.Contains("Content=\"源模型\"", File.ReadAllText(FindRepoFile("HD2ModManager/Views/IasLibraryPickerDialog.xaml")));
+        Assert.Contains("Content=\"{l:T 源模型}\"", File.ReadAllText(FindRepoFile("HD2ModManager/Views/IasLibraryPickerDialog.xaml")));
     }
 
     [Theory]

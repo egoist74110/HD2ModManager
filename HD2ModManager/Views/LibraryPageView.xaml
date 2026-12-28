@@ -1,6 +1,7 @@
 <UserControl x:Class="HD2ModManager.Views.LibraryPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              xmlns:local="clr-namespace:HD2ModManager.Views">
     <!--
         拖放叠层不再由本页绘制：面板自己就是关系拖放的目标，
@@ -12,7 +13,7 @@
     <local:ModListPanel x:Name="LibraryModList" ItemsSource="{Binding Items}"
                         CategoryFilter="{Binding Category}"
                         SearchFilters="{Binding SearchFilters}"
-                        HeaderTitle="模组库"
+                        HeaderTitle="{l:T 模组库}"
                         HeaderSummary="{Binding ItemCountText}"
                         EmptyState="{Binding EmptyState}"
                         SearchText="{Binding Query, UpdateSourceTrigger=PropertyChanged}"
@@ -24,8 +25,8 @@
                         RelationshipDropRequested="OnRelationshipDropRequested"
                         AllowExternalProfileDrag="{Binding CanDragToProfile}"
                         AllowExternalProfileRemovalDrop="{Binding CanDragToProfile}"
-                        ExternalDropTitle="拖到这里释放以从配置移除"
-                        ExternalDropDetail="仅从当前配置移除，不会删除模组文件"
+                        ExternalDropTitle="{l:T 拖到这里释放以从配置移除}"
+                        ExternalDropDetail="{l:T 仅从当前配置移除，不会删除模组文件}"
                         ExternalProfileRemovalRequested="OnExternalProfileRemovalRequested"
                         SelectionRequested="OnSelectionRequested"
                         KeyboardCommandRequested="OnKeyboardCommandRequested"

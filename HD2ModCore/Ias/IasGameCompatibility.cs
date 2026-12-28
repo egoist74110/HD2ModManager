@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -18,9 +19,9 @@ public sealed record IasGameCompatibilityResult(IasGameCompatibilityStatus Statu
 {
 	public string Message => Status switch
 	{
-		IasGameCompatibilityStatus.Compatible => "游戏文件与 IAS ArmorBase 兼容。",
-		IasGameCompatibilityStatus.Incompatible => "游戏文件与 IAS ArmorBase 不兼容。",
-		_ => "找不到 IAS 所需的游戏文件。"
+		IasGameCompatibilityStatus.Compatible => L.T("游戏文件与 IAS ArmorBase 兼容。"),
+		IasGameCompatibilityStatus.Incompatible => L.T("游戏文件与 IAS ArmorBase 不兼容。"),
+		_ => L.T("找不到 IAS 所需的游戏文件。")
 	};
 }
 

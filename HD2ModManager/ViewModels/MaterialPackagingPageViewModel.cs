@@ -3,6 +3,7 @@ using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModManager.Services;
 using Microsoft.Win32;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -33,7 +34,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
     public IReadOnlyList<MaterialPackageCandidateViewModel> Candidates { get; private set; } = Array.Empty<MaterialPackageCandidateViewModel>();
     public IReadOnlyList<MaterialPackageCandidateViewModel> CandidateOptions => Candidates.Count != 0
         ? Candidates
-        : [MaterialPackageCandidateViewModel.Placeholder(candidatesLoaded ? "没有找到可用材质包" : "正在读取材质包候选...")];
+        : [MaterialPackageCandidateViewModel.Placeholder(candidatesLoaded ? L.T("没有找到可用材质包") : L.T("正在读取材质包候选..."))];
     public MaterialPackageCandidateViewModel? SelectedCandidate
     {
         get => selectedCandidate;
@@ -48,7 +49,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
     public bool OnlyReferencedAssets { get => onlyReferencedAssets; set => SetField(ref onlyReferencedAssets, value); }
     public bool ReplaceExistingMaterials { get => replaceExistingMaterials; set => SetField(ref replaceExistingMaterials, value); }
     public bool IsRunning { get => isRunning; private set { if (SetField(ref isRunning, value)) GenerateCommand.RaiseCanExecuteChanged(); } }
-    public string State { get => state; private set => SetField(ref state, value); }
+    public string State { get => state; private set => SetField(ref state, L.Message(value)); }
     public RelayCommand BrowseCommand { get; }
     public RelayCommand GenerateCommand { get; }
 
@@ -72,13 +73,13 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
         this.initialPackagingState = initialPackagingState;
         this.initialDeliveryFacts = initialDeliveryFacts;
         RequiresCandidate = !splitEmbeddedMaterials;
-        OperationTitle = splitEmbeddedMaterials ? "拆分内嵌材质" : requireAllExternalMaterials ? "嵌入外部材质" : "替换内嵌材质";
+        OperationTitle = splitEmbeddedMaterials ? L.T("拆分内嵌材质") : requireAllExternalMaterials ? L.T("嵌入外部材质") : L.T("替换内嵌材质");
         Explanation = splitEmbeddedMaterials
-            ? "将内嵌 Material/Texture 拆分为独立输出；不会修改源 Mod 或当前配置。"
-            : "候选按精确 Material AssetKey 匹配；确认后生成独立候选，不会修改源 Mod 或当前配置。";
+            ? L.T("将内嵌 Material/Texture 拆分为独立输出；不会修改源 Mod 或当前配置。")
+            : L.T("候选按精确 Material AssetKey 匹配；确认后生成独立候选，不会修改源 Mod 或当前配置。");
         state = RequiresCandidate
-            ? initialDeliveryFacts is null ? "正在读取 Mod 库中的材质候选…" : "正在复核信息中心提供的材质候选…"
-            : initialPackagingState is null ? "选择输出方式后即可开始。" : "已复用详情页材质检查结果；写出前仍会进行最终复核。";
+            ? initialDeliveryFacts is null ? L.T("正在读取 Mod 库中的材质候选…") : L.T("正在复核信息中心提供的材质候选…")
+            : initialPackagingState is null ? L.T("选择输出方式后即可开始。") : L.T("已复用详情页材质检查结果；写出前仍会进行最终复核。");
         Title = OperationTitle;
         BrowseCommand = new RelayCommand(_ => Browse());
         GenerateCommand = new RelayCommand(async _ => await GenerateAsync(), _ => CanGenerate());
@@ -94,7 +95,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
         try
         {
             LogService.Info($"{OperationTitle}候选读取开始：Mod={SourceName}，节点={source.Id.Value:N}，复用信息中心事实={initialDeliveryFacts is not null}。");
-            notifications?.Show("集成材质：正在读取材质候选和依赖闭包…", NotificationLevel.Info, TimeSpan.FromSeconds(30));
+            notifications?.Show(L.T("集成材质：正在读取材质候选和依赖闭包…"), NotificationLevel.Info, TimeSpan.FromSeconds(30));
             IReadOnlyList<MaterialPackageCandidate> candidates;
             // External-material embedding uses delivery facts; embedded-material replacement
             // must match every Unit -> Material edge, including materials already present.
@@ -110,7 +111,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
                         candidate.CoveredMaterialCount,
                         0,
                         candidate.MissingTextureCount,
-                        candidate.IsComplete ? Array.Empty<string>() : new[] { "信息中心判断材质闭包不完整，写出前将再次验证。" }))
+                        candidate.IsComplete ? Array.Empty<string>() : new[] { L.T("信息中心判断材质闭包不完整，写出前将再次验证。") }))
                     .ToArray();
             }
             else
@@ -120,8 +121,8 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
             Candidates = candidates.Select(candidate => new MaterialPackageCandidateViewModel(candidate)).ToArray();
             candidatesLoaded = true;
             SelectedCandidate = CandidateOptions[0];
-            State = Candidates.Count == 0 ? "Mod 库中没有引用目标所需 Material 的材质包。" : $"找到 {Candidates.Count} 个候选，请选择要集成的材质包。";
-            notifications?.Show(Candidates.Count == 0 ? "集成材质：没有找到可用候选。" : $"集成材质：已找到 {Candidates.Count} 个候选，请选择后生成。", NotificationLevel.Info, TimeSpan.FromSeconds(10));
+            State = Candidates.Count == 0 ? L.T("Mod 库中没有引用目标所需 Material 的材质包。") : L.F($"找到 {Candidates.Count} 个候选，请选择要集成的材质包。");
+            notifications?.Show(Candidates.Count == 0 ? L.T("集成材质：没有找到可用候选。") : L.F($"集成材质：已找到 {Candidates.Count} 个候选，请选择后生成。"), NotificationLevel.Info, TimeSpan.FromSeconds(10));
             LogService.Info($"{OperationTitle}候选读取完成：Mod={SourceName}，候选数={Candidates.Count}，可用数={Candidates.Count(candidate => candidate.IsCompatible)}。");
             OnPropertyChanged(nameof(Candidates));
             OnPropertyChanged(nameof(CandidateOptions));
@@ -131,8 +132,8 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
         {
             candidatesLoaded = true;
             Candidates = Array.Empty<MaterialPackageCandidateViewModel>();
-            State = $"读取材质候选失败：{exception.Message}";
-            SelectedCandidate = MaterialPackageCandidateViewModel.Placeholder("读取材质包候选失败");
+            State = L.F($"读取材质候选失败：{L.Message(exception)}");
+            SelectedCandidate = MaterialPackageCandidateViewModel.Placeholder(L.T("读取材质包候选失败"));
             OnPropertyChanged(nameof(Candidates));
             OnPropertyChanged(nameof(CandidateOptions));
             LogService.Error($"{OperationTitle}候选读取异常：Mod={SourceName}，错误={exception}");
@@ -142,7 +143,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
 
     private void Browse()
     {
-        var dialog = new OpenFolderDialog { Title = "选择材质候选输出根目录", Multiselect = false, InitialDirectory = OutputDirectory };
+        var dialog = new OpenFolderDialog { Title = L.T("选择材质候选输出根目录"), Multiselect = false, InitialDirectory = OutputDirectory };
         if (dialog.ShowDialog() == true) OutputDirectory = dialog.FolderName;
     }
 
@@ -157,12 +158,12 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
             ? Path.Combine(Path.GetTempPath(), "HD2ModManager", "MaterialPackaging", Guid.NewGuid().ToString("N"))
             : BuildDestinationDirectory();
         IsRunning = true;
-        State = "正在验证 Payload 与资源图并生成材质候选…";
+        State = L.T("正在验证 Payload 与资源图并生成材质候选…");
         LogService.Info($"{OperationTitle}开始：Mod={SourceName}，节点={source.Id.Value:N}，输出={root}，导入库={importResultToLibrary}。");
         notifications?.Show(
             RequiresCandidate
-                ? "集成材质：正在进行最终 Payload 验证并写出材质候选…"
-                : "拆分材质：正在验证 Payload 与资源图并写出模型包、材质包…",
+                ? L.T("集成材质：正在进行最终 Payload 验证并写出材质候选…")
+                : L.T("拆分材质：正在验证 Payload 与资源图并写出模型包、材质包…"),
             NotificationLevel.Info,
             TimeSpan.FromSeconds(30));
         try
@@ -181,7 +182,7 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
 
             if (!result.IsSuccessful)
             {
-                State = $"生成失败：{string.Join("；", result.Issues.Select(issue => issue.Message).Take(3))}";
+                State = L.F($"生成失败：{string.Join(L.T("；"), result.Issues.Select(issue => L.Message(issue.Message)).Take(3))}");
                 LogService.Error($"{OperationTitle}失败：Mod={SourceName}，输出={root}，问题={string.Join(" | ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"))}");
                 notifications?.Show(State, NotificationLevel.Error, TimeSpan.FromSeconds(12));
                 return;
@@ -191,13 +192,13 @@ public sealed class MaterialPackagingPageViewModel : PageViewModel
                 var importer = new ImportService(library, informationCenter: library.InformationCenter);
                 foreach (var directory in result.OutputDirectories) await importer.ImportPathAsync(directory, default);
             }
-            State = $"完成：{result.AssetCount} 个资源，{result.GraphEdgeCount} 条引用。{(importResultToLibrary ? "已导入 Mod 库。" : $"输出：{root}")}";
+            State = L.F($"完成：{result.AssetCount} 个资源，{result.GraphEdgeCount} 条引用。{(importResultToLibrary ? L.T("已导入 Mod 库。") : L.F($"输出：{root}"))}");
             LogService.Info($"{OperationTitle}完成：Mod={SourceName}，资源={result.AssetCount}，引用={result.GraphEdgeCount}，输出={root}，导入库={importResultToLibrary}。");
-            notifications?.Show("材质候选生成完成。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+            notifications?.Show(L.T("材质候选生成完成。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or KeyNotFoundException)
         {
-            State = $"生成材质候选失败：{exception.Message}";
+            State = L.F($"生成材质候选失败：{L.Message(exception)}");
             LogService.Error($"{OperationTitle}异常：Mod={SourceName}，输出={root}，错误={exception}");
             notifications?.Show(State, NotificationLevel.Error, TimeSpan.FromSeconds(12));
         }
@@ -254,8 +255,8 @@ public sealed class MaterialPackageCandidateViewModel
     public int MatchingMaterialCount => Candidate?.MatchingMaterialCount ?? 0;
     public int MissingMaterialCount => Candidate?.MissingMaterialCount ?? 0;
     public int MissingTextureCount => Candidate?.MissingTextureCount ?? 0;
-    public string BlockerSummary => Candidate is null || Candidate.Blockers.Count == 0 ? string.Empty : string.Join("；", Candidate.Blockers);
-    public string StatusText => Candidate is null ? string.Empty : Candidate.Blockers.Count == 0 ? "可集成" : "可集成（依赖由用户负责）";
+    public string BlockerSummary => Candidate is null || Candidate.Blockers.Count == 0 ? string.Empty : string.Join(L.T("；"), Candidate.Blockers);
+    public string StatusText => Candidate is null ? string.Empty : Candidate.Blockers.Count == 0 ? L.T("可集成") : L.T("可集成（依赖由用户负责）");
     public string StatusBrush => Candidate is null || Candidate.Blockers.Count == 0 ? "#237A3B" : "#B06A00";
     public static MaterialPackageCandidateViewModel Placeholder(string text) => new(null, text);
 }

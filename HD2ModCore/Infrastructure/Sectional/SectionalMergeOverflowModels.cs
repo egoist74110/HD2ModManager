@@ -2,6 +2,7 @@ using System.Globalization;
 using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2ModCore.Domain;
 using AdaptScanner = HD2ModAdaptation.PatchReconstruction.PatchTocScanner;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -291,12 +292,12 @@ public static class SectionalMergeOverflowAnalyzer
 					&& explicitConflictSets.ContainsKey(item.Group.ExclusiveGroup!))
 				{
 					kind = SectionalOverflowConflictKind.ExplicitExclusive;
-					label = $"互斥组冲突（{item.Group.ExclusiveGroup}）";
+					label = L.F($"互斥组冲突（{item.Group.ExclusiveGroup}）");
 				}
 				else if (suspectedIds.Contains(id))
 				{
 					kind = SectionalOverflowConflictKind.SuspectedVariant;
-					label = "疑似互斥变体";
+					label = L.T("疑似互斥变体");
 				}
 
 				return new SectionalMergeOverflowGroupItem(
@@ -380,15 +381,15 @@ public static class SectionalMergeOverflowAnalyzer
 			.ToArray();
 		if (conflicts.Length != 0)
 		{
-			return $"检测到冲突/变体组件同时开启：{string.Join("、", conflicts.Select(group => $"{group.DisplayName}（~{FormatMiB(group.EstimatedBytes)}）"))}";
+			return L.F($"检测到冲突/变体组件同时开启：{string.Join(L.T("、"), conflicts.Select(group => L.F($"{group.DisplayName}（~{FormatMiB(group.EstimatedBytes)}）")))}");
 		}
 
 		if (context.Groups.Count != 0)
 		{
-			return $"参与合并的高占用组件：{string.Join("、", context.Groups.Take(4).Select(group => $"{group.DisplayName}（~{FormatMiB(group.EstimatedBytes)}）"))}";
+			return L.F($"参与合并的高占用组件：{string.Join(L.T("、"), context.Groups.Take(4).Select(group => L.F($"{group.DisplayName}（~{FormatMiB(group.EstimatedBytes)}）")))}");
 		}
 
-		return "该模组没有可单独开关的组件组";
+		return L.T("该模组没有可单独开关的组件组");
 	}
 
 	private static ulong ProjectRemainingBytesCore(
@@ -474,7 +475,7 @@ public static class SectionalMergeOverflowAnalyzer
 
 	private static string ShortenDisplayName(string groupName, string modDisplayName)
 	{
-		if (string.IsNullOrWhiteSpace(groupName)) return "未命名组件";
+		if (string.IsNullOrWhiteSpace(groupName)) return L.T("未命名组件");
 		var trimmed = groupName.Trim();
 		if (!string.IsNullOrWhiteSpace(modDisplayName))
 		{

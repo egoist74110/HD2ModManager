@@ -4,6 +4,7 @@ using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.KitInstance;
 using HD2ModCore.Infrastructure.Sectional;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -205,16 +206,16 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		get
 		{
 			if (_selectedVpkTreeNodes.Count == 0)
-				return "先在下面的树里点一块几何（或一个部位），再点「新建组」。按住 Ctrl 可多选、Shift 可选一段。";
+				return L.T("先在下面的树里点一块几何（或一个部位），再点「新建组」。按住 Ctrl 可多选、Shift 可选一段。");
 			var sections = CollectSelectedSections();
 			var count = sections.Count(section => section.Unit is not null && section.SectionIndex is not null);
 			if (count == 0)
 				return _selectedVpkTreeNodes.Count == 1
-					? $"「{_selectedVpkTreeNodes[0].Label}」下面没有可开关的几何。"
-					: "选中的这些条目下面没有可开关的几何。";
+					? L.F($"「{_selectedVpkTreeNodes[0].Label}」下面没有可开关的几何。")
+					: L.T("选中的这些条目下面没有可开关的几何。");
 			return _selectedVpkTreeNodes.Count == 1
-				? $"「{_selectedVpkTreeNodes[0].Label}」→ 新建组会包含 {count} 块几何。"
-				: $"已选 {_selectedVpkTreeNodes.Count} 个条目 → 新建组会包含 {count} 块几何。";
+				? L.F($"「{_selectedVpkTreeNodes[0].Label}」→ 新建组会包含 {count} 块几何。")
+				: L.F($"已选 {_selectedVpkTreeNodes.Count} 个条目 → 新建组会包含 {count} 块几何。");
 		}
 	}
 
@@ -248,14 +249,14 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			if (_vpkGroups.Count == 0)
 				return string.Empty;
 			var sections = _vpkGroups.Sum(item => item.Entry.SectionCount);
-			var text = $"共 {_vpkGroups.Count} 个组（覆盖 {sections} 块几何）。";
+			var text = L.F($"共 {_vpkGroups.Count} 个组（覆盖 {sections} 块几何）。");
 			var stale = _vpkGroups.Count(item => item.State == VpkGroupState.Stale);
 			if (stale != 0)
-				text += $"其中 {stale} 个组在当前产物里找不到落点。";
+				text += L.F($"其中 {stale} 个组在当前产物里找不到落点。");
 			var shared = _vpkGroups.Count(item => item.State == VpkGroupState.Shared);
 			if (shared != 0)
-				text += $"另有 {shared} 个组与别的组共用同一块几何（只能一起开关）。";
-			return text + "勾完点「应用」烘进 patch。";
+				text += L.F($"另有 {shared} 个组与别的组共用同一块几何（只能一起开关）。");
+			return text + L.T("勾完点「应用」烘进 patch。");
 		}
 	}
 
@@ -265,7 +266,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		get => _vpkSwitchStatus;
 		private set
 		{
-			if (!SetField(ref _vpkSwitchStatus, value)) return;
+			if (!SetField(ref _vpkSwitchStatus, L.Message(value))) return;
 			OnPropertyChanged(nameof(HasVpkGroupStatus));
 		}
 	}
@@ -333,7 +334,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 	public string VpkComponentStatus
 	{
 		get => _vpkStatus;
-		private set => SetVpkStatus(value);
+		private set => SetVpkStatus(L.Message(value));
 	}
 
 	/// <summary>
@@ -356,7 +357,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		if (string.IsNullOrWhiteSpace(value)) return;
 		// notify=false：这条只是"这次翻开关发生了什么"的即时反馈，翻来翻去会刷屏，
 		// 不弹通知，只在日志里留一条痕迹。
-		if (notify) _notifications?.Show(value, level, TimeSpan.FromSeconds(seconds), "Mod 详情");
+		if (notify) _notifications?.Show(value, level, TimeSpan.FromSeconds(seconds), L.T("Mod 详情"));
 		else LogService.Info("Mod 详情：" + value);
 	}
 
@@ -525,7 +526,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 				return coverage.Kind switch
 				{
 					ArmorMappingCoverageKind.Covered =>
-						$"已被护甲映射覆盖：{string.Join("、", coverage.Covered.Select(target => target.Name))}（部署时跳过这个 Mod 针对它的 patch，显示的是映射的模型）。",
+						L.F($"已被护甲映射覆盖：{string.Join(L.T("、"), coverage.Covered.Select(target => target.Name))}（部署时跳过这个 Mod 针对它的 patch，显示的是映射的模型）。"),
 					ArmorMappingCoverageKind.Partial =>
 						ArmorMappingPatchCoverage.DescribePartial(
 							string.IsNullOrWhiteSpace(modName) ? Path.GetFileName(directory) : modName, coverage),
@@ -566,7 +567,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			}
 			else
 			{
-				VpkComponentStatus = "这个 Mod 没有 sections.json（用旧版 vpk2patch 转的）；重新导入一次即可获得组件树。";
+				VpkComponentStatus = L.T("这个 Mod 没有 sections.json（用旧版 vpk2patch 转的）；重新导入一次即可获得组件树。");
 			}
 
 			OnPropertyChanged(nameof(ShowVpkComponentCard));
@@ -579,7 +580,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		}
 		catch (Exception exception) when (exception is IOException or InvalidDataException)
 		{
-			VpkComponentStatus = "读取 VPK 组件信息失败：" + exception.Message;
+			VpkComponentStatus = L.T("读取 VPK 组件信息失败：") + L.Message(exception);
 		}
 	}
 
@@ -608,7 +609,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 				? null
 				: RuntimeArmorRegistryService.CustomModelArchiveId(ownKey);
 			if (_ownModelArchiveId is not null)
-				options.Add(new VpkTargetArmorOption(_ownModelArchiveId, "自定义素体", VpkTargetArmorKind.CustomModel));
+				options.Add(new VpkTargetArmorOption(_ownModelArchiveId, L.T("自定义素体"), VpkTargetArmorKind.CustomModel));
 
 			try
 			{
@@ -622,7 +623,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			}
 			catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
 			{
-				VpkComponentStatus = "读取游戏护甲列表失败（请先在设置页重建游戏资产索引）：" + exception.Message;
+				VpkComponentStatus = L.T("读取游戏护甲列表失败（请先在设置页重建游戏资产索引）：") + L.Message(exception);
 			}
 
 			_vpkNormalTargetArmors = options;
@@ -653,7 +654,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		// 连点两下不该起两次转换。按钮不再禁用，所以这道门必须自己把。
 		if (_vpkBusy)
 		{
-			VpkComponentStatus = "上一个操作还在跑，请等它结束。";
+			VpkComponentStatus = L.T("上一个操作还在跑，请等它结束。");
 			return;
 		}
 
@@ -662,7 +663,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		var target = SelectedVpkTargetArmor;
 		if (target is null)
 		{
-			VpkComponentStatus = "还没选目标：请在上方下拉里选一个（游戏护甲或自定义素体），再点「切换」。";
+			VpkComponentStatus = L.T("还没选目标：请在上方下拉里选一个（游戏护甲或自定义素体），再点「切换」。");
 			return;
 		}
 
@@ -672,7 +673,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		var cleared = await KitExclusiveWorkspace.SyncAsync(node.Id, _library.ModsRootDirectory, directory, null).ConfigureAwait(true);
 		if (!cleared.Ok)
 		{
-			VpkComponentStatus = cleared.Error ?? "清理专属记录失败。";
+			VpkComponentStatus = L.Message(cleared.Error ?? L.T("清理专属记录失败。"));
 			return;
 		}
 
@@ -690,14 +691,14 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		// 与「重构建」用同一个任务类别：它们都是"用来源 VPK 重出一份产物"。
 		var task = _backgroundTasks?.Enqueue(
 			BackgroundTaskKind.RebuildVpk,
-			"切换目标护甲",
+			L.T("切换目标护甲"),
 			$"{node.Metadata.Name} → {target.DisplayName}",
-			origin: "Mod 详情",
-			userVisibleReason: "把素体的 Unit 换到目标的键上（游戏护甲或自己的自定义素体），并按当前勾选重新生成产物。",
-			suggestedAction: "完成后重启游戏生效。",
+			origin: L.T("Mod 详情"),
+			userVisibleReason: L.T("把素体的 Unit 换到目标的键上（游戏护甲或自己的自定义素体），并按当前勾选重新生成产物。"),
+			suggestedAction: L.T("完成后重启游戏生效。"),
 			presentation: BackgroundTaskPresentation.Foreground);
 		var cancellation = task?.CancellationToken ?? CancellationToken.None;
-		task?.MarkRunning($"正在把 Unit 换到 {target.DisplayName}…");
+		task?.MarkRunning(L.F($"正在把 Unit 换到 {target.DisplayName}…"));
 
 		void Report(string stage)
 		{
@@ -719,7 +720,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 				cancellation).ConfigureAwait(true);
 			if (!outcome.Ok)
 			{
-				var error = outcome.Error ?? "换甲失败。";
+				var error = L.Message(outcome.Error ?? L.T("换甲失败。"));
 				task?.MarkFailed(error);
 				SetVpkStatus(error, NotificationLevel.Error, 20);
 				return;
@@ -732,10 +733,10 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			var warnings = rekey?.Warnings ?? Array.Empty<string>();
 			var summary = outcome.Rekeyed
 				? rekey?.RestoredFromSource == true
-					? $"已退回自定义素体（{target.DisplayName}）：来源 patch 已原样复制进 Overwrite，开关继续有效。"
-					: $"已换到 {target.DisplayName}：替换 {rekey?.ReplacedUnits ?? 0} 个 Unit、隐藏 {rekey?.HiddenMeshes ?? 0} 个网格。"
+					? L.F($"已退回自定义素体（{target.DisplayName}）：来源 patch 已原样复制进 Overwrite，开关继续有效。")
+					: L.F($"已换到 {target.DisplayName}：替换 {rekey?.ReplacedUnits ?? 0} 个 Unit、隐藏 {rekey?.HiddenMeshes ?? 0} 个网格。")
 				// 自身素体：没有换甲这一步，别说"替换 0 个 Unit"。
-				: $"已按 {target.DisplayName} 编译生效层（自定义素体，unit 键不变）。";
+				: L.F($"已按 {target.DisplayName} 编译生效层（自定义素体，unit 键不变）。");
 
 			// **用户按下「切换」= 这次的目标就是他的意图，必须落盘。**
 			// 编译基座只读配置（不写 wardrobe.json），所以由这个"用户动作"负责写：
@@ -758,22 +759,22 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			catch (Exception exception) when (exception is IOException or InvalidOperationException)
 			{
 				persisted = false;
-				warnings = warnings.Concat([$"目标护甲没能记进 wardrobe.json：{exception.Message}"]).ToArray();
+				warnings = warnings.Concat([L.F($"目标护甲没能记进 wardrobe.json：{L.Message(exception)}")]).ToArray();
 			}
 
 			// 记不住目标时把话说清楚：产物已经是新目标了，但下次进页面会显示旧目标。
 			if (!persisted)
-				summary += "（这次编译已经生效，但目标没记住；下次进页面可能显示旧目标）";
+				summary += L.T("（这次编译已经生效，但目标没记住；下次进页面可能显示旧目标）");
 
 			// ⚠️ **"某个部位没有落点"必须留在卡上。** 换甲会照常报成功，但那个部位的来源 Unit
 			// 整份没写出去、原版又已被隐藏——玩家进游戏看到的是"衣服还在、人体胳膊不见了"。
 			// 以前这些提示只存在于 CLI 的 warnings 里，界面完全不显示，等于没查。
 			var warningText = warnings.Count == 0
 				? string.Empty
-				: " 注意：" + string.Join(" ", warnings.Take(2))
-					+ (warnings.Count > 2 ? $"（另有 {warnings.Count - 2} 条）" : string.Empty);
+				: L.T(" 注意：") + string.Join(" ", warnings.Take(2))
+					+ (warnings.Count > 2 ? L.F($"（另有 {warnings.Count - 2} 条）") : string.Empty);
 			task?.SetOutputArtifacts(directory, null);
-			if (warnings.Count != 0) task?.UpdateStage($"注意：{warnings[0]}");
+			if (warnings.Count != 0) task?.UpdateStage(L.F($"注意：{warnings[0]}"));
 			task?.MarkCompleted();
 			SetVpkStatus(summary + warningText,
 				warnings.Count == 0 ? NotificationLevel.Info : NotificationLevel.Warning,
@@ -790,12 +791,12 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		catch (OperationCanceledException)
 		{
 			task?.MarkCanceled();
-			VpkComponentStatus = "换甲已取消。";
+			VpkComponentStatus = L.T("换甲已取消。");
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException)
 		{
 			task?.MarkFailed(exception.Message);
-			VpkComponentStatus = "换甲失败：" + exception.Message;
+			VpkComponentStatus = L.T("换甲失败：") + L.Message(exception);
 		}
 		finally
 		{
@@ -851,7 +852,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			? null
 			: VpkTargetArmors.FirstOrDefault(option =>
 					option.ArchiveId.Equals(_ownModelArchiveId, StringComparison.OrdinalIgnoreCase))
-				?? new VpkTargetArmorOption(_ownModelArchiveId, "自定义素体", VpkTargetArmorKind.CustomModel);
+				?? new VpkTargetArmorOption(_ownModelArchiveId, L.T("自定义素体"), VpkTargetArmorKind.CustomModel);
 
 	/// <summary>
 	/// 点"应用"：先把勾选状态落盘，再烘进 patch。
@@ -866,7 +867,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 	{
 		if (_vpkBusy)
 		{
-			VpkComponentStatus = "上一个操作还在跑，请等它结束。";
+			VpkComponentStatus = L.T("上一个操作还在跑，请等它结束。");
 			return;
 		}
 
@@ -878,7 +879,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		BackgroundTaskItem? task = null;
 		try
 		{
-			VpkComponentStatus = "正在保存勾选…";
+			VpkComponentStatus = L.T("正在保存勾选…");
 			await VpkModWardrobeService.WriteAsync(directory, _vpkFile).ConfigureAwait(true);
 
 			// 优先就地烘焙：Overwrite 已经在的话，勾选变化只是改几个 numIndices，
@@ -897,7 +898,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			// 生成过程同时完成两件事：把 Unit 换到目标护甲的键上、把勾选状态烘进去——
 			// 两件事都要那份"来源 → 目标"的映射，所以只能在换甲里面做。
 			// 「应用」也是重跑一次换甲（几分钟）：过程走消息中心，卡片只留结论。
-			VpkComponentStatus = "正在从 vpk2patch 重新生成 Overwrite…";
+			VpkComponentStatus = L.T("正在从 vpk2patch 重新生成 Overwrite…");
 			// **不在这里拦。** 没有记录目标时 `targets` 是 null，编译基座会按"自身素体"编译
 			// （unit 键不变 + 烘焙勾选）——那是合法结果，不该被一道预先的门禁挡住。
 			// 就算应用出来的是错的，也应该写进去、然后报错：报错能查，静默不写查不了。
@@ -905,14 +906,14 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 
 			task = _backgroundTasks?.Enqueue(
 				BackgroundTaskKind.RebuildVpk,
-				"应用组件勾选",
+				L.T("应用组件勾选"),
 				node.Metadata.Name,
-				origin: "Mod 详情",
-				userVisibleReason: "把组件树上的勾选烘进换甲产物：重新从 vpk2patch 生成 Overwrite。",
-				suggestedAction: "完成后重启游戏生效。",
+				origin: L.T("Mod 详情"),
+				userVisibleReason: L.T("把组件树上的勾选烘进换甲产物：重新从 vpk2patch 生成 Overwrite。"),
+				suggestedAction: L.T("完成后重启游戏生效。"),
 				presentation: BackgroundTaskPresentation.Foreground);
 			var cancellation = task?.CancellationToken ?? CancellationToken.None;
-			task?.MarkRunning("正在从 vpk2patch 重新生成 Overwrite…");
+			task?.MarkRunning(L.T("正在从 vpk2patch 重新生成 Overwrite…"));
 
 			void Report(string stage)
 			{
@@ -930,7 +931,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 					cancellation).ConfigureAwait(true);
 			if (!outcome.Ok)
 			{
-				var error = outcome.Error ?? "重新生成失败。";
+				var error = L.Message(outcome.Error ?? L.T("重新生成失败。"));
 				task?.MarkFailed(error);
 				VpkComponentStatus = error;
 				return;
@@ -942,10 +943,10 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			task?.MarkCompleted();
 			// 自身素体（没有换甲）时别说"替换 0 个 Unit"：那读起来像失败。
 			VpkComponentStatus = !outcome.Rekeyed
-				? "已按当前条件重新编译生效层（自定义素体）。"
+				? L.T("已按当前条件重新编译生效层（自定义素体）。")
 				: outcome.Rekey?.RestoredFromSource == true
-					? "已按当前勾选重新生成（自定义素体模式）。"
-					: $"已按当前勾选重新生成：替换 {outcome.Rekey?.ReplacedUnits ?? 0} 个 Unit、隐藏 {outcome.Rekey?.HiddenMeshes ?? 0} 个网格。";
+					? L.T("已按当前勾选重新生成（自定义素体模式）。")
+					: L.F($"已按当前勾选重新生成：替换 {outcome.Rekey?.ReplacedUnits ?? 0} 个 Unit、隐藏 {outcome.Rekey?.HiddenMeshes ?? 0} 个网格。");
 			await _library.InvalidateContentNodeAsync(node.Id, CancellationToken.None).ConfigureAwait(true);
 			await _library.RefreshCommittedContentAsync([node.Id], ModContentChangeKind.Changed,
 				alreadyInvalidated: true, cancellationToken: CancellationToken.None).ConfigureAwait(true);
@@ -953,12 +954,12 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		catch (OperationCanceledException)
 		{
 			task?.MarkCanceled();
-			VpkComponentStatus = "应用已取消。";
+			VpkComponentStatus = L.T("应用已取消。");
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException)
 		{
 			task?.MarkFailed(exception.Message);
-			VpkComponentStatus = "应用失败：" + exception.Message;
+			VpkComponentStatus = L.T("应用失败：") + L.Message(exception);
 		}
 		finally
 		{
@@ -995,13 +996,13 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException)
 		{
-			VpkComponentStatus = "保存头身合并开关失败：" + exception.Message;
+			VpkComponentStatus = L.T("保存头身合并开关失败：") + L.Message(exception);
 			return;
 		}
 
 		if (_vpkBusy)
 		{
-			SetVpkStatus("头身合并已保存；上一个操作还在跑，请等它结束后点「应用」重新生成。", notify: false);
+			SetVpkStatus(L.T("头身合并已保存；上一个操作还在跑，请等它结束后点「应用」重新生成。"), notify: false);
 			return;
 		}
 
@@ -1010,8 +1011,8 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		{
 			SetVpkStatus(
 				enabled
-					? "已开启头身合并：这个 Mod 还没选过目标护甲，下次「切换」时生效。"
-					: "已关闭头身合并：这个 Mod 还没选过目标护甲，下次「切换」时生效。",
+					? L.T("已开启头身合并：这个 Mod 还没选过目标护甲，下次「切换」时生效。")
+					: L.T("已关闭头身合并：这个 Mod 还没选过目标护甲，下次「切换」时生效。"),
 				notify: false);
 			return;
 		}
@@ -1020,14 +1021,14 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		// 头身合并要重跑一次换甲（几分钟）：过程同样走消息中心，卡片只留结论。
 		var task = _backgroundTasks?.Enqueue(
 			BackgroundTaskKind.RebuildVpk,
-			enabled ? "开启头身合并" : "关闭头身合并",
+			enabled ? L.T("开启头身合并") : L.T("关闭头身合并"),
 			node.Metadata.Name,
-			origin: "Mod 详情",
-			userVisibleReason: "改变头画在哪一件装备上，必须按新方案重新生成一次换甲产物。",
-			suggestedAction: "完成后重启游戏生效。",
+			origin: L.T("Mod 详情"),
+			userVisibleReason: L.T("改变头画在哪一件装备上，必须按新方案重新生成一次换甲产物。"),
+			suggestedAction: L.T("完成后重启游戏生效。"),
 			presentation: BackgroundTaskPresentation.Foreground);
 		var cancellation = task?.CancellationToken ?? CancellationToken.None;
-		task?.MarkRunning(enabled ? "正在把头并进身体…" : "正在把头放回头盔套件…");
+		task?.MarkRunning(enabled ? L.T("正在把头并进身体…") : L.T("正在把头放回头盔套件…"));
 
 		void Report(string stage)
 		{
@@ -1049,7 +1050,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 
 			if (!outcome.Ok)
 			{
-				var error = outcome.Error ?? "头身合并切换失败。";
+				var error = L.Message(outcome.Error ?? L.T("头身合并切换失败。"));
 				task?.MarkFailed(error);
 				SetVpkStatus(error, NotificationLevel.Error, 20);
 				return;
@@ -1065,20 +1066,20 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			var summary = outcome.Rekey?.HeadMerge switch
 			{
 				"applied" => outcome.Rekeyed
-					? "头身合并已开启：头并进护甲，头盔 item 不再有模型。"
-					: "头身合并已开启：头件已挂到胸部槽位（具体层号见消息中心）。",
-				"single-layer" => "开关已记录，但这一次没有合并：目标胸部槽位装不下「身体 + 头」两件几何。",
-				"no-helmet-kit" => "开关已记录，但当前目标没有配套头盔归档，无从合并。",
+					? L.T("头身合并已开启：头并进护甲，头盔 item 不再有模型。")
+					: L.T("头身合并已开启：头件已挂到胸部槽位（具体层号见消息中心）。"),
+				"single-layer" => L.T("开关已记录，但这一次没有合并：目标胸部槽位装不下「身体 + 头」两件几何。"),
+				"no-helmet-kit" => L.T("开关已记录，但当前目标没有配套头盔归档，无从合并。"),
 				_ => enabled
-					? "头身合并没有生效（原因见消息中心）。"
-					: "头身合并已关闭：头回到头盔套件。",
+					? L.T("头身合并没有生效（原因见消息中心）。")
+					: L.T("头身合并已关闭：头回到头盔套件。"),
 			};
 			var warningText = (outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count == 0
 				? string.Empty
 				: " " + string.Join(" ", (outcome.Rekey?.Warnings ?? Array.Empty<string>()).Take(2))
-					+ ((outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count > 2 ? $"（另有 {(outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count - 2} 条）" : string.Empty);
+					+ ((outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count > 2 ? L.F($"（另有 {(outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count - 2} 条）") : string.Empty);
 			task?.SetOutputArtifacts(directory, null);
-			if ((outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count != 0) task?.UpdateStage($"注意：{(outcome.Rekey?.Warnings ?? Array.Empty<string>())[0]}");
+			if ((outcome.Rekey?.Warnings ?? Array.Empty<string>()).Count != 0) task?.UpdateStage(L.F($"注意：{(outcome.Rekey?.Warnings ?? Array.Empty<string>())[0]}"));
 			task?.MarkCompleted();
 			SetVpkStatus(summary + warningText);
 
@@ -1092,12 +1093,12 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		catch (OperationCanceledException)
 		{
 			task?.MarkCanceled();
-			VpkComponentStatus = "头身合并切换已取消。";
+			VpkComponentStatus = L.T("头身合并切换已取消。");
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException)
 		{
 			task?.MarkFailed(exception.Message);
-			VpkComponentStatus = "头身合并切换失败：" + exception.Message;
+			VpkComponentStatus = L.T("头身合并切换失败：") + L.Message(exception);
 		}
 		finally
 		{
@@ -1158,7 +1159,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 
 		try
 		{
-			VpkComponentStatus = "正在把勾选就地烘进 Overwrite…";
+			VpkComponentStatus = L.T("正在把勾选就地烘进 Overwrite…");
 			var map = await WardrobeSectionMapFile.ReadAsync(mapPath).ConfigureAwait(true);
 			var translation = VpkSectionBakePlan.Translate(_vpkFile.State.Disabled, map);
 			// 载荷是只读的：先清、写完再补回去。
@@ -1169,7 +1170,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			var dropped = VpkSectionBakePlan.Describe(translation);
 			VpkComponentStatus = baked.ToSummary()
 				+ (dropped.Length == 0 ? string.Empty : " " + dropped)
-				+ " 重启游戏后生效。";
+				+ L.T(" 重启游戏后生效。");
 
 			if (TryGetCurrentNode(out var bakedNode))
 			{
@@ -1183,7 +1184,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException)
 		{
 			// 就地烘失败不该把用户卡住：退回"重跑换甲"那条路，它一定能把状态烘进去。
-			VpkComponentStatus = "就地烘焙没成功（" + exception.Message + "），改为重新生成…";
+			VpkComponentStatus = L.T("就地烘焙没成功（") + L.Message(exception) + L.T("），改为重新生成…");
 			return false;
 		}
 	}
@@ -1206,7 +1207,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException)
 		{
-			VpkComponentStatus = "保存开关失败：" + exception.Message;
+			VpkComponentStatus = L.T("保存开关失败：") + L.Message(exception);
 		}
 	}
 
@@ -1281,17 +1282,16 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		if (_sectionGroups.Groups.Count == 0)
 		{
 			// 没有组时不说"0 个组"——那读起来像出错。给一句可照做的提示。
-			parts.Add("这个 Mod 还没有 section 组。在下面的树里点一块几何，再点「新建组」。");
+			parts.Add(L.T("这个 Mod 还没有 section 组。在下面的树里点一块几何，再点「新建组」。"));
 		}
 
 		if (document is { Unmatched.Count: > 0 })
 		{
 			// 两种来源的"没成组"共用这一行：源侧开关包找不到材质（VPK），以及
 			// sectional 的来源带了 unit 却没有一段几何进产物（装饰追加失败）。原因逐条写在产物里。
-			parts.Add($"{document.Unmatched.Count} 个来源没能成组："
-				+ $"{string.Join("、", document.Unmatched.Take(4).Select(item => item.Name))}"
+			parts.Add(L.F($"{document.Unmatched.Count} 个来源没能成组：{string.Join(L.T("、"), document.Unmatched.Take(4).Select(item => item.Name))}")
 				+ (document.Unmatched.Count > 4 ? "…" : string.Empty)
-				+ $"（例如：{document.Unmatched[0].Reason}）");
+				+ L.F($"（例如：{L.Message(document.Unmatched[0].Reason)}）"));
 		}
 
 		VpkGroupStatus = string.Join(Environment.NewLine, parts);
@@ -1394,7 +1394,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 			return;
 		if (_selectedVpkTreeNodes.Count == 0)
 		{
-			VpkGroupStatus = "先在下面的树里点一块几何（或一个部位），再点「新建组」。按住 Ctrl 可多选、Shift 可选一段。";
+			VpkGroupStatus = L.T("先在下面的树里点一块几何（或一个部位），再点「新建组」。按住 Ctrl 可多选、Shift 可选一段。");
 			return;
 		}
 
@@ -1410,7 +1410,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		var created = SectionGroupEditor.Create(_sectionGroups, NewVpkGroupName, members);
 		if (created is null)
 		{
-			VpkGroupStatus = "这一块下面没有可开关的几何，建不出组。";
+			VpkGroupStatus = L.T("这一块下面没有可开关的几何，建不出组。");
 			return;
 		}
 
@@ -1420,7 +1420,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		if (await SaveSectionGroupsAsync(directory).ConfigureAwait(true))
 		{
 			NewVpkGroupName = string.Empty;
-			VpkGroupStatus = $"已新建组「{created.Value.Group.Name}」，覆盖 {created.Value.Group.SectionCount} 块几何。";
+			VpkGroupStatus = L.F($"已新建组「{created.Value.Group.Name}」，覆盖 {created.Value.Group.SectionCount} 块几何。");
 		}
 
 		ReapplyVpkGroups();
@@ -1434,7 +1434,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		if (renamed is null)
 		{
 			// 名字为空或 id 找不到：不改文档，只把界面刷回去（否则输入框会停在那个空名字上）。
-			VpkGroupStatus = "组名不能为空。";
+			VpkGroupStatus = L.T("组名不能为空。");
 			ReapplyVpkGroups();
 			return;
 		}
@@ -1459,7 +1459,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		if (await SaveSectionGroupsAsync(directory).ConfigureAwait(true))
 		{
 			// 说清"几何没动"：用户最怕的是删组把模型删掉一块。
-			VpkGroupStatus = $"已删除组「{group.Name}」。它的几何还在，只是不再有名字和开关；重建也不会把它加回来（重新建一个同名组即可恢复）。";
+			VpkGroupStatus = L.F($"已删除组「{group.Name}」。它的几何还在，只是不再有名字和开关；重建也不会把它加回来（重新建一个同名组即可恢复）。");
 		}
 
 		ReapplyVpkGroups();
@@ -1479,7 +1479,7 @@ public partial class ModDetailsPageViewModel : IWardrobeTreeToggleStore
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
 		{
-			VpkGroupStatus = "保存组表失败：" + exception.Message;
+			VpkGroupStatus = L.T("保存组表失败：") + L.Message(exception);
 			return false;
 		}
 	}

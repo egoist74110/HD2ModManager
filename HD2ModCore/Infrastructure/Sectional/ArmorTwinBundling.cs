@@ -1,6 +1,7 @@
 using System.Globalization;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -40,7 +41,7 @@ public sealed class ArmorTwinIndex
 /// </summary>
 public static class ArmorTwinBundling
 {
-	public const string TwinBundleReason = "只是颜色不同，游戏里分不开，只能一起换";
+	public static string TwinBundleReason => L.T("只是颜色不同，游戏里分不开，只能一起换");
 
 	/// <summary>
 	/// 集中控制是否启用孪生捆绑。将来做好私有零件分离方案后，置为 <c>false</c> 即可恢复单独映射。

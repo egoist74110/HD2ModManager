@@ -2,6 +2,7 @@
              x:Name="Root"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              xmlns:cards="clr-namespace:HD2ModManager.Controls.Cards"
              xmlns:scroll="clr-namespace:HD2ModManager.Controls.Scrolling"
              Focusable="False">
@@ -103,7 +104,7 @@
                                        TextWrapping="Wrap"
                                        FontSize="12"
                                        Foreground="{StaticResource StatusDanger}"
-                                       Text="{Binding Kind, StringFormat=缺少卡片模板：Themes/CardTemplates.xaml 或页面资源里的 CardTemplate.{0}}">
+                                       Text="{Binding Kind, StringFormat={l:T '缺少卡片模板：Themes/CardTemplates.xaml 或页面资源里的 CardTemplate.{0}'}}">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Collapsed"/>

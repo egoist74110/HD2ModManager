@@ -1,4 +1,5 @@
 using System.IO;
+using HD2ModCore.Localization;
 using HD2ModManager.Services;
 using Microsoft.Win32;
 
@@ -12,10 +13,10 @@ public sealed class SameKeyRebuildBottomBarViewModel : BaseViewModel
     private bool importToLibrary;
     private bool isRunning;
 
-    public SameKeyRebuildBottomBarViewModel(Func<string, bool, Task> generate, string browseTitle = "选择修复 patch 输出根目录")
+    public SameKeyRebuildBottomBarViewModel(Func<string, bool, Task> generate, string? browseTitle = null)
     {
         this.generate = generate ?? throw new ArgumentNullException(nameof(generate));
-        this.browseTitle = browseTitle;
+        this.browseTitle = browseTitle ?? L.T("选择修复 patch 输出根目录");
         BrowseCommand = new RelayCommand(_ => Browse());
         GenerateCommand = new RelayCommand(async _ => await GenerateAsync(), _ => !IsRunning && !string.IsNullOrWhiteSpace(OutputDirectory));
     }

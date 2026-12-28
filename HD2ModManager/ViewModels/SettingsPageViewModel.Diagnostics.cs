@@ -7,6 +7,7 @@ using System.Windows;
 using HD2ModCore.Domain;
 using HD2ModManager.Services;
 using Microsoft.Win32;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -34,8 +35,8 @@ public partial class SettingsPageViewModel
 		if (_diagnosticExport is not null || _disposedForDiagnostics) return;
 		var picker = new SaveFileDialog
 		{
-			Title = "保存诊断包",
-			Filter = "诊断包 (*.zip)|*.zip",
+			Title = L.T("保存诊断包"),
+			Filter = L.T("诊断包 (*.zip)|*.zip"),
 			FileName = $"HD2-diagnostics-{DateTime.UtcNow:yyyyMMdd-HHmmss}-UTC.zip",
 			DefaultExt = ".zip",
 			AddExtension = true,
@@ -49,7 +50,7 @@ public partial class SettingsPageViewModel
 		}
 		catch (Exception exception)
 		{
-			DiagnosticStatus = $"无法打开保存对话框（{exception.GetType().Name}）。";
+			DiagnosticStatus = L.F($"无法打开保存对话框（{exception.GetType().Name}）。");
 			return;
 		}
 
@@ -57,7 +58,7 @@ public partial class SettingsPageViewModel
 		_diagnosticExport = cancellation;
 		_diagnosticFolder = null;
 		NotifyDiagnosticState();
-		DiagnosticStatus = "正在收集诊断信息…";
+		DiagnosticStatus = L.T("正在收集诊断信息…");
 		try
 		{
 			var path = picker.FileName;
@@ -74,12 +75,12 @@ public partial class SettingsPageViewModel
 			});
 			var gaps = await Task.Run(() => DiagnosticExportService.ExportAsync(path, capture, progress, cancellation.Token), cancellation.Token);
 			_diagnosticFolder = Path.GetDirectoryName(path);
-			DiagnosticStatus = gaps == 0 ? "诊断包已保存。" : $"诊断包已保存，{gaps} 个来源有采集缺口。详见包内摘要。";
+			DiagnosticStatus = gaps == 0 ? L.T("诊断包已保存。") : L.F($"诊断包已保存，{gaps} 个来源有采集缺口。详见包内摘要。");
 		}
-		catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { DiagnosticStatus = "诊断导出已取消。"; }
-		catch (UnauthorizedAccessException) { DiagnosticStatus = "无法写入诊断包。请选择有写入权限的位置。"; }
-		catch (IOException) { DiagnosticStatus = "保存诊断包失败。请检查目标文件是否已存在、磁盘空间是否充足。"; }
-		catch (Exception exception) { DiagnosticStatus = $"诊断导出失败（{exception.GetType().Name}）。"; }
+		catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { DiagnosticStatus = L.T("诊断导出已取消。"); }
+		catch (UnauthorizedAccessException) { DiagnosticStatus = L.T("无法写入诊断包。请选择有写入权限的位置。"); }
+		catch (IOException) { DiagnosticStatus = L.T("保存诊断包失败。请检查目标文件是否已存在、磁盘空间是否充足。"); }
+		catch (Exception exception) { DiagnosticStatus = L.F($"诊断导出失败（{exception.GetType().Name}）。"); }
 		finally
 		{
 			_diagnosticExport = null;
@@ -93,7 +94,7 @@ public partial class SettingsPageViewModel
 		try { OpenFolder(folder); }
 		catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
 		{
-			DiagnosticStatus = "打不开诊断包所在的文件夹。";
+			DiagnosticStatus = L.T("打不开诊断包所在的文件夹。");
 		}
 	}
 

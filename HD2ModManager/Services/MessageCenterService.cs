@@ -7,6 +7,7 @@ using System.Threading;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Threading;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -61,10 +62,10 @@ namespace HD2ModManager.Services
             ? string.IsNullOrWhiteSpace(Detail) ? Title : $"{Title}{Environment.NewLine}{Detail}"
             : string.Join(Environment.NewLine, new[]
             {
-                $"标题：{Title}", $"来源：{_task.Origin}", $"状态：{_task.StatusText}", $"阶段：{_task.Stage}",
-                $"创建时间：{_task.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}", $"开始时间：{_task.StartedAt?.ToLocalTime():yyyy-MM-dd HH:mm:ss}",
-                $"完成时间：{_task.FinishedAt?.ToLocalTime():yyyy-MM-dd HH:mm:ss}", $"详情：{_task.Detail}", $"错误：{_task.Error}",
-                $"输出目录：{_task.OutputDirectory}", $"报告：{_task.ReportPath}",
+                L.F($"标题：{Title}"), L.F($"来源：{L.T(_task.Origin)}"), L.F($"状态：{_task.StatusText}"), L.F($"阶段：{_task.Stage}"),
+                L.F($"创建时间：{_task.CreatedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}"), L.F($"开始时间：{_task.StartedAt?.ToLocalTime():yyyy-MM-dd HH:mm:ss}"),
+                L.F($"完成时间：{_task.FinishedAt?.ToLocalTime():yyyy-MM-dd HH:mm:ss}"), L.F($"详情：{_task.Detail}"), L.F($"错误：{_task.Error}"),
+                L.F($"输出目录：{_task.OutputDirectory}"), L.F($"报告：{_task.ReportPath}"),
             });
 
         public void ToggleExpanded()
@@ -84,23 +85,23 @@ namespace HD2ModManager.Services
             var lines = new List<string>();
             void Add(string label, string? value)
             {
-                if (!string.IsNullOrWhiteSpace(value)) lines.Add($"{label}：{value.Trim()}");
+                if (!string.IsNullOrWhiteSpace(value)) lines.Add(L.F($"{label}：{value.Trim()}"));
             }
 
             if (task.FinishedAt is { } finished)
             {
                 var elapsed = finished - (task.StartedAt ?? task.CreatedAt);
                 if (elapsed >= TimeSpan.FromSeconds(1))
-                    lines.Add($"耗时：{(elapsed.TotalMinutes >= 1 ? $"{(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒" : $"{elapsed.TotalSeconds:0.#} 秒")}");
+                    lines.Add(L.F($"耗时：{(elapsed.TotalMinutes >= 1 ? L.F($"{(int)elapsed.TotalMinutes} 分 {elapsed.Seconds} 秒") : L.F($"{elapsed.TotalSeconds:0.#} 秒"))}"));
             }
 
             // Detail 与标题相同时不重复显示。
-            if (!string.Equals(task.Detail?.Trim(), task.Name, StringComparison.Ordinal)) Add("详情", task.Detail);
-            Add("原因", task.UserVisibleReason);
-            Add("错误", task.Error);
-            Add("建议", task.SuggestedAction);
-            Add("输出目录", task.OutputDirectory);
-            Add("报告", task.ReportPath);
+            if (!string.Equals(task.Detail?.Trim(), task.Name, StringComparison.Ordinal)) Add(L.T("详情"), task.Detail);
+            Add(L.T("原因"), task.UserVisibleReason);
+            Add(L.T("错误"), task.Error);
+            Add(L.T("建议"), task.SuggestedAction);
+            Add(L.T("输出目录"), task.OutputDirectory);
+            Add(L.T("报告"), task.ReportPath);
             return string.Join(Environment.NewLine, lines);
         }
 
@@ -111,7 +112,7 @@ namespace HD2ModManager.Services
                 notification.UpdatedAt.ToLocalTime().ToString("HH:mm:ss")
             };
             if (!string.IsNullOrWhiteSpace(notification.Source)) parts.Add(notification.Source!);
-            var count = notification.OccurrenceCount > 1 ? $" · 重复 {notification.OccurrenceCount} 次" : string.Empty;
+            var count = notification.OccurrenceCount > 1 ? L.F($" · 重复 {notification.OccurrenceCount} 次") : string.Empty;
             if (count.Length != 0) parts.Add(count.Trim(' ', '·'));
             return string.Join(" · ", parts);
         }

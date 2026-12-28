@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Input;
 using HD2ModManager.Controls.Lists;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -144,11 +145,11 @@ namespace HD2ModManager.Views
         {
             var shell = Application.Current?.MainWindow?.DataContext as ShellViewModel;
             var hostName = string.IsNullOrWhiteSpace(payload.SourceHostId)
-                ? "当前主体"
-                : shell?.LibraryService.Get(payload.SourceHostId)?.Name ?? "当前主体";
+                ? L.T("当前主体")
+                : shell?.LibraryService.Get(payload.SourceHostId)?.Name ?? L.T("当前主体");
             return new ModListDropHint(
-                "释放以解除选项关系",
-                $"将 {payload.SelectedKeys.Count} 个选项从“{hostName}”移出");
+                L.T("释放以解除选项关系"),
+                L.F($"将 {payload.SelectedKeys.Count} 个选项从“{hostName}”移出"));
         }
 
     }

@@ -6,6 +6,7 @@ using System.Windows;
 using HD2ModCore.Updates;
 using HD2ModManager.Services;
 using HD2ModManager.Views;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -64,15 +65,15 @@ namespace HD2ModManager.ViewModels
             get
             {
                 var package = _service.Package;
-                var kind = package is null ? "开发构建" : package.Variant switch
+                var kind = package is null ? L.T("开发构建") : package.Variant switch
                 {
-                    "complete" => "完整包",
-                    "requires-dotnet" => "需要 .NET 的精简包",
-                    "compat-complete" => "兼容版（完整包）",
-                    "compat-requires-dotnet" => "兼容版（需要 .NET）",
+                    "complete" => L.T("完整包"),
+                    "requires-dotnet" => L.T("需要 .NET 的精简包"),
+                    "compat-complete" => L.T("兼容版（完整包）"),
+                    "compat-requires-dotnet" => L.T("兼容版（需要 .NET）"),
                     _ => package.Variant,
                 };
-                return $"当前版本 {View.Current} · {kind}";
+                return L.F($"当前版本 {View.Current} · {kind}");
             }
         }
 
@@ -83,44 +84,44 @@ namespace HD2ModManager.ViewModels
                 if (!string.IsNullOrEmpty(_lastActionError)) return _lastActionError;
                 var v = View;
                 var download = v.Download;
-                if (download.Phase == DownloadPhase.Installing) return "正在安装：管理器即将关闭并自动重启……";
-                if (download.Phase == DownloadPhase.Error && download.Code is { } dc) return $"更新失败：{AppUpdateText.Error(dc)}";
-                if (download.Phase == DownloadPhase.Ready) return $"新版本 {download.Version} 已下载并校验通过，可以安装";
-                if (download.Phase == DownloadPhase.Downloading) return $"正在下载 {download.Version}……";
+                if (download.Phase == DownloadPhase.Installing) return L.T("正在安装：管理器即将关闭并自动重启……");
+                if (download.Phase == DownloadPhase.Error && download.Code is { } dc) return L.F($"更新失败：{AppUpdateText.Error(dc)}");
+                if (download.Phase == DownloadPhase.Ready) return L.F($"新版本 {download.Version} 已下载并校验通过，可以安装");
+                if (download.Phase == DownloadPhase.Downloading) return L.F($"正在下载 {download.Version}……");
                 return v.Check.Phase switch
                 {
-                    CheckPhase.Checking => "正在检查更新……",
-                    CheckPhase.Latest => $"已是最新版本（{v.Check.At?.ToLocalTime():MM-dd HH:mm} 检查）",
-                    CheckPhase.Available => $"发现新版本 {v.Check.Release?.Version}",
-                    CheckPhase.Error => $"检查更新失败：{(v.Check.Code is { } c ? AppUpdateText.Error(c) : "未知错误")}",
-                    _ => "尚未检查更新",
+                    CheckPhase.Checking => L.T("正在检查更新……"),
+                    CheckPhase.Latest => L.F($"已是最新版本（{v.Check.At?.ToLocalTime():MM-dd HH:mm} 检查）"),
+                    CheckPhase.Available => L.F($"发现新版本 {v.Check.Release?.Version}"),
+                    CheckPhase.Error => L.F($"检查更新失败：{(v.Check.Code is { } c ? AppUpdateText.Error(c) : L.T("未知错误"))}"),
+                    _ => L.T("尚未检查更新"),
                 };
             }
         }
 
         public bool HasRelease => Release is not null;
-        public string ReleaseTitle => Release is { } r ? (string.IsNullOrWhiteSpace(r.Name) ? r.Version : r.Name) + (r.Prerelease ? "（预发布）" : string.Empty) : string.Empty;
-        public string ReleaseDate => Release?.PublishedAt is { } at ? $"发布于 {at.ToLocalTime():yyyy-MM-dd}" : string.Empty;
-        public string ReleaseNotes => Release is { } r && !string.IsNullOrWhiteSpace(r.Notes) ? r.Notes : "（这个版本没有填写更新说明）";
+        public string ReleaseTitle => Release is { } r ? (string.IsNullOrWhiteSpace(r.Name) ? r.Version : r.Name) + (r.Prerelease ? L.T("（预发布）") : string.Empty) : string.Empty;
+        public string ReleaseDate => Release?.PublishedAt is { } at ? L.F($"发布于 {at.ToLocalTime():yyyy-MM-dd}") : string.Empty;
+        public string ReleaseNotes => Release is { } r && !string.IsNullOrWhiteSpace(r.Notes) ? r.Notes : L.T("（这个版本没有填写更新说明）");
         public bool IsSkipped => Release is { } r && View.Prefs.Skipped == r.Version;
-        public string SkipText => IsSkipped ? "取消跳过" : "跳过此版本";
+        public string SkipText => IsSkipped ? L.T("取消跳过") : L.T("跳过此版本");
 
         public bool ShowBlockedNote => HasRelease && !View.CanInstall;
         public string BlockedNote => View.InstallBlockedReason == "dev-build"
-            ? "这是开发构建，不能应用内更新。请到 Release 页面下载发布包。"
-            : "当前环境不能应用内更新，请到 Release 页面下载发布包。";
+            ? L.T("这是开发构建，不能应用内更新。请到 Release 页面下载发布包。")
+            : L.T("当前环境不能应用内更新，请到 Release 页面下载发布包。");
 
         public bool IsDownloading => View.Download.Phase == DownloadPhase.Downloading;
         public bool ShowProgress => IsDownloading;
         public double ProgressValue => View.Download is { Phase: DownloadPhase.Downloading, Total: > 0 } d ? Math.Min(100d, d.Received * 100d / d.Total!.Value) : 0;
         public bool ProgressIndeterminate => View.Download is { Phase: DownloadPhase.Downloading, Total: null or 0 };
         public string ProgressText => View.Download is { Phase: DownloadPhase.Downloading } d
-            ? (d.Total is > 0 ? $"已下载 {AppUpdateText.Bytes(d.Received)} / {AppUpdateText.Bytes(d.Total.Value)}" : $"已下载 {AppUpdateText.Bytes(d.Received)}")
+            ? (d.Total is > 0 ? L.F($"已下载 {AppUpdateText.Bytes(d.Received)} / {AppUpdateText.Bytes(d.Total.Value)}") : L.F($"已下载 {AppUpdateText.Bytes(d.Received)}"))
             : string.Empty;
 
         public bool IsReady => View.Download.Phase == DownloadPhase.Ready && View.Download.Version == Release?.Version;
         public string DigestNote => (View.Download.DigestSource ?? View.Check.DigestSource) == DigestSource.Mirror
-            ? "校验信息来自镜像（官方页面暂时取不到）。更新包仍会用 SHA-256 核对，但镜像给出的校验值本身无法由官方交叉验证。"
+            ? L.T("校验信息来自镜像（官方页面暂时取不到）。更新包仍会用 SHA-256 核对，但镜像给出的校验值本身无法由官方交叉验证。")
             : string.Empty;
         public bool HasDigestNote => DigestNote.Length > 0;
 
@@ -128,7 +129,7 @@ namespace HD2ModManager.ViewModels
         public bool CanDownload => HasRelease && View.CanInstall && View.Download.Phase is DownloadPhase.None or DownloadPhase.Error;
         public bool CanInstallNow => IsReady && View.CanInstall;
         public bool ShowDownloadButton => HasRelease && View.CanInstall && !IsDownloading && !IsReady && View.Download.Phase != DownloadPhase.Installing;
-        public string DownloadButtonText => View.Download.Phase == DownloadPhase.Error ? "重试下载" : "下载更新";
+        public string DownloadButtonText => View.Download.Phase == DownloadPhase.Error ? L.T("重试下载") : L.T("下载更新");
         public bool ShowReleasePageButton => HasRelease;
 
         // ---- 设置 ----
@@ -154,9 +155,9 @@ namespace HD2ModManager.ViewModels
 
         public string SourceHint => View.Prefs.DownloadSource switch
         {
-            HD2ModCore.Updates.DownloadSourceMode.Auto => "先连 GitHub；直连失败后自动改用镜像，自动检查也会这样做。",
-            HD2ModCore.Updates.DownloadSourceMode.Mirror => "总是通过下面选的镜像下载。",
-            _ => "先连 GitHub；连不上时弹窗询问是否改用镜像。",
+            HD2ModCore.Updates.DownloadSourceMode.Auto => L.T("先连 GitHub；直连失败后自动改用镜像，自动检查也会这样做。"),
+            HD2ModCore.Updates.DownloadSourceMode.Mirror => L.T("总是通过下面选的镜像下载。"),
+            _ => L.T("先连 GitHub；连不上时弹窗询问是否改用镜像。"),
         };
 
         public sealed record MirrorOption(string Id, string Label);
@@ -172,15 +173,15 @@ namespace HD2ModManager.ViewModels
                 {
                     var measured = report?.Results.FirstOrDefault(r => r.Id == m.Id);
                     var note = measured is null ? string.Empty
-                        : measured.BytesPerSecond <= 0 ? "（上次没连上）"
-                        : ++rank == 1 ? "（最快）" : rank == 2 ? "（第二快）" : string.Empty;
-                    var own = m.Id == UpdateMirrors.CustomId ? "（你自己填的）" : string.Empty;
+                        : measured.BytesPerSecond <= 0 ? L.T("（上次没连上）")
+                        : ++rank == 1 ? L.T("（最快）") : rank == 2 ? L.T("（第二快）") : string.Empty;
+                    var own = m.Id == UpdateMirrors.CustomId ? L.T("（你自己填的）") : string.Empty;
                     return new MirrorOption(m.Id, m.Host + own + note);
                 }).ToList();
             }
         }
 
-        public string MirrorRiskNote => "镜像由第三方运营。通过镜像下载时，文件仍会校验 SHA-256：会先尝试从 GitHub 取官方校验值，GitHub 连不上时才用镜像提供的校验值，界面会标出「校验信息来自镜像」。";
+        public string MirrorRiskNote => L.T("镜像由第三方运营。通过镜像下载时，文件仍会校验 SHA-256：会先尝试从 GitHub 取官方校验值，GitHub 连不上时才用镜像提供的校验值，界面会标出「校验信息来自镜像」。");
 
         public bool ShowMirrorPicker => View.Prefs.DownloadSource == HD2ModCore.Updates.DownloadSourceMode.Mirror;
 
@@ -204,7 +205,7 @@ namespace HD2ModManager.ViewModels
                 var normalized = UpdateMirrors.NormalizeCustom(_customMirrorText);
                 if (normalized is null)
                 {
-                    CustomMirrorError = "镜像地址无效：只接受 https 开头的公网域名（不能是 IP、localhost 或内网名，不带账号、端口、参数）。";
+                    CustomMirrorError = L.T("镜像地址无效：只接受 https 开头的公网域名（不能是 IP、localhost 或内网名，不带账号、端口、参数）。");
                 }
                 else
                 {
@@ -235,11 +236,11 @@ namespace HD2ModManager.ViewModels
             set { if (SetField(ref _isSettingsOpen, value)) OnPropertyChanged(nameof(SettingsToggleText)); }
         }
 
-        public string SettingsToggleText => IsSettingsOpen ? "下载设置 ▴" : "下载设置 ▾";
+        public string SettingsToggleText => IsSettingsOpen ? L.T("下载设置 ▴") : L.T("下载设置 ▾");
 
         public string SourceSummary => View.Prefs.DownloadSource == HD2ModCore.Updates.DownloadSourceMode.Mirror
-            ? $"下载来源 {UpdateMirrors.ById(MirrorId, View.Prefs.CustomMirror)?.Host ?? UpdateMirrors.All[0].Host}"
-            : "下载来源 GitHub 直连";
+            ? L.F($"下载来源 {UpdateMirrors.ById(MirrorId, View.Prefs.CustomMirror)?.Host ?? UpdateMirrors.All[0].Host}")
+            : L.T("下载来源 GitHub 直连");
 
         /// <summary>状态圆点的颜色分类。</summary>
         public string StatusKind => View.Download.Phase == DownloadPhase.Error || View.Check.Phase == CheckPhase.Error ? "Error"
@@ -250,7 +251,7 @@ namespace HD2ModManager.ViewModels
 
         public sealed record SpeedRow(string Host, string SpeedText, bool IsCurrent);
 
-        public string SpeedTestButtonText => View.SpeedTesting ? "正在测速…" : "重新测速";
+        public string SpeedTestButtonText => View.SpeedTesting ? L.T("正在测速…") : L.T("重新测速");
 
         public System.Collections.Generic.IReadOnlyList<SpeedRow> SpeedRows
         {
@@ -261,7 +262,7 @@ namespace HD2ModManager.ViewModels
                 // 「优先使用镜像」走所选镜像；另外两种模式先走直连。
                 var current = view.Prefs.DownloadSource == HD2ModCore.Updates.DownloadSourceMode.Mirror ? MirrorId : string.Empty;
                 return report.Results.OrderByDescending(r => r.BytesPerSecond)
-                    .Select(r => new SpeedRow(r.Host, AppUpdateText.Speed(r.BytesPerSecond), r.Id == current)).ToList();
+                    .Select(r => new SpeedRow(r.Id.Length == 0 ? L.T("GitHub 直连") : r.Host, AppUpdateText.Speed(r.BytesPerSecond), r.Id == current)).ToList();
             }
         }
 
@@ -270,9 +271,9 @@ namespace HD2ModManager.ViewModels
             get
             {
                 var view = View;
-                if (view.SpeedTesting) return "正在逐个测速，可能需要几十秒……";
-                if (view.SpeedTestFailed) return "所有来源都没测通，下载来源保持不变。请检查网络后重新测速。";
-                return view.Prefs.SpeedTest is { } report ? $"{report.At.ToLocalTime():MM-dd HH:mm} 测得" : string.Empty;
+                if (view.SpeedTesting) return L.T("正在逐个测速，可能需要几十秒……");
+                if (view.SpeedTestFailed) return L.T("所有来源都没测通，下载来源保持不变。请检查网络后重新测速。");
+                return view.Prefs.SpeedTest is { } report ? L.F($"{report.At.ToLocalTime():MM-dd HH:mm} 测得") : string.Empty;
             }
         }
 
@@ -304,7 +305,7 @@ namespace HD2ModManager.ViewModels
         {
             _lastActionError = string.Empty;
             try { await action(); }
-            catch (UpdateException e) { _lastActionError = $"操作失败：{AppUpdateText.Error(e.Code)}"; }
+            catch (UpdateException e) { _lastActionError = L.F($"操作失败：{AppUpdateText.Error(e.Code)}"); }
             OnServiceChanged();
         }
 
@@ -312,7 +313,7 @@ namespace HD2ModManager.ViewModels
         {
             _lastActionError = string.Empty;
             try { action(); }
-            catch (UpdateException e) { _lastActionError = $"操作失败：{AppUpdateText.Error(e.Code)}"; }
+            catch (UpdateException e) { _lastActionError = L.F($"操作失败：{AppUpdateText.Error(e.Code)}"); }
             OnServiceChanged();
         }
 
@@ -323,8 +324,8 @@ namespace HD2ModManager.ViewModels
             var busy = _service.Updater.View().Download.Phase == DownloadPhase.Installing;
             if (busy) return;
             var answer = HD2ModManager.Views.AppDialog.Show(
-                $"将安装 {release.Version}。\n\n管理器会先保存并关闭，替换程序文件后自动重新启动；你的设置、Mod 库和配置不会被改动。\n如果正在部署或导入，请先等它们完成。\n\n现在安装吗？",
-                "安装更新", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                L.F($"将安装 {release.Version}。\n\n管理器会先保存并关闭，替换程序文件后自动重新启动；你的设置、Mod 库和配置不会被改动。\n如果正在部署或导入，请先等它们完成。\n\n现在安装吗？"),
+                L.T("安装更新"), MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (answer != MessageBoxResult.Yes) return;
             await RunAsync(() => _service.Updater.InstallAsync());
         }

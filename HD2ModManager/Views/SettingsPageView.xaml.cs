@@ -1,5 +1,6 @@
 ﻿using System.Windows.Controls;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -22,7 +23,7 @@ namespace HD2ModManager.Views
         private void BrowseModFolder_Click(object sender, System.Windows.RoutedEventArgs e)
         {
             if (DataContext is not SettingsPageViewModel vm) return;
-            var selected = BrowseFolder("选择 Mod 库文件夹", vm.ModLibraryFolder);
+            var selected = BrowseFolder(L.T("选择 Mod 库文件夹"), vm.ModLibraryFolder);
             if (!string.IsNullOrWhiteSpace(selected))
             {
                 vm.ModLibraryFolder = selected;
@@ -32,7 +33,7 @@ namespace HD2ModManager.Views
         private void BrowseGameDataFolder_Click(object sender, System.Windows.RoutedEventArgs e)
         {
             if (DataContext is not SettingsPageViewModel vm) return;
-            var selected = BrowseFolder("选择 Helldivers 2 data 文件夹", vm.GameDataFolder);
+            var selected = BrowseFolder(L.T("选择 Helldivers 2 data 文件夹"), vm.GameDataFolder);
             if (!string.IsNullOrWhiteSpace(selected))
             {
                 vm.GameDataFolder = selected;
@@ -42,7 +43,7 @@ namespace HD2ModManager.Views
         private void BrowseDefaultExportFolder_Click(object sender, System.Windows.RoutedEventArgs e)
         {
             if (DataContext is not SettingsPageViewModel vm) return;
-            var selected = BrowseFolder("选择默认导出目录", HD2ModManager.Services.SettingsService.GetResolvedDefaultExportPath());
+            var selected = BrowseFolder(L.T("选择默认导出目录"), HD2ModManager.Services.SettingsService.GetResolvedDefaultExportPath());
             if (!string.IsNullOrWhiteSpace(selected))
             {
                 vm.DefaultExportPath = selected;

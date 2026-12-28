@@ -8,6 +8,39 @@ namespace HD2ModCore.Tests;
 public sealed class JsonModLibraryStoreTests
 {
 	[Fact]
+	public async Task SavingNodesFromAStaleSnapshot_KeepsNewerProfiles()
+	{
+		var root = Path.Combine(Path.GetTempPath(), "hd2coretests", Guid.NewGuid().ToString("N"));
+		Directory.CreateDirectory(root);
+		try
+		{
+			var store = new JsonModLibraryStore(new StoragePaths(root));
+			var nodeId = ModNodeId.New();
+			var node = new ModNode(nodeId, "obj", new ModNodeMetadata("obj", "n", DateTimeOffset.UtcNow, null),
+				[new PatchGroupKey("9ba626afa44a3aa3", 0)], []);
+			var profile = new Profile(ProfileId.New(), "p", DateTimeOffset.UtcNow, null, []);
+			var stale = new LibrarySnapshot(2, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode> { [nodeId] = node }, [profile], profile.Id);
+			await store.SaveAsync(stale with { Profiles = [profile with { Entries = [new ProfileEntry(nodeId, 0)] }] });
+
+			await store.SaveNodesOnlyAsync(stale);
+
+			Assert.Single((await store.TryLoadAsync())!.Profiles[0].Entries);
+		}
+		finally { Directory.Delete(root, true); }
+	}
+
+	[Fact]
+	public void LibraryServiceNeverWritesProfiles()
+	{
+		var directory = new DirectoryInfo(AppContext.BaseDirectory);
+		while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "WpfApp1.sln"))) directory = directory.Parent;
+		var source = File.ReadAllText(Path.Combine(directory!.FullName, "HD2ModManager", "Services", "ModLibraryService.cs"));
+
+		Assert.DoesNotContain(".SaveAsync(_snapshot", source);
+		Assert.Contains(".SaveNodesOnlyAsync(_snapshot", source);
+	}
+
+	[Fact]
 	public async Task SaveAndLoad_Roundtrip_Works()
 	{
 		var root = Path.Combine(Path.GetTempPath(), "hd2coretests", Guid.NewGuid().ToString("N"));

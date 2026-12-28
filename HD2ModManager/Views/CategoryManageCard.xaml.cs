@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -16,8 +17,8 @@ namespace HD2ModManager.Views
             private bool _isConfirmingDelete;
             public Row(string key, string name, int count)
             {
-                Key = key; Name = name; CountText = count == 0 ? "空" : $"{count} 个 Mod";
-                DeleteMessage = count == 0 ? $"删除「{name}」？" : $"删除「{name}」？里面 {count} 个 Mod 会回到自动分类。";
+                Key = key; Name = name; CountText = count == 0 ? L.T("空") : L.F($"{count} 个 Mod");
+                DeleteMessage = count == 0 ? L.F($"删除「{name}」？") : L.F($"删除「{name}」？里面 {count} 个 Mod 会回到自动分类。");
             }
             public string DeleteMessage { get; }
             public bool IsConfirmingDelete { get => _isConfirmingDelete; set => SetField(ref _isConfirmingDelete, value); }
@@ -83,7 +84,7 @@ namespace HD2ModManager.Views
         private void SaveRename(Row row)
         {
             if (_filter.Rename(row.Key, row.EditText)) { Reload(); ShowHint(null); }
-            else ShowHint(string.IsNullOrWhiteSpace(row.EditText) ? "请输入分类名称" : "名称已存在，或与内置分类重名");
+            else ShowHint(string.IsNullOrWhiteSpace(row.EditText) ? L.T("请输入分类名称") : L.T("名称已存在，或与内置分类重名"));
         }
 
         // 删除要二次确认：先把这一行切到确认态，同一时间只有一行处于确认/编辑。
@@ -137,7 +138,7 @@ namespace HD2ModManager.Views
                 Reload();
                 ShowHint(null);
             }
-            else ShowHint(string.IsNullOrWhiteSpace(NewBox.Text) ? "请输入分类名称" : "名称已存在，或与内置分类重名");
+            else ShowHint(string.IsNullOrWhiteSpace(NewBox.Text) ? L.T("请输入分类名称") : L.T("名称已存在，或与内置分类重名"));
         }
     }
 }

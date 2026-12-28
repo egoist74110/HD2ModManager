@@ -68,7 +68,20 @@ internal static class ScenarioCatalog
         ["app-update-dev"] = () => AppUpdateScenario.Build("app-update-dev", AppUpdateScenario.Mode.Dev),
         ["app-update-error"] = () => AppUpdateScenario.Build("app-update-error", AppUpdateScenario.Mode.Error),
         ["settings"] = () => SettingsScenario.Build("settings", assetsOpen: false),
+        ["settings-en"] = () => SettingsScenario.Build("settings-en", assetsOpen: false, english: true),
         ["settings-assets"] = () => SettingsScenario.Build("settings-assets", assetsOpen: true),
+        ["home"] = () => PageScenario.Build("home", () => new HD2ModManager.Views.HomePageView(), 760),
+        ["selection-bar"] = () => PageScenario.Build("selection-bar", () => new HD2ModManager.Views.SelectionActionBarContent(), 200),
+        ["export-bar"] = () => PageScenario.Build("export-bar", () => new HD2ModManager.Views.ModExportBottomBarContent(), 260),
+        ["armor-registry"] = () => PageScenario.Build("armor-registry", () => new HD2ModManager.Views.ArmorRegistryPageView(), 720),
+        ["cross-armor"] = () => PageScenario.Build("cross-armor", () => PageScenario.CrossArmor(), 720),
+        ["asset-browser"] = () => PageScenario.Build("asset-browser", () => new HD2ModManager.Views.GameDataBrowserPageView(), 720),
+        ["asset-details"] = () => PageScenario.Build("asset-details", () => new HD2ModManager.Views.GameDataArchiveDetailsPageView(), 720),
+        ["helmet-merge"] = () => PageScenario.Build("helmet-merge", () => new HD2ModManager.Views.HelmetToArmorMergePlanPageView(), 720),
+        ["material-packaging"] = () => PageScenario.Build("material-packaging", () => new HD2ModManager.Views.MaterialPackagingPageView(), 720),
+        ["patch-repack"] = () => PageScenario.Build("patch-repack", () => new HD2ModManager.Views.PatchResourceRepackagingPageView(), 720),
+        ["mod-advanced"] = () => PageScenario.Build("mod-advanced", () => new HD2ModManager.Views.AdvancedModDetailsPageView(), 720),
+        ["tool-bars"] = () => PageScenario.Build("tool-bars", () => PageScenario.ToolBars(), 720),
         ["tree"] = () => TreeScenario.Build("tree"),
         ["tree-selected"] = () => TreeScenario.BuildSelected("tree-selected"),
         ["tree-keys"] = () => TreeScenario.BuildKeys("tree-keys"),
@@ -81,11 +94,12 @@ internal static class ScenarioCatalog
         ["header-search-narrow"] = () => HeaderSearchScenario.Build("header-search-narrow", HeaderSearchScenario.Variant.SearchNarrow),
     };
 
-    public static IEnumerable<string> Names => Factories.Keys.Concat(TutorialScenario.Names);
+    public static IEnumerable<string> Names => Factories.Keys.Concat(IasScenario.Names).Concat(TutorialScenario.Names);
 
     public static Scenario Resolve(string name)
         => Factories.TryGetValue(name, out var factory)
             ? factory()
+            : name.StartsWith("ias-", StringComparison.OrdinalIgnoreCase) ? IasScenario.Build(name)
             : name.StartsWith("tut-", StringComparison.OrdinalIgnoreCase) ? TutorialScenario.Build(name)
             : throw new ArgumentException($"Unknown scenario '{name}'. Run 'UiSnapshot list' to see the available names.");
 

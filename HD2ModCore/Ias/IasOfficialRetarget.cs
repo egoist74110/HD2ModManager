@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -175,7 +176,7 @@ public sealed partial class IasDeploymentService
 				newSource = imported.Roots[0].Value;
 
 				if (existing is null)
-					return (next, true, $"已把『{name}』换到{choice.Name}，启用时会转换。");
+					return (next, true, L.F($"已把『{name}』换到{choice.Name}，启用时会转换。"));
 
 				// 重新转换：模型用换绑后的主包，配套用新配套包，沿用上次选择的外观。
 				var mainZip = Path.Combine(tx.Work, "role-main.zip");
@@ -190,8 +191,8 @@ public sealed partial class IasDeploymentService
 				var entries = RequireActive(next).Entries.Select(entry => entry.NodeId)
 					.Where(entry => !disabled.Contains(entry) && entry.Value != product);
 				next = SetEntries(next, RequireActive(next), enabled ? entries.Append(new ModNodeId(product.Value)) : entries);
-				return (next, true, $"已把『{name}』{(choice.Original ? "换回" : "换到")}{choice.Name}" +
-					(warning is null ? "。" : $"。\n{warning}"));
+				return (next, true, L.F($"已把『{name}』{(choice.Original ? L.T("换回") : L.T("换到"))}{choice.Name}") +
+					(warning is null ? L.T("。") : L.F($"。\n{warning}")));
 			}, token, captureRuntime: false).ConfigureAwait(false);
 
 			// 事务成功后才记录，回滚时旧状态不变。

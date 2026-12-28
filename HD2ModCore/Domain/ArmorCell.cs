@@ -1,3 +1,5 @@
+using HD2ModCore.Localization;
+
 namespace HD2ModCore.Domain;
 
 /// <summary>
@@ -59,7 +61,7 @@ public readonly record struct ArmorCell(int Slot, int Layer)
 	/// <summary>表格里用的一格显示：<c>躯干 · 内层</c>；没有权威归属时是 <c>未定位</c>。</summary>
 	public string Display => IsKnown
 		? $"{ArmorStructure.Display(Part)} · {ArmorStructure.DisplayPieceSlot((uint)Layer)}"
-		: "未定位";
+		: L.T("未定位");
 
 	public override string ToString() => Display;
 }

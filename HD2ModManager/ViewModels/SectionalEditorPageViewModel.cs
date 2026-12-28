@@ -1,6 +1,7 @@
 using System;
 using System.Windows.Input;
 using HD2ModManager.Controls.Actions;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -24,11 +25,11 @@ public sealed class SectionalEditorPageViewModel : PageViewModel
 	{
 		Source = source ?? throw new ArgumentNullException(nameof(source));
 		_backToDetails = backToDetails ?? throw new ArgumentNullException(nameof(backToDetails));
-		Title = "分件编辑 · " + source.Name;
+		Title = L.T("分件编辑 · ") + source.Name;
 		// 返回入口放在动作区：这一页是"从详情进来"的，用户的第一反应就是回去。
 		PageActions.Add(new PageActionViewModel(
 			PageActionKind.Table,
-			"返回详情",
+			L.T("返回详情"),
 			new RelayCommand(_ => _backToDetails()),
 			tone: PageActionTone.Primary,
 			order: 10));

@@ -1,18 +1,19 @@
 <UserControl x:Class="HD2ModManager.Views.AppUpdateCard"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:input="clr-namespace:HD2ModManager.Controls"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization">
     <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
         <StackPanel>
-            <TextBlock Text="程序更新" Style="{StaticResource AppCardTitle}"/>
+            <TextBlock Text="{l:T 程序更新}" Style="{StaticResource AppCardTitle}"/>
 
             <!-- 状态行 -->
             <DockPanel Margin="0,12,0,0">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
-                    <Button Style="{StaticResource AppSecondaryButton}" Content="检查更新" Command="{Binding CheckCommand}"/>
+                    <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 检查更新}" Command="{Binding CheckCommand}"/>
                     <Button Style="{StaticResource AppPrimaryButton}" Content="{Binding DownloadButtonText}" Command="{Binding DownloadCommand}" Margin="8,0,0,0" Visibility="{Binding ShowDownloadButton, Converter={StaticResource BoolToVis}}"/>
-                    <Button Style="{StaticResource AppSecondaryButton}" Content="取消下载" Command="{Binding CancelCommand}" Margin="8,0,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}"/>
-                    <Button Style="{StaticResource AppPrimaryButton}" Content="安装并重启" Command="{Binding InstallCommand}" Margin="8,0,0,0" Visibility="{Binding IsReady, Converter={StaticResource BoolToVis}}"/>
+                    <Button Style="{StaticResource AppSecondaryButton}" Content="{l:T 取消下载}" Command="{Binding CancelCommand}" Margin="8,0,0,0" Visibility="{Binding IsDownloading, Converter={StaticResource BoolToVis}}"/>
+                    <Button Style="{StaticResource AppPrimaryButton}" Content="{l:T 安装并重启}" Command="{Binding InstallCommand}" Margin="8,0,0,0" Visibility="{Binding IsReady, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
                 <Ellipse DockPanel.Dock="Left" Width="8" Height="8" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Ellipse.Style>
@@ -51,11 +52,11 @@
                             <ColumnDefinition Width="90"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="下载方式" VerticalAlignment="Center"/>
+                        <TextBlock Text="{l:T 下载方式}" VerticalAlignment="Center"/>
                         <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}" Width="260" HorizontalAlignment="Left" SelectedValue="{Binding DownloadSourceChoice, Mode=TwoWay}" SelectedValuePath="Tag">
-                            <ComboBoxItem Content="直连，失败后询问是否换镜像" Tag="0"/>
-                            <ComboBoxItem Content="直连失败时自动换镜像" Tag="1"/>
-                            <ComboBoxItem Content="优先使用镜像" Tag="2"/>
+                            <ComboBoxItem Content="{l:T 直连，失败后询问是否换镜像}" Tag="0"/>
+                            <ComboBoxItem Content="{l:T 直连失败时自动换镜像}" Tag="1"/>
+                            <ComboBoxItem Content="{l:T 优先使用镜像}" Tag="2"/>
                         </ComboBox>
                     </Grid>
                     <Grid Margin="0,8,0,0" Visibility="{Binding ShowMirrorPicker, Converter={StaticResource BoolToVis}}">
@@ -63,7 +64,7 @@
                             <ColumnDefinition Width="90"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="镜像" VerticalAlignment="Center"/>
+                        <TextBlock Text="{l:T 镜像}" VerticalAlignment="Center"/>
                         <ComboBox Grid.Column="1" Style="{StaticResource AppComboBox}" Width="260" HorizontalAlignment="Left"
                                   ItemsSource="{Binding MirrorOptions}" DisplayMemberPath="Label" SelectedValuePath="Id" SelectedValue="{Binding MirrorId, Mode=TwoWay}"/>
                     </Grid>
@@ -71,8 +72,8 @@
 
                     <DockPanel Margin="0,14,0,6">
                         <Button DockPanel.Dock="Right" Style="{StaticResource AppSecondaryButton}" Content="{Binding SpeedTestButtonText}" Command="{Binding SpeedTestCommand}"
-                                ToolTip="逐个测各来源的下载速度，并把下载方式改成最快的那个。首次启动时会自动测一次。"/>
-                        <TextBlock Text="测速结果" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                ToolTip="{l:T 逐个测各来源的下载速度，并把下载方式改成最快的那个。首次启动时会自动测一次。}"/>
+                        <TextBlock Text="{l:T 测速结果}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                         <TextBlock Text="{Binding SpeedStatusText}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" Margin="10,0" TextWrapping="Wrap"/>
                     </DockPanel>
                     <ItemsControl ItemsSource="{Binding SpeedRows}">
@@ -88,7 +89,7 @@
                                     </Border.Style>
                                     <DockPanel LastChildFill="False">
                                         <TextBlock Text="{Binding Host}"/>
-                                        <TextBlock Text="· 当前选用" Foreground="#2F6FEB" Margin="6,0,0,0" Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{l:T '· 当前选用'}" Foreground="#2F6FEB" Margin="6,0,0,0" Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVis}}"/>
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding SpeedText}" Style="{StaticResource AppSupportingText}"/>
                                     </DockPanel>
                                 </Border>
@@ -96,9 +97,9 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
-                    <Expander Header="自定义镜像" Margin="0,10,0,0">
+                    <Expander Header="{l:T 自定义镜像}" Margin="0,10,0,0">
                         <StackPanel Margin="0,8,0,0">
-                            <TextBlock Text="镜像地址（原始 GitHub 地址接在它后面，只接受 https 公网域名）" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                            <TextBlock Text="{l:T '镜像地址（原始 GitHub 地址接在它后面，只接受 https 公网域名）'}" Margin="0,0,0,4" TextWrapping="Wrap"/>
                             <TextBox x:Name="CustomMirrorBox" Style="{StaticResource AppTextBox}"
                                      input:TextBoxHint.Text="https://mirror.example.com/"
                                      Text="{Binding CustomMirror, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
@@ -109,9 +110,9 @@
 
                     <Separator Margin="0,12,0,10"/>
                     <WrapPanel>
-                        <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动检查更新" IsChecked="{Binding AutoCheck, Mode=TwoWay}" Margin="0,0,24,0"/>
-                        <CheckBox Style="{StaticResource AppToggleSwitch}" Content="自动下载并在空闲时安装" IsChecked="{Binding AutoUpdate, Mode=TwoWay}"
-                                  ToolTip="发现新版本后自动下载；只有在没有部署、导入等任务时才会自动安装并重启。已跳过的版本不会自动安装。"/>
+                        <CheckBox Style="{StaticResource AppToggleSwitch}" Content="{l:T 自动检查更新}" IsChecked="{Binding AutoCheck, Mode=TwoWay}" Margin="0,0,24,0"/>
+                        <CheckBox Style="{StaticResource AppToggleSwitch}" Content="{l:T 自动下载并在空闲时安装}" IsChecked="{Binding AutoUpdate, Mode=TwoWay}"
+                                  ToolTip="{l:T 发现新版本后自动下载；只有在没有部署、导入等任务时才会自动安装并重启。已跳过的版本不会自动安装。}"/>
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -119,7 +120,7 @@
             <TextBlock Text="{Binding BlockedNote}" Style="{StaticResource AppSupportingText}" Margin="16,8,0,0" TextWrapping="Wrap" Visibility="{Binding ShowBlockedNote, Converter={StaticResource BoolToVis}}"/>
             <TextBlock Text="{Binding DigestNote}" Style="{StaticResource AppSupportingText}" Margin="16,8,0,0" TextWrapping="Wrap" Visibility="{Binding HasDigestNote, Converter={StaticResource BoolToVis}}"/>
 
-            <Expander Header="查看更新说明" Margin="16,8,0,0" Visibility="{Binding HasRelease, Converter={StaticResource BoolToVis}}">
+            <Expander Header="{l:T 查看更新说明}" Margin="16,8,0,0" Visibility="{Binding HasRelease, Converter={StaticResource BoolToVis}}">
                 <Border Background="{StaticResource AppSurfaceBrush}" CornerRadius="6" Padding="10" Margin="0,6,0,0">
                     <StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
@@ -134,7 +135,7 @@
             </Expander>
 
             <StackPanel Orientation="Horizontal" Margin="4,6,0,0">
-                <Button Style="{StaticResource AppQuietButton}" Content="打开 Release 页面" Command="{Binding OpenReleasePageCommand}"/>
+                <Button Style="{StaticResource AppQuietButton}" Content="{l:T '打开 Release 页面'}" Command="{Binding OpenReleasePageCommand}"/>
                 <Button Style="{StaticResource AppQuietButton}" Content="{Binding SkipText}" Command="{Binding ToggleSkipCommand}" Margin="8,0,0,0" Visibility="{Binding HasRelease, Converter={StaticResource BoolToVis}}"/>
             </StackPanel>
         </StackPanel>

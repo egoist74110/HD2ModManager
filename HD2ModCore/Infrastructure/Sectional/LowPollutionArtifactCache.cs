@@ -9,6 +9,7 @@ using HD2ModCore.Infrastructure.KitInstance;
 using AdaptAssetKey = HD2ModAdaptation.PatchReconstruction.AssetKey;
 using AdaptPackageResolver = HD2ModAdaptation.PatchReconstruction.GameDataPackageResolver;
 using AdaptPackageToc = HD2ModAdaptation.PatchReconstruction.GameDataPackageToc;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -122,16 +123,16 @@ internal static class LowPollutionArtifactCache
 	internal static string? Mismatch(string directory, bool lowPollution, Inputs? inputs, CancellationToken cancellationToken)
 	{
 		var stamp = Read(directory);
-		if (stamp is null) return "生效层没有当前格式的缓存指纹";
-		if (stamp.LowPollution != lowPollution) return lowPollution ? "需要切换到压缩形态" : "关闭低污染模式，恢复普通形态";
-		if (inputs is null) return "无法读取来源或游戏输入";
-		if (stamp.Inputs.Source != inputs.Source) return "来源结构、patch 或侧车已有变化";
-		if (stamp.Inputs.Components != inputs.Components) return "组件勾选已有变化";
-		if (stamp.Inputs.HeadMerge != inputs.HeadMerge) return "头身合并设置已有变化";
-		if (!stamp.Inputs.Npcs.SequenceEqual(inputs.Npcs)) return "NPC 映射集合已有变化";
-		if (stamp.Inputs.Game != inputs.Game) return "游戏玩家骨架或原版 Unit 已有变化";
-		if (stamp.Inputs.Materials != inputs.Materials) return "材质输入已有变化";
-		return HasIntactOutput(directory, stamp, cancellationToken) ? null : "产物文件有变化或缺失";
+		if (stamp is null) return L.T("生效层没有当前格式的缓存指纹");
+		if (stamp.LowPollution != lowPollution) return lowPollution ? L.T("需要切换到压缩形态") : L.T("关闭低污染模式，恢复普通形态");
+		if (inputs is null) return L.T("无法读取来源或游戏输入");
+		if (stamp.Inputs.Source != inputs.Source) return L.T("来源结构、patch 或侧车已有变化");
+		if (stamp.Inputs.Components != inputs.Components) return L.T("组件勾选已有变化");
+		if (stamp.Inputs.HeadMerge != inputs.HeadMerge) return L.T("头身合并设置已有变化");
+		if (!stamp.Inputs.Npcs.SequenceEqual(inputs.Npcs)) return L.T("NPC 映射集合已有变化");
+		if (stamp.Inputs.Game != inputs.Game) return L.T("游戏玩家骨架或原版 Unit 已有变化");
+		if (stamp.Inputs.Materials != inputs.Materials) return L.T("材质输入已有变化");
+		return HasIntactOutput(directory, stamp, cancellationToken) ? null : L.T("产物文件有变化或缺失");
 	}
 
 	internal static void Seal(string directory, bool lowPollution, Inputs inputs, CancellationToken cancellationToken)
@@ -181,10 +182,10 @@ internal static class LowPollutionArtifactCache
 		var root = Path.Combine(modDirectory, DirectoryName);
 		var owner = Path.Combine(root, OwnerName);
 		if (Directory.Exists(root) && (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
-			throw new InvalidOperationException("低污染缓存根目录是重解析点，已拒绝覆盖。");
+			throw new InvalidOperationException(L.T("低污染缓存根目录是重解析点，已拒绝覆盖。"));
 		if (File.Exists(owner)) return;
 		if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any())
-			throw new InvalidOperationException("低污染缓存根目录缺少托管标记，已拒绝覆盖。");
+			throw new InvalidOperationException(L.T("低污染缓存根目录缺少托管标记，已拒绝覆盖。"));
 		Directory.CreateDirectory(root);
 		File.WriteAllText(owner, "generated");
 	}
@@ -193,7 +194,7 @@ internal static class LowPollutionArtifactCache
 	{
 		if (!Directory.Exists(slot)) return;
 		if (!OwnsSlot(slot))
-			throw new InvalidOperationException("低污染缓存目录缺少托管标记，已拒绝覆盖。");
+			throw new InvalidOperationException(L.T("低污染缓存目录缺少托管标记，已拒绝覆盖。"));
 		var discarded = slot + ".backup-" + Guid.NewGuid().ToString("N");
 		Directory.Move(slot, discarded);
 		ManagedOverwriteDirectory.DiscardPrepared(discarded);
@@ -250,7 +251,7 @@ internal static class LowPollutionArtifactCache
 		var useTestMerger = context.MergeUnitOverride is not null;
 		var native = KitNpcRecords.All.FirstOrDefault(npc => npc.RequiresNativeShell && npcs.Contains(npc.ItemId));
 		if ((needsAvatar && !useTestMerger || native is not null) && string.IsNullOrWhiteSpace(context.GameDataFolder))
-			throw new InvalidDataException("缺少游戏数据目录。");
+			throw new InvalidDataException(L.T("缺少游戏数据目录。"));
 
 		var resolver = new GameInputRecorder(new AdaptPackageResolver(context.GameDataFolder ?? context.Paths.AppRootDirectory));
 		if (needsAvatar && !useTestMerger)

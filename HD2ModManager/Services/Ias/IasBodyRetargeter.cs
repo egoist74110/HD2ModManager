@@ -5,6 +5,7 @@ using HD2ModCore.Ias;
 using HD2ModCore.Infrastructure;
 using HD2SourceMigration.IasPackaging.BodyRetarget;
 using Microsoft.Data.Sqlite;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -60,7 +61,7 @@ internal sealed class IasBodyRetargeter(StoragePaths storage, string game, HttpC
                 Path.Combine(work, "plan"), ct).ConfigureAwait(false);
             return new(fit.OriginalArchive ?? body, fit.Author ?? author, choices.Select(choice =>
                 choice with { Reason = fit.Error ?? (fit.Fits.TryGetValue(choice.Archive, out var reason)
-                    ? reason : "没有对应的身体换绑计划") }).ToArray(), fit.Error);
+                    ? reason : L.T("没有对应的身体换绑计划")) }).ToArray(), fit.Error);
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
             or System.ComponentModel.Win32Exception or System.Net.Http.HttpRequestException)
@@ -87,7 +88,7 @@ internal sealed class IasBodyRetargeter(StoragePaths storage, string game, HttpC
     }
 
     private static string Metadata(IasPackagingTools tools) =>
-        Path.Combine(tools.Assets ?? throw new InvalidDataException("缺少 IAS 的 ArmorAssets，无法读取护甲目录。"), "metadata");
+        Path.Combine(tools.Assets ?? throw new InvalidDataException(L.T("缺少 IAS 的 ArmorAssets，无法读取护甲目录。")), "metadata");
 
     private static async Task<Dictionary<string, string>> ReadStockAsync(string path, CancellationToken ct)
     {

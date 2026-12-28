@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -39,7 +40,7 @@ public partial class IasChoiceSearch : UserControl
             if (requested != null) item.SelectedItem = requested;
             else item.SelectedIndex = 0;
         };
-        Attach(item, "搜索全部装备 · 名称、型号或类别  Ctrl+F", () => catalog, value =>
+        Attach(item, L.T("搜索全部装备 · 名称、型号或类别  Ctrl+F"), () => catalog, value =>
         {
             var gear = (IasGearItem)value;
             if (Equals(gear.Category, category.SelectedItem)) item.SelectedItem = gear;
@@ -76,7 +77,9 @@ public partial class IasChoiceSearch : UserControl
             IasPreviewPart part => (part.Label, part.Id),
             _ => (item.ToString() ?? "", "")
         };
-        return new(item, label, group, Normalize(label + " " + group));
+        // 中文名和显示名都能搜到。
+        var (shown, shownGroup) = (L.Message(label), L.Message(group));
+        return new(item, shown, shownGroup, Normalize($"{shown} {shownGroup} {label} {group}"));
     }
 
     private void OpenSearch(object sender, RoutedEventArgs e) => Open();
@@ -111,7 +114,7 @@ public partial class IasChoiceSearch : UserControl
         var terms = Query.Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(Normalize).ToArray();
         var matches = choices.Where(c => terms.All(t => c.Key.Contains(t, StringComparison.OrdinalIgnoreCase))).ToArray();
         Clear.Visibility = Query.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Count.Text = matches.Length == 0 ? "没有匹配项，试试其他关键词" : $"{matches.Length} 项   ·   ↑ ↓ 选择，回车确认";
+        Count.Text = matches.Length == 0 ? L.T("没有匹配项，试试其他关键词") : L.F($"{matches.Length} 项   ·   ↑ ↓ 选择，回车确认");
         Results.ItemsSource = matches;
         if (matches.Length > 0)
         {

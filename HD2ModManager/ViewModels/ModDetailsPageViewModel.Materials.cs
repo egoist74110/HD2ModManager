@@ -8,6 +8,7 @@ using HD2ModCore.Infrastructure;
 using HD2ModManager.Controls.EmptyState;
 using HD2ModManager.Controls.Lists;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -93,10 +94,10 @@ public partial class ModDetailsPageViewModel
 			var total = _materialOptionAll.Count;
 			if (total == 0) return string.Empty;
 			if (HasMaterialOptionQuery)
-				return $"显示 {_materialOptions.Count} / {total} 个材质选项";
+				return L.F($"显示 {_materialOptions.Count} / {total} 个材质选项");
 
 			var enabled = _materialOptionAll.Count(option => option.IsEnabled);
-			return $"共 {total} 个材质选项 · 已启用 {enabled} 个 · 越靠下越优先";
+			return L.F($"共 {total} 个材质选项 · 已启用 {enabled} 个 · 越靠下越优先");
 		}
 	}
 
@@ -108,9 +109,9 @@ public partial class ModDetailsPageViewModel
 			if (_materialOptionAll.Count == 0 || _materialOptions.Count > 0) return null;
 			if (!HasMaterialOptionQuery) return null;
 			return new EmptyStatePresentation(
-				"没有匹配的材质选项",
-				"试试更短的关键词，或清除搜索回到全部材质。",
-				"清除搜索",
+				L.T("没有匹配的材质选项"),
+				L.T("试试更短的关键词，或清除搜索回到全部材质。"),
+				L.T("清除搜索"),
 				ClearMaterialOptionQueryCommand,
 				EmptyStateIcon.Search);
 		}
@@ -212,7 +213,7 @@ public partial class ModDetailsPageViewModel
 		var directory = MaterialOptionDirectory;
 		if (directory is null)
 		{
-			_notifications?.Show("找不到 Mod 目录，改动没有保存。", NotificationLevel.Error);
+			_notifications?.Show(L.T("找不到 Mod 目录，改动没有保存。"), NotificationLevel.Error);
 			return;
 		}
 
@@ -233,7 +234,7 @@ public partial class ModDetailsPageViewModel
 			}
 
 			return await MaterializeAsync(directory, enabledNames).ConfigureAwait(true);
-		}, successMessage: enabled ? "已启用并重建生效层（重启游戏后生效）。" : "已停用并重建生效层（重启游戏后生效）。",
+		}, successMessage: enabled ? L.T("已启用并重建生效层（重启游戏后生效）。") : L.T("已停用并重建生效层（重启游戏后生效）。"),
 		// 读的是行上的最新状态，所以排队期间的连续点击可以合并成一次同步。
 		coalescibleSync: true);
 	}
@@ -291,7 +292,7 @@ public partial class ModDetailsPageViewModel
 				// 顺序变了谁覆盖谁就变了，所以这里也必须重建生效层。
 				return await MaterializeAsync(directory, enabledNames).ConfigureAwait(true);
 			},
-			successMessage: "顺序已更新并重建生效层（重启游戏后生效）。");
+			successMessage: L.T("顺序已更新并重建生效层（重启游戏后生效）。"));
 	}
 
 	/// <summary>改名：走底栏那个通用输入条，和其它改名操作同一处入口。</summary>
@@ -308,7 +309,7 @@ public partial class ModDetailsPageViewModel
 			{
 				var error = MaterialOptionSettings.SetName(directory, row.PatchIndex, value);
 				return error ?? await MaterializeAsync(directory, EnabledMaterialPatchNames()).ConfigureAwait(true);
-			}, successMessage: "名称已保存。").ConfigureAwait(true);
+			}, successMessage: L.T("名称已保存。")).ConfigureAwait(true);
 		});
 	}
 
@@ -334,7 +335,7 @@ public partial class ModDetailsPageViewModel
 	{
 		var result = await Task.Run(() =>
 			OverwriteMaterializer.Materialize(directory, new OverwriteSelection(enabledNames))).ConfigureAwait(true);
-		return result.Succeeded ? null : result.Error ?? "重建生效层失败。";
+		return result.Succeeded ? null : L.Message(result.Error ?? L.T("重建生效层失败。"));
 	}
 
 	/// <summary>
@@ -391,7 +392,7 @@ public partial class ModDetailsPageViewModel
 		catch (Exception exception)
 		{
 			RefreshMaterialOptions();
-			_notifications?.Show($"改动失败：{exception.Message}", NotificationLevel.Error);
+			_notifications?.Show(L.F($"改动失败：{L.Message(exception)}"), NotificationLevel.Error);
 		}
 		finally
 		{

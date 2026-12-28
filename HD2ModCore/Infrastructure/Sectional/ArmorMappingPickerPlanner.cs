@@ -2,6 +2,7 @@ using System.Text.Json;
 using HD2ModAdaptation.Analysis;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.Sectional;
 
@@ -65,9 +66,9 @@ public sealed record ArmorMappingPickerBaseCatalog(
 /// </summary>
 public static class ArmorMappingPickerPlanner
 {
-	public const string TwoSlotHelmetBlockedReason = "头已并进身体，单独映射头盔不可用";
-	public const string DemocracyOfficerTag = "民主官 NPC";
-	public const string NpcThreeSlotBlockedReason = "NPC 的头必须并进身体：这个素体是三槽，请先在 Mod 详情页打开「头身合并」";
+	public static string TwoSlotHelmetBlockedReason => L.T("头已并进身体，单独映射头盔不可用");
+	public static string DemocracyOfficerTag => L.T("民主官 NPC");
+	public static string NpcThreeSlotBlockedReason => L.T("NPC 的头必须并进身体：这个素体是三槽，请先在 Mod 详情页打开「头身合并」");
 
 	private sealed record PickerGroup(
 		string NormalizedNameKey,
@@ -113,7 +114,7 @@ public static class ArmorMappingPickerPlanner
 						// 名字里带上 NPC 标注：民主官和玩家的 FS-05 同名，不带的话既分不清、也搜不到；飞船 NPC 自带标注。
 						DisplayName: KitNpcRecords.TryGet(entry.ItemId, out var npcRecord)
 							? npcRecord.DisplayName
-							: $"{entry.DisplayName.Trim()}（{DemocracyOfficerTag}）",
+							: L.F($"{entry.DisplayName.Trim()}（{DemocracyOfficerTag}）"),
 						KitKind: GameDataEquipmentKitKind.Armor,
 						Members: [entry],
 						IsNpc: true,
@@ -217,7 +218,7 @@ public static class ArmorMappingPickerPlanner
 		var visibleSets = FilterManagedAndTwoSlot(baseCatalog.Sets, managedOwnerByItemId, isTwoSlotCompressedSourceOpen, isThreeSlotCompressedSourceOpen);
 		if (!lowPollutionMode || !hasCustomModelSource)
 		{
-			var reason = !lowPollutionMode ? "SEAF 士兵需要启用低污染模式，并使用头身合并的素体。" : "请先打开一个自定义素体作为视觉来源。";
+			var reason = !lowPollutionMode ? L.T("SEAF 士兵需要启用低污染模式，并使用头身合并的素体。") : L.T("请先打开一个自定义素体作为视觉来源。");
 			visibleSets = visibleSets.Select(row => row.PrimaryItemId == KitNpcRecords.SeafSoldierItemId && !row.IsBlocked
 				? row with { IsBlocked = true, BlockedReason = reason }
 				: row).ToArray();
@@ -434,7 +435,7 @@ public static class ArmorMappingPickerPlanner
 			PrimaryItemId: group.Primary.ItemId,
 			PrimaryArchiveId: group.Primary.ArchiveId,
 			Name: group.DisplayName,
-			TypeLabel: group.IsTwinBundle ? "换色孪生 · 护甲" : "护甲",
+			TypeLabel: group.IsTwinBundle ? L.T("换色孪生 · 护甲") : L.T("护甲"),
 			KitKind: GameDataEquipmentKitKind.Armor,
 			ArmorMemberIds: group.MemberIds,
 			HelmetMemberIds: [],
@@ -458,7 +459,7 @@ public static class ArmorMappingPickerPlanner
 		=> BuildArmorRow(group) with
 		{
 			Tab = ArmorMappingPickerTab.Set,
-			TypeLabel = "护甲+头",
+			TypeLabel = L.T("护甲+头"),
 			ProviderSourceItemIds = group.Primary.ItemId == KitNpcRecords.SeafSoldierItemId ? [] : [group.Primary.ItemId],
 		};
 
@@ -476,7 +477,7 @@ public static class ArmorMappingPickerPlanner
 			PrimaryItemId: group.Primary.ItemId,
 			PrimaryArchiveId: group.Primary.ArchiveId,
 			Name: group.DisplayName,
-			TypeLabel: group.IsTwinBundle ? "换色孪生 · 头盔" : "头盔",
+			TypeLabel: group.IsTwinBundle ? L.T("换色孪生 · 头盔") : L.T("头盔"),
 			KitKind: GameDataEquipmentKitKind.Helmet,
 			ArmorMemberIds: [],
 			HelmetMemberIds: group.MemberIds,
@@ -598,7 +599,7 @@ public static class ArmorMappingPickerPlanner
 					PrimaryItemId: primaryArmor.ItemId,
 					PrimaryArchiveId: primaryArmor.ArchiveId,
 					Name: string.Join(" / ", pairNames),
-					TypeLabel: "换色孪生 · 头盔+护甲",
+					TypeLabel: L.T("换色孪生 · 头盔+护甲"),
 					KitKind: GameDataEquipmentKitKind.Unknown,
 					ArmorMemberIds: armorMembers,
 					HelmetMemberIds: helmetMembers,
@@ -636,7 +637,7 @@ public static class ArmorMappingPickerPlanner
 					.Where(name => !string.Equals(name, single.Helmet.DisplayName, StringComparison.OrdinalIgnoreCase))
 					.ToArray();
 				var twinNote = otherHelmetNames.Length > 0
-					? $"头盔与 {string.Join(" / ", otherHelmetNames)} 换色孪生（{ArmorTwinBundling.TwinBundleReason}）"
+					? L.F($"头盔与 {string.Join(" / ", otherHelmetNames)} 换色孪生（{ArmorTwinBundling.TwinBundleReason}）")
 					: ArmorTwinBundling.TwinBundleReason;
 				baseRow = baseRow with
 				{
@@ -687,7 +688,7 @@ public static class ArmorMappingPickerPlanner
 			PrimaryItemId: armor.Primary.ItemId,
 			PrimaryArchiveId: armor.Primary.ArchiveId,
 			Name: name,
-			TypeLabel: "头盔+护甲",
+			TypeLabel: L.T("头盔+护甲"),
 			KitKind: GameDataEquipmentKitKind.Unknown,
 			ArmorMemberIds: armor.MemberIds,
 			HelmetMemberIds: helmet.MemberIds,
@@ -712,7 +713,7 @@ public static class ArmorMappingPickerPlanner
 			PrimaryItemId: entry.ItemId,
 			PrimaryArchiveId: entry.ArchiveId,
 			Name: entry.DisplayName.Trim(),
-			TypeLabel: isHelmet ? "头盔" : "护甲",
+			TypeLabel: isHelmet ? L.T("头盔") : L.T("护甲"),
 			KitKind: entry.KitKind,
 			ArmorMemberIds: isHelmet ? [] : [entry.ItemId],
 			HelmetMemberIds: isHelmet ? [entry.ItemId] : [],
@@ -874,17 +875,17 @@ public static class ArmorMappingPickerPlanner
 			if (managedArmors.Length > 0 && managedHelmets.Length > 0)
 			{
 				isBlocked = true;
-				blockedReason = $"护甲{managedOwnerByItemId[managedArmors[0]]}；头盔{managedOwnerByItemId[managedHelmets[0]]}";
+				blockedReason = L.F($"护甲{managedOwnerByItemId[managedArmors[0]]}；头盔{managedOwnerByItemId[managedHelmets[0]]}");
 			}
 			else if (managedArmors.Length > 0)
 			{
 				isBlocked = true;
-				blockedReason = $"护甲{managedOwnerByItemId[managedArmors[0]]}";
+				blockedReason = L.F($"护甲{managedOwnerByItemId[managedArmors[0]]}");
 			}
 			else if (managedHelmets.Length > 0)
 			{
 				isBlocked = true;
-				blockedReason = $"头盔{managedOwnerByItemId[managedHelmets[0]]}";
+				blockedReason = L.F($"头盔{managedOwnerByItemId[managedHelmets[0]]}");
 			}
 
 			// 民主官护甲和头不能分开：三槽素体的头单独成一个单位，他没有头盔可挂，只有头身合并的素体才能给他完整的头。
@@ -974,20 +975,20 @@ public static class ArmorMappingPickerPlanner
 	{
 		var first = conflicts[0];
 		if (first.Tab == ArmorMappingPickerTab.Set)
-			return $"已包含在所选套装 {first.Name} 里";
+			return L.F($"已包含在所选套装 {first.Name} 里");
 
 		if (targetRow.Tab == ArmorMappingPickerTab.Set)
 		{
 			var hasArmor = conflicts.Any(item => item.Tab == ArmorMappingPickerTab.Armor);
 			var hasHelmet = conflicts.Any(item => item.Tab == ArmorMappingPickerTab.Helmet);
 			if (hasArmor && hasHelmet)
-				return "所选护甲和头盔属于这个套装";
+				return L.T("所选护甲和头盔属于这个套装");
 			if (first.Tab == ArmorMappingPickerTab.Armor)
-				return $"所选护甲 {first.Name} 属于这个套装";
+				return L.F($"所选护甲 {first.Name} 属于这个套装");
 			if (first.Tab == ArmorMappingPickerTab.Helmet)
-				return $"所选头盔 {first.Name} 属于这个套装";
+				return L.F($"所选头盔 {first.Name} 属于这个套装");
 		}
 
-		return $"与所选 {first.Name} 冲突";
+		return L.F($"与所选 {first.Name} 冲突");
 	}
 }

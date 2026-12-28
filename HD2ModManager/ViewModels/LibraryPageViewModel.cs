@@ -10,6 +10,7 @@ using HD2ModManager.Models;
 using HD2ModManager.Services;
 using HD2ModManager.Controls.EmptyState;
 using HD2ModManager.Controls.Lists;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -61,7 +62,7 @@ namespace HD2ModManager.ViewModels
         // 计数口径：分子是当前筛选后的数量，分母是当前口径下的库总数。
         // 以前分母直接数 All()，会把被"隐藏选项"藏起来的选项 Mod 也算进去，数字偏大。
         public string ItemCountText
-            => $"显示 {_filteredCount} / {_totalCount} 个 Mod";
+            => L.F($"显示 {_filteredCount} / {_totalCount} 个 Mod");
 
         private int _filteredCount;
         private int _totalCount;
@@ -92,9 +93,9 @@ namespace HD2ModManager.ViewModels
                 if (HasFilters)
                 {
                     return new EmptyStatePresentation(
-                        "没有匹配的 Mod",
-                        "试试去掉几枚标签或更短的关键词，或者清除全部筛选回到全部 Mod。",
-                        "清除全部筛选",
+                        L.T("没有匹配的 Mod"),
+                        L.T("试试去掉几枚标签或更短的关键词，或者清除全部筛选回到全部 Mod。"),
+                        L.T("清除全部筛选"),
                         ClearSearchCommand,
                         EmptyStateIcon.Search);
                 }
@@ -102,15 +103,15 @@ namespace HD2ModManager.ViewModels
                 if (_hideSelectedProfileMembers && _profiles?.SelectedProfile is not null)
                 {
                     return new EmptyStatePresentation(
-                        "所有 Mod 都已加入此配置",
-                        "这里没有可添加的内容了。换一个配置，或先导入新的 Mod。",
+                        L.T("所有 Mod 都已加入此配置"),
+                        L.T("这里没有可添加的内容了。换一个配置，或先导入新的 Mod。"),
                         Icon: EmptyStateIcon.Filter);
                 }
 
                 return new EmptyStatePresentation(
-                    "模组库是空的",
-                    "把 Mod 压缩包或文件夹拖进窗口，或用右下角菜单里的「导入 Mod」。",
-                    "导入 Mod",
+                    L.T("模组库是空的"),
+                    L.T("把 Mod 压缩包或文件夹拖进窗口，或用右下角菜单里的「导入 Mod」。"),
+                    L.T("导入 Mod"),
                     _importCommand,
                     EmptyStateIcon.Inbox);
             }
@@ -190,18 +191,18 @@ namespace HD2ModManager.ViewModels
 
         public LibraryPageViewModel(ModLibraryService library, DerivedStateCoordinator? derivedState = null, SelectionCoordinator? selection = null, ProfileService? profiles = null, NotificationService? notifications = null, bool hideSelectedProfileMembers = false, ICommand? importCommand = null)
         {
-            Title = "模组库";
+            Title = L.T("模组库");
             _library = library;
             SearchFilters = new[]
             {
-                new ModListSearchFilter("outdated", "过时", () => ShowOnlyOutdated, value => ShowOnlyOutdated = value,
-                    "只看与当前游戏版本不兼容的 Mod；再点一次取消"),
+                new ModListSearchFilter("outdated", L.T("过时"), () => ShowOnlyOutdated, value => ShowOnlyOutdated = value,
+                    L.T("只看与当前游戏版本不兼容的 Mod；再点一次取消")),
                 new ModListSearchFilter("lua", "Lua", () => ShowOnlyLua, value => ShowOnlyLua = value,
-                    "只看带 Lua 脚本的 Mod；再点一次取消"),
-                new ModListSearchFilter("mapped", "已映射", () => ShowOnlyMapped, value => ShowOnlyMapped = value,
-                    "只看已经映射到护甲目标的 Mod；再点一次取消"),
-                new ModListSearchFilter("options", "含选项", () => ShowOptions, value => ShowOptions = value,
-                    "把作为「选项」的 Mod 也列出来（默认不列）；再点一次收起"),
+                    L.T("只看带 Lua 脚本的 Mod；再点一次取消")),
+                new ModListSearchFilter("mapped", L.T("已映射"), () => ShowOnlyMapped, value => ShowOnlyMapped = value,
+                    L.T("只看已经映射到护甲目标的 Mod；再点一次取消")),
+                new ModListSearchFilter("options", L.T("含选项"), () => ShowOptions, value => ShowOptions = value,
+                    L.T("把作为「选项」的 Mod 也列出来（默认不列）；再点一次收起")),
             };            _derivedState = derivedState;
             _profiles = profiles;
             _notifications = notifications;
@@ -265,7 +266,7 @@ namespace HD2ModManager.ViewModels
         {
             if (card == null || string.IsNullOrWhiteSpace(newName) || newName == card.Mod.Name) return false;
             var ok = _library.Rename(card.Mod.Guid, newName);
-            if (ok) _notifications?.Show($"已重命名：{newName.Trim()}");
+            if (ok) _notifications?.Show(L.F($"已重命名：{newName.Trim()}"));
             Refresh();
             return ok;
         }
@@ -276,10 +277,10 @@ namespace HD2ModManager.ViewModels
             try
             {
                 if (await _library.RenameAsync(card.Mod.Guid, newName))
-                    _notifications?.Show($"已重命名：{newName.Trim()}");
+                    _notifications?.Show(L.F($"已重命名：{newName.Trim()}"));
                 Refresh();
             }
-            catch (System.Exception ex) { _notifications?.Show($"重命名失败：{ex.Message}", NotificationLevel.Error); }
+            catch (System.Exception ex) { _notifications?.Show(L.F($"重命名失败：{L.Message(ex)}"), NotificationLevel.Error); }
         }
 
         public void UpdateDescription(ModCardViewModel? card, string? description)
@@ -288,7 +289,7 @@ namespace HD2ModManager.ViewModels
             card.Mod.Description = description ?? string.Empty;
             _library.Add(card.Mod);
             _library.Save();
-            _notifications?.Show($"已更新备注：{card.Mod.Name}");
+            _notifications?.Show(L.F($"已更新备注：{card.Mod.Name}"));
             Refresh();
         }
 
@@ -299,10 +300,10 @@ namespace HD2ModManager.ViewModels
             {
                 card.Mod.Description = description ?? string.Empty;
                 if (await _library.AddAsync(card.Mod))
-                    _notifications?.Show($"已更新备注：{card.Mod.Name}");
+                    _notifications?.Show(L.F($"已更新备注：{card.Mod.Name}"));
                 Refresh();
             }
-            catch (System.Exception ex) { _notifications?.Show($"更新备注失败：{ex.Message}", NotificationLevel.Error); }
+            catch (System.Exception ex) { _notifications?.Show(L.F($"更新备注失败：{L.Message(ex)}"), NotificationLevel.Error); }
         }
 
         public void UpdateIcon(ModCardViewModel? card, string sourceImagePath)
@@ -322,14 +323,14 @@ namespace HD2ModManager.ViewModels
                 RunOnUiThread(() =>
                 {
                     if (_disposed) return;
-                    _notifications?.Show($"已更新图标：{card.Mod.Name}");
+                    _notifications?.Show(L.F($"已更新图标：{card.Mod.Name}"));
                     Refresh();
                     QueueThumbnailRefresh([card.Mod.Guid]);
                 });
             }
             catch (System.Exception ex)
             {
-                RunOnUiThread(() => _notifications?.Show($"更新图标失败：{ex.Message}", NotificationLevel.Error));
+                RunOnUiThread(() => _notifications?.Show(L.F($"更新图标失败：{L.Message(ex)}"), NotificationLevel.Error));
             }
         }
 
@@ -654,7 +655,7 @@ namespace HD2ModManager.ViewModels
             var targets = ModDeletionConfirmation.ConfirmTargets(
                 _library,
                 [card.Mod.Guid],
-                $"确定删除 Mod“{card.Mod.Name}”？\n这会同时删除库中的已存储文件。");
+                L.F($"确定删除 Mod“{card.Mod.Name}”？\n这会同时删除库中的已存储文件。"));
             if (targets is null) return;
             try
             {
@@ -665,7 +666,7 @@ namespace HD2ModManager.ViewModels
             }
             catch (System.Exception ex)
             {
-                _notifications?.Show($"删除失败：{ex.Message}", NotificationLevel.Error);
+                _notifications?.Show(L.F($"删除失败：{L.Message(ex)}"), NotificationLevel.Error);
             }
             Refresh();
         }
@@ -675,7 +676,7 @@ namespace HD2ModManager.ViewModels
             if (card == null || _profiles == null) return;
             if (card.Mod.IsOption)
             {
-                _notifications?.Show("选项 Mod 不能加入配置；请在主体 Mod 中启用。", NotificationLevel.Info);
+                _notifications?.Show(L.T("选项 Mod 不能加入配置；请在主体 Mod 中启用。"), NotificationLevel.Info);
                 return;
             }
             if (System.Windows.Application.Current?.MainWindow?.DataContext is ShellViewModel shell)
@@ -782,10 +783,10 @@ namespace HD2ModManager.ViewModels
 
         private static (string? Label, ModListRowTone Tone) BuildAttachmentActivationPresentation(int enabledHostCount, int availableHostCount)
         {
-            if (availableHostCount == 0) return ("无可用主体", ModListRowTone.Warning);
-            if (enabledHostCount == 0) return ("尚未启用", ModListRowTone.Muted);
-            if (enabledHostCount == availableHostCount) return ($"已为 {enabledHostCount} 个主体启用", ModListRowTone.Success);
-            return ($"已为 {enabledHostCount}/{availableHostCount} 个主体启用", ModListRowTone.Accent);
+            if (availableHostCount == 0) return (L.T("无可用主体"), ModListRowTone.Warning);
+            if (enabledHostCount == 0) return (L.T("尚未启用"), ModListRowTone.Muted);
+            if (enabledHostCount == availableHostCount) return (L.F($"已为 {enabledHostCount} 个主体启用"), ModListRowTone.Success);
+            return (L.F($"已为 {enabledHostCount}/{availableHostCount} 个主体启用"), ModListRowTone.Accent);
         }
 
         private void RefreshDirectOptionCounts()
@@ -945,9 +946,9 @@ namespace HD2ModManager.ViewModels
         public ModUserStatus? UserStatus => _userStatus;
         public ModUnitCompatibilityReport? UnitCompatibility => _unitCompatibility;
         public bool IsModelOutdated => UnitCompatibility?.IsOutdated == true;
-        public string ModelCompatibilitySummary => UnitCompatibility?.Summary ?? "模型版本尚未检测。";
-        public string UserStatusTitle => Mod.IsReShade ? "ReShade 插件" : Mod.IsOption ? "选项 Mod" : UserStatus?.Title ?? "状态未知";
-        public string UserStatusSummary => Mod.IsReShade ? "启用后部署到游戏 bin 目录。" : Mod.IsOption ? DecorationStatus ?? "尚未启用。" : UserStatus?.Summary ?? "正在读取状态。";
+        public string ModelCompatibilitySummary => UnitCompatibility?.Summary ?? L.T("模型版本尚未检测。");
+        public string UserStatusTitle => Mod.IsReShade ? L.T("ReShade 插件") : Mod.IsOption ? L.T("选项 Mod") : UserStatus?.Title ?? L.T("状态未知");
+        public string UserStatusSummary => Mod.IsReShade ? L.T("启用后部署到游戏 bin 目录。") : Mod.IsOption ? DecorationStatus ?? L.T("尚未启用。") : UserStatus?.Summary ?? L.T("正在读取状态。");
         public bool HasUserStatus => UserStatus is not null;
         public string? DecorationStatus => _decorationStatus;
 
@@ -1054,17 +1055,17 @@ namespace HD2ModManager.ViewModels
 
         internal static string BuildAssetSummaryText(HD2ModManager.Models.ModEntity mod, ModAssetSummary? assetSummary)
             => mod.IsReShade
-                ? "部署到游戏 bin"
+                ? L.T("部署到游戏 bin")
                 : !mod.HasPatchContent && !mod.IsDecoration && !mod.IsOption
                     ? string.Empty
                     : mod.IsDecoration || mod.IsOption
-                        ? mod.HasPatchContent ? "包含 Patch 内容" : "逻辑附加项"
+                        ? mod.HasPatchContent ? L.T("包含 Patch 内容") : L.T("逻辑附加项")
                         : ModAssetSummaryFormatter.Format(assetSummary);
 
         internal static string AppendDirectOptionSummary(string? summary, int directOptionCount)
         {
             if (directOptionCount <= 0) return summary ?? string.Empty;
-            var optionSummary = $"包含 {directOptionCount} 个选项";
+            var optionSummary = L.F($"包含 {directOptionCount} 个选项");
             return string.IsNullOrWhiteSpace(summary) ? optionSummary : $"{summary} · {optionSummary}";
         }
 
@@ -1078,14 +1079,14 @@ namespace HD2ModManager.ViewModels
             string? orderLabel = null,
             ModListRowTone orderTone = ModListRowTone.Accent)
         {
-            var typeLabel = mod.IsReShade ? "ReShade" : mod.IsOption ? "选项" : null;
+            var typeLabel = mod.IsReShade ? "ReShade" : mod.IsOption ? L.T("选项") : null;
             var typeTone = mod.IsReShade ? ModListRowTone.Accent : ModListRowTone.Muted;
             if (string.IsNullOrWhiteSpace(activationLabel) && userStatus is not null)
             {
                 (activationLabel, activationTone) = userStatus.Kind switch
                 {
-                    ModUserStatusKind.Stored => ("仅存储", ModListRowTone.Muted),
-                    _ => ("已启用", ModListRowTone.Success),
+                    ModUserStatusKind.Stored => (L.T("仅存储"), ModListRowTone.Muted),
+                    _ => (L.T("已启用"), ModListRowTone.Success),
                 };
             }
 
@@ -1093,17 +1094,17 @@ namespace HD2ModManager.ViewModels
             var warningTone = ModListRowTone.Warning;
             if (unitCompatibility?.IsOutdated == true)
             {
-                warnings.Add("模型过时");
+                warnings.Add(L.T("模型过时"));
                 warningTone = ModListRowTone.Danger;
             }
             if (userStatus?.Kind == ModUserStatusKind.MissingMaterial)
             {
-                warnings.Add("缺材质");
+                warnings.Add(L.T("缺材质"));
                 warningTone = ModListRowTone.Danger;
             }
             else if (userStatus?.Kind == ModUserStatusKind.Overridden)
             {
-                warnings.Add("被覆盖");
+                warnings.Add(L.T("被覆盖"));
             }
 
             return new ModListRowPresentation(

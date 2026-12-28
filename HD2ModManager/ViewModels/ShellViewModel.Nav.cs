@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using HD2ModManager.Controls.Nav;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -38,14 +39,14 @@ public partial class ShellViewModel
 
         _leadingNavItems =
         [
-            new NavItemDescriptor("nav.home", "首页", NavIconKey.Home, ShowHomeCommand)
+            new NavItemDescriptor("nav.home", L.T("首页"), NavIconKey.Home, ShowHomeCommand)
         ];
 
         _trailingNavItems =
         [
-            new NavItemDescriptor("nav.armor", "护甲映射", NavIconKey.ArmorRegistry, ShowArmorRegistryCommand),
-            new NavItemDescriptor("nav.ias", "IAS", NavIconKey.Ias, ShowIasCommand) { ToolTipText = "HD2 综合护甲系统" },
-            new NavItemDescriptor("nav.settings", "设置", NavIconKey.Settings, ShowSettingsCommand)
+            new NavItemDescriptor("nav.armor", L.T("护甲映射"), NavIconKey.ArmorRegistry, ShowArmorRegistryCommand),
+            new NavItemDescriptor("nav.ias", "IAS", NavIconKey.Ias, ShowIasCommand) { ToolTipText = L.T("HD2 综合护甲系统") },
+            new NavItemDescriptor("nav.settings", L.T("设置"), NavIconKey.Settings, ShowSettingsCommand)
         ];
 
         PropertyChanged += OnNavStateChanged;

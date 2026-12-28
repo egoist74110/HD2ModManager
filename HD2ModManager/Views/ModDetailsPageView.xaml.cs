@@ -9,6 +9,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using HD2ModManager.Controls.Lists;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -52,8 +53,8 @@ namespace HD2ModManager.Views
 
             var dialog = new OpenFileDialog
             {
-                Title = "选择 Mod 图像",
-                Filter = "图像文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|所有文件|*.*",
+                Title = L.T("选择 Mod 图像"),
+                Filter = L.T("图像文件|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp|所有文件|*.*"),
                 Multiselect = false
             };
             if (dialog.ShowDialog() == true) details.UpdateImageCommand.Execute(dialog.FileName);
@@ -221,10 +222,10 @@ namespace HD2ModManager.Views
             {
                 var hostName = DataContext is ModDetailsPageViewModel details
                     ? details.Name
-                    : "当前 Mod";
+                    : L.T("当前 Mod");
                 RelationshipDropOverlay.Show(new ModListDropHint(
-                    $"释放以设为“{hostName}”的选项",
-                    $"将 {payload.SelectedKeys.Count} 个 Mod 挂载到该主体下"));
+                    L.F($"释放以设为“{hostName}”的选项"),
+                    L.F($"将 {payload.SelectedKeys.Count} 个 Mod 挂载到该主体下")));
                 return;
             }
 

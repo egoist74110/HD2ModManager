@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -64,7 +65,7 @@ public sealed partial class IasDeploymentService
 				if (!compatible)
 				{
 					next = DetachComponent(next, stock);
-					warnings?.Add("无法匹配当前客户端的老 Mod 幻化组件，已在各配置中停用。原包仍在模组库，F4 不再显示这些外观。");
+					warnings?.Add(L.T("无法匹配当前客户端的老 Mod 幻化组件，已在各配置中停用。原包仍在模组库，F4 不再显示这些外观。"));
 				}
 			}
 			tx.CaptureManagedModRegistration();

@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -9,7 +10,7 @@ public partial class IasFilePicker : Window
 {
     private sealed record Entry(string Name, string Path, bool Folder)
     {
-        public string Kind => Folder ? "文件夹" : System.IO.Path.GetExtension(Name).TrimStart('.');
+        public string Kind => Folder ? L.T("文件夹") : System.IO.Path.GetExtension(Name).TrimStart('.');
         public override string ToString() => Name;
     }
 
@@ -35,18 +36,18 @@ public partial class IasFilePicker : Window
         saving = !selectFolder && saveAs != null;
         OutputName.Visibility = saving ? Visibility.Visible : Visibility.Collapsed;
         OutputName.Text = saveAs ?? "";
-        Accept.Content = selectFolder ? "选当前目录" : saving ? "保存" : "打开";
+        Accept.Content = selectFolder ? L.T("选当前目录") : saving ? L.T("保存") : L.T("打开");
         Entries.SelectionMode = !selectFolder && multiple ? SelectionMode.Extended : SelectionMode.Single;
-        instruction = selectFolder ? "双击或按 Enter 进入目录，Ctrl + Enter 确认选择。" :
-            string.Join("、", extensions) + (multiple ? "  ·  按 Ctrl 或 Shift 多选" : "");
+        instruction = selectFolder ? L.T("双击或按 Enter 进入目录，Ctrl + Enter 确认选择。") :
+            string.Join(L.T("、"), extensions) + (multiple ? L.T("  ·  按 Ctrl 或 Shift 多选") : "");
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         directory = !string.IsNullOrWhiteSpace(start) && Directory.Exists(start) ? Path.GetFullPath(start) : home;
         Address.Text = directory;
         Hint.Text = instruction;
-        Places.Items.Add(new Entry("常用位置", "", true));
-        Places.Items.Add(new Entry("桌面", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), true));
-        Places.Items.Add(new Entry("下载", Path.Combine(home, "Downloads"), true));
-        Places.Items.Add(new Entry("个人目录", home, true));
+        Places.Items.Add(new Entry(L.T("常用位置"), "", true));
+        Places.Items.Add(new Entry(L.T("桌面"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), true));
+        Places.Items.Add(new Entry(L.T("下载"), Path.Combine(home, "Downloads"), true));
+        Places.Items.Add(new Entry(L.T("个人目录"), home, true));
         foreach (var drive in Directory.GetLogicalDrives()) Places.Items.Add(new Entry(drive, drive, true));
         Places.SelectedIndex = 0;
         Loaded += (_, _) => Navigate(directory);
@@ -65,7 +66,7 @@ public partial class IasFilePicker : Window
     {
         int current = ++request;
         Accept.IsEnabled = Entries.IsEnabled = false;
-        Hint.Text = "正在读取目录…";
+        Hint.Text = L.T("正在读取目录…");
         try
         {
             var target = Path.GetFullPath(path.Trim().Trim('"'), directory);
@@ -87,7 +88,7 @@ public partial class IasFilePicker : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            if (current == request) { Hint.Text = ex.Message; Address.Text = directory; }
+            if (current == request) { Hint.Text = L.Message(ex); Address.Text = directory; }
         }
         finally
         {
@@ -117,10 +118,10 @@ public partial class IasFilePicker : Window
         {
             var selected = Entries.SelectedItem is Entry;
             UseCurrent.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
-            Accept.Content = selected ? "选中此文件夹" : "选当前目录";
+            Accept.Content = selected ? L.T("选中此文件夹") : L.T("选当前目录");
         }
         if (saving && Entries.SelectedItem is Entry { Folder: false } item) OutputName.Text = item.Name;
-        Hint.Text = Entries.SelectedItems.Count > 1 ? $"已选择 {Entries.SelectedItems.Count} 项" : instruction;
+        Hint.Text = Entries.SelectedItems.Count > 1 ? L.F($"已选择 {Entries.SelectedItems.Count} 项") : instruction;
     }
 
     private void ConfirmOnEnter(object sender, KeyEventArgs e)
@@ -153,7 +154,7 @@ public partial class IasFilePicker : Window
         if (selectFolder && (sender == Accept || sender == UseCurrent || selected.Length == 0))
         {
             var path = sender == UseCurrent || selected.Length == 0 ? directory : selected[0].Path;
-            if (!Directory.Exists(path)) { Hint.Text = "请选择有效文件夹。"; return; }
+            if (!Directory.Exists(path)) { Hint.Text = L.T("请选择有效文件夹。"); return; }
             FileNames = [path];
             DialogResult = true;
             return;
@@ -162,10 +163,10 @@ public partial class IasFilePicker : Window
         if (saving)
         {
             var name = ZipName(OutputName.Text);
-            if (name == null || !Directory.Exists(directory)) { Hint.Text = "请检查目录和文件名。"; return; }
+            if (name == null || !Directory.Exists(directory)) { Hint.Text = L.T("请检查目录和文件名。"); return; }
             var path = Path.Combine(directory, name);
-            if (Directory.Exists(path)) { Hint.Text = "已存在同名文件夹，请更换文件名。"; return; }
-            if (File.Exists(path) && AppDialog.Show(this, $"覆盖已有文件「{name}」？", "确认覆盖",
+            if (Directory.Exists(path)) { Hint.Text = L.T("已存在同名文件夹，请更换文件名。"); return; }
+            if (File.Exists(path) && AppDialog.Show(this, L.F($"覆盖已有文件「{name}」？"), L.T("确认覆盖"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             FileNames = [path];
         }
@@ -173,7 +174,7 @@ public partial class IasFilePicker : Window
         {
             if (selected.Length == 0 || selected.Any(item => item.Folder || !File.Exists(item.Path)))
             {
-                Hint.Text = "请选择有效文件。  " + instruction;
+                Hint.Text = L.T("请选择有效文件。  ") + instruction;
                 return;
             }
             FileNames = selected.Select(item => item.Path).ToArray();

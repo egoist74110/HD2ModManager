@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModCore.Application;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -167,7 +168,7 @@ namespace HD2ModManager.Services
                 if (notifyLibraryChanged) _library.NotifyImportCompleted();
                 var identityNote = result.ConflictRemappedNodeIds.Count == 0
                     ? string.Empty
-                    : $"；检测到 {result.ConflictRemappedNodeIds.Count} 个 GUID 冲突，已生成新的库 GUID";
+                    : L.F($"；检测到 {result.ConflictRemappedNodeIds.Count} 个 GUID 冲突，已生成新的库 GUID");
                 _onInfo?.Invoke($"Imported {result.SourceDisplayName}{identityNote}");
                 return importedGuids.Where(g => _library.Get(g) != null).ToList();
             }
@@ -272,7 +273,7 @@ namespace HD2ModManager.Services
                             StringComparison.OrdinalIgnoreCase));
                     if (node is null)
                     {
-                        _onError?.Invoke($"库里找不到目录 {relative} 对应的 Mod：改为新建一个条目。");
+                        _onError?.Invoke(L.F($"库里找不到目录 {relative} 对应的 Mod：改为新建一个条目。"));
                         return false;
                     }
 
@@ -317,7 +318,7 @@ namespace HD2ModManager.Services
                         or UnauthorizedAccessException)
                     {
                         // 一组失败不拖垮整批（八人包里各主体互不相干）。
-                        _onError?.Invoke($"{package.GroupName ?? Path.GetFileName(package.Directory)}：入库失败：{exception.Message}");
+                        _onError?.Invoke(L.F($"{package.GroupName ?? Path.GetFileName(package.Directory)}：入库失败：{exception.Message}"));
                     }
                 }
 
@@ -373,8 +374,7 @@ namespace HD2ModManager.Services
             {
                 // 物化失败**不算导入失败**：Mod 仍然可以部署，只是退回"基底全上"的老行为。
                 // 但必须说出来——否则用户看到的是"颜色不对"，而没人会想到是这一步没过。
-                _onError?.Invoke($"「{Path.GetFileName(modDirectory)}」的生效层没能建起来（{result.Error}）："
-                    + "这个 Mod 仍然可用，但材质会按基底目录里的全部变体一起上。");
+                _onError?.Invoke(L.F($"「{Path.GetFileName(modDirectory)}」的生效层没能建起来（{result.Error}）：这个 Mod 仍然可用，但材质会按基底目录里的全部变体一起上。"));
                 return;
             }
 

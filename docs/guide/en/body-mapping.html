@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tutorial 2: Base body + armor mapping (low-impact) - HD2ModManager</title>
+  <link rel="stylesheet" href="../assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-brand" href="index.html">
+        <span class="brand-mark">HD2</span>
+        <span>HD2ModManager Tutorials</span>
+      </a>
+      <nav class="topbar-nav" aria-label="Tutorials">
+        <a class="nav-pill" href="index.html">Contents</a>
+        <a class="nav-pill" href="install-mod.html">1: Regular mods</a>
+        <a class="nav-pill is-current" href="body-mapping.html">2: Armor mapping</a>
+        <a class="nav-pill" href="l4d2-import.html">3: L4D2 import</a>
+        <a class="nav-pill" href="ias.html">4: IAS characters</a>
+        <a class="nav-pill" href="../body-mapping.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article id="body-mapping"
+                          data-sources="SettingsPageView*;ArmorRegistryPageView*;ModDetailsPageView*;ModDetailsPageViewModel.Actions*;CustomModelConversionBottomBar*;ArmorMappingMode*">
+
+      <header class="article-header">
+        <div class="article-meta">
+          <span class="badge badge-accent">Tutorial 2</span>
+          <span class="badge">For the English interface</span>
+          <a href="index.html">← Back to contents</a>
+        </div>
+        <h1>Turn a mod into a base body and map it to the armor you want</h1>
+        <p class="article-lead">Take the model out of a regular armor mod as a base body, then put it on one armor you choose, with as little effect on other armor as possible.</p>
+      </header>
+
+      <section class="overview-grid" aria-label="Who this is for and what you need">
+        <div class="card">
+          <h2 class="section-title">Who this is for</h2>
+          <p>You want a mod on <strong>one specific armor</strong> and don't want other armor that shares its parts to change with it (fewer <strong>side effects</strong>).</p>
+        </div>
+        <div class="card">
+          <h2 class="section-title">Before you start</h2>
+          <ul>
+            <li>You've imported the mod into the <span class="ui">Library</span>, as in steps 1 and 2 of <a href="install-mod.html">Tutorial 1</a>.</li>
+            <li><strong>The game is closed</strong>, so no files are in use while the mod is rebuilt and deployed.</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="step-pager" aria-label="Steps"></div>
+
+      <section class="step" data-step="1" id="step-1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h3>One-time setup: built-in Lua, mapping mode and Low-impact mode</h3>
+        </div>
+        <div class="step-body">
+          <p>Click <span class="ui">Settings</span> in the top right and find the <span class="ui">Built-in Lua</span> card. Turn on the main switch, click <span class="ui">Feature settings</span> to expand it, then set these three options in order. You only do this once.</p>
+          <ol>
+            <li>Turn on <span class="ui">Enable built-in Lua features</span>.</li>
+            <li><span class="ui">Mapping mode</span> is "Off" by default, so you have to change it. Without a third-party loader, choose <strong>"Exclusive boot"</strong>. If you installed an external loader yourself, choose <strong>"External loader compatible"</strong>.</li>
+            <li>Turn on <span class="ui">Low-impact mode</span> (recommended). Only parts unique to the target armor are changed, and shared parts are hidden automatically.</li>
+          </ol>
+          <div class="callout callout-warn">
+            <strong>Note:</strong> turning on <span class="ui">Low-impact mode</span> does nothing right away. It takes effect when you click <span class="ui">Apply</span> on the Armor mapping page, and it has no effect while <span class="ui">Mapping mode</span> is "Off".
+          </div>
+          <figure class="shot"
+                  data-src="img/t2-01.png"
+                  data-alt="Settings page: Built-in Lua card"
+                  data-hint="The &quot;Built-in Lua&quot; card with &quot;Feature settings&quot; expanded.">
+            <a class="pin" style="left:90%;top:19.2%" data-step="1">Turn on "Enable built-in Lua features"</a>
+            <a class="pin" style="left:72.6%;top:66.9%" data-step="2">Set "Mapping mode" to "Exclusive boot" (or "External loader compatible")</a>
+            <a class="pin" style="left:90%;top:45.4%" data-step="3">Turn on "Low-impact mode"</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="2" id="step-2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h3>Turn the mod into a base body ("Create sectional version")</h3>
+        </div>
+        <div class="step-body">
+          <p>A base body is the bare model, with its link to the original armor removed.</p>
+          <ol>
+            <li>In the <span class="ui">Library</span>, <strong>right-click</strong> the mod (or click the details button on its row) to open its details page.</li>
+            <li>Click <span class="ui">Create sectional version</span> in the floating menu in the bottom right.</li>
+            <li>In the bar at the bottom, enter a <span class="ui">Name</span> and choose the <span class="ui">Armor</span> and <span class="ui">Helmet</span> sources. If you only want the body or only the helmet, set the other one to "Not included". Then click <span class="ui">Generate</span>.</li>
+          </ol>
+          <p>The result is added to the <span class="ui">Library</span> as a new item and also appears on the Armor mapping page.</p>
+          <div class="callout callout-info">
+            <strong>Don't enable the base body and the original mod together.</strong> Take the original mod out of the <span class="ui">Profile</span> on the left, or the two may override each other.
+          </div>
+          <figure class="shot"
+                  data-src="img/t2-02.png"
+                  data-alt="Bottom bar for creating a sectional version"
+                  data-hint="The bar that opens after you click &quot;Create sectional version&quot; on the details page.">
+            <a class="pin" style="left:14.5%;top:25%" data-step="1">Enter a "Name"</a>
+            <a class="pin" style="left:39%;top:25%" data-step="2">Choose "Armor" and "Helmet" (or "Not included")</a>
+            <a class="pin" style="left:81.4%;top:25%" data-step="3">Click "Generate" and wait for it to appear in the library</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="3" id="step-3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <h3>Choose the target armor under "Armor mapping" and apply</h3>
+        </div>
+        <div class="step-body">
+          <p>Click <span class="ui">Armor mapping</span> in the top right:</p>
+          <ol>
+            <li>In the <span class="ui">Visual source</span> list on the left, click the base body you just made (or the "View mapping targets" button on its row) to open its target list.</li>
+            <li>Under <span class="ui">Available armor</span> on the right, choose a target. <strong>A full <span class="ui">Set</span> is recommended</strong> and gives the best result: click the magnifying glass at the top right of the list and choose the <span class="ui">Set</span> tab. For a single piece, choose <span class="ui">Armor</span> or <span class="ui">Helmet</span> instead. Then <strong>drag the target from right to left</strong>. You can also click <strong>+</strong> on its row, or select several and click <span class="ui">Add as mapping target</span> in the bottom bar.</li>
+            <li>Check that <span class="ui">Enable mapping</span> in the top right is on, then click <span class="ui">Apply</span>.</li>
+          </ol>
+          <p>The manager then builds the base body and deploys it to the game. With Low-impact mode on, it is also reduced to the parts it needs. Click <span class="ui">Launch game</span> and try it on.</p>
+          <figure class="shot"
+                  data-src="img/t2-03.png"
+                  data-alt="Armor mapping page"
+                  data-hint="Visual sources on the left, available armor on the right, &quot;Enable mapping&quot; and &quot;Apply&quot; at the top.">
+            <a class="pin" style="left:25%;top:38%" data-step="1">Open the new base body under "Visual source"</a>
+            <a class="pin" style="left:74%;top:38%" data-step="2">Choose a target on the right and drag it left, or click +</a>
+            <a class="pin" style="left:96%;top:14%" data-step="3">Turn on "Enable mapping" and click "Apply" (deploys automatically)</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="card" id="faq">
+        <h2 class="section-title">Common questions</h2>
+        <div class="faq-item">
+          <p class="faq-q">Can I use armor mapping together with IAS?</p>
+          <p class="faq-a">Not on your Helldiver: choose one of them. With <a href="ias.html">IAS</a> enabled, turn off armor mapping. Mappings that only affect ship NPCs can stay.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">There is no "Create sectional version" button on the details page</p>
+          <p class="faq-a">The mod is already a base body or was imported from a VPK, so it doesn't need converting. Go straight to <span class="ui">Armor mapping</span>.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">I clicked "Apply", but the game still shows the original armor</p>
+          <p class="faq-a">Check two things: 1) <span class="ui">Settings → Built-in Lua → Mapping mode</span> must not be "Off". 2) <span class="ui">Enable mapping</span> in the top right of the <span class="ui">Armor mapping</span> page must be on, and you must click <span class="ui">Apply</span> after each change.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">The mapping works, but other armor is still affected</p>
+          <p class="faq-a">Check that <span class="ui">Settings → Built-in Lua → Low-impact mode</span> is on. If you just turned it on, go back to <span class="ui">Armor mapping</span> and click <span class="ui">Apply</span> again to rebuild with it.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">With Low-impact mode on, some armor says "Not deployed" or is grayed out</p>
+          <p class="faq-a">Low-impact mode can't hide parts separately on some rarely used armor or armor that shares too much. Follow the message on screen and choose another target.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">Can I export a base body for another mod manager or manual install?</p>
+          <p class="faq-a">Yes. 1) Open the base body's details page, set <span class="ui">Target armor</span> to a <strong>specific game armor</strong> (not "Custom base body"), click <span class="ui">Switch</span> and wait for the build. 2) Click "Export as a zip with folder structure" on its row in the list. 3) In the bar at the bottom, <strong>select <span class="ui">Export the Overwrite version</span></strong> and click <span class="ui">Export</span>. The zip is a standard <code>.patch_*</code> package that works in other managers, but without this manager's low-impact hiding.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Previous: <a href="install-mod.html">← Tutorial 1: Install a regular mod</a></span>
+        <span>Next: <a href="l4d2-import.html">Tutorial 3: Import an L4D2 character →</a></span>
+      </footer>
+    </article>
+  </main>
+
+  <script src="../assets/guide.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 using HD2ModAdaptation.Analysis;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Domain;
 
@@ -239,7 +240,7 @@ public static class CellAssignmentPlanner
 			issues.Add(new CoreIssue(
 				CoreIssueSeverity.Warning,
 				"CellAssignmentSourceDropped",
-				$"来源部件 0x{part.UnitAssetKey.FileId:x16}（{part.Cell.Display}）找不到可放置的目标 unit，未写入计划。",
+				L.F($"来源部件 0x{part.UnitAssetKey.FileId:x16}（{part.Cell.Display}）找不到可放置的目标 unit，未写入计划。"),
 				null,
 				null));
 		}
@@ -248,7 +249,7 @@ public static class CellAssignmentPlanner
 			issues.Add(new CoreIssue(
 				CoreIssueSeverity.Warning,
 				"CellAssignmentSourceUnplaced",
-				$"来源 unit 0x{part.UnitAssetKey.FileId:x16} 在原版注册表里没有权威归属，未参与自动分配。",
+				L.F($"来源 unit 0x{part.UnitAssetKey.FileId:x16} 在原版注册表里没有权威归属，未参与自动分配。"),
 				null,
 				null));
 		}
@@ -257,7 +258,7 @@ public static class CellAssignmentPlanner
 			issues.Add(new CoreIssue(
 				CoreIssueSeverity.Warning,
 				"CellAssignmentSourceDuplicate",
-				$"来源在 {duplicate.Cell.Display} / {ArmorStructure.DisplayBody(duplicate.Body)} 上出现了多个 unit，只采用了其中一个。",
+				L.F($"来源在 {duplicate.Cell.Display} / {ArmorStructure.DisplayBody(duplicate.Body)} 上出现了多个 unit，只采用了其中一个。"),
 				null,
 				null));
 		}

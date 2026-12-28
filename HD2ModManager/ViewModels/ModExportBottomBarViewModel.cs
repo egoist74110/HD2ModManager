@@ -7,6 +7,7 @@ using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -109,8 +110,8 @@ public sealed class ModExportBottomBarViewModel : BaseViewModel
 	{
 		var dialog = new Microsoft.Win32.SaveFileDialog
 		{
-			Title = "导出 Mod",
-			Filter = "Zip 压缩包 (*.zip)|*.zip",
+			Title = L.T("导出 Mod"),
+			Filter = L.T("Zip 压缩包 (*.zip)|*.zip"),
 			DefaultExt = ".zip",
 			AddExtension = true,
 			OverwritePrompt = true,
@@ -129,19 +130,19 @@ public sealed class ModExportBottomBarViewModel : BaseViewModel
 		if (IsBusy)
 		{
 			// 防重复点击不靠禁用按钮，靠这一句：用户看得见为什么没反应。
-			SetStatus("正在导出，完成前不会开始第二次。");
+			SetStatus(L.T("正在导出，完成前不会开始第二次。"));
 			return;
 		}
 		var target = (TargetPath ?? string.Empty).Trim().Trim('"');
 		if (string.IsNullOrWhiteSpace(target))
 		{
-			SetStatus("请先填写导出路径。");
+			SetStatus(L.T("请先填写导出路径。"));
 			return;
 		}
 
 		if (Directory.Exists(target))
 		{
-			SetStatus("导出路径是一个目录；请给出 .zip 文件名。");
+			SetStatus(L.T("导出路径是一个目录；请给出 .zip 文件名。"));
 			return;
 		}
 
@@ -152,15 +153,15 @@ public sealed class ModExportBottomBarViewModel : BaseViewModel
 		if (File.Exists(target))
 		{
 			var confirm = HD2ModManager.Views.AppDialog.Show(
-				$"目标文件已存在，是否覆盖？\n\n{target}",
-				"导出 Mod",
+				L.F($"目标文件已存在，是否覆盖？\n\n{target}"),
+				L.T("导出 Mod"),
 				System.Windows.MessageBoxButton.OKCancel,
 				System.Windows.MessageBoxImage.Question);
 			if (confirm != System.Windows.MessageBoxResult.OK) return;
 		}
 
 		IsBusy = true;
-		SetStatus("正在导出…");
+		SetStatus(L.T("正在导出…"));
 		try
 		{
 			// 快照与节点在 UI 线程取好；文件 IO 丢线程池，避免大包期间界面僵住。
@@ -174,23 +175,23 @@ public sealed class ModExportBottomBarViewModel : BaseViewModel
 			_lastExportPath = result.ZipPath;
 			OnPropertyChanged(nameof(HasExportPath));
 
-			var summary = $"已导出 {result.NodeCount} 个节点、{result.FileCount} 个文件。";
-			var warning = result.Warnings.Count == 0 ? string.Empty : $"（{result.Warnings.Count} 条提示：{result.Warnings[0]}）";
+			var summary = L.F($"已导出 {result.NodeCount} 个节点、{result.FileCount} 个文件。");
+			var warning = result.Warnings.Count == 0 ? string.Empty : L.F($"（{result.Warnings.Count} 条提示：{result.Warnings[0]}）");
 			SetStatus(summary + warning);
-			_notifications.Show($"导出完成：{Path.GetFileName(result.ZipPath)}", NotificationLevel.Info, TimeSpan.FromSeconds(6));
+			_notifications.Show(L.F($"导出完成：{Path.GetFileName(result.ZipPath)}"), NotificationLevel.Info, TimeSpan.FromSeconds(6));
 			LogService.Info($"Mod 导出完成：节点={RootName}，目标={result.ZipPath}，节点数={result.NodeCount}，文件数={result.FileCount}，Overwrite={includeOverwrite}。");
 			foreach (var warningText in result.Warnings)
 				LogService.Warn($"Mod 导出提示（{RootName}）：{warningText}");
 		}
 		catch (OperationCanceledException)
 		{
-			SetStatus("导出已取消。");
+			SetStatus(L.T("导出已取消。"));
 		}
 		catch (Exception exception)
 		{
-			SetStatus($"导出失败：{exception.Message}");
+			SetStatus(L.F($"导出失败：{L.Message(exception)}"));
 			LogService.Error($"Mod 导出失败：节点={RootName}，目标={target}，错误={exception}");
-			_notifications.Show($"导出失败：{exception.Message}", NotificationLevel.Error, TimeSpan.FromSeconds(10));
+			_notifications.Show(L.F($"导出失败：{L.Message(exception)}"), NotificationLevel.Error, TimeSpan.FromSeconds(10));
 		}
 		finally
 		{

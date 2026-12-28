@@ -12,7 +12,7 @@ public sealed class ModUserStatusProjectorTests
         var node = CreateNode(ModNodeId.New());
         var profile = new Profile(ProfileId.New(), "Profile", DateTimeOffset.UtcNow, null, [new ProfileEntry(node.Id, 0)], Revision: 3);
         var snapshot = new LibrarySnapshot(1, DateTimeOffset.UtcNow, new Dictionary<ModNodeId, ModNode> { [node.Id] = node }, [profile], profile.Id);
-        var diagnostic = new ProfileMaterialDiagnostic(node.Id, new AssetKey(0xeac0b497876adedf, 1), ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", "测试");
+        var diagnostic = new ProfileMaterialDiagnostic(node.Id, new AssetKey(0xeac0b497876adedf, 1), ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", "测试") { AllMaterialsMissing = true };
         var diagnostics = new ProfileMaterialDiagnostics(profile.Id, profile.Revision, DateTimeOffset.UtcNow, [diagnostic], []);
 
         var statuses = ModUserStatusProjector.Project(snapshot, profile.Id, new Dictionary<ModNodeId, ModContentFacts>(), null, diagnostics, null);

@@ -1,4 +1,5 @@
 using System;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -41,9 +42,9 @@ namespace HD2ModManager.ViewModels
 
         public string? ToolTip => Kind switch
         {
-            ModListSearchTagKind.Filter => $"{Label} · 点击移除",
-            ModListSearchTagKind.Category => $"分类：{Label} · 点击移除",
-            _ => $"关键词：{Label} · 点击移除",
+            ModListSearchTagKind.Filter => L.F($"{Label} · 点击移除"),
+            ModListSearchTagKind.Category => L.F($"分类：{Label} · 点击移除"),
+            _ => L.F($"关键词：{Label} · 点击移除"),
         };
     }
 }

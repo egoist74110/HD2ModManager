@@ -1,6 +1,7 @@
 <UserControl x:Class="HD2ModManager.Views.AdvancedModDetailsPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization">
     <Grid Background="Transparent" Loaded="OnLoaded">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -16,8 +17,8 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="{Binding AdvancedAssetState}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBox Style="{StaticResource AppSearchBox}" Width="220" Text="{Binding AdvancedAssetQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="搜索类型、AssetKey、名称或目标"/>
-                            <CheckBox Style="{StaticResource AppCheckBox}" Content="仅异常" IsChecked="{Binding AdvancedOnlyIssues, Mode=TwoWay}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            <TextBox Style="{StaticResource AppSearchBox}" Width="220" Text="{Binding AdvancedAssetQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" ToolTip="{l:T 搜索类型、AssetKey、名称或目标}"/>
+                            <CheckBox Style="{StaticResource AppCheckBox}" Content="{l:T 仅异常}" IsChecked="{Binding AdvancedOnlyIssues, Mode=TwoWay}" VerticalAlignment="Center" Margin="10,0,0,0"/>
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -43,9 +44,9 @@
                                             <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
                                                 <TextBlock Text="Toc "/>
                                                 <TextBlock Text="{Binding TocBytes}"/>
-                                                <TextBlock Text="；Stream "/>
+                                                <TextBlock Text="{l:T '；Stream '}"/>
                                                 <TextBlock Text="{Binding StreamBytes}"/>
-                                                <TextBlock Text="；GPU "/>
+                                                <TextBlock Text="{l:T '；GPU '}"/>
                                                 <TextBlock Text="{Binding GpuBytes}"/>
                                             </StackPanel>
                                         </StackPanel>
@@ -55,15 +56,15 @@
                         </Style>
                     </DataGrid.RowStyle>
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="类型" Binding="{Binding TypeName}" Width="0.8*"/>
+                        <DataGridTextColumn Header="{l:T 类型}" Binding="{Binding TypeName}" Width="0.8*"/>
                         <DataGridTextColumn Header="AssetKey" Binding="{Binding AssetKeyText}" Width="1.8*"/>
-                        <DataGridTextColumn Header="资源名称" Binding="{Binding ResourceName}" Width="1.35*"/>
-                        <DataGridTextColumn Header="部件" Binding="{Binding PartSummary}" Width="1.45*"/>
-                        <DataGridTextColumn Header="目标" Binding="{Binding TargetSummary}" Width="1.55*"/>
-                        <DataGridTextColumn Header="引用关系" Binding="{Binding ReferenceSummary}" Width="1.1*"/>
-                        <DataGridTextColumn Header="Profile 状态" Binding="{Binding ProfileStatus}" Width="1.25*"/>
-                        <DataGridTextColumn Header="诊断" Binding="{Binding DiagnosticSummary}" Width="1.8*"/>
-                        <DataGridTextColumn Header="Patch 文件组" Binding="{Binding PatchGroupSummary}" Width="1.35*"/>
+                        <DataGridTextColumn Header="{l:T 资源名称}" Binding="{Binding ResourceName}" Width="1.35*"/>
+                        <DataGridTextColumn Header="{l:T 部件}" Binding="{Binding PartSummary}" Width="1.45*"/>
+                        <DataGridTextColumn Header="{l:T 目标}" Binding="{Binding TargetSummary}" Width="1.55*"/>
+                        <DataGridTextColumn Header="{l:T 引用关系}" Binding="{Binding ReferenceSummary}" Width="1.1*"/>
+                        <DataGridTextColumn Header="{l:T 'Profile 状态'}" Binding="{Binding ProfileStatus}" Width="1.25*"/>
+                        <DataGridTextColumn Header="{l:T 诊断}" Binding="{Binding DiagnosticSummary}" Width="1.8*"/>
+                        <DataGridTextColumn Header="{l:T 'Patch 文件组'}" Binding="{Binding PatchGroupSummary}" Width="1.35*"/>
                         <DataGridTextColumn Header="Toc" Binding="{Binding TocBytes}" Width="0.55*"/>
                         <DataGridTextColumn Header="Stream" Binding="{Binding StreamBytes}" Width="0.55*"/>
                         <DataGridTextColumn Header="GPU" Binding="{Binding GpuBytes}" Width="0.6*"/>

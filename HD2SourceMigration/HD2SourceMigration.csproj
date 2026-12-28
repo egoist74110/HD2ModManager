@@ -34,6 +34,7 @@
     <InternalsVisibleTo Include="HD2ModCore.Tests" />
     <InternalsVisibleTo Include="HD2ModCli.Tests" />
     <InternalsVisibleTo Include="hd2mod" />
+    <InternalsVisibleTo Include="UiSnapshot" />
   </ItemGroup>
 
   <!--

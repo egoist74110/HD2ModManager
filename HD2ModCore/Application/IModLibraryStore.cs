@@ -8,4 +8,6 @@ public interface IModLibraryStore
 {
 	ValueTask<LibrarySnapshot?> TryLoadAsync(CancellationToken cancellationToken = default);
 	ValueTask SaveAsync(LibrarySnapshot snapshot, CancellationToken cancellationToken = default);
+	/// <summary>只写 Mod 清单，不动配置文件。</summary>
+	ValueTask SaveNodesOnlyAsync(LibrarySnapshot snapshot, CancellationToken cancellationToken = default);
 }

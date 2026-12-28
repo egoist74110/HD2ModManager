@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:input="clr-namespace:HD2ModManager.Controls"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              xmlns:local="clr-namespace:HD2ModManager.Views"
              xmlns:ias="clr-namespace:HD2ModCore.Ias;assembly=HD2ModCore"
              xmlns:scroll="clr-namespace:HD2ModManager.Controls.Scrolling">
@@ -115,8 +116,8 @@
     </UserControl.Resources>
     <ScrollViewer x:Name="PageScroll" Background="Transparent" scroll:SmoothScrollBehavior.IsEnabled="True" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
-            <TextBlock Text="IAS 综合护甲系统" Style="{StaticResource AppPageTitle}"/>
-            <TextBlock Text="下载后会自动安装 IAS 并部署到当前配置。进游戏按 F4 选外观。"
+            <TextBlock Text="{l:T 'IAS 综合护甲系统'}" Style="{StaticResource AppPageTitle}"/>
+            <TextBlock Text="{l:T '下载后会自动安装 IAS 并部署到当前配置。进游戏按 F4 选外观。'}"
                        Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,12"/>
             <Border Visibility="{Binding HasOptionPrompt, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12"
                     IsVisibleChanged="OptionPromptVisibilityChanged"
@@ -152,7 +153,7 @@
                     <Border BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,12" Margin="0,4,0,0">
                         <DockPanel LastChildFill="False">
                             <Button Content="{Binding ConfirmText}" DockPanel.Dock="Right" Style="{StaticResource AppPrimaryButton}" Command="{Binding ConfirmCommand}"/>
-                            <Button Content="跳过这个" DockPanel.Dock="Right" Style="{StaticResource AppSecondaryButton}" Command="{Binding SkipCommand}" Margin="0,0,8,0"/>
+                            <Button Content="{l:T 跳过这个}" DockPanel.Dock="Right" Style="{StaticResource AppSecondaryButton}" Command="{Binding SkipCommand}" Margin="0,0,8,0"/>
                             <TextBlock Text="{Binding HintText}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
@@ -171,20 +172,20 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="IAS 已启用：潜兵身上的护甲由 IAS 接管，和护甲映射、带物理的普通 Mod 会冲突，请不要同时使用。NPC 不受影响。"
+                        <TextBlock Text="{l:T 'IAS 已启用：潜兵身上的护甲由 IAS 接管，和护甲映射、带物理的普通 Mod 会冲突，请不要同时使用。NPC 不受影响。'}"
                                    TextWrapping="Wrap" FontWeight="SemiBold"/>
-                        <TextBlock Text="当前有护甲映射规则在用，建议在护甲映射页停用（只影响潜兵，NPC 的映射可保留）。"
+                        <TextBlock Text="{l:T '当前有护甲映射规则在用，建议在护甲映射页停用（只影响潜兵，NPC 的映射可保留）。'}"
                                    Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"
                                    Visibility="{Binding ShowMappingWarning, Converter={StaticResource BoolToVis}}"/>
-                        <TextBlock Text="也建议关掉管理器的内置 Lua。"
+                        <TextBlock Text="{l:T '也建议关掉管理器的内置 Lua。'}"
                                    Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"
                                    Visibility="{Binding ShowTurnOffLua, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="关掉管理器物理" Command="{Binding TurnOffPhysicsCommand}"
+                        <Button Content="{l:T 关掉管理器物理}" Command="{Binding TurnOffPhysicsCommand}"
                                 Style="{StaticResource AppSecondaryButton}" Margin="12,0,0,0"
                                 Visibility="{Binding ShowTurnOffPhysics, Converter={StaticResource BoolToVis}}"/>
-                        <Button Content="关掉内置 Lua" Command="{Binding TurnOffLuaCommand}"
+                        <Button Content="{l:T '关掉内置 Lua'}" Command="{Binding TurnOffLuaCommand}"
                                 Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
                                 Visibility="{Binding ShowTurnOffLua, Converter={StaticResource BoolToVis}}"/>
                     </StackPanel>
@@ -193,7 +194,7 @@
 
             <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}">
                 <StackPanel>
-                    <TextBlock Text="IAS 本体" Style="{StaticResource AppCardTitle}"/>
+                    <TextBlock Text="{l:T 'IAS 本体'}" Style="{StaticResource AppCardTitle}"/>
                     <Grid Margin="0,8,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
@@ -229,12 +230,12 @@
                         <TextBlock Grid.Column="1" Text="{Binding InstallerStatusText}" FontWeight="SemiBold"
                                    TextWrapping="Wrap" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <CheckBox Content="启用 IAS" Style="{StaticResource AppToggleSwitch}" Margin="12,0,0,0"
+                            <CheckBox Content="{l:T '启用 IAS'}" Style="{StaticResource AppToggleSwitch}" Margin="12,0,0,0"
                                       IsChecked="{Binding IasEnabled, Mode=TwoWay}" IsEnabled="{Binding CanToggleIas}"
                                       Visibility="{Binding ShowIasToggle, Converter={StaticResource BoolToVis}}"/>
-                            <Button Content="检查更新" Style="{StaticResource AppSecondaryButton}" Margin="12,0,0,0"
+                            <Button Content="{l:T 检查更新}" Style="{StaticResource AppSecondaryButton}" Margin="12,0,0,0"
                                     Command="{Binding CheckInstallerUpdateCommand}"/>
-                            <Button Content="重新部署…" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
+                            <Button Content="{l:T 重新部署…}" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
                                     Command="{Binding RedeployLoaderCommand}"
                                     Visibility="{Binding ShowRedeploy, Converter={StaticResource BoolToVis}}"/>
                             <Button Content="{Binding UpdateAlongsideText}" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
@@ -243,7 +244,7 @@
                             <Button Content="{Binding InstallerActionText}" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"
                                     Command="{Binding DownloadInstallerCommand}"
                                     Visibility="{Binding ShowInstallerAction, Converter={StaticResource BoolToVis}}"/>
-                            <Button Content="卸载 IAS" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
+                            <Button Content="{l:T '卸载 IAS'}" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0"
                                     Command="{Binding UninstallCommand}"
                                     Visibility="{Binding ShowUninstallIas, Converter={StaticResource BoolToVis}}"/>
                         </StackPanel>
@@ -253,11 +254,11 @@
                                    VerticalAlignment="Center" TextWrapping="Wrap"/>
                         <Button Content="{Binding VersionButtonText}" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}" Command="{Binding ToggleVersionsCommand}" Margin="6,0,0,0"/>
-                        <Button Content="离线更新" Click="ImportOfflineUpdate" Style="{StaticResource AppQuietButton}"
+                        <Button Content="{l:T 离线更新}" Click="ImportOfflineUpdate" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}"
                                 IsEnabled="{Binding CanUseClientTools}" Margin="6,0,0,0"
                                 Visibility="{Binding ShowClientTools, Converter={StaticResource BoolToVis}}"/>
-                        <Button Content="F4 皮肤与设置" Click="OpenPanelTools" Style="{StaticResource AppQuietButton}"
+                        <Button Content="{l:T 'F4 皮肤与设置'}" Click="OpenPanelTools" Style="{StaticResource AppQuietButton}"
                                 Foreground="{StaticResource StatusInfo}"
                                 IsEnabled="{Binding CanUseClientTools}" Margin="6,0,0,0"
                                 Visibility="{Binding ShowClientTools, Converter={StaticResource BoolToVis}}"/>
@@ -267,10 +268,10 @@
                     </WrapPanel>
                     <StackPanel Margin="20,6,0,6" Visibility="{Binding VersionsOpen, Converter={StaticResource BoolToVis}}">
                         <WrapPanel Visibility="{Binding HasReleases, Converter={StaticResource BoolToVis}}">
-                            <TextBlock VerticalAlignment="Center" Text="官方版本" Margin="0,0,8,0"/>
+                            <TextBlock VerticalAlignment="Center" Text="{l:T 官方版本}" Margin="0,0,8,0"/>
                             <ComboBox ItemsSource="{Binding Releases}" SelectedItem="{Binding SelectedRelease, Mode=TwoWay}"
                                       DisplayMemberPath="Version" Width="144" Style="{StaticResource AppComboBox}"
-                                      AutomationProperties.Name="目标 IAS 官方版本"/>
+                                      AutomationProperties.Name="{l:T '目标 IAS 官方版本'}"/>
                             <Button Content="{Binding VersionActionText}" Command="{Binding SwitchVersionCommand}"
                                     Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0"/>
                         </WrapPanel>
@@ -280,7 +281,7 @@
                                Visibility="{Binding HasInstallerStatusDetail, Converter={StaticResource BoolToVis}}"/>
                     <WrapPanel Margin="20,4,0,0" Visibility="{Binding HasStatusError, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding StatusErrorText}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                        <Button Content="重试" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0" Command="{Binding PrimaryCommand}"/>
+                        <Button Content="{l:T 重试}" Style="{StaticResource AppSecondaryButton}" Margin="8,0,0,0" Command="{Binding PrimaryCommand}"/>
                     </WrapPanel>
                     <TextBlock Text="{Binding BootstrapWarning}" Foreground="{StaticResource StatusWarning}"
                                TextWrapping="Wrap" Margin="20,4,0,0"
@@ -291,9 +292,9 @@
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="手动第一人称" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 手动第一人称}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
-                            <TextBlock Grid.Column="1" Text="F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。" Margin="12,0,0,0"
+                            <TextBlock Grid.Column="1" Text="{l:T 'F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。'}" Margin="12,0,0,0"
                                        Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
 
@@ -302,7 +303,7 @@
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="队友幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 队友幻化}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsChecked="{Binding SquadEnabled, Mode=OneWay}" Command="{Binding ToggleSquadCommand}"/>
                             <TextBlock Grid.Column="1" Text="{Binding SquadHint}" Margin="12,0,0,0" Style="{StaticResource AppSupportingText}"
                                        VerticalAlignment="Center" TextWrapping="Wrap"/>
@@ -312,9 +313,9 @@
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="自动适配挂点" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 自动适配挂点}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
-                            <TextBlock Grid.Column="1" Text="新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。"
+                            <TextBlock Grid.Column="1" Text="{l:T 新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                         <Grid Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
@@ -322,9 +323,9 @@
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="老 Mod 免转换幻化" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T '老 Mod 免转换幻化'}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
-                            <TextBlock Grid.Column="1" Text="注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。"
+                            <TextBlock Grid.Column="1" Text="{l:T '注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。'}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                         <Grid Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
@@ -332,9 +333,9 @@
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="动漫渲染" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 动漫渲染}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
-                            <TextBlock Grid.Column="1" Text="新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。"
+                            <TextBlock Grid.Column="1" Text="{l:T 新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                     </StackPanel>
@@ -352,17 +353,17 @@
                         <TextBlock Grid.Column="1" Text="{Binding ProgressText}" Style="{StaticResource AppSupportingText}" Margin="8,0,0,0"/>
                         <TextBlock Grid.Row="1" Text="{Binding ProgressDetail}" Style="{StaticResource AppSupportingText}"
                                    VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                        <Button Grid.Row="1" Grid.Column="1" Content="取消" Command="{Binding CancelCommand}" Margin="8,4,0,0"
+                        <Button Grid.Row="1" Grid.Column="1" Content="{l:T 取消}" Command="{Binding CancelCommand}" Margin="8,4,0,0"
                                 Style="{StaticResource AppSecondaryButton}" Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}"/>
                     </Grid>
 
                     <StackPanel Margin="20,12,0,0" Visibility="{Binding HasWaitingQueue, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="操作队列" FontWeight="SemiBold"/>
+                        <TextBlock Text="{l:T 操作队列}" FontWeight="SemiBold"/>
                         <ItemsControl ItemsSource="{Binding WaitingQueue}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <DockPanel Margin="0,4,0,0">
-                                        <Button DockPanel.Dock="Right" Content="取消等待" Margin="8,0,0,0"
+                                        <Button DockPanel.Dock="Right" Content="{l:T 取消等待}" Margin="8,0,0,0"
                                                 Style="{StaticResource AppSecondaryButton}"
                                                 Command="{Binding DataContext.CancelWaitingCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                 CommandParameter="{Binding}"/>
@@ -425,18 +426,18 @@
                                 </ItemsControl>
                             </Expander>
                             <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                <Button Content="换成这个" Style="{StaticResource AppQuietButton}"
+                                <Button Content="{l:T 换成这个}" Style="{StaticResource AppQuietButton}"
                                         Visibility="{Binding CanSwapResult, Converter={StaticResource BoolToVis}}" Command="{Binding SwapCharacterCommand}"/>
-                                <Button Content="换护甲 ▾" Style="{StaticResource AppQuietButton}"
+                                <Button Content="{l:T '换护甲 ▾'}" Style="{StaticResource AppQuietButton}"
                                         Visibility="{Binding CanRetargetResult, Converter={StaticResource BoolToVis}}"
                                         Command="{Binding RetargetCharacterCommand}"/>
-                                <Button Content="去看看" Style="{StaticResource AppQuietButton}"
+                                <Button Content="{l:T 去看看}" Style="{StaticResource AppQuietButton}"
                                         Visibility="{Binding CanOpenCreatedMod, Converter={StaticResource BoolToVis}}" Command="{Binding OpenCreatedModCommand}"/>
                             </StackPanel>
                         </Grid>
                     </Border>
 
-                    <Expander Header="查看更新说明" Margin="20,8,0,0"
+                    <Expander Header="{l:T 查看更新说明}" Margin="20,8,0,0"
                               Visibility="{Binding HasReleaseNotes, Converter={StaticResource BoolToVis}}">
                         <Border Background="{StaticResource AppSurfaceBrush}" CornerRadius="6" Padding="10" Margin="0,6,0,0">
                             <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" scroll:SmoothScrollBehavior.IsEnabled="True">
@@ -445,8 +446,8 @@
                         </Border>
                     </Expander>
                     <StackPanel Orientation="Horizontal" Margin="12,6,0,0">
-                        <Button Content="打开官方页面" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
-                        <Button Content="Python 环境" Style="{StaticResource AppQuietButton}" Click="ShowPythonGuide" Margin="8,0,0,0"/>
+                        <Button Content="{l:T 打开官方页面}" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
+                        <Button Content="{l:T 'Python 环境'}" Style="{StaticResource AppQuietButton}" Click="ShowPythonGuide" Margin="8,0,0,0"/>
                     </StackPanel>
                 </StackPanel>
             </Border>
@@ -477,10 +478,10 @@
                                     <TextBlock>
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
-                                                <Setter Property="Text" Value="刷新"/>
+                                                <Setter Property="Text" Value="{l:T 刷新}"/>
                                                 <Style.Triggers>
                                                     <DataTrigger Binding="{Binding IsScanningRoles}" Value="True">
-                                                        <Setter Property="Text" Value="扫描中…"/>
+                                                        <Setter Property="Text" Value="{l:T 扫描中…}"/>
                                                     </DataTrigger>
                                                 </Style.Triggers>
                                             </Style>
@@ -488,13 +489,13 @@
                                     </TextBlock>
                                 </StackPanel>
                             </Button>
-                            <Button Content="批量补挂点" ToolTip="分析已登记角色，为缺少挂点的角色另存停用副本" Margin="0,0,8,0"
+                            <Button Content="{l:T 批量补挂点}" ToolTip="{l:T 分析已登记角色，为缺少挂点的角色另存停用副本}" Margin="0,0,8,0"
                                     Style="{StaticResource AppSecondaryButton}" Command="{Binding FillSocketsCommand}"/>
-                            <Button Content="从库里选 Mod 转 IAS" Style="{StaticResource AppSecondaryButton}" Command="{Binding ChooseLibraryModCommand}"/>
+                            <Button Content="{l:T '从库里选 Mod 转 IAS'}" Style="{StaticResource AppSecondaryButton}" Command="{Binding ChooseLibraryModCommand}"/>
                         </StackPanel>
                     </Grid>
 
-                    <Grid Height="{Binding DropHeight}" Margin="0,10,0,0">
+                    <Grid MinHeight="{Binding DropHeight}" Margin="0,10,0,0">
                         <Rectangle RadiusX="8" RadiusY="8" Stroke="{StaticResource AppControlBorderBrush}" StrokeDashArray="4 3" StrokeThickness="1"/>
                         <Grid Visibility="{Binding IsWindowDropHighlighted, Converter={StaticResource BoolToVis}}" IsHitTestVisible="False">
                             <Rectangle RadiusX="8" RadiusY="8" Fill="{StaticResource AppAccentBrush}" Opacity="0.08"/>
@@ -509,19 +510,19 @@
                     </Grid>
 
                     <StackPanel Margin="0,8,0,0">
-                        <TextBlock Text="源模型装到哪套装备上" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                        <TextBlock Text="默认从下列装备开始自动避开占用。手动选定的护甲或头盔会固定使用，遇到占用时请重选或恢复自动分配。"
+                        <TextBlock Text="{l:T 源模型装到哪套装备上}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <TextBlock Text="{l:T 默认从下列装备开始自动避开占用。手动选定的护甲或头盔会固定使用，遇到占用时请重选或恢复自动分配。}"
                                    Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,6"/>
                         <WrapPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
-                                <TextBlock Text="护甲" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{l:T 护甲}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                 <local:IasTargetPicker DataContext="{Binding VpkArmor}"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                <TextBlock Text="头盔" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBlock Text="{l:T 头盔}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                 <local:IasTargetPicker DataContext="{Binding VpkHelmet}"/>
                             </StackPanel>
-                            <Button Content="恢复自动分配" Style="{StaticResource AppSecondaryButton}"
+                            <Button Content="{l:T 恢复自动分配}" Style="{StaticResource AppSecondaryButton}"
                                     Margin="12,0,0,6" Command="{Binding ResetVpkTargetsCommand}"
                                     Visibility="{Binding HasManualTargets, Converter={StaticResource BoolToVis}}"/>
                         </WrapPanel>
@@ -580,20 +581,20 @@
                                                 <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"
                                                            FontWeight="SemiBold" MaxWidth="360" VerticalAlignment="Center"/>
                                                 <WrapPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="已停用" Style="{StaticResource AppSupportingText}" FontSize="11" Margin="6,0,0,0"
+                                                    <TextBlock Text="{l:T 已停用}" Style="{StaticResource AppSupportingText}" FontSize="11" Margin="6,0,0,0"
                                                                Visibility="{Binding IsDisabled, Converter={StaticResource BoolToVis}}"/>
-                                                    <TextBlock Text="刚更新" Foreground="{StaticResource StatusSuccess}" FontSize="11" Margin="6,0,0,0"
+                                                    <TextBlock Text="{l:T 刚更新}" Foreground="{StaticResource StatusSuccess}" FontSize="11" Margin="6,0,0,0"
                                                                Visibility="{Binding IsUpdated, Converter={StaticResource BoolToVis}}"/>
-                                                    <TextBlock Text="库里有，未启用" Foreground="{StaticResource StatusWarning}" FontSize="11" Margin="6,0,0,0"
+                                                    <TextBlock Text="{l:T 库里有，未启用}" Foreground="{StaticResource StatusWarning}" FontSize="11" Margin="6,0,0,0"
                                                                Visibility="{Binding IsLibraryOnly, Converter={StaticResource BoolToVis}}"/>
-                                                    <TextBlock Text="库里已删除" Foreground="{StaticResource StatusWarning}" FontSize="11" Margin="6,0,0,0"
+                                                    <TextBlock Text="{l:T 库里已删除}" Foreground="{StaticResource StatusWarning}" FontSize="11" Margin="6,0,0,0"
                                                                Visibility="{Binding MissingFromLibrary, Converter={StaticResource BoolToVis}}"/>
                                                 </WrapPanel>
                                             </WrapPanel>
                                             <TextBlock Text="{Binding MetaText}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
                                             <WrapPanel Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}">
                                                 <TextBlock Text="{Binding Conflict}" Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-                                                <Button Content="换成这个" Style="{StaticResource AppQuietButton}"
+                                                <Button Content="{l:T 换成这个}" Style="{StaticResource AppQuietButton}"
                                                         Command="{Binding DataContext.SwapCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                         CommandParameter="{Binding}"/>
                                             </WrapPanel>
@@ -603,14 +604,14 @@
                                             <TextBlock Text="{Binding SourceText}" Style="{StaticResource AppSupportingText}" FontSize="11"/>
                                         </Border>
                                         <CheckBox Grid.Column="3" IsChecked="{Binding IsChecked, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,8,0"
-                                                  AutomationProperties.Name="切换 IAS 角色" ToolTipService.ShowOnDisabled="True">
+                                                  AutomationProperties.Name="{l:T '切换 IAS 角色'}" ToolTipService.ShowOnDisabled="True">
                                             <CheckBox.Style>
                                                 <Style TargetType="CheckBox" BasedOn="{StaticResource AppToggleSwitch}">
                                                     <Setter Property="IsEnabled" Value="{Binding DataContext.CanToggleCharacter, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"/>
                                                     <Setter Property="ToolTip" Value="{Binding ToggleHint}"/>
                                                     <Style.Triggers>
                                                         <DataTrigger Binding="{Binding DataContext.IasEnabled, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" Value="False">
-                                                            <Setter Property="ToolTip" Value="先打开 IAS"/>
+                                                            <Setter Property="ToolTip" Value="{l:T '先打开 IAS'}"/>
                                                         </DataTrigger>
                                                         <DataTrigger Binding="{Binding Enabled}" Value="{x:Null}">
                                                             <Setter Property="IsEnabled" Value="False"/>
@@ -625,26 +626,26 @@
                                         <ContentControl Grid.Column="3" Content="{Binding}" ContentTemplate="{StaticResource IasRoleSpinner}"
                                                         HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
                                                         Visibility="{Binding IsToggling, Converter={StaticResource BoolToVis}}"/>
-                                        <Button Grid.Column="4" Content="在库里查看" Style="{StaticResource AppQuietButton}" VerticalAlignment="Center"
+                                        <Button Grid.Column="4" Content="{l:T 在库里查看}" Style="{StaticResource AppQuietButton}" VerticalAlignment="Center"
                                                 Visibility="{Binding IsLibraryOnly, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding DataContext.OpenLibraryCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                                     Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}">
-                                            <Button Content="模型编辑" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
-                                                    ToolTip="调整外观、装备挂点，保存并应用或另存为新角色"
+                                            <Button Content="{l:T 模型编辑}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="{l:T 调整外观、装备挂点，保存并应用或另存为新角色}"
                                                     Command="{Binding DataContext.EditModelCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
-                                            <Button Content="物理预览" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
-                                                    ToolTip="测试成品的摆动和回弹，不修改角色"
+                                            <Button Content="{l:T 物理预览}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    ToolTip="{l:T 测试成品的摆动和回弹，不修改角色}"
                                                     Command="{Binding DataContext.PhysicsPreviewCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
-                                            <Button Content="重构" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                            <Button Content="{l:T 重构}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="{Binding RebuildHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanRebuild}"
                                                     Command="{Binding DataContext.RebuildCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
-                                            <Button Content="换护甲 ▾" Style="{StaticResource AppQuietButton}" Margin="0,0,8,0"
+                                            <Button Content="{l:T '换护甲 ▾'}" Style="{StaticResource AppQuietButton}" Margin="0,0,8,0"
                                                     Visibility="{Binding CanRetarget, Converter={StaticResource BoolToVis}}"
                                                     Command="{Binding DataContext.RetargetCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                     CommandParameter="{Binding}"/>
                                         </StackPanel>
-                                        <Button Grid.Column="5" Content="卸载" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center" Margin="8,0,0,0"
+                                        <Button Grid.Column="5" Content="{l:T 卸载}" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center" Margin="8,0,0,0"
                                                 Visibility="{Binding IsRegistered, Converter={StaticResource BoolToVis}}"
                                                 Command="{Binding DataContext.RemoveCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                     </Grid>
@@ -731,12 +732,12 @@
                                             </Style>
                                         </Border.Resources>
                                         <StackPanel>
-                                            <TextBlock Text="换到哪件护甲" FontSize="15" FontWeight="SemiBold"/>
-                                            <TextBlock Text="只换身体，头盔保持原样。可按名字或编号搜索。" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
+                                            <TextBlock Text="{l:T 换到哪件护甲}" FontSize="15" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{l:T 只换身体，头盔保持原样。可按名字或编号搜索。}" Style="{StaticResource AppSupportingText}" Margin="0,2,0,0"/>
 
-                                            <TextBox x:Name="ArmorSearchBox" Style="{StaticResource AppSearchBox}" Padding="10,0" Margin="0,12,0,0" input:TextBoxHint.Text="搜索护甲名字或编号"
+                                            <TextBox x:Name="ArmorSearchBox" Style="{StaticResource AppSearchBox}" Padding="10,0" Margin="0,12,0,0" input:TextBoxHint.Text="{l:T 搜索护甲名字或编号}"
                                                      Text="{Binding ArmorPanel.Query, UpdateSourceTrigger=PropertyChanged}"
-                                                     AutomationProperties.Name="搜索护甲名字或编号"/>
+                                                     AutomationProperties.Name="{l:T 搜索护甲名字或编号}"/>
 
                                             <Border Margin="0,10,0,0" Padding="10,7" CornerRadius="6" Background="{StaticResource SurfaceMuted}"
                                                     BorderBrush="{StaticResource StatusWarning}" BorderThickness="3,0,0,0">
@@ -775,7 +776,7 @@
                                                                         <Style TargetType="Expander" BasedOn="{StaticResource IasGroupExpander}">
                                                                             <Setter Property="IsExpanded" Value="True"/>
                                                                             <Style.Triggers>
-                                                                                <DataTrigger Binding="{Binding Name}" Value="换不了">
+                                                                                <DataTrigger Binding="{Binding IsUnavailable}" Value="True">
                                                                                     <Setter Property="IsExpanded" Value="False"/>
                                                                                 </DataTrigger>
                                                                             </Style.Triggers>
@@ -795,7 +796,7 @@
                                                                                     <DockPanel LastChildFill="True">
                                                                                         <Border DockPanel.Dock="Right" Style="{StaticResource AppBadge}" Padding="6,1" Margin="8,0,0,0"
                                                                                                 Visibility="{Binding IsOriginal, Converter={StaticResource BoolToVis}}">
-                                                                                            <TextBlock Text="原护甲" FontSize="11" Foreground="{StaticResource Accent}"/>
+                                                                                            <TextBlock Text="{l:T 原护甲}" FontSize="11" Foreground="{StaticResource Accent}"/>
                                                                                         </Border>
                                                                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}"/>
                                                                                     </DockPanel>
@@ -825,15 +826,15 @@
                                             <Border Margin="0,6,0,0" Padding="0,12,0,0" BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="0,1,0,0">
                                                 <DockPanel>
                                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                        <Button Content="收起" Style="{StaticResource AppSecondaryButton}"
+                                                        <Button Content="{l:T 收起}" Style="{StaticResource AppSecondaryButton}"
                                                                 Command="{Binding DataContext.CloseArmorCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"/>
-                                                        <Button Content="换过去" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0" MinWidth="88"
+                                                        <Button Content="{l:T 换过去}" Style="{StaticResource AppPrimaryButton}" Margin="8,0,0,0" MinWidth="88"
                                                                 IsEnabled="{Binding ArmorPanel.HasSelection}"
                                                                 Command="{Binding DataContext.ApplyArmorCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}"
                                                                 CommandParameter="{Binding}"/>
                                                     </StackPanel>
                                                     <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Style="{StaticResource AppSupportingText}">
-                                                        <Run Text="已选："/><Run Text="{Binding ArmorPanel.Selected.Name, Mode=OneWay, FallbackValue=还没选}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        <Run Text="{l:T 已选：}"/><Run Text="{Binding ArmorPanel.Selected.Name, Mode=OneWay, FallbackValue={l:T '还没选'}}" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
                                                     </TextBlock>
                                                 </DockPanel>
                                             </Border>
@@ -853,8 +854,8 @@
             <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}"
                     Visibility="{Binding ShowOfficialGraphics, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
-                    <TextBlock Text="画面增强（可选）" Style="{StaticResource AppCardTitle}"/>
-                    <TextBlock Text="DLSS5 神经渲染 + 专用 ReShade 效果。进游戏后按 Home 打开 ReShade 面板。"
+                    <TextBlock Text="{l:T 画面增强（可选）}" Style="{StaticResource AppCardTitle}"/>
+                    <TextBlock Text="{l:T 'DLSS5 神经渲染 + 专用 ReShade 效果。进游戏后按 Home 打开 ReShade 面板。'}"
                                Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     <TextBlock Text="{Binding GraphicsError}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"
                                Margin="0,8,0,0" Visibility="{Binding ShowGfxError, Converter={StaticResource BoolToVis}}"/>
@@ -865,22 +866,22 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="① 画面组件" FontWeight="SemiBold"/>
+                            <TextBlock Text="{l:T '① 画面组件'}" FontWeight="SemiBold"/>
                             <TextBlock Text="{Binding GfxComponentText}" Style="{StaticResource AppSupportingText}"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="检查" Style="{StaticResource AppSecondaryButton}" Command="{Binding CheckGraphicsCommand}" Margin="0,0,8,0"/>
-                            <Button Content="卸载" Style="{StaticResource AppSecondaryButton}" Command="{Binding UninstallGraphicsCommand}" Margin="0,0,8,0"/>
+                            <Button Content="{l:T 检查}" Style="{StaticResource AppSecondaryButton}" Command="{Binding CheckGraphicsCommand}" Margin="0,0,8,0"/>
+                            <Button Content="{l:T 卸载}" Style="{StaticResource AppSecondaryButton}" Command="{Binding UninstallGraphicsCommand}" Margin="0,0,8,0"/>
                             <Button Content="{Binding GfxInstallLabel}" Style="{StaticResource AppPrimaryButton}" Command="{Binding InstallGraphicsCommand}"/>
                         </StackPanel>
                     </Grid>
-                    <TextBlock Text="ReShade 和 DLSS 文件装到官方客户端的运行目录，不改游戏文件本身。" Style="{StaticResource AppSupportingText}"
+                    <TextBlock Text="{l:T 'ReShade 和 DLSS 文件装到官方客户端的运行目录，不改游戏文件本身。'}" Style="{StaticResource AppSupportingText}"
                                TextWrapping="Wrap" Margin="0,2,0,0"/>
-                    <CheckBox Content="着色器效果" Style="{StaticResource AppToggleSwitch}" Margin="0,10,0,0"
+                    <CheckBox Content="{l:T 着色器效果}" Style="{StaticResource AppToggleSwitch}" Margin="0,10,0,0"
                               IsChecked="{Binding GfxShader, Mode=OneWay}" Command="{Binding ToggleGfxShaderCommand}"/>
-                    <CheckBox Content="去雾" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
+                    <CheckBox Content="{l:T 去雾}" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
                               IsChecked="{Binding GfxFog, Mode=OneWay}" Command="{Binding ToggleGfxFogCommand}"/>
-                    <CheckBox Content="隐藏披风" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
+                    <CheckBox Content="{l:T 隐藏披风}" Style="{StaticResource AppToggleSwitch}" Margin="44,6,0,0"
                               IsChecked="{Binding GfxCape, Mode=OneWay}" Command="{Binding ToggleGfxCapeCommand}"/>
                     <Border Background="{StaticResource SurfaceMuted}" CornerRadius="8" Padding="10,8" Margin="0,10,0,0"
                             Visibility="{Binding HasGfxCheckText, Converter={StaticResource BoolToVis}}">
@@ -893,13 +894,13 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="② DLSS 启动包" FontWeight="SemiBold"/>
+                            <TextBlock Text="{l:T '② DLSS 启动包'}" FontWeight="SemiBold"/>
                             <TextBlock Text="{Binding GfxPackText}" Style="{StaticResource AppSupportingText}"/>
                         </StackPanel>
-                        <CheckBox Grid.Column="1" Content="启用画面增强" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                        <CheckBox Grid.Column="1" Content="{l:T 启用画面增强}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                   IsChecked="{Binding GfxEnabled, Mode=OneWay}" Command="{Binding ToggleGfxEnabledCommand}"/>
                     </Grid>
-                    <TextBlock Text="让游戏启动时加载专用 ReShade 和 DLSS。装完组件后由管理器自动导入并加入当前配置；关掉开关只是把它从配置里撤下，组件不卸载。"
+                    <TextBlock Text="{l:T '让游戏启动时加载专用 ReShade 和 DLSS。装完组件后由管理器自动导入并加入当前配置；关掉开关只是把它从配置里撤下，组件不卸载。'}"
                                Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
 
                     <Grid Margin="0,14,0,0">
@@ -908,13 +909,13 @@
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="③ 前置（加载方式）" FontWeight="SemiBold"/>
+                            <TextBlock Text="{l:T '③ 前置（加载方式）'}" FontWeight="SemiBold"/>
                             <TextBlock Text="{Binding GfxLoaderText}" Style="{StaticResource AppSupportingText}"/>
                         </StackPanel>
-                        <Button Grid.Column="1" Content="重新部署 IAS…" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center"
+                        <Button Grid.Column="1" Content="{l:T '重新部署 IAS…'}" Style="{StaticResource AppSecondaryButton}" VerticalAlignment="Center"
                                 Command="{Binding RedeployLoaderCommand}"/>
                     </Grid>
-                    <TextBlock Text="DLSS 启动包由前置执行。重新部署时可选用 MDL3 前置或 IAS 自带前置。"
+                    <TextBlock Text="{l:T 'DLSS 启动包由前置执行。重新部署时可选用 MDL3 前置或 IAS 自带前置。'}"
                                Style="{StaticResource AppSupportingText}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <Border Background="{StaticResource SurfaceMuted}" CornerRadius="8" Padding="10,8" Margin="0,8,0,0"
                             Visibility="{Binding ShowGfxLoaderWarning, Converter={StaticResource BoolToVis}}">
@@ -926,27 +927,27 @@
             <Border Style="{StaticResource CardContainer}" Margin="{StaticResource CardStackMargin}"
                     Visibility="{Binding ShowLegacyGraphics, Converter={StaticResource BoolToVis}}">
                 <StackPanel>
-                    <TextBlock Text="画面增强（可选）" Style="{StaticResource AppCardTitle}"/>
+                    <TextBlock Text="{l:T 画面增强（可选）}" Style="{StaticResource AppCardTitle}"/>
                     <TextBlock Text="{Binding GraphicsError}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"
                                Margin="0,8,0,0" Visibility="{Binding HasGraphicsError, Converter={StaticResource BoolToVis}}"/>
-                    <Button Content="修复画面组件" Style="{StaticResource AppSecondaryButton}" Command="{Binding RepairGraphicsCommand}"
+                    <Button Content="{l:T 修复画面组件}" Style="{StaticResource AppSecondaryButton}" Command="{Binding RepairGraphicsCommand}"
                             HorizontalAlignment="Left" Margin="0,8,0,0"
                             Visibility="{Binding ShowGraphicsRepair, Converter={StaticResource BoolToVis}}"/>
-                    <CheckBox Content="ReShade 滤镜" Style="{StaticResource AppToggleSwitch}" Margin="0,12,0,0"
+                    <CheckBox Content="{l:T 'ReShade 滤镜'}" Style="{StaticResource AppToggleSwitch}" Margin="0,12,0,0"
                               IsChecked="{Binding ReShadeEnabled, Mode=OneWay}" Command="{Binding ToggleReShadeCommand}"/>
-                    <TextBlock Text="游戏内按 Home 打开 ReShade 面板调整。" Style="{StaticResource AppSupportingText}"
+                    <TextBlock Text="{l:T '游戏内按 Home 打开 ReShade 面板调整。'}" Style="{StaticResource AppSupportingText}"
                                TextWrapping="Wrap" Margin="0,4,0,0"/>
                     <TextBlock Text="DLSS" Style="{StaticResource AppCardTitle}" Margin="0,12,0,4"/>
                     <StackPanel IsEnabled="{Binding CanToggleDlss}">
-                        <RadioButton Content="关" IsChecked="{Binding DlssOff, Mode=OneWay}" Command="{Binding SelectDlssCommand}"
+                        <RadioButton Content="{l:T 关}" IsChecked="{Binding DlssOff, Mode=OneWay}" Command="{Binding SelectDlssCommand}"
                                      CommandParameter="{x:Static ias:IasDlssMode.Off}"/>
-                        <RadioButton Content="插帧" Margin="0,6,0,0" IsChecked="{Binding DlssFrameGeneration, Mode=OneWay}"
+                        <RadioButton Content="{l:T 插帧}" Margin="0,6,0,0" IsChecked="{Binding DlssFrameGeneration, Mode=OneWay}"
                                      Command="{Binding SelectDlssCommand}" CommandParameter="{x:Static ias:IasDlssMode.FrameGeneration}"/>
-                        <TextBlock Text="NVIDIA 30/40/50 系；游戏内抗锯齿用 TAA。" Style="{StaticResource AppSupportingText}"
+                        <TextBlock Text="{l:T 'NVIDIA 30/40/50 系；游戏内抗锯齿用 TAA。'}" Style="{StaticResource AppSupportingText}"
                                    TextWrapping="Wrap" Margin="18,3,0,0"/>
-                        <RadioButton Content="神经渲染" Margin="0,6,0,0" IsChecked="{Binding DlssNeuralRendering, Mode=OneWay}"
+                        <RadioButton Content="{l:T 神经渲染}" Margin="0,6,0,0" IsChecked="{Binding DlssNeuralRendering, Mode=OneWay}"
                                      Command="{Binding SelectDlssCommand}" CommandParameter="{x:Static ias:IasDlssMode.NeuralRendering}"/>
-                        <TextBlock Text="NVIDIA 30/40/50 系；需 DX12，游戏内抗锯齿改为 DLSS。" Style="{StaticResource AppSupportingText}"
+                        <TextBlock Text="{l:T 'NVIDIA 30/40/50 系；需 DX12，游戏内抗锯齿改为 DLSS。'}" Style="{StaticResource AppSupportingText}"
                                    TextWrapping="Wrap" Margin="18,3,0,0"/>
                     </StackPanel>
                 </StackPanel>

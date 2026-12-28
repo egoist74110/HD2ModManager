@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using System.Diagnostics;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -54,7 +55,7 @@ public partial class IasModelFitDialog : Window
         RightView.Children.Add(right);
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs args) => await RunAsync("正在读取 IAS 和原版潜兵模型…", async ct =>
+    private async void OnLoaded(object sender, RoutedEventArgs args) => await RunAsync(L.T("正在读取 IAS 和原版潜兵模型…"), async ct =>
     {
         var data = await service.ReadFitAsync(id, armor, helmet, ct);
         ct.ThrowIfCancellationRequested();
@@ -63,7 +64,7 @@ public partial class IasModelFitDialog : Window
         scale = savedScale ?? data.Models.RecommendedScale ?? 1;
         reference = data.Models.Reference;
         PoseChoice.SelectedIndex = data.Models.Motion is null ? 3 : 0;
-        FollowGlobal.Content = $"跟随全局（{data.GlobalHeadScale:0.####}）";
+        FollowGlobal.Content = L.F($"跟随全局（{data.GlobalHeadScale:0.####}）");
         FollowGlobal.IsChecked = data.HeadScale is null;
         HeadValue.Text = (data.HeadScale ?? data.GlobalHeadScale).ToString("0.####", CultureInfo.CurrentCulture);
         Update();
@@ -95,7 +96,7 @@ public partial class IasModelFitDialog : Window
         Grid.SetColumnSpan(RightView, overlay ? 2 : 1);
         Grid.SetColumnSpan(LeftView, overlay ? 2 : 1);
         LeftView.Opacity = overlay ? 0.55 : 1;
-        Overlay.Content = overlay ? "并排对比" : "叠加对比";
+        Overlay.Content = overlay ? L.T("并排对比") : L.T("叠加对比");
         Update();
     }
 
@@ -134,12 +135,12 @@ public partial class IasModelFitDialog : Window
     private async void PickReference(object sender, RoutedEventArgs args)
     {
         if (settings is null) return;
-        var picker = new IasFilePicker(this, "选择普通潜兵 Mod 的编号补丁", [".patch_*"], settings.LibraryPath);
+        var picker = new IasFilePicker(this, L.T("选择普通潜兵 Mod 的编号补丁"), [".patch_*"], settings.LibraryPath);
         if (picker.ShowDialog() != true) return;
-        await RunAsync("正在读取普通 Mod 参考…", async ct =>
+        await RunAsync(L.T("正在读取普通 Mod 参考…"), async ct =>
         {
             if (!int.TryParse(Path.GetExtension(picker.FileName).Replace(".patch_", "", StringComparison.OrdinalIgnoreCase), out _))
-                throw new InvalidDataException("请选择 .patch_0 等编号补丁。");
+                throw new InvalidDataException(L.T("请选择 .patch_0 等编号补丁。"));
             var model = await service.ReadFitReferenceAsync(picker.FileName, ct);
             ct.ThrowIfCancellationRequested();
             reference = model with { Name = Path.GetFileName(Path.GetDirectoryName(picker.FileName)) + " · " + model.Name };
@@ -158,7 +159,7 @@ public partial class IasModelFitDialog : Window
     {
         if (settings is null) return;
         if (result is not null) { ShowSource(); Update(); return; }
-        await RunAsync("正在生成普通 Mod 并读取默认外观…", async ct =>
+        await RunAsync(L.T("正在生成普通 Mod 并读取默认外观…"), async ct =>
         {
             var model = await service.GenerateFitAsync(id, armor, helmet, mergeHelmet, fullBodyOnHelmet,
                 scale, EffectiveHead, settings.TargetSlots, ct);
@@ -174,7 +175,7 @@ public partial class IasModelFitDialog : Window
         result = null;
         await DrawFrameAsync();
     }
-    private async void SaveSettings(object sender, RoutedEventArgs args) => await RunAsync("正在保存…", async ct =>
+    private async void SaveSettings(object sender, RoutedEventArgs args) => await RunAsync(L.T("正在保存…"), async ct =>
     {
         await service.SaveFitScaleAsync(id, savedScale, FollowGlobal.IsChecked == true ? null : EffectiveHead, ct);
         if (!closed) DialogResult = true;
@@ -190,10 +191,10 @@ public partial class IasModelFitDialog : Window
         try
         {
             await action(lifetime.Token);
-            if (!closed && Status.Text == message) Status.Text = settings?.Models.MotionError ?? "";
+            if (!closed && Status.Text == message) Status.Text = L.Message(settings?.Models.MotionError);
         }
         catch (OperationCanceledException) when (closed) { }
-        catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
+        catch (Exception ex) { if (!closed) Status.Text = L.Message(ex); }
         finally { busy = false; if (!closed) EnableTools(); }
     }
     private void EnableTools()
@@ -213,14 +214,13 @@ public partial class IasModelFitDialog : Window
         var actualHeight = model.Height * s * 100;
         var actualWidth = model.Width * s * 100;
         ScaleText.Text = $"{scale:P1}";
-        LeftLabel.Text = result is null ? "IAS 原模型" : "生成后的普通 Mod · 默认外观";
-        RightLabel.Text = (ReferenceEquals(reference, settings.Models.Reference) ? "原版潜兵 · " : "普通 Mod · ") + reference.Name;
-        Generate.Content = result is null ? "预览生成结果" : "返回 IAS 原模型";
-        Measurements.Text = $"当前姿势　高度 {actualHeight:F1} / {compared.Height * 100:F1} cm　差 {actualHeight - compared.Height * 100:+0.0;-0.0;0.0} cm"
-            + $"　　 宽度 {actualWidth:F1} / {compared.Width * 100:F1} cm　差 {actualWidth - compared.Width * 100:+0.0;-0.0;0.0} cm";
+        LeftLabel.Text = result is null ? L.T("IAS 原模型") : L.T("生成后的普通 Mod · 默认外观");
+        RightLabel.Text = (ReferenceEquals(reference, settings.Models.Reference) ? L.T("原版潜兵 · ") : L.T("普通 Mod · ")) + L.Message(reference.Name);
+        Generate.Content = result is null ? L.T("预览生成结果") : L.T("返回 IAS 原模型");
+        Measurements.Text = L.F($"当前姿势　高度 {actualHeight:F1} / {compared.Height * 100:F1} cm　差 {actualHeight - compared.Height * 100:+0.0;-0.0;0.0} cm　　 宽度 {actualWidth:F1} / {compared.Width * 100:F1} cm　差 {actualWidth - compared.Width * 100:+0.0;-0.0;0.0} cm");
         var ratio = new IasModelFit(settings.Models.Source, reference).RecommendedScale;
         RecommendButton.IsEnabled = ratio.HasValue;
-        RecommendButton.ToolTip = ratio is { } r ? $"按绑定姿势的轮廓高度匹配到 {r:P1}" : "可见轮廓高度不足或比例超出可调范围";
+        RecommendButton.ToolTip = ratio is { } r ? L.F($"按绑定姿势的轮廓高度匹配到 {r:P1}") : L.T("可见轮廓高度不足或比例超出可调范围");
         left.Transform = new ScaleTransform3D(s, s, s);
         UpdateCamera();
         EnableTools();
@@ -271,9 +271,9 @@ public partial class IasModelFitDialog : Window
     private void TogglePlay(object sender, RoutedEventArgs args)
     {
         if (playback.IsEnabled) StopPlay();
-        else { clock.Restart(); playback.Start(); Play.Content = "暂停"; }
+        else { clock.Restart(); playback.Start(); Play.Content = L.T("暂停"); }
     }
-    private void StopPlay() { playback.Stop(); Play.Content = "播放"; }
+    private void StopPlay() { playback.Stop(); Play.Content = L.T("播放"); }
     private void AdvanceFrame(object? sender, EventArgs args)
     {
         if (drawing || busy || settings?.Models.Motion is not { } motion) return;
@@ -326,7 +326,7 @@ public partial class IasModelFitDialog : Window
             } while (version != frameVersion);
         }
         catch (OperationCanceledException) when (closed) { }
-        catch (Exception ex) { StopPlay(); Status.Text = $"动作显示失败。{ex.Message}"; }
+        catch (Exception ex) { StopPlay(); Status.Text = L.F($"动作显示失败。{L.Message(ex)}"); }
         finally { drawing = false; }
     }
 }

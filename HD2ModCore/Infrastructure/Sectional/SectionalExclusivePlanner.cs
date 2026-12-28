@@ -1,3 +1,4 @@
+using HD2ModCore.Localization;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure.KitInstance;
 
@@ -203,7 +204,7 @@ internal static class SectionalExclusivePlanner
 	internal static bool IsNamed(string? displayName)
 		=> !string.IsNullOrWhiteSpace(displayName) && !displayName.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
 
-	internal static string BodyLabel(int body) => body == 0 ? "健壮身形" : "纤细身形";
+	internal static string BodyLabel(int body) => body == 0 ? L.T("健壮身形") : L.T("纤细身形");
 
 	internal static bool Covers(uint rawBody, int body) => rawBody == (uint)body || rawBody is not (0u or 1u);
 

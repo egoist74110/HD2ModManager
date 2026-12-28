@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Windows.Threading;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -331,7 +332,7 @@ public sealed class ModListStateController<TState, TItem> : IDisposable
         {
             var key = _keySelector(state)?.Trim();
             if (string.IsNullOrWhiteSpace(key))
-                throw new InvalidOperationException("Mod 列表状态缺少稳定键，不能提交到列表系统。");
+                throw new InvalidOperationException(L.T("Mod 列表状态缺少稳定键，不能提交到列表系统。"));
 
             if (!seen.Add(key))
             {

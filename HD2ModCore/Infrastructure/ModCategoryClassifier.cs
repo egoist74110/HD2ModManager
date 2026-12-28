@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -15,14 +16,14 @@ public static class ModCategoryClassifier
 
 	public static string DisplayName(ModCategory category) => category switch
 	{
-		ModCategory.Armor => "护甲",
-		ModCategory.Cape => "披风",
-		ModCategory.Weapon => "武器",
-		ModCategory.Audio => "音效",
-		ModCategory.Visual => "材质/贴图",
-		ModCategory.Ui => "界面",
-		ModCategory.Animation => "动画",
-		ModCategory.Other => "其他",
+		ModCategory.Armor => L.T("护甲"),
+		ModCategory.Cape => L.T("披风"),
+		ModCategory.Weapon => L.T("武器"),
+		ModCategory.Audio => L.T("音效"),
+		ModCategory.Visual => L.T("材质/贴图"),
+		ModCategory.Ui => L.T("界面"),
+		ModCategory.Animation => L.T("动画"),
+		ModCategory.Other => L.T("其他"),
 		_ => string.Empty,
 	};
 

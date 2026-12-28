@@ -1,5 +1,6 @@
 using System.Windows.Input;
 using HD2ModManager.Controls.Actions;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -34,27 +35,27 @@ public partial class ModDetailsPageViewModel
         if (_actionsRegistered) return;
         _actionsRegistered = true;
 
-        PageActions.Add(new PageActionViewModel(PageActionKind.OpenFolder, "打开文件夹", OpenFolderCommand, order: 10));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Image, "修改图像", RequestEditImageCommand, order: 11));
-        PageActions.Add(new PageActionViewModel(PageActionKind.EditName, "修改名称", RequestEditNameCommand, order: 12));
-        PageActions.Add(new PageActionViewModel(PageActionKind.EditDescription, "修改备注", RequestEditDescriptionCommand, order: 13));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Table, "详情表格", OpenAdvancedDetailsCommand, order: 20));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Fix, "修复 patch", RebuildSameKeyCommand, tone: PageActionTone.Primary, order: 30));
-        PageActions.Add(new PageActionViewModel(PageActionKind.CrossArmor, "生成替换其他护甲的模组", PlanCrossArmorTransferCommand, order: 31));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Compact, "规整护甲 patch 包", NormalizeArmorCommand, order: 32));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Package, "Patch 资源重打包", PatchResourceRepackagingCommand, order: 33));
-        PageActions.Add(new PageActionViewModel(PageActionKind.Helmet, "头盔合并到盔甲并输出", PlanHelmetToArmorMergeCommand, order: 50));
+        PageActions.Add(new PageActionViewModel(PageActionKind.OpenFolder, L.T("打开文件夹"), OpenFolderCommand, order: 10));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Image, L.T("修改图像"), RequestEditImageCommand, order: 11));
+        PageActions.Add(new PageActionViewModel(PageActionKind.EditName, L.T("修改名称"), RequestEditNameCommand, order: 12));
+        PageActions.Add(new PageActionViewModel(PageActionKind.EditDescription, L.T("修改备注"), RequestEditDescriptionCommand, order: 13));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Table, L.T("详情表格"), OpenAdvancedDetailsCommand, order: 20));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Fix, L.T("修复 patch"), RebuildSameKeyCommand, tone: PageActionTone.Primary, order: 30));
+        PageActions.Add(new PageActionViewModel(PageActionKind.CrossArmor, L.T("生成替换其他护甲的模组"), PlanCrossArmorTransferCommand, order: 31));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Compact, L.T("规整护甲 patch 包"), NormalizeArmorCommand, order: 32));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Package, L.T("Patch 资源重打包"), PatchResourceRepackagingCommand, order: 33));
+        PageActions.Add(new PageActionViewModel(PageActionKind.Helmet, L.T("头盔合并到盔甲并输出"), PlanHelmetToArmorMergeCommand, order: 50));
         PageActions.Add(new PageActionViewModel(PageActionKind.Merge, HelmetMergeToggleText, ToggleHelmetToArmorMergeCommand, order: 51));
         // 名字改成「生成sectional版」：产出不再只是一具自定义素体，而是**带 section 组的**产物
         // （7 标准槽 × 身形，每块几何能在游戏里单独开关），生成完直接进库。
         // 原来那套"只转自定义素体"的用法已被它完全覆盖，所以不再另留入口。
-        PageActions.Add(new PageActionViewModel(PageActionKind.CustomModel, "生成sectional版", ConvertToCustomModelCommand, tone: PageActionTone.Primary, order: 60));
+        PageActions.Add(new PageActionViewModel(PageActionKind.CustomModel, L.T("生成sectional版"), ConvertToCustomModelCommand, tone: PageActionTone.Primary, order: 60));
         // 「用来源重构建」从 VPK 动作卡移到这里：它是 patch 级动作，而动作卡留给"这个 Mod 有什么"。
         // 只有**根上有来源 .vpk** 的 Mod 才有它 —— 转出来的分件模组没有来源包，重构建无从谈起。
-        PageActions.Add(new PageActionViewModel(PageActionKind.RebuildVpk, "用来源重构建", RebuildVpkCommand, order: 40));
-        PageActions.Add(new PageActionViewModel(PageActionKind.PatchRebuild, "重构 patch", RebuildSameKeyCommand, order: 71));
+        PageActions.Add(new PageActionViewModel(PageActionKind.RebuildVpk, L.T("用来源重构建"), RebuildVpkCommand, order: 40));
+        PageActions.Add(new PageActionViewModel(PageActionKind.PatchRebuild, L.T("重构 patch"), RebuildSameKeyCommand, order: 71));
         // 复制成独立命名空间的变体：两套外观能同时部署。只对 sectional / vpk2patch 类有意义。
-        PageActions.Add(new PageActionViewModel(PageActionKind.CloneVariant, "复制为变体", CloneVariantCommand, order: 72));
+        PageActions.Add(new PageActionViewModel(PageActionKind.CloneVariant, L.T("复制为变体"), CloneVariantCommand, order: 72));
 
         SyncActionVisibility();
         // 状态一变就重算可见性与文案；动作集合本身不动，所以不会触发重排动画。

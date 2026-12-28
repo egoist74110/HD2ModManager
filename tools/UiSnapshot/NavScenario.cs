@@ -5,6 +5,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using HD2ModManager.Controls.Nav;
 using HD2ModManager.Views;
+using HD2ModCore.Localization;
 
 namespace UiSnapshot;
 
@@ -19,10 +20,10 @@ internal static class NavScenario
             Width = 168,
             Height = 40,
             Margin = new Thickness(10, 0, 10, 0),
-            MiddleContent = "配置页  |  模组库",
-            LeftToolTip = "只打开配置页",
-            MiddleToolTip = "合并为左右双页",
-            RightToolTip = "只打开模组库"
+            MiddleContent = L.T("配置页  |  模组库"),
+            LeftToolTip = L.T("只打开配置页"),
+            MiddleToolTip = L.T("合并为左右双页"),
+            RightToolTip = L.T("只打开模组库")
         };
         Bind(capsule, CapsuleButtonGroup.LeftCommandProperty, nameof(NavStub.ShowProfileCommand), stub);
         Bind(capsule, CapsuleButtonGroup.MiddleCommandProperty, nameof(NavStub.ShowSplitCommand), stub);
@@ -34,12 +35,12 @@ internal static class NavScenario
             VerticalAlignment = VerticalAlignment.Center,
             LeadingItems = new[]
             {
-                new NavItemDescriptor("home", "首页", NavIconKey.Home, stub.ShowHomeCommand)
+                new NavItemDescriptor("home", L.T("首页"), NavIconKey.Home, stub.ShowHomeCommand)
             },
             TrailingItems = new[]
             {
-                new NavItemDescriptor("armor", "护甲映射", NavIconKey.ArmorRegistry, stub.ShowArmorCommand),
-                new NavItemDescriptor("settings", "设置", NavIconKey.Settings, stub.ShowSettingsCommand) { IsActive = true }
+                new NavItemDescriptor("armor", L.T("护甲映射"), NavIconKey.ArmorRegistry, stub.ShowArmorCommand),
+                new NavItemDescriptor("settings", L.T("设置"), NavIconKey.Settings, stub.ShowSettingsCommand) { IsActive = true }
             },
             CenterContent = capsule
         };
@@ -50,7 +51,7 @@ internal static class NavScenario
             Margin = new Thickness(0, 0, 16, 0),
             Child = new TextBlock
             {
-                Text = "消息",
+                Text = L.T("消息"),
                 FontSize = 13,
                 Foreground = ScenarioCatalog.Resource("TextPrimary")
             }

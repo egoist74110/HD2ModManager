@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -37,10 +38,10 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 			IasPaths.RejectLink(partialPath);
 			if (File.Exists(cachePath))
 			{
-				Report(progress, IasStage.Verify, 0, release.ZipBytes, "正在校验 IAS 缓存整包。");
+				Report(progress, IasStage.Verify, 0, release.ZipBytes, L.T("正在校验 IAS 缓存整包。"));
 				if (await VerifyPackageAsync(cachePath, release, cancellationToken).ConfigureAwait(false))
 				{
-					Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, "IAS 整包校验通过。");
+					Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, L.T("IAS 整包校验通过。"));
 					return cachePath;
 				}
 				File.Delete(cachePath);
@@ -65,14 +66,14 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 				}
 			}
 
-			Report(progress, IasStage.Verify, 0, release.ZipBytes, "正在校验 IAS 整包。");
+			Report(progress, IasStage.Verify, 0, release.ZipBytes, L.T("正在校验 IAS 整包。"));
 			if (!await VerifyPackageAsync(partialPath, release, cancellationToken).ConfigureAwait(false))
 			{
 				File.Delete(partialPath);
 				throw new InvalidDataException("IAS 整包大小或 SHA-256 与签名清单不符，已丢弃。");
 			}
 			cancellationToken.ThrowIfCancellationRequested();
-			Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, "IAS 整包校验通过。");
+			Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, L.T("IAS 整包校验通过。"));
 			File.Move(partialPath, cachePath);
 			return cachePath;
 		}
@@ -88,7 +89,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		timeout.CancelAfter(TimeSpan.FromMinutes(30));
 		var token = timeout.Token;
-		Report(progress, IasStage.Download, offset, release.ZipBytes, "正在下载 IAS 官方整包。");
+		Report(progress, IasStage.Download, offset, release.ZipBytes, L.T("正在下载 IAS 官方整包。"));
 		using var request = new HttpRequestMessage(HttpMethod.Get, release.ZipUrl);
 		if (offset > 0)
 			request.Headers.Range = new RangeHeaderValue(offset, null);
@@ -114,7 +115,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 			using var output = new FileStream(partialPath, offset == 0 ? FileMode.Create : FileMode.Append,
 				FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous);
 			var written = await CopyBoundedAsync(input, output, release.ZipBytes - offset, null,
-				written => Report(progress, IasStage.Download, offset + written, release.ZipBytes, "正在下载 IAS 官方整包。"),
+				written => Report(progress, IasStage.Download, offset + written, release.ZipBytes, L.T("正在下载 IAS 官方整包。")),
 				token).ConfigureAwait(false);
 			if (written != release.ZipBytes - offset)
 				throw new EndOfStreamException("IAS 整包下载提前中断，已下载的数据可用于续传。");
@@ -165,12 +166,12 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 				DeleteDirectory(target);
 			else if (Path.Exists(target))
 				throw new IOException($"IAS 输出目录已存在：{target}");
-			Report(progress, IasStage.Verify, 0, release.ZipBytes, "正在校验待解压的 IAS 整包。");
+			Report(progress, IasStage.Verify, 0, release.ZipBytes, L.T("正在校验待解压的 IAS 整包。"));
 			using var package = OpenRead(packagePath);
 			if (!await VerifyPackageAsync(package, release, cancellationToken).ConfigureAwait(false))
 				throw new InvalidDataException("待解压的 IAS 整包大小或 SHA-256 与签名清单不符。");
 			package.Position = 0;
-			Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, "IAS 整包校验通过。");
+			Report(progress, IasStage.Verify, release.ZipBytes, release.ZipBytes, L.T("IAS 整包校验通过。"));
 			using var archive = new ZipArchive(package, ZipArchiveMode.Read, leaveOpen: true);
 			var entries = SelectCoreEntries(archive, release);
 			var total = entries.Sum(item => item.File.Bytes);
@@ -185,7 +186,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 				using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
 					81920, FileOptions.Asynchronous);
 				using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-				var message = $"正在解压并校验 {file.Path}。";
+				var message = L.F($"正在解压并校验 {file.Path}。");
 				Report(progress, IasStage.Extract, completed, total, message);
 				var written = await CopyBoundedAsync(input, output, file.Bytes, hash,
 					bytes => Report(progress, IasStage.Extract, completed + bytes, total, message), cancellationToken)
@@ -196,7 +197,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 				completed += written;
 			}
 			cancellationToken.ThrowIfCancellationRequested();
-			Report(progress, IasStage.Extract, completed, total, "IAS 核心部件校验通过。");
+			Report(progress, IasStage.Extract, completed, total, L.T("IAS 核心部件校验通过。"));
 			Directory.Move(pending, target);
 			return target;
 		}
@@ -247,7 +248,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 		var pointer = Path.Combine(ComponentsDirectory, $".current-{Guid.NewGuid():N}.json");
 		try
 		{
-			Report(progress, IasStage.Activate, 0, 0, "正在检查游戏版本并激活 IAS 部件。");
+			Report(progress, IasStage.Activate, 0, 0, L.T("正在检查游戏版本并激活 IAS 部件。"));
 			var previous = GetInstalled();
 			IasPaths.RejectLink(stage);
 			IasPaths.RejectLink(target);
@@ -288,7 +289,7 @@ public sealed class IasComponentStore(StoragePaths paths, HttpClient httpClient,
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
 			{
-				return new(installed, $"IAS 已激活，旧部件暂未清除：{exception.Message}");
+				return new(installed, L.F($"IAS 已激活，旧部件暂未清除：{exception.Message}"));
 			}
 			return new(installed);
 		}

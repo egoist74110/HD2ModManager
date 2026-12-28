@@ -41,9 +41,9 @@ public sealed class IasStandardDropTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("IAS_MainMod.zip", Patch, IasPackageDetector.MissingCompanionHint)]
-	[InlineData("armor_IAS_MainMod.zip", Patch, IasPackageDetector.MissingCompanionHint)]
-	[InlineData("IAS_Companion.hd2irpack.zip", "mod_group.json", IasPackageDetector.MissingMainHint)]
+	[InlineData("IAS_MainMod.zip", Patch, "缺少 IAS 配套包（.hd2irpack.zip），请和主包一起拖进来。")]
+	[InlineData("armor_IAS_MainMod.zip", Patch, "缺少 IAS 配套包（.hd2irpack.zip），请和主包一起拖进来。")]
+	[InlineData("IAS_Companion.hd2irpack.zip", "mod_group.json", "这是 IAS 配套包（hd2irpack），需要和同一个 Mod 的主包一起拖进来。")]
 	public async Task LibraryQueueFailsHalfDropAndContinuesWithNextBatch(string name, string entry, string hint)
 	{
 		var queue = new ImportQueueService();

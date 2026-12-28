@@ -2,6 +2,10 @@
 (function () {
   'use strict';
 
+  // 中英教程共用这个脚本，按页面的 lang 选文字。
+  var en = document.documentElement.lang === 'en';
+  function t(zh, enText) { return en ? enText : zh; }
+
   function init() {
     var lightbox = createLightbox();
     initShots(lightbox);
@@ -20,8 +24,8 @@
 
   function setupShotFigure(figure, lightbox) {
     var src = figure.getAttribute('data-src') || '';
-    var alt = figure.getAttribute('data-alt') || ('操作界面截图：' + src);
-    var hint = figure.getAttribute('data-hint') || '将对应界面截图保存为此文件名后，刷新本页即可显示。';
+    var alt = figure.getAttribute('data-alt') || (t('操作界面截图：', 'Screenshot: ') + src);
+    var hint = figure.getAttribute('data-hint') || t('将对应界面截图保存为此文件名后，刷新本页即可显示。', 'Save the matching screenshot under this file name and reload the page.');
 
     // 收集页面里声明的 <a class="pin" style="left:...;top:..." data-step="1">说明</a>
     var rawPins = Array.prototype.slice.call(figure.querySelectorAll('a.pin'));
@@ -57,7 +61,7 @@
     placeholder.className = 'shot-placeholder';
     var fileBadge = document.createElement('div');
     fileBadge.className = 'shot-placeholder-file';
-    fileBadge.textContent = src || '未指定截图文件名';
+    fileBadge.textContent = src || t('未指定截图文件名', 'No screenshot file name');
     var descEl = document.createElement('div');
     descEl.className = 'shot-placeholder-desc';
     descEl.textContent = hint;
@@ -83,7 +87,7 @@
     var zoomBtn = document.createElement('button');
     zoomBtn.type = 'button';
     zoomBtn.className = 'shot-zoom-btn';
-    zoomBtn.textContent = '放大查看';
+    zoomBtn.textContent = t('放大查看', 'Enlarge');
     stage.appendChild(zoomBtn);
 
     // 编号标注按钮、高亮说明条、图例列表
@@ -130,7 +134,7 @@
         btn.style.left = data.left;
         btn.style.top = data.top;
         btn.setAttribute('data-step', data.step);
-        btn.setAttribute('aria-label', '标注 ' + data.step + '：' + data.caption);
+        btn.setAttribute('aria-label', t('标注 ', 'Marker ') + data.step + t('：', ': ') + data.caption);
         btn.title = data.step + '. ' + data.caption;
         btn.textContent = data.step;
         btn.addEventListener('click', function (e) {
@@ -208,14 +212,14 @@
     root.className = 'lightbox';
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-label', '截图放大查看');
+    root.setAttribute('aria-label', t('截图放大查看', 'Enlarged screenshot'));
     root.hidden = true;
 
     root.innerHTML =
       '<div class="lightbox-dialog">' +
       '  <div class="lightbox-bar">' +
       '    <span class="lightbox-title"></span>' +
-      '    <button type="button" class="lightbox-close">关闭 (Esc)</button>' +
+      '    <button type="button" class="lightbox-close">' + t('关闭 (Esc)', 'Close (Esc)') + '</button>' +
       '  </div>' +
       '  <div class="lightbox-body">' +
       '    <div class="lightbox-stage"></div>' +
@@ -257,7 +261,7 @@
     function open(opts) {
       lastTrigger = opts.trigger || null;
       var showSrc = opts.src && opts.src.indexOf('data:') !== 0;
-      titleEl.textContent = showSrc ? (opts.alt + '（' + opts.src + '）') : opts.alt;
+      titleEl.textContent = showSrc ? (opts.alt + t('（', ' (') + opts.src + t('）', ')')) : opts.alt;
       stageEl.innerHTML = '';
 
       if (opts.missing || !opts.src) {
@@ -265,9 +269,9 @@
         ph.className = 'lightbox-placeholder';
         var f = document.createElement('div');
         f.className = 'shot-placeholder-file';
-        f.textContent = opts.src || '未指定截图文件名';
+        f.textContent = opts.src || t('未指定截图文件名', 'No screenshot file name');
         var h = document.createElement('div');
-        h.textContent = opts.hint || '截图待补充';
+        h.textContent = opts.hint || t('截图待补充', 'Screenshot coming soon');
         ph.appendChild(f);
         ph.appendChild(h);
         stageEl.appendChild(ph);
@@ -290,7 +294,7 @@
           pinEls[i].classList.toggle('is-active', i === safeIdx);
         }
         var p = opts.pins[safeIdx];
-        captionEl.textContent = '标注 ' + p.step + '：' + p.caption;
+        captionEl.textContent = t('标注 ', 'Marker ') + p.step + t('：', ': ') + p.caption;
       }
 
       if (opts.pins && opts.pins.length) {
@@ -328,8 +332,12 @@
      3. 步骤「上一步 / 下一步」+ 保留整页滚动阅读
   ------------------------------------------------------------------ */
   function initStepPager() {
-    var article = document.querySelector('article');
-    if (!article) return;
+    // 单文件版一页里有多篇教程，各自带步骤导航。
+    var articles = document.querySelectorAll('article');
+    for (var a = 0; a < articles.length; a++) { initArticlePager(articles[a]); }
+  }
+
+  function initArticlePager(article) {
 
     var steps = Array.prototype.slice.call(article.querySelectorAll('.step[data-step]'));
     if (steps.length === 0) return;
@@ -375,7 +383,7 @@
       prevBtn = document.createElement('button');
       prevBtn.type = 'button';
       prevBtn.className = 'btn';
-      prevBtn.textContent = '上一步';
+      prevBtn.textContent = t('上一步', 'Previous');
       prevBtn.addEventListener('click', function () {
         goToStep(currentIndex - 1, true);
       });
@@ -383,7 +391,7 @@
       nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'btn btn-primary';
-      nextBtn.textContent = '下一步';
+      nextBtn.textContent = t('下一步', 'Next');
       nextBtn.addEventListener('click', function () {
         goToStep(currentIndex + 1, true);
       });
@@ -405,7 +413,7 @@
 
         var hint = document.createElement('span');
         hint.className = 'step-footer-hint';
-        hint.textContent = '第 ' + (idx + 1) + ' 步 / 共 ' + steps.length + ' 步';
+        hint.textContent = t('第 ' + (idx + 1) + ' 步 / 共 ' + steps.length + ' 步', 'Step ' + (idx + 1) + ' of ' + steps.length);
 
         var btns = document.createElement('div');
         btns.className = 'step-footer-btns';
@@ -413,7 +421,7 @@
         var pBtn = document.createElement('button');
         pBtn.type = 'button';
         pBtn.className = 'btn';
-        pBtn.textContent = '上一步';
+        pBtn.textContent = t('上一步', 'Previous');
         pBtn.disabled = idx === 0;
         pBtn.addEventListener('click', function () {
           goToStep(idx - 1, true);
@@ -422,7 +430,7 @@
         var nBtn = document.createElement('button');
         nBtn.type = 'button';
         nBtn.className = 'btn btn-primary';
-        nBtn.textContent = idx === steps.length - 1 ? '已是最后一步' : '下一步';
+        nBtn.textContent = idx === steps.length - 1 ? t('已是最后一步', 'Last step') : t('下一步', 'Next');
         nBtn.disabled = idx === steps.length - 1;
         nBtn.addEventListener('click', function () {
           goToStep(idx + 1, true);
@@ -446,14 +454,14 @@
         }
       }
       if (labelEl) {
-        labelEl.textContent = '步骤 ' + (idx + 1) + ' / ' + steps.length;
+        labelEl.textContent = t('步骤 ', 'Step ') + (idx + 1) + ' / ' + steps.length;
       }
       if (prevBtn) {
         prevBtn.disabled = idx <= 0;
       }
       if (nextBtn) {
         nextBtn.disabled = idx >= steps.length - 1;
-        nextBtn.textContent = idx >= steps.length - 1 ? '最后一步' : '下一步';
+        nextBtn.textContent = idx >= steps.length - 1 ? t('最后一步', 'Last step') : t('下一步', 'Next');
       }
     }
 

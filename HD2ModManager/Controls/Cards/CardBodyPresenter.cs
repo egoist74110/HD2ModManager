@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Controls.Cards;
 
@@ -51,6 +52,6 @@ public sealed class CardBodyPresenter : ContentControl
         SetValue(HasTemplatePropertyKey, template is not null);
 
         if (template is null)
-            System.Diagnostics.Debug.WriteLine($"[Cards] 找不到模板 {key}（{Kind}）：页面作用域与应用资源都没有。");
+            System.Diagnostics.Debug.WriteLine(L.F($"[Cards] 找不到模板 {key}（{Kind}）：页面作用域与应用资源都没有。"));
     }
 }

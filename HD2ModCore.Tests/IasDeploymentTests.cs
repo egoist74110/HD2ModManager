@@ -225,8 +225,8 @@ public sealed class IasDeploymentTests
 	}
 
 	[Theory]
-	[InlineData(0, IasPackageDetector.MissingCompanionHint)]
-	[InlineData(1, IasPackageDetector.MissingMainHint)]
+	[InlineData(0, "缺少 IAS 配套包（.hd2irpack.zip），请和主包一起拖进来。")]
+	[InlineData(1, "这是 IAS 配套包（hd2irpack），需要和同一个 Mod 的主包一起拖进来。")]
 	public async Task IasPageReportsWhichHalfIsMissingWithoutAddingARole(int part, string hint)
 	{
 		using var fixture = await Fixture.CreateAsync();

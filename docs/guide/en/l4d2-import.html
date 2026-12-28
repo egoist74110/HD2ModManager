@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tutorial 3: Import a Left 4 Dead 2 (L4D2) character - HD2ModManager</title>
+  <link rel="stylesheet" href="../assets/guide.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="topbar-brand" href="index.html">
+        <span class="brand-mark">HD2</span>
+        <span>HD2ModManager Tutorials</span>
+      </a>
+      <nav class="topbar-nav" aria-label="Tutorials">
+        <a class="nav-pill" href="index.html">Contents</a>
+        <a class="nav-pill" href="install-mod.html">1: Regular mods</a>
+        <a class="nav-pill" href="body-mapping.html">2: Armor mapping</a>
+        <a class="nav-pill is-current" href="l4d2-import.html">3: L4D2 import</a>
+        <a class="nav-pill" href="ias.html">4: IAS characters</a>
+        <a class="nav-pill" href="../l4d2-import.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <article id="l4d2-import"
+                          data-sources="VpkImportService*;ImportService*;ModDetailsPageView*;ModDetailsPageViewModel.Materials*;ArmorRegistryPageView*;ShellViewModel*">
+
+      <header class="article-header">
+        <div class="article-meta">
+          <span class="badge badge-accent">Tutorial 3</span>
+          <span class="badge">For the English interface</span>
+          <a href="index.html">← Back to contents</a>
+        </div>
+        <h1>Import a Left 4 Dead 2 (L4D2) character</h1>
+        <p class="article-lead">Put the VPK files of an L4D2 character in one folder and drag it in. The manager turns them into a base body, which you then map to HD2 armor.</p>
+      </header>
+
+      <section class="overview-grid" aria-label="Who this is for and what you need">
+        <div class="card">
+          <h2 class="section-title">Who this is for</h2>
+          <p>You have the VPK of an L4D2 character model, with any recolor or part-toggle packs, and want to wear it on armor in Helldivers 2.</p>
+        </div>
+        <div class="card">
+          <h2 class="section-title">Before you start</h2>
+          <ul>
+            <li>You've turned on built-in Lua and set <span class="ui">Mapping mode</span>, as in <a href="body-mapping.html">step 1 of Tutorial 2</a>. <span class="ui">Low-impact mode</span> is recommended.</li>
+            <li><strong>The game is closed</strong>. If there is no asset index yet, the manager builds one during your first VPK import, which takes a little longer.</li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="step-pager" aria-label="Steps"></div>
+
+      <section class="step" data-step="1" id="step-1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <h3>Put the VPK files in one folder</h3>
+        </div>
+        <div class="step-body">
+          <p>An L4D2 character usually comes with up to three kinds of <code>.vpk</code> file. <strong>Put the ones you want in the same folder</strong>, or in the same archive:</p>
+          <ul>
+            <li><strong>Character model VPK</strong>: the character itself. If the pack covers all 8 survivors and you want one, include only that one so the others aren't converted for nothing. Including all of them also works: each character becomes a separate mod in the library.</li>
+            <li><strong>Material VPK</strong> (optional): changes colors or skins. Imported together, it becomes one of this mod's "Material options".</li>
+            <li><strong>Part-toggle VPK</strong> (optional, often with "off" or 关 in the name): hides small parts such as cat ears or a cape. The toggles are only created if you import it together with the model.</li>
+          </ul>
+          <figure class="shot"
+                  data-src="img/t3-01.png"
+                  data-alt="Folder with the L4D2 VPK files"
+                  data-hint="One folder with the character model VPK, material VPKs and an optional part-toggle VPK.">
+            <a class="pin" style="left:31%;top:36%" data-step="1">Character model VPK (only the characters you want, to save time)</a>
+            <a class="pin" style="left:33%;top:49%" data-step="2">Matching material and part-toggle VPKs in the same folder</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="2" id="step-2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <h3>Drag the whole folder in and wait for the conversion</h3>
+        </div>
+        <div class="step-body">
+          <p><strong>Drag the folder or archive onto the manager window</strong>. Leave the <span class="ui">IAS</span> page first: files dropped there become IAS characters instead (see <a href="ias.html">Tutorial 4</a>). The manager recognizes the <code>.vpk</code> files, adds them to the <span class="ui">Library</span>, then converts and rebuilds them. Progress is shown at the bottom or in the task messages.</p>
+          <p>When it finishes, the mod is already a <strong>custom base body</strong> and doesn't replace any original armor. <strong>Don't click "Create sectional version"</strong> for it.</p>
+          <figure class="shot"
+                  data-src="img/t3-02.png"
+                  data-alt="Library after the conversion"
+                  data-hint="The new character in the library.">
+            <a class="pin" style="left:40%;top:34%" data-step="1">The converted character appears in the "Library" as a base body</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="3" id="step-3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <h3>(Optional) Switch recolors and small parts on the details page</h3>
+        </div>
+        <div class="step-body">
+          <p>If you included material or part-toggle VPKs, <strong>right-click</strong> the mod in the <span class="ui">Library</span> to open its details page:</p>
+          <ul>
+            <li>Scroll down to <span class="ui">Material options</span>, hover over a row and click <span class="ui">Enable or disable</span> on the right to switch a recolor or skin. If several are on, the lower one takes priority. Drag them, or click "Move up" and "Move down", to change the order.</li>
+            <li>If you included a part-toggle pack, you can also clear individual small parts in the part tree near the top of the details page.</li>
+          </ul>
+          <figure class="shot"
+                  data-src="img/t3-03.png"
+                  data-alt="Material options on the details page"
+                  data-hint="The &quot;Material options&quot; list at the bottom of the details page.">
+            <a class="pin" style="left:17%;top:13%" data-step="1">Find "Material options" on the details page</a>
+            <a class="pin" style="left:34%;top:43%" data-step="2">Hover and click "Enable or disable" to switch skins. Lower ones take priority</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="step" data-step="4" id="step-4">
+        <div class="step-head">
+          <span class="step-num">4</span>
+          <h3>Map it to an armor under "Armor mapping" and click "Apply"</h3>
+        </div>
+        <div class="step-body">
+          <p>This is the same as <a href="body-mapping.html#step-3">step 3 of Tutorial 2</a>:</p>
+          <ol>
+            <li>Click <span class="ui">Armor mapping</span> in the top bar.</li>
+            <li>Under <span class="ui">Visual source</span> on the left, open the L4D2 character you imported.</li>
+            <li>Under <span class="ui">Available armor</span> on the right, choose a target. <strong>A full <span class="ui">Set</span> is recommended</strong> and gives the best result. Drag it to the left, or click <strong>+</strong>.</li>
+            <li>Check that <span class="ui">Enable mapping</span> in the top right is on, click <span class="ui">Apply</span> and wait for it to deploy.</li>
+          </ol>
+          <p>Finally, click <span class="ui">Launch game</span> and put on the target armor to see the L4D2 character.</p>
+          <figure class="shot"
+                  data-src="img/t3-04.png"
+                  data-alt="Mapping the character to an armor"
+                  data-hint="The Armor mapping page.">
+            <a class="pin" style="left:25%;top:38%" data-step="1">Open the imported character on the left</a>
+            <a class="pin" style="left:74%;top:38%" data-step="2">Choose a target on the right and drag it left (or click +)</a>
+            <a class="pin" style="left:96%;top:14%" data-step="3">Turn on "Enable mapping" and click "Apply"</a>
+          </figure>
+        </div>
+      </section>
+
+      <section class="card" id="faq">
+        <h2 class="section-title">Common questions</h2>
+        <div class="faq-item">
+          <p class="faq-q">The import says the game asset index is missing, or every conversion fails</p>
+          <p class="faq-a">In <span class="ui">Settings</span>, check that <span class="ui">Game folder</span> under "Folders" is correct, then click <span class="ui">Build / rebuild asset index</span> under <span class="ui">Asset index</span>. When it's done, drag the files in again.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">I included a material VPK, but there are no "Material options" on the details page</p>
+          <p class="faq-a">Material packs must be dragged in <strong>together with</strong> the character model, and their material folders must match it. Materials that don't match are skipped. <span class="ui">Messages</span> in the top right tells you why.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">Does the imported mod need to be in the "Profile" on the left?</p>
+          <p class="faq-a">No. Once you've given it a target under <span class="ui">Armor mapping</span> and clicked <span class="ui">Apply</span>, it works through the mapping. If it was added to the active profile automatically, you can leave it there.</p>
+        </div>
+        <div class="faq-item">
+          <p class="faq-q">Can I export the L4D2 character for another mod manager?</p>
+          <p class="faq-a">Yes. On its details page, set <span class="ui">Target armor</span> to a specific game armor and click <span class="ui">Switch</span>. Then <strong>select <span class="ui">Export the Overwrite version</span></strong> when you export. See the <a href="body-mapping.html#faq">common questions in Tutorial 2</a> for the full steps.</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Previous: <a href="body-mapping.html">← Tutorial 2: Base body + armor mapping</a></span>
+        <span>Next: <a href="ias.html">Tutorial 4: Change your look with IAS →</a></span>
+      </footer>
+    </article>
+  </main>
+
+  <script src="../assets/guide.js"></script>
+</body>
+</html>

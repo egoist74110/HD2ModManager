@@ -1,3 +1,5 @@
+using HD2ModCore.Localization;
+
 namespace HD2ModCore.Domain;
 
 // 作用：一件护甲的覆盖结论——它是否被某个 Mod 的 Unit 覆盖，以及是谁覆盖了它。
@@ -21,8 +23,8 @@ public sealed record ArmorCoverageEntry(
 
 	/// <summary>给界面用的一句话：<c>3 / 8 个 Unit 被替换</c>；分母未知时是 <c>3 个 Unit 被替换</c>。</summary>
 	public string UnitOverrideSummary => UnitsTotal > 0
-		? $"{UnitsReplaced} / {UnitsTotal} 个 Unit 被替换"
-		: $"{UnitsReplaced} 个 Unit 被替换";
+		? L.F($"{UnitsReplaced} / {UnitsTotal} 个 Unit 被替换")
+		: L.F($"{UnitsReplaced} 个 Unit 被替换");
 }
 
 // 作用：一批护甲的覆盖事实（设计文档 §4 #23 的 ArmorCoverage 视图）。

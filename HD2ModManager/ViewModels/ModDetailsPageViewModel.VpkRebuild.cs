@@ -5,6 +5,7 @@ using HD2ModCore.Infrastructure;
 using HD2ModCore.Infrastructure.KitInstance;
 using HD2ModManager.Models;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -34,7 +35,7 @@ public partial class ModDetailsPageViewModel
 	{
 		if (_vpkBusy)
 		{
-			VpkComponentStatus = "上一个操作还在跑，请等它结束。";
+			VpkComponentStatus = L.T("上一个操作还在跑，请等它结束。");
 			return;
 		}
 
@@ -49,7 +50,7 @@ public partial class ModDetailsPageViewModel
 		var useSectionalSource = !useVpkSource && SectionalSourceFile.Exists(directory);
 		if (!useVpkSource && !useSectionalSource)
 		{
-			VpkComponentStatus = "请把模型来源文件（VPK、GMA 或 GLB）或 sectional-source.json 放回这个 Mod 的根目录，再重构建。";
+			VpkComponentStatus = L.T("请把模型来源文件（VPK、GMA 或 GLB）或 sectional-source.json 放回这个 Mod 的根目录，再重构建。");
 			return;
 		}
 
@@ -81,11 +82,11 @@ public partial class ModDetailsPageViewModel
 		_vpkBusy = true;
 		var task = _backgroundTasks?.Enqueue(
 			BackgroundTaskKind.RebuildVpk,
-			"重构建 sectional 模组",
+			L.T("重构建 sectional 模组"),
 			node.Metadata.Name,
-			origin: "Mod 详情",
-			userVisibleReason: "用 Mod 根上的来源 patch 重出 sectional 产物与控制组，并按当前配置重新编译生效层。",
-			suggestedAction: "完成后重启游戏生效；逐条细节见消息中心。",
+			origin: L.T("Mod 详情"),
+			userVisibleReason: L.T("用 Mod 根上的来源 patch 重出 sectional 产物与控制组，并按当前配置重新编译生效层。"),
+			suggestedAction: L.T("完成后重启游戏生效；逐条细节见消息中心。"),
 			retry: () =>
 			{
 				// 重试 = 重新开底栏：让用户再确认一次，而不是悄悄用上次的范围。
@@ -105,7 +106,7 @@ public partial class ModDetailsPageViewModel
 			options.Status = stage;
 		}
 
-		task?.MarkRunning("正在读取转换依据");
+		task?.MarkRunning(L.T("正在读取转换依据"));
 		try
 		{
 			var outcome = await Legacy2SectionalConverter
@@ -116,22 +117,22 @@ public partial class ModDetailsPageViewModel
 
 			if (!outcome.Ok)
 			{
-				var error = outcome.Error ?? "重构建失败。";
+				var error = L.Message(outcome.Error ?? L.T("重构建失败。"));
 				task?.MarkFailed(error);
 				VpkComponentStatus = error;
 				if (task is null) _notifications?.Show(error, NotificationLevel.Error, TimeSpan.FromSeconds(20));
 				return;
 			}
 
-			var summary = $"重构建完成：1 个 unit 组，{outcome.MaterialGroups} 个材质组。";
+			var summary = L.F($"重构建完成：1 个 unit 组，{outcome.MaterialGroups} 个材质组。");
 			var detailNotes = new List<string>(outcome.Notes);
-			summary += "重启游戏后生效。";
+			summary += L.T("重启游戏后生效。");
 
 			var reportPath = WriteRebuildReport(node.Metadata.Name, summary, detailNotes);
 			task?.SetOutputArtifacts(directory, reportPath);
-			if (detailNotes.Count != 0) task?.UpdateStage($"{detailNotes.Count} 条细节见报告");
+			if (detailNotes.Count != 0) task?.UpdateStage(L.F($"{detailNotes.Count} 条细节见报告"));
 			task?.MarkCompleted();
-			VpkComponentStatus = "重构建完成，过程与细节见消息中心。";
+			VpkComponentStatus = L.T("重构建完成，过程与细节见消息中心。");
 			if (task is null)
 			{
 				_notifications?.Show(
@@ -152,12 +153,12 @@ public partial class ModDetailsPageViewModel
 		catch (OperationCanceledException)
 		{
 			task?.MarkCanceled();
-			VpkComponentStatus = "重构建已取消。";
+			VpkComponentStatus = L.T("重构建已取消。");
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException)
 		{
 			task?.MarkFailed(exception.Message);
-			VpkComponentStatus = "重构建失败：" + exception.Message;
+			VpkComponentStatus = L.T("重构建失败：") + L.Message(exception);
 		}
 		finally
 		{
@@ -185,11 +186,11 @@ public partial class ModDetailsPageViewModel
 		var completedSteps = 0;
 		var task = _backgroundTasks?.Enqueue(
 			BackgroundTaskKind.RebuildVpk,
-			"重构建 VPK 模组",
+			L.T("重构建 VPK 模组"),
 			node.Metadata.Name,
-			origin: "Mod 详情",
-			userVisibleReason: "用 Mod 文件夹里那份来源 VPK 重新转换，并按当前配置重新生成换甲产物。",
-			suggestedAction: "完成后重启游戏生效；细节见本次任务的报告。",
+			origin: L.T("Mod 详情"),
+			userVisibleReason: L.T("用 Mod 文件夹里那份来源 VPK 重新转换，并按当前配置重新生成换甲产物。"),
+			suggestedAction: L.T("完成后重启游戏生效；细节见本次任务的报告。"),
 			retry: () =>
 			{
 				// 重试 = 重新开底栏：范围与并发让用户再定一次，而不是悄悄用上次的。
@@ -219,7 +220,7 @@ public partial class ModDetailsPageViewModel
 			options.Progress = ratio;
 		}
 
-		task?.MarkRunning("正在读取当前配置");
+		task?.MarkRunning(L.T("正在读取当前配置"));
 		try
 		{
 			// **重构建不写用户配置。**
@@ -240,7 +241,7 @@ public partial class ModDetailsPageViewModel
 			var targets = rebuildOption is { } selected
 				? new[] { selected.ArchiveId }
 				: ResolveApplyTargets(directory);
-			Report("正在重新转换来源 VPK…");
+			Report(L.T("正在重新转换来源 VPK…"));
 			var outcome = await VpkRebuildService.RunAsync(
 				node.Id.Value.ToString("N"),
 				directory,
@@ -253,7 +254,7 @@ public partial class ModDetailsPageViewModel
 
 			if (!outcome.Ok)
 			{
-				var error = outcome.Error ?? "重构建失败。";
+				var error = L.Message(outcome.Error ?? L.T("重构建失败。"));
 				task?.MarkFailed(error);
 				VpkComponentStatus = error;
 				if (task is null) _notifications?.Show(error, NotificationLevel.Error, TimeSpan.FromSeconds(20));
@@ -293,11 +294,11 @@ public partial class ModDetailsPageViewModel
 				LogService.Warn($"{node.Metadata.Name}：保存当前配置失败（只影响下次打开时的勾选显示）：{exception.Message}");
 			}
 
-			var summary = $"重构建完成：{outcome.Units} 个 Unit，引用 {outcome.Materials} 种材质。"
+			var summary = L.F($"重构建完成：{outcome.Units} 个 Unit，引用 {outcome.Materials} 种材质。")
 				+ (outcome.Rekeyed
 					? (string.IsNullOrWhiteSpace(outcome.TargetName)
-						? "换甲产物已按当前勾选重新生成。"
-						: $"换甲产物已按「{outcome.TargetName}」重新生成。")
+						? L.T("换甲产物已按当前勾选重新生成。")
+						: L.F($"换甲产物已按「{outcome.TargetName}」重新生成。"))
 					: string.Empty);
 			var detailNotes = new List<string>(outcome.Notes);
 
@@ -324,20 +325,20 @@ public partial class ModDetailsPageViewModel
 							SettingsService.CreateVpkHostContext(),
 							targetArchiveIds: null,
 							disabledSections: null,
-							stage => Report($"选项 {option.Name}：{stage}"),
+							stage => Report(L.F($"选项 {option.Name}：{stage}")),
 							cancellation).ConfigureAwait(true);
 						lock (optionNotes)
 						{
 							Interlocked.Increment(ref completedOptions);
 							if (!optionOutcome.Ok)
 							{
-								failed.Add($"{option.Name}：{optionOutcome.Error ?? "原因未知"}");
+								failed.Add(L.F($"{option.Name}：{L.Message(optionOutcome.Error ?? L.T("原因未知"))}"));
 								return;
 							}
 
 							succeeded++;
 							if (TryParseNodeId(option.Selector, out var optionNodeId)) rebuiltNodes.Add(optionNodeId);
-							foreach (var note in optionOutcome.Notes) optionNotes.Add($"{option.Name}：{note}");
+							foreach (var note in optionOutcome.Notes) optionNotes.Add(L.F($"{option.Name}：{note}"));
 						}
 
 						Step();
@@ -350,15 +351,15 @@ public partial class ModDetailsPageViewModel
 				await Task.WhenAll(workers).ConfigureAwait(true);
 				detailNotes.AddRange(optionNotes);
 
-				summary += $"选项重建 {succeeded}/{optionTargets.Count} 个。";
+				summary += L.F($"选项重建 {succeeded}/{optionTargets.Count} 个。");
 				if (failed.Count != 0)
 				{
-					summary += $"有 {failed.Count} 个失败，详情见报告。";
-					detailNotes.AddRange(failed.Select(line => "选项重建失败 — " + line));
+					summary += L.F($"有 {failed.Count} 个失败，详情见报告。");
+					detailNotes.AddRange(failed.Select(line => L.T("选项重建失败 — ") + line));
 				}
 			}
 
-			summary += "重启游戏后生效。";
+			summary += L.T("重启游戏后生效。");
 
 			// 逐条说明（备份在哪、有没有物理参数、换甲时的注意）写进报告文件，消息中心里可打开：
 			// 卡片只留一句话，报告里才是能逐条核对的细节。
@@ -372,11 +373,11 @@ public partial class ModDetailsPageViewModel
 			{
 				// 有需要人看一眼的细节（备份、物理参数缺失、部分选项失败）→ 消息中心标成"注意"，
 				// 而不是混在成功里被划过去。
-				task?.UpdateStage($"{detailNotes.Count} 条细节见报告");
+				task?.UpdateStage(L.F($"{detailNotes.Count} 条细节见报告"));
 				task?.MarkCompleted();
 			}
 
-			VpkComponentStatus = "重构建完成，过程与细节见消息中心。";
+			VpkComponentStatus = L.T("重构建完成，过程与细节见消息中心。");
 			if (task is null)
 			{
 				_notifications?.Show(
@@ -397,12 +398,12 @@ public partial class ModDetailsPageViewModel
 		catch (OperationCanceledException)
 		{
 			task?.MarkCanceled();
-			VpkComponentStatus = "重构建已取消。";
+			VpkComponentStatus = L.T("重构建已取消。");
 		}
 		catch (Exception exception) when (exception is IOException or InvalidOperationException or InvalidDataException)
 		{
 			task?.MarkFailed(exception.Message);
-			VpkComponentStatus = "重构建失败：" + exception.Message;
+			VpkComponentStatus = L.T("重构建失败：") + L.Message(exception);
 		}
 		finally
 		{
@@ -426,15 +427,15 @@ public partial class ModDetailsPageViewModel
 			var path = Path.Combine(directory, safeName + ".txt");
 			var lines = new List<string>
 			{
-				$"重构建报告 · {modName}",
-				$"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}",
+				L.F($"重构建报告 · {modName}"),
+				L.F($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}"),
 				string.Empty,
 				summary,
 			};
 			if (notes.Count != 0)
 			{
 				lines.Add(string.Empty);
-				lines.Add("细节：");
+				lines.Add(L.T("细节："));
 				lines.AddRange(notes.Select(note => "· " + note));
 			}
 

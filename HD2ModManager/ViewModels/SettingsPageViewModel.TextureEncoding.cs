@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using HD2ModManager.Services;
 using HD2SourceMigration.VpkConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -27,8 +28,8 @@ public partial class SettingsPageViewModel
 
 	public ObservableCollection<TextureEncodingOption> TextureEncodingOptions { get; } =
 	[
-		new(TexconvAdapters.Automatic, "自动"),
-		new(TexconvAdapters.Cpu, "CPU（软件编码）"),
+		new(TexconvAdapters.Automatic, L.T("自动")),
+		new(TexconvAdapters.Cpu, L.T("CPU（软件编码）")),
 	];
 
 	public TextureEncodingOption? SelectedTextureEncodingOption
@@ -64,14 +65,14 @@ public partial class SettingsPageViewModel
 	private void ApplyTextureAdapters(IReadOnlyList<TexconvAdapter> adapters)
 	{
 		var defaultName = adapters.FirstOrDefault(adapter => adapter.Index == 0)?.Name;
-		TextureEncodingOptions[0].DisplayName = defaultName is null ? "自动" : $"自动（{defaultName}）";
+		TextureEncodingOptions[0].DisplayName = defaultName is null ? L.T("自动") : L.F($"自动（{defaultName}）");
 		foreach (var adapter in adapters)
 			GetOrAddTextureOption(adapter.Id, adapter.Name).DisplayName = adapter.Name;
 
 		if (_selectedTextureEncodingOption is { } selected
 			&& selected.Value is not (TexconvAdapters.Automatic or TexconvAdapters.Cpu)
 			&& !adapters.Any(adapter => adapter.Id.Equals(selected.Value, StringComparison.OrdinalIgnoreCase)))
-			selected.DisplayName = $"{selected.Value.Split(':', 3).Last()}（未检测到，使用自动）";
+			selected.DisplayName = L.F($"{selected.Value.Split(':', 3).Last()}（未检测到，使用自动）");
 	}
 
 	private TextureEncodingOption GetOrAddTextureOption(string value, string displayName)

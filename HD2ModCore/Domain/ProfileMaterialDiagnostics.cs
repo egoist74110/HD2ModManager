@@ -17,7 +17,11 @@ public sealed record ProfileMaterialDiagnostic(
 	ProfileMaterialDiagnosticKind Kind,
 	string Summary,
 	string Detail,
-	AssetKey? RelatedAssetKey = null);
+	AssetKey? RelatedAssetKey = null)
+{
+	/// <summary>这个 Unit 的所有材质都不可用，而不是缺其中一项。</summary>
+	public bool AllMaterialsMissing { get; init; }
+}
 
 public sealed record ProfileMaterialDiagnostics(
 	ProfileId ProfileId,

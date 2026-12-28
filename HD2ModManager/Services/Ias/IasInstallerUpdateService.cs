@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using HD2ModCore.Ias;
 using HD2ModCore.Updates;
 using Microsoft.Win32;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
@@ -100,7 +101,7 @@ public sealed class IasInstallerUpdateService
             if (HasUpdate && _state.NotifiedVersion != release.Version)
             {
                 _state = _state with { NotifiedVersion = release.Version };
-                _notifications.Show($"IAS {release.Version} 可更新。到 IAS 页面点击「更新 IAS」。",
+                _notifications.Show(L.F($"IAS {release.Version} 可更新。到 IAS 页面点击「更新 IAS」。"),
                     NotificationLevel.Info, TimeSpan.FromSeconds(10), "IAS", "ias-official-update");
             }
             return release;
@@ -146,9 +147,9 @@ public sealed class IasInstallerUpdateService
 
     public async Task<IasOperationResult> DownloadAndInstallAsync(IProgress<IasPageProgress> progress, CancellationToken token)
     {
-        progress.Report(new("正在查找 IAS 安装器…", null, null, true));
+        progress.Report(new(L.T("正在查找 IAS 安装器…"), null, null, true));
         var release = await CheckAsync(manual: true).WaitAsync(token)
-            ?? throw new InvalidOperationException(Error ?? "无法获取 IAS 官方安装器。");
+            ?? throw new InvalidOperationException(Error ?? L.T("无法获取 IAS 官方安装器。"));
         return await InstallReleaseAsync(release, progress, token);
     }
 
@@ -172,35 +173,35 @@ public sealed class IasInstallerUpdateService
             await UpdateDownloader.DownloadAsync(source.Fetch, asset, installer, token, new DownloadOptions
             {
                 SourceFailed = source.Failed,
-                OnProgress = (received, total) => progress.Report(new($"正在下载 IAS {release.Version}",
+                OnProgress = (received, total) => progress.Report(new(L.F($"正在下载 IAS {release.Version}"),
                     total is > 0 ? received * 100d / total.Value : null,
                     $"{received / 1048576d:0.0} / {total / 1048576d:0.0} MB", true))
             });
         }
 
         token.ThrowIfCancellationRequested();
-        progress.Report(new($"正在自动安装 IAS {release.Version}", null, null, false));
+        progress.Report(new(L.F($"正在自动安装 IAS {release.Version}"), null, null, false));
         var package = await _runInstaller(installer, token);
         InstalledVersion = null;
         ReadInstalled();
         Changed?.Invoke();
         if (!IsInstalled(release.Version))
-            throw new InvalidOperationException($"安装后检测到 IAS {InstalledVersion?.ToString() ?? "版本未知"}，与目标 {release.Version} 不符，未部署引导包。");
+            throw new InvalidOperationException(L.F($"安装后检测到 IAS {InstalledVersion?.ToString() ?? L.T("版本未知")}，与目标 {release.Version} 不符，未部署引导包。"));
         var result = await DeployWhenReadyAsync(package, progress, token);
-        return result.Success ? result with { Message = $"IAS {release.Version} 已安装并部署到当前配置。" } : result;
+        return result.Success ? result with { Message = L.F($"IAS {release.Version} 已安装并部署到当前配置。") } : result;
     }
 
     internal bool IsInstalled(string version) => InstalledVersion is { } current && Compare(current, Version.Parse(version)) == 0;
 
     public Task<IasOperationResult> DeployInstalledAsync(IProgress<IasPageProgress> progress, CancellationToken token) =>
         DeployWhenReadyAsync(FindGamePackage(ReadOfficialDirectory() ??
-            throw new InvalidOperationException("找不到已安装的 IAS 客户端。")), progress, token);
+            throw new InvalidOperationException(L.T("找不到已安装的 IAS 客户端。"))), progress, token);
 
     private async Task<IasOperationResult> DeployWhenReadyAsync(string package, IProgress<IasPageProgress> progress, CancellationToken token)
     {
         if (_isGameRunning())
         {
-            progress.Report(new("等待游戏退出", null, "IAS 已安装，退出游戏后会自动部署。", true));
+            progress.Report(new(L.T("等待游戏退出"), null, L.T("IAS 已安装，退出游戏后会自动部署。"), true));
             while (_isGameRunning())
                 await Task.Delay(TimeSpan.FromSeconds(2), _clock, token);
         }
@@ -216,17 +217,17 @@ public sealed class IasInstallerUpdateService
         foreach (var argument in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=" + directory })
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start)
-            ?? throw new InvalidOperationException("无法打开 IAS 安装器。");
+            ?? throw new InvalidOperationException(L.T("无法打开 IAS 安装器。"));
         await process.WaitForExitAsync(token);
         if (process.ExitCode != 0)
-            throw new InvalidOperationException($"IAS 安装器未完成安装（退出码 {process.ExitCode}）。");
+            throw new InvalidOperationException(L.F($"IAS 安装器未完成安装（退出码 {process.ExitCode}）。"));
 
         var package = FindGamePackage(directory);
         var client = Path.Combine(Path.GetDirectoryName(package)!, "..", "..", "HD2综合护甲系统.exe");
         var product = FileVersionInfo.GetVersionInfo(Path.GetFullPath(client)).ProductVersion?.Split('+')[0];
         if (!Version.TryParse(product, out var actual) || FindOfficialInstallation() is not { } installed ||
             Compare(installed.Version, actual) != 0)
-            throw new InvalidOperationException("IAS 客户端与安装登记版本不一致，未部署引导包。请关闭 IAS 客户端后重试。");
+            throw new InvalidOperationException(L.T("IAS 客户端与安装登记版本不一致，未部署引导包。请关闭 IAS 客户端后重试。"));
         return package;
     }
 
@@ -234,7 +235,7 @@ public sealed class IasInstallerUpdateService
     {
         var package = IasOfficialClient.GamePackage(directory);
         if (File.Exists(package)) return package;
-        throw new FileNotFoundException("IAS 客户端已安装，但安装目录没有官方引导包 Assets/Patch/Game.zip。", package);
+        throw new FileNotFoundException(L.T("IAS 客户端已安装，但安装目录没有官方引导包 Assets/Patch/Game.zip。"), package);
     }
 
     public async Task StopAsync()
@@ -255,26 +256,26 @@ public sealed class IasInstallerUpdateService
         var installed = FindOfficialInstallation();
         if (installed is not null)
         {
-            var directory = installed.Directory ?? throw new InvalidOperationException("找不到 IAS 官方安装目录。");
+            var directory = installed.Directory ?? throw new InvalidOperationException(L.T("找不到 IAS 官方安装目录。"));
             var registered = installed.Uninstaller?.Trim();
             var path = registered?.StartsWith('"') == true ? registered.Split('"')[1] : registered;
             if (path is null || !Path.IsPathFullyQualified(path) || !File.Exists(path) ||
                 !string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory)),
                     StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(path).StartsWith("unins", StringComparison.OrdinalIgnoreCase) ||
                 !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
-                throw new FileNotFoundException("找不到注册的 IAS 官方卸载程序。", path);
+                throw new FileNotFoundException(L.T("找不到注册的 IAS 官方卸载程序。"), path);
             token.ThrowIfCancellationRequested();
             var start = new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = directory };
             foreach (var argument in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" })
                 start.ArgumentList.Add(argument);
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 IAS 卸载程序。");
+            using var process = Process.Start(start) ?? throw new InvalidOperationException(L.T("无法启动 IAS 卸载程序。"));
             await process.WaitForExitAsync(token);
             if (process.ExitCode != 0 || FindOfficialInstallation() is not null)
-                return new(false, $"IAS 客户端卸载未完成（退出码 {process.ExitCode}）。", []);
+                return new(false, L.F($"IAS 客户端卸载未完成（退出码 {process.ExitCode}）。"), []);
         }
         ReadInstalled();
         Changed?.Invoke();
-        return new(true, "IAS 已卸载。", []);
+        return new(true, L.T("IAS 已卸载。"), []);
     }
 
     private static OfficialInstallation? FindOfficialInstallation() =>

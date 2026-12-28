@@ -1,3 +1,5 @@
+using HD2ModCore.Localization;
+
 namespace HD2ModCore.Domain;
 
 /// <summary>
@@ -61,20 +63,20 @@ public static class ArmorMappingModes
 
 	public static string DisplayName(this ArmorMappingMode mode) => mode switch
 	{
-		ArmorMappingMode.ExclusiveLuaEntry => "独占 boot",
-		ArmorMappingMode.ExternalLuaEntry => "外置加载器兼容",
-		ArmorMappingMode.Off => "关闭",
+		ArmorMappingMode.ExclusiveLuaEntry => L.T("独占 boot"),
+		ArmorMappingMode.ExternalLuaEntry => L.T("外置加载器兼容"),
+		ArmorMappingMode.Off => L.T("关闭", "off"),
 		_ => mode.ToString(),
 	};
 
 	public static string Description(this ArmorMappingMode mode) => mode switch
 	{
 		ArmorMappingMode.ExclusiveLuaEntry =>
-			"外观映射的运行时合并进管理器自己的启动补丁，由游戏自身的 Lua VM 加载，不需要第三方加载器。改动在游戏运行中即可生效。",
+			L.T("外观映射的运行时合并进管理器自己的启动补丁，由游戏自身的 Lua VM 加载，不需要第三方加载器。改动在游戏运行中即可生效。"),
 		ArmorMappingMode.ExternalLuaEntry =>
-			"外观映射的运行时作为普通补丁投放，交给外置 Lua 加载器加载，管理器不占用 boot 入口。改动在游戏运行中即可生效。",
+			L.T("外观映射的运行时作为普通补丁投放，交给外置 Lua 加载器加载，管理器不占用 boot 入口。改动在游戏运行中即可生效。"),
 		ArmorMappingMode.Off =>
-			"不投放任何外观映射运行时，护甲保持原版外观。",
+			L.T("不投放任何外观映射运行时，护甲保持原版外观。"),
 		_ => string.Empty,
 	};
 

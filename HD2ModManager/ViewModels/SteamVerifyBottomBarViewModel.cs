@@ -1,4 +1,5 @@
 using System.Windows.Threading;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -49,7 +50,7 @@ public sealed class SteamVerifyBottomBarViewModel : BaseViewModel
 	public bool IsCancelVisible { get; }
 	public RelayCommand CancelCommand { get; }
 
-	public string CountdownText => remaining > 0 ? $"{remaining} 秒后自动{PrimaryText}" : string.Empty;
+	public string CountdownText => remaining > 0 ? L.F($"{remaining} 秒后自动{PrimaryText}") : string.Empty;
 
 	/// <summary>开始倒计时；到点时执行 <paramref name="elapsed"/>（按钮先点则取消倒计时）。</summary>
 	public void StartCountdown(int seconds, Action elapsed)

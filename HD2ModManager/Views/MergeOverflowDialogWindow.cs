@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using HD2ModCore.Infrastructure.Sectional;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -24,7 +25,7 @@ namespace HD2ModManager.Views
         public MergeOverflowDialogWindow(SectionalMergeOverflowContext context, Window? owner = null)
         {
             _context = context;
-            Title = "合并模型超出游戏显存上限（128 MiB）";
+            Title = L.T("合并模型超出游戏显存上限（128 MiB）");
             SizeToContent = SizeToContent.WidthAndHeight;
             MinWidth = 480;
             MaxWidth = 600;
@@ -71,15 +72,15 @@ namespace HD2ModManager.Views
             var headerStack = new StackPanel();
             headerStack.Children.Add(new TextBlock
             {
-                Text = $"「{context.ModDisplayName}」合并后的单个网格流超出 128 MiB",
+                Text = L.F($"「{context.ModDisplayName}」合并后的单个网格流超出 128 MiB"),
                 FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = FindBrush("TextPrimary", Brushes.Black),
                 TextWrapping = TextWrapping.Wrap,
             });
             var subtitleText = context.Groups.Count != 0
-                ? $"合并槽「{context.MergedSlotDisplayName}」达到 {SectionalMergeOverflowAnalyzer.FormatMiB(context.ActualBufferBytes)}，超过游戏 D3D12 单块上限 {SectionalMergeOverflowAnalyzer.FormatMiB(context.LimitBytes)}，直接进游戏会导致闪退。\n已自动预选取消多余互斥/重复组件（保留勾选 = 启用，取消勾选 = 关闭并写回配置）："
-                : $"合并槽「{context.MergedSlotDisplayName}」达到 {SectionalMergeOverflowAnalyzer.FormatMiB(context.ActualBufferBytes)}，超过游戏 D3D12 单块上限 {SectionalMergeOverflowAnalyzer.FormatMiB(context.LimitBytes)}，直接进游戏会导致闪退。\n该模组没有可单独开关的组件组，请退回非合并模式编译。";
+                ? L.F($"合并槽「{context.MergedSlotDisplayName}」达到 {SectionalMergeOverflowAnalyzer.FormatMiB(context.ActualBufferBytes)}，超过游戏 D3D12 单块上限 {SectionalMergeOverflowAnalyzer.FormatMiB(context.LimitBytes)}，直接进游戏会导致闪退。\n已自动预选取消多余互斥/重复组件（保留勾选 = 启用，取消勾选 = 关闭并写回配置）：")
+                : L.F($"合并槽「{context.MergedSlotDisplayName}」达到 {SectionalMergeOverflowAnalyzer.FormatMiB(context.ActualBufferBytes)}，超过游戏 D3D12 单块上限 {SectionalMergeOverflowAnalyzer.FormatMiB(context.LimitBytes)}，直接进游戏会导致闪退。\n该模组没有可单独开关的组件组，请退回非合并模式编译。");
             headerStack.Children.Add(new TextBlock
             {
                 Text = subtitleText,
@@ -139,7 +140,7 @@ namespace HD2ModManager.Views
             {
                 var exclusiveNote = new TextBlock
                 {
-                    Text = "提示：当前为目标护甲专属合并模式，无独立多槽素体可退；请关闭多余组件，或取消后改用「自定义素体」。",
+                    Text = L.T("提示：当前为目标护甲专属合并模式，无独立多槽素体可退；请关闭多余组件，或取消后改用「自定义素体」。"),
                     FontSize = 12,
                     Margin = new Thickness(0, 6, 0, 0),
                     Foreground = FindBrush("TextSecondary", Brushes.DimGray),
@@ -157,7 +158,7 @@ namespace HD2ModManager.Views
                 Margin = new Thickness(0, 16, 0, 0),
             };
 
-            _disableAndMergeButton = CreateButton("一键关闭未勾选项并继续合并", primary: true, cancel: false);
+            _disableAndMergeButton = CreateButton(L.T("一键关闭未勾选项并继续合并"), primary: true, cancel: false);
             _disableAndMergeButton.Click += (_, _) =>
             {
                 var disabledIds = _rows
@@ -169,7 +170,7 @@ namespace HD2ModManager.Views
             };
             buttonBar.Children.Add(_disableAndMergeButton);
 
-            var fallbackButton = CreateButton("保留全部，退回非合并模式", primary: context.Groups.Count == 0 && context.CanFallbackToUnmerged, cancel: false);
+            var fallbackButton = CreateButton(L.T("保留全部，退回非合并模式"), primary: context.Groups.Count == 0 && context.CanFallbackToUnmerged, cancel: false);
             fallbackButton.IsEnabled = context.CanFallbackToUnmerged;
             fallbackButton.Click += (_, _) =>
             {
@@ -178,7 +179,7 @@ namespace HD2ModManager.Views
             };
             buttonBar.Children.Add(fallbackButton);
 
-            var cancelButton = CreateButton("取消", primary: false, cancel: true);
+            var cancelButton = CreateButton(L.T("取消"), primary: false, cancel: true);
             cancelButton.Click += (_, _) =>
             {
                 Decision = new SectionalMergeOverflowDecision(SectionalMergeOverflowAction.Cancel, []);
@@ -301,7 +302,7 @@ namespace HD2ModManager.Views
         {
             if (_context.Groups.Count == 0)
             {
-                _projectionText.Text = $"预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(_context.ActualBufferBytes)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（超出上限）";
+                _projectionText.Text = L.F($"预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(_context.ActualBufferBytes)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（超出上限）");
                 _projectionText.Foreground = FindBrush("StatusDanger", Brushes.Red);
                 _disableAndMergeButton.IsEnabled = false;
                 return;
@@ -317,17 +318,17 @@ namespace HD2ModManager.Views
 
             if (disabledCount == 0)
             {
-                _projectionText.Text = $"当前未关闭任何组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（超限，无法继续合并）";
+                _projectionText.Text = L.F($"当前未关闭任何组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（超限，无法继续合并）");
                 _projectionText.Foreground = FindBrush("StatusDanger", Brushes.Red);
             }
             else if (!safe)
             {
-                _projectionText.Text = $"已选关闭 {disabledCount} 个组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（仍超限，请再取消勾选或退回非合并模式）";
+                _projectionText.Text = L.F($"已选关闭 {disabledCount} 个组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（仍超限，请再取消勾选或退回非合并模式）");
                 _projectionText.Foreground = FindBrush("StatusDanger", Brushes.Red);
             }
             else
             {
-                _projectionText.Text = $"已选关闭 {disabledCount} 个组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（安全）";
+                _projectionText.Text = L.F($"已选关闭 {disabledCount} 个组件 · 预计合并单流：{SectionalMergeOverflowAnalyzer.FormatMiB(projected)} / {SectionalMergeOverflowAnalyzer.FormatMiB(_context.LimitBytes)}（安全）");
                 _projectionText.Foreground = FindBrush("StatusSuccess", Brushes.Green);
             }
 

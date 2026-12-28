@@ -1,5 +1,6 @@
 using System.Windows.Data;
 using HD2ModManager.Services.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -35,7 +36,7 @@ public sealed class IasTargetPickerViewModel : BaseViewModel
     public RelayCommand SelectCommand { get; }
     public IasTargetChoice? Selected => _selected;
     public string SelectionText => _selected?.Primary is not null ? _selected.Name
-        : _originalName is not null ? $"原来那套：{_originalName}" : $"选择{Label}";
+        : _originalName is not null ? L.F($"原来那套：{_originalName}") : L.F($"选择{Label}");
     public string? SelectionIconPath => _selected?.Primary is not null ? _selected.IconPath : null;
     public bool NeedsSelection
     {
@@ -96,8 +97,8 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
 
     public IasConversionPanelViewModel()
     {
-        Armor = new("护甲", _ => UpdateMessage());
-        Helmet = new("头盔", _ => UpdateMessage());
+        Armor = new(L.T("护甲"), _ => UpdateMessage());
+        Helmet = new(L.T("头盔"), _ => UpdateMessage());
     }
 
     public IasTargetPickerViewModel Armor { get; }
@@ -151,7 +152,7 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
             picker.SetChoices(domain.Choices, null, true);
             return;
         }
-        var follow = new IasTargetChoice(domain.OriginalName is null ? "跟随原来那套（默认）" : $"原来那套：{domain.OriginalName}", "", []);
+        var follow = new IasTargetChoice(domain.OriginalName is null ? L.T("跟随原来那套（默认）") : L.F($"原来那套：{domain.OriginalName}"), "", []);
         picker.SetChoices([follow, .. domain.Choices], domain.OriginalId is null ? null : follow,
             domain.OriginalId is null, domain.OriginalName);
     }
@@ -163,7 +164,7 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
         if (!IsLoaded) return false;
         if (!Armor.NeedsSelection && !Helmet.NeedsSelection) return true;
         Message = MissingCompatibleTarget() ?? (Armor.NeedsSelection
-            ? _catalog?.Armor?.OriginalConflict ?? "请先选择目标护甲。" : "请先选择目标头盔。");
+            ? _catalog?.Armor?.OriginalConflict ?? L.T("请先选择目标护甲。") : L.T("请先选择目标头盔。"));
         return false;
 
         static string? Format(IasTargetPickerViewModel picker, IasStandardTargetDomain? domain) =>
@@ -188,10 +189,10 @@ public sealed class IasConversionPanelViewModel : BaseViewModel
     {
         if (_catalog?.Armor is { OriginalId: null, Choices.Count: 0 })
             return _catalog.Armor.OriginalConflict is { } conflict
-                ? $"{conflict} 找不到槽位兼容的独占护甲。"
-                : "找不到与包内原版格子兼容的目标护甲。";
+                ? L.F($"{conflict} 找不到槽位兼容的独占护甲。")
+                : L.T("找不到与包内原版格子兼容的目标护甲。");
         if (_catalog?.Helmet is { OriginalId: null, Choices.Count: 0 })
-            return "找不到与包内原版格子兼容的目标头盔。";
+            return L.T("找不到与包内原版格子兼容的目标头盔。");
         return null;
     }
 }

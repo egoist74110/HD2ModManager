@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using HD2ModManager.Services.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -17,14 +18,14 @@ public sealed class IasLibraryPickerItem(IasLibraryCandidate candidate) : BaseVi
     public IasLibrarySource Source => Candidate.Source;
     public string ActionText => Candidate.ActionText;
     public bool ShowWarning => Candidate.MissingOriginal || !IsConvertible;
-    public string MetaText => string.Join(" · ", new[] { Candidate.IsBody ? "素体" : "普通 Mod",
+    public string MetaText => string.Join(" · ", new[] { Candidate.IsBody ? L.T("素体") : L.T("普通 Mod"),
         Candidate.HasMeta ? Candidate.MetaText : null, Number }.OfType<string>());
     public bool HasMeta => Candidate.HasMeta;
     public string? Number => Candidate.Number;
     public bool HasNumber => !string.IsNullOrEmpty(Candidate.Number);
     public bool IsConvertible => Candidate.IsConvertible;
-    public string? UnavailableReason => Candidate.UnavailableReason;
-    public string ToolTipText => string.Join("\n", new[] { Name, HasNumber ? $"编号 {Number}" : null,
+    public string? UnavailableReason => Candidate.UnavailableReason is { } reason ? L.Message(reason) : null;
+    public string ToolTipText => string.Join("\n", new[] { Name, HasNumber ? L.F($"编号 {Number}") : null,
         ActionText, MetaText }.OfType<string>().Concat(Candidate.Input?.Files ?? []));
 
     public bool IsSelected
@@ -109,8 +110,8 @@ public sealed class IasLibraryPickerViewModel : BaseViewModel
     public bool CanConfirm => _selection.Count != 0;
     public IReadOnlyList<IasLibraryCandidate> SelectedCandidates => _selection.Select(item => item.Candidate).ToArray();
 
-    public string SummaryText => _selection.Count == 0 ? "点卡片选择，可以多选" : $"已选 {_selection.Count} 个";
-    public string ConfirmText => _selection.Count > 1 ? $"转为 IAS 并安装 ({_selection.Count})" : "转为 IAS 并安装";
+    public string SummaryText => _selection.Count == 0 ? L.T("点卡片选择，可以多选") : L.F($"已选 {_selection.Count} 个");
+    public string ConfirmText => _selection.Count > 1 ? L.F($"转为 IAS 并安装 ({_selection.Count})") : L.T("转为 IAS 并安装");
 
     public void SetCandidates(IReadOnlyList<IasLibraryCandidate> candidates)
     {

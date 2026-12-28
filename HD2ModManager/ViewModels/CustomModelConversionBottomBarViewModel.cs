@@ -1,5 +1,6 @@
 using HD2ModCore.Domain;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -7,7 +8,7 @@ public sealed class CustomModelConversionBottomBarViewModel : BaseViewModel
 {
 	private readonly Func<CustomModelConversionBottomBarViewModel, Task> generate;
 	private string name;
-	private string status = "加载中…正在检查护甲来源";
+	private string status = L.T("加载中…正在检查护甲来源");
 	private bool isRunning;
 	private CustomModelSourceOption? selectedArmor;
 	private CustomModelSourceOption? selectedHelmet;
@@ -28,7 +29,7 @@ public sealed class CustomModelConversionBottomBarViewModel : BaseViewModel
 	/// <summary>中间产物目录。<b>不暴露给用户选</b>——生成完必定导入库，没有"只导出"这条路。</summary>
 	public string OutputDirectory { get; }
 
-	public string Status { get => status; set => SetField(ref status, value); }
+	public string Status { get => status; set => SetField(ref status, L.Message(value)); }
 	public bool IsRunning { get => isRunning; private set { SetField(ref isRunning, value); OnPropertyChanged(nameof(CanEdit)); } }
 	public bool CanEdit => !IsRunning;
 	public BulkObservableCollection<CustomModelSourceOption> ArmorSources { get; } = [];
@@ -51,9 +52,8 @@ public sealed class CustomModelConversionBottomBarViewModel : BaseViewModel
 		Status = available.Length == 0
 			// 这条提示会命中"已经是自定义素体"的 Mod —— 而那正是库里绝大多数。
 			// 只写"无效"等于让用户对着一个禁用的按钮猜原因，所以把判据和出路都写出来。
-			? "这个 Mod 没有可用的来源：只有「取代原版护甲/头盔」的 Mod 才有独占 Unit 可当来源。"
-				+ "已经是自定义素体的 Mod 换不出东西来 —— 它不需要这一步。"
-			: "可选一份护甲和一份头盔；不需要的类别请选择「不包含」";
+			? L.T("这个 Mod 没有可用的来源：只有「取代原版护甲/头盔」的 Mod 才有独占 Unit 可当来源。已经是自定义素体的 Mod 换不出东西来 —— 它不需要这一步。")
+			: L.T("可选一份护甲和一份头盔；不需要的类别请选择「不包含」");
 	}
 
 	private async Task GenerateAsync()
@@ -61,33 +61,33 @@ public sealed class CustomModelConversionBottomBarViewModel : BaseViewModel
 		// 三种"不能生成"在这里说清；用户点了就必须知道为什么没动静。
 		if (IsRunning)
 		{
-			Status = "正在生成，完成前不会开始第二次。";
+			Status = L.T("正在生成，完成前不会开始第二次。");
 			return;
 		}
 
 		if (string.IsNullOrWhiteSpace(Name))
 		{
-			Status = "先给新条目起个名字（会作为库里的 Mod 名），然后再点「生成」。";
+			Status = L.T("先给新条目起个名字（会作为库里的 Mod 名），然后再点「生成」。");
 			return;
 		}
 
 		if (SelectedSources.Count == 0)
 		{
-			Status = "还没有选来源：护甲、头盔至少选一份（两份都要时各选一份）。";
+			Status = L.T("还没有选来源：护甲、头盔至少选一份（两份都要时各选一份）。");
 			return;
 		}
 
 		IsRunning = true;
 		try { await generate(this); }
-		catch (OperationCanceledException) { Status = "已取消生成；如已生成或登记素体，将保留已完成的结果。"; }
-		catch (Exception exception) { Status = "生成失败：" + exception.Message; LogService.Error(exception.ToString()); }
+		catch (OperationCanceledException) { Status = L.T("已取消生成；如已生成或登记素体，将保留已完成的结果。"); }
+		catch (Exception exception) { Status = L.T("生成失败：") + exception.Message; LogService.Error(exception.ToString()); }
 		finally { IsRunning = false; }
 	}
 }
 
 public sealed record CustomModelSourceOption(EquipmentUnitCatalogEntry? Source)
 {
-	public string DisplayName => Source?.DisplayName ?? "不包含";
+	public string DisplayName => Source?.DisplayName ?? L.T("不包含");
 }
 
 /// <summary>

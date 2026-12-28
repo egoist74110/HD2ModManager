@@ -9,6 +9,7 @@ using System.Windows.Media.Media3D;
 using System.Windows.Threading;
 using HD2SourceMigration.IasConversion;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -57,13 +58,13 @@ public partial class IasEquipmentWindow : Window
         View.Children.Add(new ModelVisual3D { Content=others });
         View.Children.Add(new ModelVisual3D { Content=highlights });
         Appearance.ItemsSource=session.Looks;
-        ScopeHint.Text="按当前外观拟合，修改会应用到共用挂点的体型。"+
-            (session.PreservedSlots.Length==0 ? "" : " 已保留不兼容项 · "+string.Join("、",session.PreservedSlots));
+        ScopeHint.Text=L.T("按当前外观拟合，修改会应用到共用挂点的体型。")+
+            (session.PreservedSlots.Length==0 ? "" : L.T(" 已保留不兼容项 · ")+string.Join(L.T("、"),session.PreservedSlots.Select(L.Message)));
         Appearance.SelectedIndex=Math.Max(0,lookIndex);
         session.SelectLook(session.Looks[Appearance.SelectedIndex]);
-        Action.ItemsSource=new[]{"绑定姿势","站立","行走","移动","持枪"};
+        Action.ItemsSource=new[]{L.T("绑定姿势"),L.T("站立"),L.T("行走"),L.T("移动"),L.T("持枪")};
         Action.SelectedIndex=0;
-        LookSearch.Attach(Appearance, "搜索外观");
+        LookSearch.Attach(Appearance, L.T("搜索外观"));
         GearSearch.AttachGear(Category, Item, session.Items);
         for (int i=0;i<6;i++) AddSlider(i);
         Item.SelectionChanged+=async (_,_) =>
@@ -78,10 +79,10 @@ public partial class IasEquipmentWindow : Window
             PinnedLabel.Text="";
             equipment.Children.Clear();
             Axes.Visibility=Visibility.Hidden;
-            TitleText.Text=item.Label;
+            TitleText.Text=L.Message(item.Label);
             PrimaryMount.Visibility=item.Slot=="sling" ? Visibility.Visible : Visibility.Collapsed;
             Detail.Text="";
-            await Busy("读取游戏装备…",async ct=>
+            await Busy(L.T("读取游戏装备…"),async ct=>
             {
                 gear=await Task.Run(()=>session.LoadPreviewAsync(item,ct),ct);
                 ct.ThrowIfCancellationRequested();
@@ -99,7 +100,7 @@ public partial class IasEquipmentWindow : Window
             catch (Exception ex)
             {
                 Appearance.SelectedItem=e.RemovedItems.Cast<object>().FirstOrDefault();
-                Note.Text=ex.Message;
+                Note.Text=L.Message(ex);
             }
         };
         Single.Click+=(_,_)=>{ClearSteps(); Sync();};
@@ -107,7 +108,7 @@ public partial class IasEquipmentWindow : Window
         {
             if (silent) return;
             Stop();
-            await Busy("读取潜兵动作…",async ct=>
+            await Busy(L.T("读取潜兵动作…"),async ct=>
             {
                 try { var action=Motion; await Task.Run(()=>session.LoadMotionAsync(action,ct),ct); }
                 catch { silent=true; Action.SelectedIndex=0; silent=false; Draw(); throw; }
@@ -136,7 +137,7 @@ public partial class IasEquipmentWindow : Window
         Note.Text=text;
         try { await run(lifetime.Token); if (Note.Text==text) Note.Text=""; }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (Exception ex) { Note.Text=ex.Message; }
+        catch (Exception ex) { Note.Text=L.Message(ex); }
         finally
         {
             working=false;
@@ -149,7 +150,7 @@ public partial class IasEquipmentWindow : Window
     private void SetBody()
     {
         focused=false;
-        FocusGear.Content="聚焦 F";
+        FocusGear.Content=L.T("聚焦 F");
         UpdateLighting();
         surfaces=Build(session.Body,body,Color.FromRgb(169,190,213));
         center=(session.Body.Max+session.Body.Min)*.5;
@@ -213,7 +214,7 @@ public partial class IasEquipmentWindow : Window
             var desired=Shift(new Vec3(sliders[0].Value,sliders[1].Value,sliders[2].Value)*.01)*
                 Around(baseline,LocalCenter,delta);
             try { session.Place(item,desired,Single.IsChecked==true); placement=desired; Note.Text=""; Draw(false); }
-            catch (Exception ex) { Note.Text=ex.Message; }
+            catch (Exception ex) { Note.Text=L.Message(ex); }
         };
     }
 
@@ -224,7 +225,7 @@ public partial class IasEquipmentWindow : Window
         silent=false;
         if (Selected is not { } item || gear==null) return;
         try { placement=baseline=session.Placement(item); Draw(); }
-        catch (Exception e) { Note.Text=e.Message; }
+        catch (Exception e) { Note.Text=L.Message(e); }
     }
 
     private void Draw(bool updateBody=true)
@@ -251,20 +252,20 @@ public partial class IasEquipmentWindow : Window
                 others.Children.Add(view);
                 shown.Add(new(other,model,matrix));
             }
-            PinnedLabel.Text=pinned.Count==0?"":"已固定 · "+string.Join(" / ",pinned.Values.Select(v=>v.Item.Label));
+            PinnedLabel.Text=pinned.Count==0?"":L.T("已固定 · ")+string.Join(" / ",pinned.Values.Select(v=>L.Message(v.Item.Label)));
             ClearHeat();
             if(Heat.IsChecked==true && drag==null) ShowHeat(posedBody,shown);
-            Detail.Text=$"{item.Category}   /   {session.Origin(item)}   ·   已调整 {session.Changes.Count} 个挂点";
+            Detail.Text=L.F($"{L.Message(item.Category)}   /   {L.Message(session.Origin(item))}   ·   已调整 {session.Changes.Count} 个挂点");
             if (item.Slot=="sling")
             {
                 MountPrimary.IsEnabled=!session.PrimaryFollowsBody;
                 MountHint.Text=session.PrimaryFollowsBody
-                    ? "全部主武器已跟随身体，收纳时不再原生摆动。单件偏移分别保留。"
-                    : "当前预览不含原生摆动。调整或固定任意主武器后，全部主武器将跟随身体，停止原生摆动。单件偏移分别保留。";
+                    ? L.T("全部主武器已跟随身体，收纳时不再原生摆动。单件偏移分别保留。")
+                    : L.T("当前预览不含原生摆动。调整或固定任意主武器后，全部主武器将跟随身体，停止原生摆动。单件偏移分别保留。");
             }
             Aim();
         }
-        catch (Exception e) { Stop(); Note.Text=e.Message; }
+        catch (Exception e) { Stop(); Note.Text=L.Message(e); }
     }
 
     private static MatrixTransform3D TransformOf(Mat4 m)=>new(new Matrix3D(m.M11,m.M21,m.M31,0,m.M12,m.M22,m.M32,0,
@@ -301,13 +302,13 @@ public partial class IasEquipmentWindow : Window
     {
         using var work=new CancellationTokenSource();
         heatWork=work;
-        ContactLabel.Text="正在检查当前帧…";
+        ContactLabel.Text=L.T("正在检查当前帧…");
         try
         {
             var result=await Task.Run(()=>IasGearHeat.Measure(character,shown,work.Token),work.Token);
             if(work.IsCancellationRequested) return;
-            ContactLabel.Text=result.Faces.Count==0?"当前帧未检测到相交面":
-                $"{result.Faces.Count} 个相交面 · "+string.Join(" / ",result.Contacts);
+            ContactLabel.Text=result.Faces.Count==0?L.T("当前帧未检测到相交面"):
+                L.F($"{result.Faces.Count} 个相交面 · ")+string.Join(" / ",result.Contacts);
             if(result.Faces.Count==0) return;
             var mesh=new MeshGeometry3D();
             foreach(var t in result.Faces)
@@ -322,21 +323,21 @@ public partial class IasEquipmentWindow : Window
             highlights.Children.Add(new GeometryModel3D(mesh,red){BackMaterial=red});
         }
         catch(OperationCanceledException) when(work.IsCancellationRequested) { }
-        catch(Exception ex) { if(!work.IsCancellationRequested) ContactLabel.Text=ex.Message; }
+        catch(Exception ex) { if(!work.IsCancellationRequested) ContactLabel.Text=L.Message(ex); }
         finally { if(heatWork==work) heatWork=null; }
     }
 
     private async void FitAll(object sender,RoutedEventArgs e)
     {
         Stop();
-        await Busy("准备逐件适配…",async ct=>
+        await Busy(L.T("准备逐件适配…"),async ct=>
         {
-            var progress=new Progress<string>(s=>{if(working) Note.Text=s;});
+            var progress=new Progress<string>(s=>{if(working) Note.Text=L.Message(s);});
             var fixedItems=pinned.Values.Select(v=>new GearInstance(v.Item,v.Model,session.Placement(v.Item))).ToArray();
             var result=await Task.Run(()=>session.FitCatalogAsync(progress,ct,pinned:fixedItems),ct);
             ClearSteps();
             Sync();
-            Note.Text=result.ToString()+Environment.NewLine+string.Join("；",result.Notes);
+            Note.Text=L.Message(result.ToString())+Environment.NewLine+string.Join(L.T("；"),result.Notes.Select(L.Message));
         });
     }
 
@@ -353,32 +354,32 @@ public partial class IasEquipmentWindow : Window
             future.Clear();
             StepState();
             Sync();
-            Note.Text="主武器已按预览固定。返回模型编辑器后保存生效。";
+            Note.Text=L.T("主武器已按预览固定。返回模型编辑器后保存生效。");
         }
-        catch (InvalidDataException ex) { Note.Text=ex.Message; }
+        catch (InvalidDataException ex) { Note.Text=L.Message(ex); }
     }
 
     private void TogglePlay(object sender,RoutedEventArgs e)
     {
-        if (Motion==IasGearMotion.Bind) { Note.Text="请先选择播放动作。"; return; }
+        if (Motion==IasGearMotion.Bind) { Note.Text=L.T("请先选择播放动作。"); return; }
         if (timer.IsEnabled) { Stop(); return; }
         startPhase=Phase.Value;
         clock.Restart();
         timer.Start();
         Aim();
-        Play.Content="暂停";
+        Play.Content=L.T("暂停");
     }
 
-    private void Stop() { timer.Stop(); clock.Stop(); Play.Content="播放"; Aim(); }
+    private void Stop() { timer.Stop(); clock.Stop(); Play.Content=L.T("播放"); Aim(); }
     private void Reset(object sender,RoutedEventArgs e) { if (Selected is { } item) { Remember(item); session.Reset(item,Single.IsChecked==true); } Sync(); }
     private void Undo(object sender,RoutedEventArgs e) { if (Selected is { } item) { Remember(item); session.UndoSlot(item); } Sync(); }
     private void Finish(object sender,RoutedEventArgs e) => Close();
     private void Fit(object sender,RoutedEventArgs e) => _=Check(true);
     private void Measure(object sender,RoutedEventArgs e) => _=Check(false);
-    private Task Check(bool fit) => Busy("正在计算间隙…",async ct=>
+    private Task Check(bool fit) => Busy(L.T("正在计算间隙…"),async ct=>
     {
         Stop();
-        if (Selected is not { } item || gear==null) throw new InvalidOperationException("请先加载装备。");
+        if (Selected is not { } item || gear==null) throw new InvalidOperationException(L.T("请先加载装备。"));
         bool dynamic=Dynamic.IsChecked==true, hair=Hair.IsChecked==true;
         if(fit && (dynamic || item.Slot=="sling" || pinned.Count>0))
         {
@@ -390,41 +391,40 @@ public partial class IasEquipmentWindow : Window
             {
                 Heat.IsChecked=true;
                 Draw();
-                Note.Text="未找到通过动作检测的位置，已保留原设置。可手动微调或取消固定其他装备。";
+                Note.Text=L.T("未找到通过动作检测的位置，已保留原设置。可手动微调或取消固定其他装备。");
                 return;
             }
             Remember(item);
             if(item.Slot=="sling") Single.IsChecked=true;
             session.Place(item,found,Single.IsChecked==true);
             Sync();
-            Note.Text="当前装备已通过多姿势三角面检测。请回放检查贴合度。";
+            Note.Text=L.T("当前装备已通过多姿势三角面检测。请回放检查贴合度。");
             return;
         }
         var result=await Task.Run(()=>session.FitAsync(item,gear,placement,fit,dynamic,hair,ct),ct);
         ct.ThrowIfCancellationRequested();
         if(!fit && item.Slot=="sling")
         {
-            Note.Text=$"{result.Poses} 个姿势 · 枪身与躯干最近采样点间距最大约 {(result.Limited?"≥":"")}{result.Gap*1000:F0} mm"+
-                $"。全模型相交 {result.ContactCells} 个姿势。头发和装饰只参与碰撞检查。";
+            Note.Text=L.F($"{result.Poses} 个姿势 · 枪身与躯干最近采样点间距最大约 {(result.Limited?"≥":"")}{result.Gap*1000:F0} mm。全模型相交 {result.ContactCells} 个姿势。头发和装饰只参与碰撞检查。");
             return;
         }
         if (fit) { Remember(item); session.Place(item,result.Transform,Single.IsChecked==true); Sync(); }
-        string hint=result.Gap<0?"可能穿插":result.Gap>.04?"可能悬空":"间隙";
-        Note.Text=$"{result.Poses} 个姿势 · {result.Samples} 处采样 · {hint} {Math.Abs(result.Gap)*1000:F0} mm"+
-            (result.Limited?"，已限制位移，请手动复查。":"")+
-            (result.ContactCells>0?$" 有 {result.ContactCells} 个姿势检测到三角面相交。":"");
+        string hint=result.Gap<0?L.T("可能穿插"):result.Gap>.04?L.T("可能悬空"):L.T("间隙");
+        Note.Text=L.F($"{result.Poses} 个姿势 · {result.Samples} 处采样 · {hint} {Math.Abs(result.Gap)*1000:F0} mm")+
+            (result.Limited?L.T("，已限制位移，请手动复查。"):"")+
+            (result.ContactCells>0?L.F($" 有 {result.ContactCells} 个姿势检测到三角面相交。"):"");
     });
 
     private async void Fill(object sender,RoutedEventArgs e)
     {
         Stop();
-        await Busy("正在逐件拟合，保留已有挂点…",async ct=>
+        await Busy(L.T("正在逐件拟合，保留已有挂点…"),async ct=>
         {
             var notes=await Task.Run(()=>session.FillMissingAsync(ct),ct);
             ClearSteps();
             ct.ThrowIfCancellationRequested();
             Sync();
-            Note.Text=$"待保存 {session.Changes.Count} 个挂点。"+string.Join("；",notes);
+            Note.Text=L.F($"待保存 {session.Changes.Count} 个挂点。")+string.Join(L.T("；"),notes);
         });
     }
 }

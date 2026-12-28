@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -114,7 +115,7 @@ public sealed class EquipmentGizmo : FrameworkElement
                 dc.DrawGeometry(null,outline,path);
                 dc.DrawGeometry(null,pen,path);
                 if(active && Readout==null)
-                    Label(Pivot+new Vector(0,-120),axis==Plane?"视角旋转":"XYZ"[axis]+" 轴旋转",brush);
+                    Label(Pivot+new Vector(0,-120),axis==Plane?L.T("视角旋转"):"XYZ"[axis]+L.T(" 轴旋转"),brush);
             }
             else
             {

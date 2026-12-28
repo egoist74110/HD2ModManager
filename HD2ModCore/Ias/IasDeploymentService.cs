@@ -3,6 +3,7 @@ using System.Text.Json;
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -34,8 +35,8 @@ public sealed record IasRoleConflict(string[] Names, string[] Equipment)
 {
 	public string Occupants => string.Join("、", Names.Select(name => $"『{name}』"));
 	public string EquipmentText => string.Join("、", Equipment);
-	public string Hint => $"和{Occupants}占同一件护甲（{EquipmentText}）";
-	public string SwapMessage(string role) => $"已启用『{role}』，并停用了{Occupants}（它们占同一件护甲：{EquipmentText}）。";
+	public string Hint => L.F($"和{Occupants}占同一件护甲（{EquipmentText}）");
+	public string SwapMessage(string role) => L.F($"已启用『{role}』，并停用了{Occupants}（它们占同一件护甲：{EquipmentText}）。");
 }
 
 public sealed partial class IasDeploymentService
@@ -273,7 +274,7 @@ public sealed partial class IasDeploymentService
 			next = SetEntries(next, profile, enabled ? retained.Concat(role.ModIds.Select(key => new ModNodeId(key))) : retained);
 		}
 		var conflict = await DescribeConflictsAsync(displaced, token).ConfigureAwait(false);
-		var message = conflict?.SwapMessage(role.Name) ?? (enabled ? $"已启用『{role.Name}』。" : $"已停用『{role.Name}』。");
+		var message = conflict?.SwapMessage(role.Name) ?? (enabled ? L.F($"已启用『{role.Name}』。") : L.F($"已停用『{role.Name}』。"));
 		return (next, inProfile, message);
 	}, token);
 
@@ -513,7 +514,7 @@ public sealed partial class IasDeploymentService
 				}
 				else if (latest.Length != 0 && (previous is null || enabled))
 				{
-					retargetHint = previous is null ? "可换的护甲已被占用" : "当前目标护甲已被占用，已退回原护甲";
+					retargetHint = previous is null ? L.T("可换的护甲已被占用") : L.T("当前目标护甲已被占用，已退回原护甲");
 					selected = retarget with { Derived = null, Armor = retarget.Armor is { } armor
 						? armor with { CurrentArchive = armor.OriginalArchive, CurrentName = armor.OriginalName } : null, Change = null };
 				}
@@ -819,9 +820,9 @@ public sealed partial class IasDeploymentService
 		}
 		catch (Microsoft.Data.Sqlite.SqliteException) { /* 索引不可用时保留 Archive。 */ }
 		var equipment = name is null ? archive : $"{name} / {archive}";
-		var roles = owners.Length == 0 ? "启用的角色占用同一装备" :
-			$"与已启用角色{string.Join("、", owners.Select(owner => $"『{owner}』"))}占用同一装备";
-		return $"{roles}（{equipment}），请先停用其中一个。";
+		var roles = owners.Length == 0 ? L.T("启用的角色占用同一装备") :
+			L.F($"与已启用角色{string.Join(L.T("、"), owners.Select(owner => L.F($"『{owner}』")))}占用同一装备");
+		return L.F($"{roles}（{equipment}），请先停用其中一个。");
 	}
 
 	internal static string? OfficialConflictArchive(string message)

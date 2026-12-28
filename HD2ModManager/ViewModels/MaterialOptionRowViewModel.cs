@@ -1,6 +1,7 @@
 using System;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Controls.Lists;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -46,7 +47,7 @@ public sealed class MaterialOptionRowViewModel : BaseViewModel,
     public string ListKey => view.PatchFileName;
 
     /// <summary>显示名：用户改过就用它，否则退回"材质 N"。</summary>
-    public string Name => string.IsNullOrWhiteSpace(view.Name) ? $"材质 {view.PatchIndex}" : view.Name!;
+    public string Name => string.IsNullOrWhiteSpace(view.Name) ? L.F($"材质 {view.PatchIndex}") : view.Name!;
 
     /// <summary>备注。搜索也会查它。</summary>
     public string? Notes => view.Notes;
@@ -80,11 +81,11 @@ public sealed class MaterialOptionRowViewModel : BaseViewModel,
     public ModListRowPresentation RowPresentation => new(
         // 基底 = 材质预设的基底（装全部槽位，其余变体只装自己换掉的槽）。
         // 内置 = 模型自带的那一份，不是折并进来的材质包。
-        TypeLabel: IsRequired ? "基底" : IsBuiltIn ? "内置" : "材质",
+        TypeLabel: IsRequired ? L.T("基底") : IsBuiltIn ? L.T("内置") : L.T("材质"),
         TypeTone: ModListRowTone.Muted,
-        ActivationLabel: IsRequired ? "必装" : enabled ? "已启用" : "未启用",
+        ActivationLabel: IsRequired ? L.T("必装") : enabled ? L.T("已启用") : L.T("未启用", "material"),
         ActivationTone: enabled ? ModListRowTone.Success : ModListRowTone.Muted,
-        OrderLabel: $"顺序 {view.Order + 1}",
+        OrderLabel: L.F($"顺序 {view.Order + 1}"),
         Summary: string.IsNullOrWhiteSpace(view.Notes) ? null : view.Notes);
 
     private bool IsBuiltIn

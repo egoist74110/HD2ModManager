@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -33,8 +34,8 @@ public sealed class IasAppearanceSettings
         var matches = new[] { Path.Combine(root, FileName), Path.Combine(root, "bin", FileName) }
             .Where(File.Exists).ToArray();
         if (matches.Length != 1) throw new InvalidDataException(matches.Length == 0
-            ? "未找到 IAS 设置。请在游戏中打开 F4 面板并保存一次设置，再退出游戏。"
-            : "游戏根目录和 bin 都有 IAS 设置，无法确认生效文件。请在游戏内修改。");
+            ? L.T("未找到 IAS 设置。请在游戏中打开 F4 面板并保存一次设置，再退出游戏。")
+            : L.T("游戏根目录和 bin 都有 IAS 设置，无法确认生效文件。请在游戏内修改。"));
         var file = matches[0];
         IasPanelSkins.EnsureLocalPath(file);
         if (File.Exists(file + ".bak") || File.Exists(file + ".new"))

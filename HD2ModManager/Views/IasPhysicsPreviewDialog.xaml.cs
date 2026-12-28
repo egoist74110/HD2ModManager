@@ -9,6 +9,7 @@ using System.Windows.Threading;
 using HD2ModCore.Ias;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -48,7 +49,7 @@ public partial class IasPhysicsPreviewDialog : Window
         this.id = id;
         Themes.IasTools.Apply(this);
         InitializeComponent();
-        PartSearch.Attach(Parts, "搜索分件名称或 ID");
+        PartSearch.Attach(Parts, L.T("搜索分件名称或 ID"));
         if (Application.Current?.MainWindow is { IsLoaded: true } owner && owner != this) Owner = owner;
         Role.Text = name;
         Motion.SelectedIndex = 1;
@@ -71,18 +72,18 @@ public partial class IasPhysicsPreviewDialog : Window
         Parts.IsEnabled = false;
         Parts.ItemsSource = null;
         Activity.Visibility = MessageBox.Visibility = Visibility.Visible;
-        Message.Text = "正在读取角色和物理备份…";
+        Message.Text = L.T("正在读取角色和物理备份…");
         SetActions(false);
         try
         {
             var parts = await service.ReadPartsAsync(id, token);
             if (token.IsCancellationRequested) return;
-            if (parts.Count == 0) throw new InvalidDataException("默认外观没有可供预览的分件。");
+            if (parts.Count == 0) throw new InvalidDataException(L.T("默认外观没有可供预览的分件。"));
             Parts.ItemsSource = parts;
             Parts.IsEnabled = true;
             Parts.SelectedIndex = 0;
         }
-        catch (Exception ex) when (!token.IsCancellationRequested) { Message.Text = ex.Message; Activity.Visibility = Visibility.Collapsed; }
+        catch (Exception ex) when (!token.IsCancellationRequested) { Message.Text = L.Message(ex); Activity.Visibility = Visibility.Collapsed; }
         catch (Exception) when (token.IsCancellationRequested) { }
     }
 
@@ -123,12 +124,12 @@ public partial class IasPhysicsPreviewDialog : Window
         Stop();
         string action = edit switch
         {
-            IasPhysicsEdit.Apply => "应用这组物理参数并备份当前配置",
-            IasPhysicsEdit.Undo => "撤销上一次应用",
-            _ => "恢复本次重构或首次优化前的物理配置"
+            IasPhysicsEdit.Apply => L.T("应用这组物理参数并备份当前配置"),
+            IasPhysicsEdit.Undo => L.T("撤销上一次应用"),
+            _ => L.T("恢复本次重构或首次优化前的物理配置")
         };
-        if (AppDialog.Show(this, $"为『{Role.Text}』{action}？\n已启用的角色会重新部署。保留原骨架、蒙皮和启停状态。",
-            "确认角色物理变更", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (AppDialog.Show(this, L.F($"为『{Role.Text}』{action}？\n已启用的角色会重新部署。保留原骨架、蒙皮和启停状态。"),
+            L.T("确认角色物理变更"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         pending = job;
         Parts.IsEnabled = false;
@@ -137,15 +138,15 @@ public partial class IasPhysicsPreviewDialog : Window
         bool refresh = false;
         try
         {
-            var progress = new Progress<IasPageProgress>(p => { if (pending == job) Status.Text = p.Title; });
+            var progress = new Progress<IasPageProgress>(p => { if (pending == job) Status.Text = L.Message(p.Title); });
             var result = await service.ChangePhysicsAsync(id, current, edit, progress, job.Token);
-            Status.Text = result.Message;
-            Status.ToolTip = string.Join("\n", result.Warnings.Prepend(result.Message));
+            Status.Text = L.Message(result.Message);
+            Status.ToolTip = string.Join("\n", result.Warnings.Prepend(result.Message).Select(L.Message));
             refresh = result.Success;
-            if (!refresh) Details.Text = result.Message;
+            if (!refresh) Details.Text = L.Message(result.Message);
         }
-        catch (OperationCanceledException) { Status.Text = "已取消物理变更。"; }
-        catch (Exception ex) { Details.Text = ex.Message; Status.Text = "物理变更失败"; }
+        catch (OperationCanceledException) { Status.Text = L.T("已取消物理变更。"); }
+        catch (Exception ex) { Details.Text = L.Message(ex); Status.Text = L.T("物理变更失败"); }
         finally
         {
             pending = null;
@@ -159,7 +160,7 @@ public partial class IasPhysicsPreviewDialog : Window
     private async void ExportTest(object sender, RoutedEventArgs args)
     {
         if (clip is not { Improved: true } current || pending != null) return;
-        var dialog = new IasFilePicker(this, "另存候选包", [".zip"], saveAs: "IAS-物理候选.zip");
+        var dialog = new IasFilePicker(this, L.T("另存候选包"), [".zip"], saveAs: L.T("IAS-物理候选.zip"));
         if (dialog.ShowDialog() != true) return;
         Stop();
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -167,14 +168,14 @@ public partial class IasPhysicsPreviewDialog : Window
         Parts.IsEnabled = false;
         SetActions(false);
         CancelJob.Visibility = Visibility.Visible;
-        Details.Text = "正在写入副本并回读物理资源…";
+        Details.Text = L.T("正在写入副本并回读物理资源…");
         try
         {
             await service.ExportPhysicsAsync(id, current, dialog.FileName, job.Token);
-            Details.Text = $"已回读候选包 · {dialog.FileName}。原角色未更改。";
+            Details.Text = L.F($"已回读候选包 · {dialog.FileName}。原角色未更改。");
         }
-        catch (OperationCanceledException) { Details.Text = "已取消导出。"; }
-        catch (Exception ex) { Details.Text = ex.Message; }
+        catch (OperationCanceledException) { Details.Text = L.T("已取消导出。"); }
+        catch (Exception ex) { Details.Text = L.Message(ex); }
         finally
         {
             pending = null;
@@ -203,11 +204,11 @@ public partial class IasPhysicsPreviewDialog : Window
         SetActions(false);
         ShowReview.Visibility = Visibility.Collapsed;
         Status.ToolTip = null;
-        Status.Text = optimize ? "正在试算 · 不会改动原件" : "离线试算 · 应用前不会改动原件";
+        Status.Text = optimize ? L.T("正在试算 · 不会改动原件") : L.T("离线试算 · 应用前不会改动原件");
         CancelJob.Visibility = Visibility.Visible;
         Scope.Text = Details.Text = "";
         Activity.Visibility = MessageBox.Visibility = Visibility.Visible;
-        Message.Text = "正在读取蒙皮并计算物理动作…";
+        Message.Text = L.T("正在读取蒙皮并计算物理动作…");
         Metrics.Text = TimeLabel.Text = LeftContact.Text = RightContact.Text = "";
         Timeline.Value = 0;
         try
@@ -215,12 +216,12 @@ public partial class IasPhysicsPreviewDialog : Window
             var client = IasOfficialClient.Find();
             var game = client?.Directory is { } directory ? IasOfficialClient.GamePackage(directory) : null;
             if (client is null || game is null || !File.Exists(game))
-                throw new InvalidOperationException("没有找到本机 IAS 客户端的 Game.zip，无法启动离线测试。");
+                throw new InvalidOperationException(L.T("没有找到本机 IAS 客户端的 Game.zip，无法启动离线测试。"));
             var motion = Motion.SelectedIndex;
             var fill = optimize && Fill.IsChecked == true;
             var gameData = service.PreviewGameData;
             var previousComparison = optimize ? null : comparison;
-            var progress = new Progress<string>(text => { if (pending == work && !ct.IsCancellationRequested) Message.Text = text; });
+            var progress = new Progress<string>(text => { if (pending == work && !ct.IsCancellationRequested) Message.Text = L.Message(text); });
             var result = await Task.Run(() => IasStandardConverter.TestPhysicsAsync(part, motion, game, ct,
                 optimize, fill, gameData, progress, previousComparison), ct);
             ct.ThrowIfCancellationRequested();
@@ -231,41 +232,41 @@ public partial class IasPhysicsPreviewDialog : Window
             else ResetCamera();
             Timeline.Maximum = result.Count - 1;
             timer.Interval = TimeSpan.FromSeconds(result.Interval);
-            LeftLabel.Text = result.HasComparison ? "原版回放" : result.HasWalkReference ? "仅步行动作" : "绑定姿势";
-            RightLabel.Text = result.PreviewOnlyReason != null ? "补链试算 · 只读" : result.Improved ? "候选回放" : "物理回放";
-            Metrics.Text = $"IAS {client.Version}   ·   {result.Chains} 条链   ·   {result.Bones} 个骨槽   ·   {result.Colliders} 个碰撞体";
+            LeftLabel.Text = result.HasComparison ? L.T("原版回放") : result.HasWalkReference ? L.T("仅步行动作") : L.T("绑定姿势");
+            RightLabel.Text = result.PreviewOnlyReason != null ? L.T("补链试算 · 只读") : result.Improved ? L.T("候选回放") : L.T("物理回放");
+            Metrics.Text = L.F($"IAS {client.Version}   ·   {result.Chains} 条链   ·   {result.Bones} 个骨槽   ·   {result.Colliders} 个碰撞体");
             if (result.Actions > 1)
-                Metrics.Text += $"   ·   {result.Actions} 个动作   ·   {result.Rounds} 轮 / {result.Trials} 组试算   ·   {result.Reviewed} 组网格复检";
+                Metrics.Text += L.F($"   ·   {result.Actions} 个动作   ·   {result.Rounds} 轮 / {result.Trials} 组试算   ·   {result.Reviewed} 组网格复检");
             var review = result.Reviews.FirstOrDefault(r => r.Motion == motion);
-            actionDetails = (result.PreviewOnlyReason == null ? "" : result.PreviewOnlyReason + "\n")
-                + result.Assessment() + "\n"
-                + (result.HasComparison ? $"原版  {result.Summary(false)}\n试算  {result.Summary(true)}" : result.Summary(false))
-                + (review != null ? "\n" + review.Describe() : result.OriginalSurface is { } surface ? "\n" + surface.Describe() : "")
-                + (result.Details.Length > 0 ? "\n" + result.Details : "");
+            actionDetails = (result.PreviewOnlyReason == null ? "" : L.Message(result.PreviewOnlyReason) + "\n")
+                + L.Message(result.Assessment()) + "\n"
+                + (result.HasComparison ? L.F($"原版  {L.Message(result.Summary(false))}\n试算  {L.Message(result.Summary(true))}") : L.Message(result.Summary(false)))
+                + (review != null ? "\n" + L.Message(review.Describe()) : result.OriginalSurface is { } surface ? "\n" + L.Message(surface.Describe()) : "")
+                + (result.Details.Length > 0 ? "\n" + L.Message(result.Details) : "");
             ShowReview.Visibility = result.Reviews.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             ExtraPeak.Visibility = result.ExtraStretch == null ? Visibility.Collapsed : Visibility.Visible;
             ExtraPeak.ToolTip = result.ExtraStretch is { } extra
-                ? $"定位第 {extra.Frame} 帧同一条边。右侧比左侧多拉长 {extra.Mm:0.0} mm。相对绑定姿势计算，缩短部分不计入拉伸。"
+                ? L.F($"定位第 {extra.Frame} 帧同一条边。右侧比左侧多拉长 {extra.Mm:0.0} mm。相对绑定姿势计算，缩短部分不计入拉伸。")
                 : null;
             DisplayDetails(false);
             CrossingPeak.ToolTip = result.CrossingFrame is { } peak
-                ? $"暂停在抽查中新增交线最长的第 {peak} 帧，显示红色交线。" : "没有测到新增交线。";
+                ? L.F($"暂停在抽查中新增交线最长的第 {peak} 帧，显示红色交线。") : L.T("没有测到新增交线。");
             StretchPeak.ToolTip = result.StretchFrame is { } edge
-                ? $"暂停在抽查中边长变化最大的第 {edge} 帧并放大该处，双击复位。" : "未测到明显的动态网格形变。";
+                ? L.F($"暂停在抽查中边长变化最大的第 {edge} 帧并放大该处，双击复位。") : L.T("未测到明显的动态网格形变。");
             JumpPeak.ToolTip = result.JumpFrame is { } jump
-                ? $"暂停在{(motion == 3 ? "步行全段" : "1.5 秒后")}{(result.HasWeightedMotion ? "带权" : "全部")}关节变化最大的第 {jump} 帧，显示骨链。" : "未测到关节跳变。";
+                ? L.F($"暂停在{(motion == 3 ? L.T("步行全段") : L.T("1.5 秒后"))}{(result.HasWeightedMotion ? L.T("带权") : L.T("全部"))}关节变化最大的第 {jump} 帧，显示骨链。") : L.T("未测到关节跳变。");
             SkinPeak.ToolTip = result.SkinStep is { Mm: >= .05 } step
-                ? $"每 1/15 秒比较各链驱动的表面。定位第 {step.Frame-2}–{step.Frame} 帧，黄线标记峰值区域内位移最大的同一顶点，实心点为终点。"
-                : "未测到明显的蒙皮跳变。";
-            Scope.Text = (part.LayoutIssue ?? (part.IsOutfit ? part.Label + "，分件同步离线求解。" : "单件测试。"))
-                + (motion == 3 ? "步行关节已扣除主动动作，蒙皮包含主动动作。" : "关节跳变从 1.5 秒起算，蒙皮跳变覆盖全段。")
-                + " 交线包含背面及透明区域，长度不代表穿入深度。";
+                ? L.F($"每 1/15 秒比较各链驱动的表面。定位第 {step.Frame-2}–{step.Frame} 帧，黄线标记峰值区域内位移最大的同一顶点，实心点为终点。")
+                : L.T("未测到明显的蒙皮跳变。");
+            Scope.Text = (part.LayoutIssue is { } issue ? L.Message(issue) : (part.IsOutfit ? L.Message(part.Label) + L.T("，分件同步离线求解。") : L.T("单件测试。")))
+                + (motion == 3 ? L.T("步行关节已扣除主动动作，蒙皮包含主动动作。") : L.T("关节跳变从 1.5 秒起算，蒙皮跳变覆盖全段。"))
+                + L.T(" 交线包含背面及透明区域，长度不代表穿入深度。");
             if (result.PreviewOnlyReason != null)
-                Status.Text = "补链未通过复检 · 仅供对照，保留原版";
+                Status.Text = L.T("补链未通过复检 · 仅供对照，保留原版");
             else if (result.Improved)
-                Status.Text = result.CanApply ? "候选已通过全身复检 · 切换动作可继续对照"
-                    : part.IsOutfit ? "未核验步行 · 可另存，暂不能应用" : "单件试算 · 请选择完整角色复检后再应用";
-            else if (attemptedComparison) Status.Text = "保留原版 · 未找到通过检查的候选";
+                Status.Text = result.CanApply ? L.T("候选已通过全身复检 · 切换动作可继续对照")
+                    : part.IsOutfit ? L.T("未核验步行 · 可另存，暂不能应用") : L.T("单件试算 · 请选择完整角色复检后再应用");
+            else if (attemptedComparison) Status.Text = L.T("保留原版 · 未找到通过检查的候选");
             MessageBox.Visibility = Visibility.Collapsed;
             if (textureSubject != part) LoadTextures(part,result.Model,gameData);
             DrawFrame();
@@ -275,8 +276,8 @@ public partial class IasPhysicsPreviewDialog : Window
         {
             if (pending == work)
             {
-                Status.Text = ct.IsCancellationRequested ? "已取消 · 原件保持不变" : "本次测试未完成";
-                Message.Text = ct.IsCancellationRequested ? "已取消测试，可重新测试或切换动作。" : ex.Message;
+                Status.Text = ct.IsCancellationRequested ? L.T("已取消 · 原件保持不变") : L.T("本次测试未完成");
+                Message.Text = ct.IsCancellationRequested ? L.T("已取消测试，可重新测试或切换动作。") : L.Message(ex);
             }
         }
         finally
@@ -301,9 +302,9 @@ public partial class IasPhysicsPreviewDialog : Window
     private void DisplayDetails(bool checks)
     {
         viewingChecks = checks;
-        ShowReview.Content = checks ? "当前动作" : "各动作对照";
+        ShowReview.Content = checks ? L.T("当前动作") : L.T("各动作对照");
         Details.Text = checks && clip != null
-            ? string.Join("\n", clip.Reviews.Select(r => r.Describe())) : actionDetails;
+            ? string.Join("\n", clip.Reviews.Select(r => L.Message(r.Describe()))) : actionDetails;
         DetailScroll.ScrollToHome();
     }
 
@@ -360,7 +361,7 @@ public partial class IasPhysicsPreviewDialog : Window
         textureJob?.Cancel();
         textureSubject = null;
         textures = null;
-        ShowTextures.Content = "底色贴图";
+        ShowTextures.Content = L.T("底色贴图");
     }
 
     private async void LoadTextures(IasPreviewPart part, IasFitModel model, string? gameData)
@@ -368,8 +369,8 @@ public partial class IasPhysicsPreviewDialog : Window
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         textureJob = job;
         textureSubject = part;
-        ShowTextures.ToolTip = "两侧使用相同的底色贴图。显示物理权重时临时隐藏底色。";
-        ShowTextures.Content = "底色贴图（读取中）";
+        ShowTextures.ToolTip = L.T("两侧使用相同的底色贴图。显示物理权重时临时隐藏底色。");
+        ShowTextures.Content = L.T("底色贴图（读取中）");
         var ct = job.Token;
         try
         {
@@ -386,15 +387,15 @@ public partial class IasPhysicsPreviewDialog : Window
             },ct);
             if (ct.IsCancellationRequested || textureJob != job) return;
             textures = loaded.Materials.Count == 0 ? null : loaded;
-            ShowTextures.Content = textures == null ? "底色贴图（无可用贴图）" : $"底色贴图（{loaded.Materials.Count} 组）";
+            ShowTextures.Content = textures == null ? L.T("底色贴图（无可用贴图）") : L.F($"底色贴图（{loaded.Materials.Count} 组）");
             displayRevision++;
             DrawFrame();
         }
         catch (Exception ex)
         {
             if (ct.IsCancellationRequested || textureJob != job) return;
-            ShowTextures.Content = "底色贴图（读取失败）";
-            ShowTextures.ToolTip = ex.Message;
+            ShowTextures.Content = L.T("底色贴图（读取失败）");
+            ShowTextures.ToolTip = L.Message(ex);
             textureSubject = null;
         }
         finally { if (textureJob == job) textureJob = null; }
@@ -437,8 +438,8 @@ public partial class IasPhysicsPreviewDialog : Window
         if ((frame.HasValue && sender != ExtraPeak) || ShowStretch.IsChecked != true) extraMarker = null;
         if (sender == ShowSeams && ShowSeams.IsChecked == true) ShowContacts.IsChecked = true;
         if (ShowContacts.IsChecked != true) ShowSeams.IsChecked = false;
-        Legend.Text = ShowWeights.IsChecked == true ? "深蓝 0%  ·  青色 50%  ·  黄色 100%" :
-            ShowContacts.IsChecked == true ? "红色为新增交线，橙色为已有接缝" : "";
+        Legend.Text = ShowWeights.IsChecked == true ? L.T("深蓝 0%  ·  青色 50%  ·  黄色 100%") :
+            ShowContacts.IsChecked == true ? L.T("红色为新增交线，橙色为已有接缝") : "";
         displayRevision++;
         if (frame.HasValue && (int)Timeline.Value != frame) Timeline.Value = frame.Value;
         else DrawFrame();
@@ -484,9 +485,9 @@ public partial class IasPhysicsPreviewDialog : Window
         string ContactLabel(IasContactFrame? frame, IasMeshEdge? edge)
         {
             if (frame == null) return "";
-            string label = !contacts ? "" : frame.Complete ? $"新增交线 {frame.NewMm:0.0} mm" : "交线检查未完成";
+            string label = !contacts ? "" : frame.Complete ? L.F($"新增交线 {frame.NewMm:0.0} mm") : L.T("交线检查未完成");
             if (edge != null)
-                label += (label == "" ? "" : "  ·  ") + $"边长 {edge.ChangeMm:+0.0;-0.0;0.0} mm";
+                label += (label == "" ? "" : "  ·  ") + L.F($"边长 {edge.ChangeMm:+0.0;-0.0;0.0} mm");
             return label;
         }
         try
@@ -551,7 +552,7 @@ public partial class IasPhysicsPreviewDialog : Window
             {
                 Stop();
                 MessageBox.Visibility = Visibility.Visible;
-                Message.Text = ex.Message;
+                Message.Text = L.Message(ex);
                 clip = null;
                 SetActions(true);
             }
@@ -583,11 +584,11 @@ public partial class IasPhysicsPreviewDialog : Window
         if (Timeline.Value >= Timeline.Maximum) Timeline.Value = 0;
         startFrame = Timeline.Value;
         clock.Restart();
-        Play.Content = "暂停";
+        Play.Content = L.T("暂停");
         timer.Start();
     }
 
-    private void Stop() { timer.Stop(); Play.Content = "播放"; }
+    private void Stop() { timer.Stop(); Play.Content = L.T("播放"); }
     private void Toggle(object sender, RoutedEventArgs args) { if (timer.IsEnabled) Stop(); else Start(); }
     private void Pause(object sender, MouseButtonEventArgs args) => Stop();
     private void PreviousFrame(object sender, RoutedEventArgs args) { Stop(); Timeline.Value = Math.Max(0, Timeline.Value-1); }

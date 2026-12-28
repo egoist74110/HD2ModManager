@@ -3,6 +3,7 @@ using System.Text.Json;
 using HD2ModAdaptation.PatchReconstruction.Lua;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Ias;
 
@@ -13,6 +14,18 @@ public sealed partial class IasDeploymentService
 	public const string OrdinaryOrigin = "普通 Mod 补丁";
 	public const string ReadyOrigin = "IAS 2.0 成品";
 	public const string LibraryExportOrigin = "IAS 角色库导出";
+
+	// 来源名会存盘并参与判断，只在显示时翻译。
+	public static string OriginText(string origin) => origin switch
+	{
+		"IAS 原包" => L.T("IAS 原包"),
+		"IAS 成品" => L.T("IAS 成品"),
+		"普通 Mod" => L.T("普通 Mod"),
+		"求生 VPK" => L.T("求生 VPK"),
+		"GMod 散装" => L.T("GMod 散装"),
+		"源模型目录" => L.T("源模型目录"),
+		_ => origin
+	};
 
 	public IasRolePresentation DescribeOfficialRole(LibrarySnapshot snapshot, IasOfficialRole role,
 		bool duplicateName, CancellationToken token)

@@ -1,7 +1,12 @@
+using HD2ModCore.Localization;
+
 namespace HD2ModManager.Services.Ias;
 
 public sealed record IasConfirmation(string Title, string Message, string ConfirmLabel, string? CheckBoxLabel = null,
-    string CancelLabel = "取消");
+    string CancelLabel = "")
+{
+    public string CancelLabel { get; init; } = CancelLabel.Length == 0 ? L.T("取消") : CancelLabel;
+}
 
 public interface IIasPageDialogs
 {

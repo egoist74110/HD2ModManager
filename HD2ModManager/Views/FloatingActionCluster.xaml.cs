@@ -11,6 +11,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views
 {
@@ -52,7 +53,7 @@ namespace HD2ModManager.Views
         public static readonly DependencyProperty IsExpandedProperty = DependencyProperty.Register(
             nameof(IsExpanded), typeof(bool), typeof(FloatingActionCluster), new PropertyMetadata(false, OnIsExpandedChanged));
         public static readonly DependencyProperty MainToolTipProperty = DependencyProperty.Register(
-            nameof(MainToolTip), typeof(object), typeof(FloatingActionCluster), new PropertyMetadata("操作"));
+            nameof(MainToolTip), typeof(object), typeof(FloatingActionCluster), new PropertyMetadata(L.T("操作")));
         public static readonly DependencyProperty ButtonDiameterProperty = DependencyProperty.Register(
             nameof(ButtonDiameter), typeof(double), typeof(FloatingActionCluster), new PropertyMetadata(48d, OnShapePropertyChanged));
         public static readonly DependencyProperty ActionSpacingProperty = DependencyProperty.Register(

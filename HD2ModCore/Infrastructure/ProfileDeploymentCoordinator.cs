@@ -1,5 +1,6 @@
 using HD2ModCore.Application;
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure;
 
@@ -72,7 +73,7 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 			if (_deactivationRequested)
 			{
 				_deploymentRequestedDuringDeactivation = true;
-				throw new InvalidOperationException("正在停用活动配置，无法立即部署。");
+				throw new InvalidOperationException(L.T("正在停用活动配置，无法立即部署。"));
 			}
 			_requestedRevision++;
 			CancelStabilityWindowLocked();
@@ -102,15 +103,15 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 		await _lane.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{
-			SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Deactivating, null, 0, null, null, "正在清理 Data 中的 Patch。", null));
+			SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Deactivating, null, 0, null, null, L.T("正在清理 Data 中的 Patch。"), null));
 			var gameData = _gameDataDirectoryProvider();
 			if (string.IsNullOrWhiteSpace(gameData))
 			{
-				SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, null, 0, null, null, "未设置游戏数据目录。", null));
+				SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, null, 0, null, null, L.T("未设置游戏数据目录。"), null));
 				return;
 			}
 			var result = await _applyExecutor.DeactivateAsync(gameData, CancellationToken.None).ConfigureAwait(false);
-			SetStatus(new ProfileDeploymentStatus(result.Success ? ProfileDeploymentStage.Completed : ProfileDeploymentStage.Failed, null, 0, null, null, result.Success ? "已停用活动配置并清理 Patch。" : "停用活动配置失败。", result));
+			SetStatus(new ProfileDeploymentStatus(result.Success ? ProfileDeploymentStage.Completed : ProfileDeploymentStage.Failed, null, 0, null, null, result.Success ? L.T("已停用活动配置并清理 Patch。") : L.T("停用活动配置失败。"), result));
 		}
 		finally
 		{
@@ -170,7 +171,7 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 				if (string.IsNullOrWhiteSpace(gameData))
 				{
 					lock (_sync) _handledRevision = targetRevision;
-					SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, "未设置游戏数据目录。", null));
+					SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, L.T("未设置游戏数据目录。"), null));
 					continue;
 				}
 
@@ -183,7 +184,7 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 					SetStatus(ProfileDeploymentStatus.Idle);
 					continue;
 				}
-				SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Deploying, profile.Id, targetRevision, null, null, "正在部署最新活动配置。", null));
+				SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Deploying, profile.Id, targetRevision, null, null, L.T("正在部署最新活动配置。"), null));
 				ApplyResult result;
 				try
 				{
@@ -193,12 +194,12 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 				{
 					var issue = new CoreIssue(CoreIssueSeverity.Error, "DeploymentUnhandledException", exception.Message, ExceptionMessage: exception.ToString());
 					var failure = new ApplyResult(false, Array.Empty<ApplyOperationResult>(), null, [issue]);
-					SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, FormatFailureMessage("活动配置部署发生未处理异常", failure), failure));
+					SetStatus(new ProfileDeploymentStatus(ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, FormatFailureMessage(L.T("活动配置部署发生未处理异常"), failure), failure));
 					lock (_sync) _handledRevision = targetRevision;
 					continue;
 				}
 				lock (_sync) _handledRevision = targetRevision;
-				SetStatus(new ProfileDeploymentStatus(result.Success ? ProfileDeploymentStage.Completed : ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, result.Success ? "活动配置已部署。" : FormatFailureMessage("活动配置部署失败", result), result));
+				SetStatus(new ProfileDeploymentStatus(result.Success ? ProfileDeploymentStage.Completed : ProfileDeploymentStage.Failed, profile.Id, targetRevision, null, null, result.Success ? L.T("活动配置已部署。") : FormatFailureMessage(L.T("活动配置部署失败"), result), result));
 			}
 		}
 		finally
@@ -277,7 +278,7 @@ public sealed class ProfileDeploymentCoordinator : IProfileDeploymentCoordinator
 			_requestedRevision,
 			_bufferStartedUtc,
 			_bufferEndsUtc,
-			"正在等待配置变更稳定。",
+			L.T("正在等待配置变更稳定。"),
 			null);
 	}
 

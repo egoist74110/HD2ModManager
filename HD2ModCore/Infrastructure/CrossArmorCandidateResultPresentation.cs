@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 // Purpose: Maps committed candidate results to a UI-neutral state without treating post-commit warnings as cancellation or failure.
 namespace HD2ModCore.Infrastructure;
@@ -11,7 +12,7 @@ public static class CrossArmorCandidateResultPresenter
 	{
 		ArgumentNullException.ThrowIfNull(result);
 		if (!result.IsSuccessful)
-			return new(true, false, "生成失败");
-		return new(false, result.HasWarnings, result.HasWarnings ? "候选已提交，但报告不完整/有告警" : "候选生成完成");
+			return new(true, false, L.T("生成失败"));
+		return new(false, result.HasWarnings, result.HasWarnings ? L.T("候选已提交，但报告不完整/有告警") : L.T("候选生成完成"));
 	}
 }

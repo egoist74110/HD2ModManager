@@ -114,7 +114,7 @@ public sealed class ProfileMaterialDiagnosticsService : IProfileMaterialDiagnost
 		foreach (var unitKey in unitsWithMaterialBindings.Where(unit => !unitsWithAvailableMaterial.Contains(unit)))
 		{
 			var provider = winners[unitKey];
-			diagnostics.Add(new ProfileMaterialDiagnostic(provider.NodeId, unitKey, ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", $"有效 Unit 0x{unitKey.FileId:x16} 的所有材质均无法由当前 Profile 或 Game Data 提供。", unitKey));
+			diagnostics.Add(new ProfileMaterialDiagnostic(provider.NodeId, unitKey, ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", $"有效 Unit 0x{unitKey.FileId:x16} 的所有材质均无法由当前 Profile 或 Game Data 提供。", unitKey) { AllMaterialsMissing = true });
 		}
 
 		foreach (var (asset, provider) in winners.Where(pair => pair.Key.TypeId == MaterialTypeId && !reachableMaterials.Contains(pair.Key)))
@@ -153,7 +153,7 @@ public sealed class ProfileMaterialDiagnosticsService : IProfileMaterialDiagnost
 			if (group.Any(reference => IsMaterialAvailable(reference.TargetAssetKey))) continue;
 			var unit = group.Key;
 			var nodeId = winners[unit];
-			diagnostics.Add(new ProfileMaterialDiagnostic(nodeId, unit, ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", $"有效 Unit 0x{unit.FileId:x16} 的所有材质均无法由当前 Profile 或 Game Data 提供。", unit));
+			diagnostics.Add(new ProfileMaterialDiagnostic(nodeId, unit, ProfileMaterialDiagnosticKind.MissingMaterial, "无可用材质", $"有效 Unit 0x{unit.FileId:x16} 的所有材质均无法由当前 Profile 或 Game Data 提供。", unit) { AllMaterialsMissing = true });
 		}
 		return new ProfileMaterialDiagnostics(profile.Id, profile.Revision, DateTimeOffset.UtcNow, diagnostics, mapped.Issues);
 	}

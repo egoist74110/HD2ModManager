@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using HD2ModCore.Ias;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -7,7 +8,7 @@ public sealed class IasArmorPanelViewModel(bool willSwapOccupants = true) : INot
 {
     private IReadOnlyList<IasRetargetChoice> _choices = [];
     private string _query = "";
-    private string? _message = "正在检查两件套与身体护甲…";
+    private string? _message = L.T("正在检查两件套与身体护甲…");
     private IasArmorOption? _selected;
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -50,7 +51,7 @@ public sealed class IasArmorPanelViewModel(bool willSwapOccupants = true) : INot
     public void Show(IasRetargetAnalysis analysis)
     {
         _choices = analysis.Choices;
-        Message = analysis.Reason;
+        Message = L.Message(analysis.Reason);
         Filter();
     }
 
@@ -63,9 +64,9 @@ public sealed class IasArmorPanelViewModel(bool willSwapOccupants = true) : INot
             .Select(choice => new IasArmorOption(choice, option => Selected = option, willSwapOccupants)).ToArray();
         Groups =
         [
-            new("空闲，能换", options.Where(row => row.CanSelect && !row.Occupied).ToArray()),
-            new("被占用", options.Where(row => row.CanSelect && row.Occupied).ToArray()),
-            new("换不了", options.Where(row => !row.CanSelect).ToArray())
+            new(L.T("空闲，能换"), options.Where(row => row.CanSelect && !row.Occupied).ToArray()),
+            new(L.T("被占用"), options.Where(row => row.CanSelect && row.Occupied).ToArray()),
+            new(L.T("换不了"), options.Where(row => !row.CanSelect).ToArray()) { IsUnavailable = true }
         ];
         Changed(nameof(Groups));
     }
@@ -75,7 +76,8 @@ public sealed class IasArmorPanelViewModel(bool willSwapOccupants = true) : INot
 
 public sealed record IasArmorGroup(string Name, IReadOnlyList<IasArmorOption> Options)
 {
-    public string Header => $"{Name}（{Options.Count}）";
+    public bool IsUnavailable { get; init; }
+    public string Header => L.F($"{Name}（{Options.Count}）");
 }
 
 public sealed class IasArmorOption
@@ -95,8 +97,8 @@ public sealed class IasArmorOption
     public bool Occupied => Choice.Occupants is { Length: > 0 };
     public string Name => Choice.Name;
     public bool IsOriginal => Choice.Original;
-    public string Detail => Choice.Reason ?? (Occupied
-        ? $"{string.Join("、", Choice.Occupants!.Select(name => $"『{name}』"))}占着" +
-          (_willSwapOccupants ? "，选了会停用它" : "，启用时会停用它")
-        : "没人占用");
+    public string Detail => Choice.Reason is { } reason ? L.Message(reason) : (Occupied
+        ? L.F($"{string.Join(L.T("、"), Choice.Occupants!.Select(name => L.F($"『{name}』")))}占着") +
+          (_willSwapOccupants ? L.T("，选了会停用它") : L.T("，启用时会停用它"))
+        : L.T("没人占用"));
 }

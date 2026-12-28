@@ -4,6 +4,7 @@ using HD2ModCore.Application;
 using HD2ModCore.Domain;
 using HD2ModManager.Models;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -21,7 +22,7 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
     private int _inspectionGeneration;
     private string _sourceQuery = string.Empty;
     private string _outputDirectory = SettingsService.GetResolvedDefaultExportPath();
-    private string _state = "请选择来源 Mod。";
+    private string _state = L.T("请选择来源 Mod。");
     private bool _isInspecting;
     private bool _isGenerating;
     private HelmetToArmorMergeOutputMode _outputMode = HelmetToArmorMergeOutputMode.FirstHelmetOnly;
@@ -36,7 +37,7 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         _notifications = notifications;
         _backgroundTasks = backgroundTasks;
         _initialSourceModId = initialSourceModId ?? string.Empty;
-        Title = "头盔合并到盔甲并输出";
+        Title = L.T("头盔合并到盔甲并输出");
 
         _sourceMods = new ModListItemProjectionController<HelmetMergeSourceModItem>(item => item.SelectionKey);
         ModelSets = new BulkObservableCollection<HelmetMergeModelSetItem>(item => item.SelectionKey);
@@ -92,11 +93,11 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         }
     }
 
-    public string State { get => _state; private set => SetField(ref _state, value); }
+    public string State { get => _state; private set => SetField(ref _state, L.Message(value)); }
     public IReadOnlyList<HelmetMergeOutputModeOption> OutputModes { get; } =
     [
-        new(HelmetToArmorMergeOutputMode.FirstHelmetOnly, "胸甲复用时只附加首个头盔"),
-        new(HelmetToArmorMergeOutputMode.SharedArmorVariants, "胸甲复用时生成额外差分 Patch"),
+        new(HelmetToArmorMergeOutputMode.FirstHelmetOnly, L.T("胸甲复用时只附加首个头盔")),
+        new(HelmetToArmorMergeOutputMode.SharedArmorVariants, L.T("胸甲复用时生成额外差分 Patch")),
     ];
     public HelmetToArmorMergeOutputMode OutputMode
     {
@@ -159,7 +160,7 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         _inspectionCancellation = cancellation;
         var generation = ++_inspectionGeneration;
         IsInspecting = true;
-        State = "正在读取选中 Mod 的 Armor/Helmet 模型集合。";
+        State = L.T("正在读取选中 Mod 的 Armor/Helmet 模型集合。");
         try
         {
             var selected = _allSourceMods.Where(item => item.IsSelected).ToArray();
@@ -186,8 +187,8 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
             if (!ReferenceEquals(_inspectionCancellation, cancellation) || cancellation.IsCancellationRequested || generation != _inspectionGeneration) return;
             ModelSets.ReplaceWith(result, ListTransitionKind.Replace);
             State = result.Count == 0
-                ? "没有找到完整的 Armor/Helmet 模型集合。"
-                : $"已找到 {result.Count} 个模型集合；生成时会按来源 Mod 分别输出 Patch。";
+                ? L.T("没有找到完整的 Armor/Helmet 模型集合。")
+                : L.F($"已找到 {result.Count} 个模型集合；生成时会按来源 Mod 分别输出 Patch。");
             OnPropertyChanged(nameof(SelectedModelSetCount));
             OnPropertyChanged(nameof(CanGenerate));
             GenerateCommand.RaiseCanExecuteChanged();
@@ -195,7 +196,7 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            if (ReferenceEquals(_inspectionCancellation, cancellation)) State = $"读取模型集合失败：{exception.Message}";
+            if (ReferenceEquals(_inspectionCancellation, cancellation)) State = L.F($"读取模型集合失败：{L.Message(exception)}");
         }
         finally
         {
@@ -242,10 +243,10 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         var timestamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
         var task = _backgroundTasks?.Enqueue(
             BackgroundTaskKind.Other,
-            "头盔合并到盔甲并输出",
+            L.T("头盔合并到盔甲并输出"),
             outputRoot,
-            origin: "头盔合并向导",
-            userVisibleReason: "将来源头盔模型追加到胸部 Unit，并生成隐藏头盔的 Patch。",
+            origin: L.T("头盔合并向导"),
+            userVisibleReason: L.T("将来源头盔模型追加到胸部 Unit，并生成隐藏头盔的 Patch。"),
             canCancel: true,
             presentation: BackgroundTaskPresentation.Foreground);
         await using var resourceMonitor = ResourceUsageMonitor.Start(Guid.NewGuid(), "头盔合并到盔甲并输出");
@@ -253,21 +254,21 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
         var outputs = new List<string>();
         try
         {
-            task?.MarkRunning("正在生成");
+            task?.MarkRunning(L.T("正在生成"));
             var groups = selected.GroupBy(item => item.SourceModId, StringComparer.OrdinalIgnoreCase).ToArray();
             var completed = 0;
             foreach (var group in groups)
             {
                 task?.CancellationToken.ThrowIfCancellationRequested();
-                var mod = _library.Get(group.Key) ?? throw new InvalidOperationException("来源 Mod 已不存在。");
+                var mod = _library.Get(group.Key) ?? throw new InvalidOperationException(L.T("来源 Mod 已不存在。"));
                 if (!Guid.TryParse(mod.Guid, out var guid) || !_library.Snapshot.Nodes.TryGetValue(new ModNodeId(guid), out var node))
-                    throw new InvalidOperationException($"无法定位来源 Mod：{mod.Name}");
-                var destination = Path.Combine(outputRoot, $"{SanitizeDirectoryName(mod.Name)}-{timestamp}-头盔合并");
+                    throw new InvalidOperationException(L.F($"无法定位来源 Mod：{mod.Name}"));
+                var destination = Path.Combine(outputRoot, L.F($"{SanitizeDirectoryName(mod.Name)}-{timestamp}-头盔合并"));
                 var progress = task is null ? null : new Progress<HelmetToArmorMergeProgress>(value =>
                 {
                     task.UpdateStage(value.Total > 0
-                        ? $"{mod.Name}：{value.Stage}（{value.Completed}/{value.Total}）"
-                        : $"{mod.Name}：{value.Stage}");
+                        ? L.F($"{mod.Name}：{value.Stage}（{value.Completed}/{value.Total}）")
+                        : L.F($"{mod.Name}：{value.Stage}"));
                     task.UpdateProgress(groups.Length == 0 ? 0 : (completed + value.Fraction) / groups.Length);
                 });
                 var result = await _library.HelmetToArmorMergeService.ExecuteAsync(
@@ -281,25 +282,25 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
                     OutputMode).ConfigureAwait(true);
                 if (!result.IsSuccessful)
                 {
-                    var detail = string.Join("；", result.Issues.Take(4).Select(issue => issue.Message));
-                    throw new InvalidDataException($"{mod.Name}：{detail}");
+                    var detail = string.Join(L.T("；"), result.Issues.Take(4).Select(issue => L.Message(issue.Message)));
+                    throw new InvalidDataException(L.F($"{mod.Name}：{detail}"));
                 }
                 outputs.Add(destination);
                 completed++;
             }
             task?.MarkCompleted();
-            State = $"已完成 {outputs.Count} 个来源 Mod 的输出：{string.Join("；", outputs)}";
-            _notifications?.Show($"头盔合并完成：输出 {outputs.Count} 个 Patch。", NotificationLevel.Info, TimeSpan.FromSeconds(10));
+            State = L.F($"已完成 {outputs.Count} 个来源 Mod 的输出：{string.Join(L.T("；"), outputs)}");
+            _notifications?.Show(L.F($"头盔合并完成：输出 {outputs.Count} 个 Patch。"), NotificationLevel.Info, TimeSpan.FromSeconds(10));
         }
         catch (OperationCanceledException)
         {
             task?.MarkCanceled();
-            State = "头盔合并输出已取消。";
+            State = L.T("头盔合并输出已取消。");
         }
         catch (Exception exception)
         {
             task?.MarkFailed(exception.Message);
-            State = $"头盔合并输出失败：{exception.Message}";
+            State = L.F($"头盔合并输出失败：{L.Message(exception)}");
             _notifications?.Show(State, NotificationLevel.Error, TimeSpan.FromSeconds(12));
         }
         finally
@@ -312,7 +313,7 @@ public sealed class HelmetToArmorMergePlanPageViewModel : FullWorkspacePageViewM
     {
         var invalid = Path.GetInvalidFileNameChars();
         var safe = new string(value.Select(character => invalid.Contains(character) ? '_' : character).ToArray()).Trim();
-        return string.IsNullOrWhiteSpace(safe) ? "未命名Mod" : safe;
+        return string.IsNullOrWhiteSpace(safe) ? L.T("未命名Mod") : safe;
     }
 }
 
@@ -329,9 +330,9 @@ public sealed class HelmetMergeSourceModItem : BaseViewModel, IModListSelectable
         Mod = mod ?? throw new ArgumentNullException(nameof(mod));
         _changed = changed;
         _rowPresentation = new ModListRowPresentation(
-            Mod.IsReShade ? "ReShade" : Mod.IsDecoration ? "装饰" : Mod.IsOption ? "选项" : null,
+            Mod.IsReShade ? "ReShade" : Mod.IsDecoration ? L.T("装饰") : Mod.IsOption ? L.T("选项") : null,
             ModListRowTone.Muted,
-            Summary: "可作为来源");
+            Summary: L.T("可作为来源"));
     }
 
     public ModEntity Mod { get; }
@@ -344,9 +345,9 @@ public sealed class HelmetMergeSourceModItem : BaseViewModel, IModListSelectable
     public string Name => Mod.Name;
     public string? Description => Mod.Description;
     public string? ImagePath => Mod.Image;
-    public string AssetSummaryText => Mod.IsOption ? "选项 Mod · 可作为来源" : "标准 Mod · 可作为来源";
+    public string AssetSummaryText => Mod.IsOption ? L.T("选项 Mod · 可作为来源") : L.T("标准 Mod · 可作为来源");
     public ModListRowPresentation RowPresentation => _rowPresentation;
-    public string UserStatusTitle => Mod.IsOption ? "选项 Mod" : "标准 Mod";
+    public string UserStatusTitle => Mod.IsOption ? L.T("选项 Mod") : L.T("标准 Mod");
     public bool IsModelOutdated => false;
     public bool IsSelected { get => _isSelected; set { if (SetField(ref _isSelected, value)) _changed(); } }
 }
@@ -365,9 +366,9 @@ public sealed class HelmetMergeModelSetItem : BaseViewModel, IModListSelectable
         Candidate = candidate;
         _changed = changed;
         _rowPresentation = new ModListRowPresentation(
-            "完整模型集合",
+            L.T("完整模型集合"),
             ModListRowTone.Accent,
-            Summary: $"Armor {candidate.ArmorParts.Count} 个胸部 Unit；Helmet Any；{candidate.ArmorArchiveId} + {candidate.HelmetArchiveId}");
+            Summary: L.F($"Armor {candidate.ArmorParts.Count} 个胸部 Unit；Helmet Any；{candidate.ArmorArchiveId} + {candidate.HelmetArchiveId}"));
     }
 
     public string SourceModId { get; }
@@ -379,14 +380,14 @@ public sealed class HelmetMergeModelSetItem : BaseViewModel, IModListSelectable
     public bool IsDecoration => false;
     public bool IsSelected { get => _isSelected; set { if (SetField(ref _isSelected, value)) _changed(); } }
     public string Name => Candidate.DisplayName;
-    public string Description => $"来源：{SourceModName}；Patch：{Candidate.SourcePatchFileName}";
+    public string Description => L.F($"来源：{SourceModName}；Patch：{Candidate.SourcePatchFileName}");
     public string? ImagePath => SourceImage;
-    public string AssetSummaryText => $"Armor {Candidate.ArmorParts.Count} 个胸部 Unit；Helmet Any；{Candidate.ArmorArchiveId} + {Candidate.HelmetArchiveId}";
+    public string AssetSummaryText => L.F($"Armor {Candidate.ArmorParts.Count} 个胸部 Unit；Helmet Any；{Candidate.ArmorArchiveId} + {Candidate.HelmetArchiveId}");
     public ModListRowPresentation RowPresentation => _rowPresentation;
-    public string UserStatusTitle => "完整模型集合";
+    public string UserStatusTitle => L.T("完整模型集合");
     public bool IsModelOutdated => false;
-    public string ArmorVariants => string.Join("、", Candidate.ArmorParts.Select(part => part.BodyVariant.ToString()).Distinct());
+    public string ArmorVariants => string.Join(L.T("、"), Candidate.ArmorParts.Select(part => part.BodyVariant.ToString()).Distinct());
     public string HelmetVariant => Candidate.HelmetPart.BodyVariant.ToString();
-    public string ArmorUnitIds => string.Join("、", Candidate.ArmorParts.Select(part => $"0x{part.UnitAssetKey.FileId:x16}"));
+    public string ArmorUnitIds => string.Join(L.T("、"), Candidate.ArmorParts.Select(part => $"0x{part.UnitAssetKey.FileId:x16}"));
     public string HelmetUnitId => $"0x{Candidate.HelmetPart.UnitAssetKey.FileId:x16}";
 }

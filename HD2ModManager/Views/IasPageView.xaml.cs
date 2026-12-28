@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -12,7 +13,7 @@ public partial class IasPageView : UserControl
     private async void ImportOfflineUpdate(object sender, RoutedEventArgs args)
     {
         if (DataContext is not ViewModels.IasPageViewModel { CanUseClientTools: true } page) return;
-        var picker = new IasFilePicker(Window.GetWindow(this), "选择 IAS 官方离线更新包", [".zip"]);
+        var picker = new IasFilePicker(Window.GetWindow(this), L.T("选择 IAS 官方离线更新包"), [".zip"]);
         if (picker.ShowDialog() == true) await page.ImportOfflineUpdateAsync(picker.FileName);
     }
 

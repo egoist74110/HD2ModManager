@@ -15,6 +15,7 @@ using HD2ModCore.Infrastructure.Diagnostics;
 using HD2ModManager.Services;
 using HD2ModManager.Controls.Actions;
 using HD2ModManager.Controls.EmptyState;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels
 {
@@ -46,15 +47,15 @@ namespace HD2ModManager.ViewModels
         private bool _isRepairingOutdatedMods;
         private int? _lastDetectedOutdatedModCount;
         private int _lastUnreadableUnitVersionCount;
-		private string _gameDataHealth = "正在检查";
+		private string _gameDataHealth = L.T("正在检查");
 		private string _gameDataIndexNotice = string.Empty;
-        private DeploymentCapability _deploymentCapability = DeploymentCapability.Unavailable("尚未检测。");
+        private DeploymentCapability _deploymentCapability = DeploymentCapability.Unavailable(L.T("尚未检测。"));
 
-        public string ActiveProfile => _profiles.ActiveKey ?? "未启用";
+        public string ActiveProfile => _profiles.ActiveKey ?? L.T("未启用");
         public int ModCount => _library.All().Count();
         public int ProfileCount => _profiles.All().Count;
         public string ActiveProfileModSummary => BuildActiveProfileModSummary(_profiles.ActiveProfile);
-        public string QueueSummary => $"总计 {_queue.Tasks.Count}，完成 {_queue.CountDone}，待处理 {_queue.CountQueued + _queue.CountRunning}";
+        public string QueueSummary => L.F($"总计 {_queue.Tasks.Count}，完成 {_queue.CountDone}，待处理 {_queue.CountQueued + _queue.CountRunning}");
         public string ApplySummary => _applyStatus.Summary;
 		public string GameDataHealth { get => _gameDataHealth; private set => SetField(ref _gameDataHealth, value); }
 		public string GameDataIndexNotice { get => _gameDataIndexNotice; private set => SetField(ref _gameDataIndexNotice, value); }
@@ -63,29 +64,29 @@ namespace HD2ModManager.ViewModels
         public int EnabledModCount => _profiles.ActiveProfile?.Entries.Count ?? 0;
         public int OutdatedModCount => _lastDetectedOutdatedModCount ?? 0;
         public string OutdatedModSummary => IsRepairingOutdatedMods
-            ? "检测中"
+            ? L.T("检测中")
             : _lastDetectedOutdatedModCount is null
-                ? "尚未检测"
+                ? L.T("尚未检测")
                 : _lastDetectedOutdatedModCount == 0
-                    ? _lastUnreadableUnitVersionCount == 0 ? "未发现过时 Mod" : $"未发现；{_lastUnreadableUnitVersionCount} 个未确认"
-                    : $"{_lastDetectedOutdatedModCount} 个过时";
+                    ? _lastUnreadableUnitVersionCount == 0 ? L.T("未发现过时 Mod") : L.F($"未发现；{_lastUnreadableUnitVersionCount} 个未确认")
+                    : L.F($"{_lastDetectedOutdatedModCount} 个过时");
         // Detection is refreshed after rebuilding the GameData index, so the command must
         // remain available even when the previous projection found no outdated Mods.
         public bool CanRepairOutdatedMods => !_isRepairingOutdatedMods && ModCount > 0;
         public bool IsRepairingOutdatedMods { get => _isRepairingOutdatedMods; private set { if (SetField(ref _isRepairingOutdatedMods, value)) { OnPropertyChanged(nameof(OutdatedModSummary)); OnPropertyChanged(nameof(CanRepairOutdatedMods)); RepairOutdatedModsCommand.RaiseCanExecuteChanged(); } } }
         public string TaskHealth => _backgroundTasks.CountQueued + _backgroundTasks.CountRunning is var active && active > 0
-            ? $"{active} 项任务进行中或排队"
-            : "当前没有进行中的任务";
+            ? L.F($"{active} 项任务进行中或排队")
+            : L.T("当前没有进行中的任务");
         public DeploymentCapability DeploymentCapability => _deploymentCapability;
         public bool IsDeploymentBlocked => !DeploymentCapability.IsAvailable;
 		public string DeploymentMode => DeploymentCapability.IsAvailable
-			? DeploymentCapability.Method == DeploymentMethod.HardLink ? "硬链接" : "软链接"
-			: DeploymentCapability.SymbolicLinkPermissionDenied ? "软链接（权限不足）" : "不可用";
+			? DeploymentCapability.Method == DeploymentMethod.HardLink ? L.T("硬链接") : L.T("软链接")
+			: DeploymentCapability.SymbolicLinkPermissionDenied ? L.T("软链接（权限不足）") : L.T("不可用");
 		public bool ShowDeploymentPermissionActions => !DeploymentCapability.IsAvailable && DeploymentCapability.SymbolicLinkPermissionDenied;
 		public bool HasImportantNotices => ShowDeploymentPermissionActions || HasGameDataIndexNotice;
         public string DeploymentCapabilityText => DeploymentCapability.IsAvailable
-            ? $"当前部署方式：{(DeploymentCapability.Method == DeploymentMethod.HardLink ? "硬链接" : "符号链接")}。{DeploymentCapability.Summary}"
-            : $"当前无法部署 Mod：{DeploymentCapability.Error}";
+            ? L.F($"当前部署方式：{(DeploymentCapability.Method == DeploymentMethod.HardLink ? L.T("硬链接") : L.T("符号链接"))}。{L.Message(DeploymentCapability.Summary)}")
+            : L.F($"当前无法部署 Mod：{L.Message(DeploymentCapability.Error)}");
         public RelayCommand MoveLibraryToRecommendedCommand { get; }
         public RelayCommand OpenDeveloperSettingsCommand { get; }
         public RelayCommand RestartAsAdministratorCommand { get; }
@@ -95,7 +96,7 @@ namespace HD2ModManager.ViewModels
 
         public HomePageViewModel(ProfileService profiles, ModLibraryService library, ImportQueueService queue, ApplyStatusService applyStatus, BackgroundTaskService backgroundTasks)
         {
-            Title = "首页";
+            Title = L.T("首页");
             _profiles = profiles;
             _library = library;
             _queue = queue;
@@ -140,8 +141,8 @@ namespace HD2ModManager.ViewModels
 
         private static string BuildActiveProfileModSummary(Profile? profile)
         {
-            if (profile == null) return "无活动配置";
-            return $"已启用 {profile.Entries.Count} 个 Mod";
+            if (profile == null) return L.T("无活动配置");
+            return L.F($"已启用 {profile.Entries.Count} 个 Mod");
         }
 
 
@@ -150,7 +151,7 @@ namespace HD2ModManager.ViewModels
 			var folder = SettingsService.GetGameDataFolder();
 			if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder))
 			{
-				SetGameDataHealth("路径不可用", "游戏目录不可用，请在设置页重新确认游戏目录并构建 GameData 索引。");
+				SetGameDataHealth(L.T("路径不可用"), L.T("游戏目录不可用，请在设置页重新确认游戏目录并构建 GameData 索引。"));
 				return;
 			}
 
@@ -163,16 +164,16 @@ namespace HD2ModManager.ViewModels
 				{
 					var health = status.State switch
 					{
-						GameDataIndexState.Missing => "未索引",
-						GameDataIndexState.Stale => "索引过时",
-						GameDataIndexState.Invalid => "索引无效",
-						_ => "索引不可用"
+						GameDataIndexState.Missing => L.T("未索引"),
+						GameDataIndexState.Stale => L.T("索引过时"),
+						GameDataIndexState.Invalid => L.T("索引无效"),
+						_ => L.T("索引不可用")
 					};
 					var notice = status.State switch
 					{
-						GameDataIndexState.Stale => "你的游戏已经更新，请前往设置页重建 GameData 索引；在线资料仅用于补充显示名称。",
-						GameDataIndexState.Missing => "尚未构建 GameData 索引，请前往设置页构建；在线资料仅用于补充显示名称。",
-						_ => "GameData 索引不可用，请前往设置页重建；在线资料仅用于补充显示名称。"
+						GameDataIndexState.Stale => L.T("你的游戏已经更新，请前往设置页重建 GameData 索引；在线资料仅用于补充显示名称。"),
+						GameDataIndexState.Missing => L.T("尚未构建 GameData 索引，请前往设置页构建；在线资料仅用于补充显示名称。"),
+						_ => L.T("GameData 索引不可用，请前往设置页重建；在线资料仅用于补充显示名称。")
 					};
 					SetGameDataHealth(health, notice);
 					return;
@@ -180,12 +181,12 @@ namespace HD2ModManager.ViewModels
 
 				var checkedAt = SettingsService.GetLastGameDataIndexCheckUtc() ?? status.StoredFingerprint?.BuiltUtc;
 				SetGameDataHealth(checkedAt is null
-					? "索引有效"
+					? L.T("索引有效")
 					: checkedAt.Value.ToLocalTime().ToString("yyyy-MM-dd"), string.Empty);
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
 			{
-				SetGameDataHealth("索引不可用", "GameData 索引不可用，请前往设置页重建；在线资料仅用于补充显示名称。");
+				SetGameDataHealth(L.T("索引不可用"), L.T("GameData 索引不可用，请前往设置页重建；在线资料仅用于补充显示名称。"));
 			}
 		}
 
@@ -202,8 +203,8 @@ namespace HD2ModManager.ViewModels
         {
             var lastCheck = SettingsService.GetLastAssetMetadataCheckUtc();
             return lastCheck is null
-                ? "尚未检查在线资产"
-                : $"上次检查 {lastCheck.Value.ToLocalTime():yyyy-MM-dd HH:mm}（{(SettingsService.GetAutoUpdateAssetMetadata() ? "自动检查已启用" : "自动检查已关闭")}）";
+                ? L.T("尚未检查在线资产")
+                : L.F($"上次检查 {lastCheck.Value.ToLocalTime():yyyy-MM-dd HH:mm}（{(SettingsService.GetAutoUpdateAssetMetadata() ? L.T("自动检查已启用") : L.T("自动检查已关闭"))}）");
         }
 
         private static void OpenTaskHub()
@@ -232,16 +233,16 @@ namespace HD2ModManager.ViewModels
             var gameData = SettingsService.GetGameDataFolder();
             if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
             {
-                HD2ModManager.Views.AppDialog.Show("请先配置有效的 Game Data 文件夹。", "一键修复", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                HD2ModManager.Views.AppDialog.Show(L.T("请先配置有效的 Game Data 文件夹。"), L.T("一键修复"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 return;
             }
             IsRepairingOutdatedMods = true;
-            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.RepairMods, "检测并修复过时 Mod", "正在更新 GameData 索引", origin: "首页维护", userVisibleReason: "先使用最新 GameData 索引检测过时 Unit；仅为确认过时的 Mod 生成候选并安全替换原始 Patch。", suggestedAction: "完成后将重新分析并重新部署活动配置。", presentation: BackgroundTaskPresentation.Foreground);
+            var task = _backgroundTasks.Enqueue(BackgroundTaskKind.RepairMods, L.T("检测并修复过时 Mod"), L.T("正在更新 GameData 索引"), origin: L.T("首页维护"), userVisibleReason: L.T("先使用最新 GameData 索引检测过时 Unit；仅为确认过时的 Mod 生成候选并安全替换原始 Patch。"), suggestedAction: L.T("完成后将重新分析并重新部署活动配置。"), presentation: BackgroundTaskPresentation.Foreground);
             var operationId = Guid.NewGuid();
             var bridge = new OperationProgressBridge(new BackgroundTaskOperationTarget(task), operationId, SynchronizationContext.Current ?? new SynchronizationContext());
             try
             {
-                task.MarkRunning("正在检查 GameData 资产索引");
+                task.MarkRunning(L.T("正在检查 GameData 资产索引"));
                 var archiveHashes = await CoreServices.CreateFileSystemArchiveHashesProvider(_paths)
                     .GetArchiveHashesJsonAsync(task.CancellationToken);
                 var assetIndex = CoreServices.CreateAssetArchiveIndexService(_paths);
@@ -250,30 +251,30 @@ namespace HD2ModManager.ViewModels
                 var existingStatus = await assetIndex.GetIndexStatusAsync(gameData, archiveHashes, task.CancellationToken);
                 if (existingStatus.IsCurrent)
                 {
-                    task.UpdateStage("索引与当前游戏版本一致，沿用已有索引");
+                    task.UpdateStage(L.T("索引与当前游戏版本一致，沿用已有索引"));
                     LogService.Info("一键修复：资产索引与当前游戏版本一致，跳过重建。");
                 }
                 else
                 {
-                    task.MarkRunning("正在重建 GameData 资产索引");
+                    task.MarkRunning(L.T("正在重建 GameData 资产索引"));
                     var lastProgressUpdate = 0L;
                     var indexProgress = new Progress<IndexBuildProgress>(item =>
                     {
                         var now = Environment.TickCount64;
                         if (now - Interlocked.Read(ref lastProgressUpdate) < 200 && item.Current < item.Total) return;
                         Interlocked.Exchange(ref lastProgressUpdate, now);
-                        task.UpdateStage($"正在重建 GameData 资产索引 {item.Current}/{item.Total}");
+                        task.UpdateStage(L.F($"正在重建 GameData 资产索引 {item.Current}/{item.Total}"));
                         task.UpdateProgress(item.Total <= 0 ? null : (double)item.Current / item.Total);
                     });
                     await Task.Run(() => assetIndex.BuildOrRebuildAsync(gameData, archiveHashes, indexProgress, task.CancellationToken).AsTask(), task.CancellationToken);
                     var indexStatus = await assetIndex.GetIndexStatusAsync(gameData, archiveHashes, task.CancellationToken);
                     if (!indexStatus.IsCurrent)
-                        throw new InvalidOperationException("GameData 资产索引重建后仍不可用或已过时。");
+                        throw new InvalidOperationException(L.T("GameData 资产索引重建后仍不可用或已过时。"));
 
                     await Task.Run(() => _library.RefreshAssetSummariesAsync(task.CancellationToken), task.CancellationToken);
                 }
 
-                task.UpdateStage("正在读取 Unit 版本并检测过时 Mod");
+                task.UpdateStage(L.T("正在读取 Unit 版本并检测过时 Mod"));
                 var nodes = new List<ModNode>();
                 var unreadableCount = 0;
                 // 音效 Mod 自带整库 Wwise bank，游戏更新后缺条目会连原版声音一起丢；与 Unit 版本检测互不相干，单独检测。
@@ -286,7 +287,7 @@ namespace HD2ModManager.ViewModels
                 {
                     task.CancellationToken.ThrowIfCancellationRequested();
                     var candidate = candidates[index];
-                    task.UpdateStage($"正在检测 Mod {index + 1}/{candidates.Length}");
+                    task.UpdateStage(L.F($"正在检测 Mod {index + 1}/{candidates.Length}"));
                     task.UpdateProgress(candidates.Length == 0 ? null : (double)(index + 1) / candidates.Length);
                     var version = await _library.InformationCenter.RequestUnitVersionAsync(
                         candidate,
@@ -323,23 +324,23 @@ namespace HD2ModManager.ViewModels
                 {
                     task.MarkCompleted();
                     var summary = unreadableCount == 0
-                        ? "检测完成：未发现需要修复的过时 Mod。"
-                        : $"检测完成：未发现需要修复的过时 Mod；{unreadableCount} 个 Mod 的 Unit 版本无法确认，已跳过。";
+                        ? L.T("检测完成：未发现需要修复的过时 Mod。")
+                        : L.F($"检测完成：未发现需要修复的过时 Mod；{unreadableCount} 个 Mod 的 Unit 版本无法确认，已跳过。");
                     if (skippedAudioBanks > 0)
-                        summary += $"\n另有 {skippedAudioBanks} 个语音类音库含较多自定义条目，为避免丢失自定义语音已跳过。";
-                    HD2ModManager.Views.AppDialog.Show(summary, "检测并修复", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                        summary += L.F($"\n另有 {skippedAudioBanks} 个语音类音库含较多自定义条目，为避免丢失自定义语音已跳过。");
+                    HD2ModManager.Views.AppDialog.Show(summary, L.T("检测并修复"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
                     return;
                 }
 
-                var unreadableNotice = unreadableCount == 0 ? string.Empty : $"\n另有 {unreadableCount} 个 Mod 的 Unit 版本无法确认，本次将跳过。";
+                var unreadableNotice = unreadableCount == 0 ? string.Empty : L.F($"\n另有 {unreadableCount} 个 Mod 的 Unit 版本无法确认，本次将跳过。");
                 var detected = new List<string>();
-                if (nodes.Count > 0) detected.Add($"{nodes.Count} 个模型过时 Mod");
-                if (repairableAudioNodes.Length > 0) detected.Add($"{repairableAudioNodes.Length} 个音效过时 Mod");
+                if (nodes.Count > 0) detected.Add(L.F($"{nodes.Count} 个模型过时 Mod"));
+                if (repairableAudioNodes.Length > 0) detected.Add(L.F($"{repairableAudioNodes.Length} 个音效过时 Mod"));
                 var audioNotice = repairableAudioNodes.Length == 0
                     ? string.Empty
-                    : "\n音效 Mod 会以当前官方音库为基础重建，保留 Mod 替换过的音频；任一音库校验不通过时退回官方音库（该库 Mod 音色失效，但原版声音保证可用）。"
-                      + (skippedAudioBanks > 0 ? $"\n另有 {skippedAudioBanks} 个语音类音库含较多自定义条目，已跳过。" : string.Empty);
-                var confirm = HD2ModManager.Views.AppDialog.Show($"已检测到 {string.Join("、", detected)}。{unreadableNotice}{audioNotice}\n\n将仅处理这些 Mod，并仅在候选完整通过内部检查后替换原 Patch。原 Patch 与 sidecar 会独立备份到管理器目录 backups。是否继续？", "检测并修复过时 Mod", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+                    : L.T("\n音效 Mod 会以当前官方音库为基础重建，保留 Mod 替换过的音频；任一音库校验不通过时退回官方音库（该库 Mod 音色失效，但原版声音保证可用）。")
+                      + (skippedAudioBanks > 0 ? L.F($"\n另有 {skippedAudioBanks} 个语音类音库含较多自定义条目，已跳过。") : string.Empty);
+                var confirm = HD2ModManager.Views.AppDialog.Show(L.F($"已检测到 {string.Join(L.T("、"), detected)}。{unreadableNotice}{audioNotice}\n\n将仅处理这些 Mod，并仅在候选完整通过内部检查后替换原 Patch。原 Patch 与 sidecar 会独立备份到管理器目录 backups。是否继续？"), L.T("检测并修复过时 Mod"), System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
                 if (confirm != System.Windows.MessageBoxResult.Yes)
                 {
                     task.MarkCompleted();
@@ -357,10 +358,10 @@ namespace HD2ModManager.ViewModels
                 ModRepairBatchResult? result = null;
                 if (legacyNodes.Length > 0)
                 {
-                    task.UpdateStage("正在生成并验证重构候选");
+                    task.UpdateStage(L.T("正在生成并验证重构候选"));
                     task.UpdateProgress(null);
                     result = await _repairBatch.RepairAsync(legacyNodes, _library.ModsRootDirectory, gameData, task.CancellationToken, new InlineProgress<OperationProgressEvent>(bridge.Apply), operationId);
-                    task.UpdateStage($"已修复 {result.RepairedModCount}；跳过 {result.SkippedModCount}；失败 {result.FailedModCount}；取消 {result.CanceledModCount}；未开始 {result.NotStartedModCount}");
+                    task.UpdateStage(L.F($"已修复 {result.RepairedModCount}；跳过 {result.SkippedModCount}；失败 {result.FailedModCount}；取消 {result.CanceledModCount}；未开始 {result.NotStartedModCount}"));
                 }
 
                 var sectionalRepairedMods = 0;
@@ -371,7 +372,7 @@ namespace HD2ModManager.ViewModels
                 if (result is not null)
                 {
                     foreach (var item in result.Mods.Where(mod => mod.Status is ModRepairBatchModStatus.CandidateFailed or ModRepairBatchModStatus.CommitFailed))
-                        modelFailureNotes.Add($"{item.Name}：{item.Detail ?? "重构失败"}");
+                        modelFailureNotes.Add(L.F($"{item.Name}：{L.Message(item.Detail ?? L.T("重构失败"))}"));
                 }
 
                 if (sectionalNodes.Length > 0)
@@ -389,7 +390,7 @@ namespace HD2ModManager.ViewModels
 
                         var sectionalDir = Path.Combine(_library.ModsRootDirectory, sectionalNode.RelativePath);
                         var kind = storageKindResolver.Resolve(sectionalDir);
-                        task.UpdateStage($"正在重构建分段式 Mod {index + 1}/{sectionalNodes.Length}：{sectionalNode.Metadata.Name}");
+                        task.UpdateStage(L.F($"正在重构建分段式 Mod {index + 1}/{sectionalNodes.Length}：{sectionalNode.Metadata.Name}"));
                         task.UpdateProgress((double)(index + 1) / sectionalNodes.Length);
                         try
                         {
@@ -402,7 +403,7 @@ namespace HD2ModManager.ViewModels
                                     sectionalNode.Id.Value.ToString("N"),
                                     sectionalDir,
                                     vpkContext,
-                                    stage => task.UpdateStage($"{sectionalNode.Metadata.Name}：{stage}"),
+                                    stage => task.UpdateStage(L.F($"{sectionalNode.Metadata.Name}：{stage}")),
                                     task.CancellationToken);
                                 ok = outcome.Ok;
                                 error = outcome.Error;
@@ -416,7 +417,7 @@ namespace HD2ModManager.ViewModels
                                     vpkContext,
                                     targetArchiveIds: null,
                                     disabledSections: null,
-                                    stage => task.UpdateStage($"{sectionalNode.Metadata.Name}：{stage}"),
+                                    stage => task.UpdateStage(L.F($"{sectionalNode.Metadata.Name}：{stage}")),
                                     task.CancellationToken);
                                 ok = outcome.Ok;
                                 error = outcome.Error;
@@ -427,7 +428,7 @@ namespace HD2ModManager.ViewModels
                             if (!ok)
                             {
                                 sectionalFailedMods++;
-                                modelFailureNotes.Add($"{sectionalNode.Metadata.Name}：{error ?? "分段式重构建失败"}");
+                                modelFailureNotes.Add(L.F($"{sectionalNode.Metadata.Name}：{error ?? L.T("分段式重构建失败")}"));
                                 continue;
                             }
 
@@ -444,9 +445,9 @@ namespace HD2ModManager.ViewModels
                             {
                                 sectionalFailedMods++;
                                 var detail = notes.Count > 0
-                                    ? string.Join("；", notes.Take(2))
-                                    : "重构建后仍包含旧版 Unit。";
-                                modelFailureNotes.Add($"{sectionalNode.Metadata.Name}：{detail}");
+                                    ? string.Join(L.T("；"), notes.Take(2))
+                                    : L.T("重构建后仍包含旧版 Unit。");
+                                modelFailureNotes.Add(L.F($"{sectionalNode.Metadata.Name}：{detail}"));
                             }
                         }
                         catch (OperationCanceledException) when (task.CancellationToken.IsCancellationRequested)
@@ -456,7 +457,7 @@ namespace HD2ModManager.ViewModels
                         catch (Exception sectionalException)
                         {
                             sectionalFailedMods++;
-                            modelFailureNotes.Add($"{sectionalNode.Metadata.Name}：{sectionalException.Message}");
+                            modelFailureNotes.Add(L.F($"{sectionalNode.Metadata.Name}：{sectionalException.Message}"));
                             LogService.Warn($"分段式 Mod 修复失败 {sectionalNode.Metadata.Name}：{sectionalException.Message}");
                         }
                     }
@@ -469,12 +470,12 @@ namespace HD2ModManager.ViewModels
                 var audioBackupRoot = Path.Combine(_paths.AppRootDirectory, "backups", DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmssfff") + "-audio");
                 if (repairableAudioNodes.Length > 0 && !task.CancellationToken.IsCancellationRequested)
                 {
-                    task.UpdateStage("正在重建过时音效库");
+                    task.UpdateStage(L.T("正在重建过时音效库"));
                     for (var index = 0; index < repairableAudioNodes.Length; index++)
                     {
                         task.CancellationToken.ThrowIfCancellationRequested();
                         var item = repairableAudioNodes[index];
-                        task.UpdateStage($"正在重建音效库 {index + 1}/{repairableAudioNodes.Length}：{item.Node.Metadata.Name}");
+                        task.UpdateStage(L.F($"正在重建音效库 {index + 1}/{repairableAudioNodes.Length}：{item.Node.Metadata.Name}"));
                         task.UpdateProgress((double)(index + 1) / repairableAudioNodes.Length);
                         try
                         {
@@ -486,7 +487,7 @@ namespace HD2ModManager.ViewModels
                         catch (Exception audioException)
                         {
                             audioFailedMods++;
-                            audioFailureNotes.Add($"{item.Node.Metadata.Name}：{audioException.Message}");
+                            audioFailureNotes.Add(L.F($"{item.Node.Metadata.Name}：{audioException.Message}"));
                             LogService.Warn($"音效库重建失败 {item.Node.Metadata.Name}：{audioException.Message}");
                         }
                     }
@@ -512,7 +513,7 @@ namespace HD2ModManager.ViewModels
                     // 修复过程直接替换了 Mod 目录中的 Patch；必须同步并持久化新的 ContentFingerprint，
                     // 否则下次启动会把本次已知修改误判为外部修改并删除所有信息中心缓存。
                     await _library.SynchronizeAsync(CancellationToken.None);
-                    task.UpdateStage("正在使用修复后的来源重建已启用装饰");
+                    task.UpdateStage(L.T("正在使用修复后的来源重建已启用装饰"));
                     var rebuiltHosts = await _library.RebuildAllActiveDecorationOverwritesAsync(CancellationToken.None);
                     LogService.Info($"一键修复后已重建装饰 Overwrite：主体数={rebuiltHosts}。");
                     if (_profiles.ActiveProfile is not null) _profiles.NotifyActiveModContentChanged();
@@ -521,26 +522,26 @@ namespace HD2ModManager.ViewModels
                     else
                         SetOutdatedDetectionResult(totalFailedModels + totalCanceledModels + totalNotStartedModels, unreadableCount);
                 }
-                var report = new System.Text.StringBuilder("批次完成。");
+                var report = new System.Text.StringBuilder(L.T("批次完成。"));
                 if (nodes.Count > 0)
-                    report.Append($"\n已修复：{totalRepairedModels}\n跳过：{totalSkippedModels}\n失败：{totalFailedModels}\n取消：{totalCanceledModels}\n未开始：{totalNotStartedModels}");
+                    report.Append(L.F($"\n已修复：{totalRepairedModels}\n跳过：{totalSkippedModels}\n失败：{totalFailedModels}\n取消：{totalCanceledModels}\n未开始：{totalNotStartedModels}"));
                 if (modelFailureNotes.Count > 0)
-                    report.Append("\n\n模型修复失败详情：\n" + string.Join("\n", modelFailureNotes.Take(5)) + (modelFailureNotes.Count > 5 ? $"\n…另有 {modelFailureNotes.Count - 5} 条" : string.Empty));
+                    report.Append(L.T("\n\n模型修复失败详情：\n") + string.Join("\n", modelFailureNotes.Take(5)) + (modelFailureNotes.Count > 5 ? L.F($"\n…另有 {modelFailureNotes.Count - 5} 条") : string.Empty));
                 if (repairableAudioNodes.Length > 0)
-                    report.Append($"\n音效已重建：{audioRepairedMods} 个 Mod" + (audioFailedMods > 0 ? $"；失败：{audioFailedMods}" : string.Empty));
+                    report.Append(L.F($"\n音效已重建：{audioRepairedMods} 个 Mod") + (audioFailedMods > 0 ? L.F($"；失败：{audioFailedMods}") : string.Empty));
                 if (audioFailureNotes.Count > 0)
-                    report.Append("\n\n以下音效 Mod 重建失败，文件保持原样（所以再次检测仍会提示过时）：\n" + string.Join("\n", audioFailureNotes.Take(5)) + (audioFailureNotes.Count > 5 ? $"\n…另有 {audioFailureNotes.Count - 5} 条" : string.Empty));
+                    report.Append(L.T("\n\n以下音效 Mod 重建失败，文件保持原样（所以再次检测仍会提示过时）：\n") + string.Join("\n", audioFailureNotes.Take(5)) + (audioFailureNotes.Count > 5 ? L.F($"\n…另有 {audioFailureNotes.Count - 5} 条") : string.Empty));
                 if (audioFallbackNotes.Count > 0)
-                    report.Append("\n\n以下音库已退回官方版本（Mod 音色失效）：\n" + string.Join("\n", audioFallbackNotes.Take(5)) + (audioFallbackNotes.Count > 5 ? $"\n…另有 {audioFallbackNotes.Count - 5} 条" : string.Empty));
-                if (audioRepairedMods > 0) report.Append($"\n\n音效备份：{audioBackupRoot}\n需要重新部署后，游戏里才会生效。");
+                    report.Append(L.T("\n\n以下音库已退回官方版本（Mod 音色失效）：\n") + string.Join("\n", audioFallbackNotes.Take(5)) + (audioFallbackNotes.Count > 5 ? L.F($"\n…另有 {audioFallbackNotes.Count - 5} 条") : string.Empty));
+                if (audioRepairedMods > 0) report.Append(L.F($"\n\n音效备份：{audioBackupRoot}\n需要重新部署后，游戏里才会生效。"));
                 if (result is not null)
                 {
                     if (result.Mods.Any(item => item.BackupCompleted))
-                        report.Append($"\n\n备份目录：{result.BatchDirectory}");
-                    report.Append($"\n审计清单：{result.ManifestPath}");
+                        report.Append(L.F($"\n\n备份目录：{result.BatchDirectory}"));
+                    report.Append(L.F($"\n审计清单：{result.ManifestPath}"));
                 }
                 var failed = totalFailedModels + audioFailedMods;
-                HD2ModManager.Views.AppDialog.Show(report.ToString(), "一键修复", System.Windows.MessageBoxButton.OK, failed == 0 ? System.Windows.MessageBoxImage.Information : System.Windows.MessageBoxImage.Warning);
+                HD2ModManager.Views.AppDialog.Show(report.ToString(), L.T("一键修复"), System.Windows.MessageBoxButton.OK, failed == 0 ? System.Windows.MessageBoxImage.Information : System.Windows.MessageBoxImage.Warning);
             }
             catch (OperationCanceledException)
             {
@@ -549,7 +550,7 @@ namespace HD2ModManager.ViewModels
             catch (Exception exception)
             {
                 task.MarkFailed(exception.Message);
-                HD2ModManager.Views.AppDialog.Show($"批量修复失败：{exception.Message}", "一键修复", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                HD2ModManager.Views.AppDialog.Show(L.F($"批量修复失败：{L.Message(exception)}"), L.T("一键修复"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             }
             finally
             {
@@ -592,16 +593,16 @@ namespace HD2ModManager.ViewModels
                         await Task.Run(() => File.Copy(sourceFile, targetFile, overwrite: true));
                         var sourceHash = await HashFileAsync(sourceFile);
                         var targetHash = await HashFileAsync(targetFile);
-                        if (!sourceHash.SequenceEqual(targetHash)) throw new IOException($"迁移校验失败：{relative}");
+                        if (!sourceHash.SequenceEqual(targetHash)) throw new IOException(L.F($"迁移校验失败：{relative}"));
                     }
                 }
                 SettingsService.SetModLibraryFolder(target);
-                HD2ModManager.Views.AppDialog.Show("Mod 库已复制并校验到推荐目录，旧库被保留。应用将重新启动以载入新路径。", "移动 Mod 库", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                HD2ModManager.Views.AppDialog.Show(L.T("Mod 库已复制并校验到推荐目录，旧库被保留。应用将重新启动以载入新路径。"), L.T("移动 Mod 库"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
                 RestartCurrentProcess(elevated: false);
             }
             catch (Exception exception)
             {
-                HD2ModManager.Views.AppDialog.Show($"迁移失败，当前 Mod 库未切换：{exception.Message}", "移动 Mod 库", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                HD2ModManager.Views.AppDialog.Show(L.F($"迁移失败，当前 Mod 库未切换：{L.Message(exception)}"), L.T("移动 Mod 库"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             }
         }
 
@@ -682,8 +683,8 @@ namespace HD2ModManager.ViewModels
                 QueueSearchRefresh();
             }
         }
-        public string CurrentProfileTitle => _profiles.SelectedKey ?? "未选择配置";
-        public string ItemCountText => $"显示 {_list.VisibleCount} / {_profiles.SelectedProfile?.Entries.Count ?? 0} 个 Mod";
+        public string CurrentProfileTitle => _profiles.SelectedKey ?? L.T("未选择配置");
+        public string ItemCountText => L.F($"显示 {_list.VisibleCount} / {_profiles.SelectedProfile?.Entries.Count ?? 0} 个 Mod");
         public string HeaderSummary => $"{ItemCountText} · {ActiveProfileText} · {SelectedProfileState}";
         // 搜索态那一排按钮里的宿主筛选（配置页只有「过时」）。
         public IReadOnlyList<ModListSearchFilter> SearchFilters { get; }
@@ -698,16 +699,16 @@ namespace HD2ModManager.ViewModels
                 if (HasFilters)
                 {
                     return new EmptyStatePresentation(
-                        "没有匹配的 Mod",
-                        "试试去掉几枚标签或更短的关键词，或者清除全部筛选回到这个配置的全部内容。",
-                        "清除全部筛选",
+                        L.T("没有匹配的 Mod"),
+                        L.T("试试去掉几枚标签或更短的关键词，或者清除全部筛选回到这个配置的全部内容。"),
+                        L.T("清除全部筛选"),
                         ClearFiltersCommand,
                         EmptyStateIcon.Search);
                 }
 
                 return new EmptyStatePresentation(
-                    "这个配置里还没有 Mod",
-                    "把左侧模组库里的 Mod 拖进来；或在库页选中它们，点底栏的「加入配置」。",
+                    L.T("这个配置里还没有 Mod"),
+                    L.T("把右侧模组库里的 Mod 拖进来；或在库页选中它们，点底栏的「加入配置」。"),
                     Icon: EmptyStateIcon.Inbox);
             }
         }
@@ -781,8 +782,8 @@ namespace HD2ModManager.ViewModels
                 }
             }
         }
-        public string ActiveProfileText => _profiles.ActiveKey is { } name ? $"活动配置：{name}" : "当前没有活动配置";
-        public string SelectedProfileState => _profiles.SelectedProfileId is { } selected && selected == _profiles.ActiveProfileId ? "正在编辑活动配置" : "正在编辑非活动配置";
+        public string ActiveProfileText => _profiles.ActiveKey is { } name ? L.F($"活动配置：{name}") : L.T("当前没有活动配置");
+        public string SelectedProfileState => _profiles.SelectedProfileId is { } selected && selected == _profiles.ActiveProfileId ? L.T("正在编辑活动配置") : L.T("正在编辑非活动配置");
 
         public string RenameText
         {
@@ -804,7 +805,7 @@ namespace HD2ModManager.ViewModels
 
         public ProfilePageViewModel(ProfileService profiles, ModLibraryService library, DerivedStateCoordinator derivedState, SelectionCoordinator? selection = null, BottomBarCoordinator? bottomBar = null)
         {
-            Title = "配置页";
+            Title = L.T("配置页");
             _profiles = profiles;
             _library = library;
             _derivedState = derivedState;
@@ -812,12 +813,12 @@ namespace HD2ModManager.ViewModels
             _bottomBar = bottomBar;
             SearchFilters = new[]
             {
-                new ModListSearchFilter("outdated", "过时", () => ShowOnlyOutdated, value => ShowOnlyOutdated = value,
-                    "只看与当前游戏版本不兼容的 Mod；再点一次取消"),
+                new ModListSearchFilter("outdated", L.T("过时"), () => ShowOnlyOutdated, value => ShowOnlyOutdated = value,
+                    L.T("只看与当前游戏版本不兼容的 Mod；再点一次取消")),
                 new ModListSearchFilter("lua", "Lua", () => ShowOnlyLua, value => ShowOnlyLua = value,
-                    "只看带 Lua 脚本的 Mod；再点一次取消"),
-                new ModListSearchFilter("mapped", "已映射", () => ShowOnlyMapped, value => ShowOnlyMapped = value,
-                    "只看已经映射到护甲目标的 Mod；再点一次取消"),
+                    L.T("只看带 Lua 脚本的 Mod；再点一次取消")),
+                new ModListSearchFilter("mapped", L.T("已映射"), () => ShowOnlyMapped, value => ShowOnlyMapped = value,
+                    L.T("只看已经映射到护甲目标的 Mod；再点一次取消")),
             };
             _list = new ModListStateController<ProfileModListState, ProfileListItemViewModel>(
                 state => state.Guid,
@@ -846,12 +847,12 @@ namespace HD2ModManager.ViewModels
                     await _profiles.ToggleHighestPriorityAsync(guid, IsSelected(guid) ? _selectedGuids.ToArray() : [guid]);
             });
             ToggleSelectionCommand = new RelayCommand(ToggleSelection);
-            PageActions.Add(new PageActionViewModel(PageActionKind.CreateProfile, "新建配置", CreateProfileCommand, tone: PageActionTone.Primary, order: 10));
-            PageActions.Add(new PageActionViewModel(PageActionKind.SwitchProfile, "切换当前配置", new RelayCommand(_ => _bottomBar?.BeginSwitchProfile()), order: 12));
-            PageActions.Add(new PageActionViewModel(PageActionKind.ActivateProfile, "设为活动配置", ActivateProfileCommand, tone: PageActionTone.Primary, order: 15));
-            PageActions.Add(new PageActionViewModel(PageActionKind.DeactivateProfile, "停用活动配置", DeactivateProfileCommand, order: 16));
-            PageActions.Add(new PageActionViewModel(PageActionKind.RenameProfile, "重命名配置", new RelayCommand(_ => _bottomBar?.BeginRenameProfile()), order: 20));
-            PageActions.Add(new PageActionViewModel(PageActionKind.RemoveProfile, "删除当前配置", RemoveSelectedProfileCommand, tone: PageActionTone.Danger, order: 30));
+            PageActions.Add(new PageActionViewModel(PageActionKind.CreateProfile, L.T("新建配置"), CreateProfileCommand, tone: PageActionTone.Primary, order: 10));
+            PageActions.Add(new PageActionViewModel(PageActionKind.SwitchProfile, L.T("切换当前配置"), new RelayCommand(_ => _bottomBar?.BeginSwitchProfile()), order: 12));
+            PageActions.Add(new PageActionViewModel(PageActionKind.ActivateProfile, L.T("设为活动配置"), ActivateProfileCommand, tone: PageActionTone.Primary, order: 15));
+            PageActions.Add(new PageActionViewModel(PageActionKind.DeactivateProfile, L.T("停用活动配置"), DeactivateProfileCommand, order: 16));
+            PageActions.Add(new PageActionViewModel(PageActionKind.RenameProfile, L.T("重命名配置"), new RelayCommand(_ => _bottomBar?.BeginRenameProfile()), order: 20));
+            PageActions.Add(new PageActionViewModel(PageActionKind.RemoveProfile, L.T("删除当前配置"), RemoveSelectedProfileCommand, tone: PageActionTone.Danger, order: 30));
             Refresh();
             QueueStatusRefresh();
             QueueThumbnailWarmup();
@@ -926,7 +927,7 @@ namespace HD2ModManager.ViewModels
         {
             var key = _profiles.SelectedKey;
             if (string.IsNullOrWhiteSpace(key)) return;
-            var confirm = HD2ModManager.Views.AppDialog.Show($"确定删除当前配置“{key}”？\n这只会移除配置，不会删除库中的 Mod 文件。", "删除配置", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
+            var confirm = HD2ModManager.Views.AppDialog.Show(L.F($"确定删除当前配置“{key}”？\n这只会移除配置，不会删除库中的 Mod 文件。"), L.T("删除配置"), System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning);
             if (confirm != System.Windows.MessageBoxResult.Yes) return;
             await _profiles.RemoveAsync(key);
             Refresh();
@@ -938,7 +939,7 @@ namespace HD2ModManager.ViewModels
             if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(RenameText)) return;
             var newName = RenameText.Trim();
             if (string.Equals(key, newName, StringComparison.OrdinalIgnoreCase)) return;
-            var confirm = HD2ModManager.Views.AppDialog.Show($"将配置“{key}”重命名为“{newName}”？", "重命名配置", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
+            var confirm = HD2ModManager.Views.AppDialog.Show(L.F($"将配置“{key}”重命名为“{newName}”？"), L.T("重命名配置"), System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
             if (confirm != System.Windows.MessageBoxResult.Yes) return;
             await _profiles.RenameAsync(key, RenameText);
             Refresh();
@@ -963,8 +964,8 @@ namespace HD2ModManager.ViewModels
             var targets = ModDeletionConfirmation.ConfirmTargets(
                 _library,
                 [guid],
-                $"确定彻底删除 Mod“{modName}”？\n这会从所有配置移除它，并删除模组库中的已存储文件。",
-                "彻底删除 Mod");
+                L.F($"确定彻底删除 Mod“{modName}”？\n这会从所有配置移除它，并删除模组库中的已存储文件。"),
+                L.T("彻底删除 Mod"));
             if (targets is null) return;
 
             try
@@ -972,17 +973,17 @@ namespace HD2ModManager.ViewModels
                 var deletion = await _library.RemoveManyAsync(targets);
                 if (deletion.RemovedNodeIds.Count == 0)
                 {
-                    HD2ModManager.Views.AppDialog.Show(ModLibraryService.DescribeDeletionResult(deletion), "删除 Mod", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                    HD2ModManager.Views.AppDialog.Show(ModLibraryService.DescribeDeletionResult(deletion), L.T("删除 Mod"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
                     return;
                 }
                 if (deletion.HasFailures)
-                    HD2ModManager.Views.AppDialog.Show(ModLibraryService.DescribeDeletionResult(deletion), "删除 Mod", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                    HD2ModManager.Views.AppDialog.Show(ModLibraryService.DescribeDeletionResult(deletion), L.T("删除 Mod"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
                 _selection?.Clear();
                 Refresh();
             }
             catch (Exception ex)
             {
-                HD2ModManager.Views.AppDialog.Show($"删除 Mod 失败：{ex.Message}", "删除 Mod", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                HD2ModManager.Views.AppDialog.Show(L.F($"删除 Mod 失败：{L.Message(ex)}"), L.T("删除 Mod"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             }
         }
 
@@ -1657,10 +1658,10 @@ namespace HD2ModManager.ViewModels
         public ModUserStatus? UserStatus => _userStatus;
         public ModUnitCompatibilityReport? UnitCompatibility => _unitCompatibility;
         public bool IsModelOutdated => UnitCompatibility?.IsOutdated == true;
-        public string ModelCompatibilitySummary => UnitCompatibility?.Summary ?? "模型版本尚未检测。";
+        public string ModelCompatibilitySummary => UnitCompatibility?.Summary ?? L.T("模型版本尚未检测。");
         // Display order is staged by ProfilePageViewModel after a list move has
         // reached its visual transition boundary.
-        public string StatusText => UserStatus?.Title ?? "配置成员";
+        public string StatusText => UserStatus?.Title ?? L.T("配置成员");
         public string UserStatusTitle => StatusText;
         public bool IsVisible => true;
         public string SecondaryDetailText => string.Join(" · ", new[] { Description, AssetSummary }.Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -1767,23 +1768,23 @@ namespace HD2ModManager.ViewModels
             bool highestPriority)
         {
             var summary = assetSummary ?? string.Empty;
-            var activationLabel = userStatus?.IsInActiveProfile == true ? "已启用" : "当前配置成员";
+            var activationLabel = userStatus?.IsInActiveProfile == true ? L.T("已启用") : L.T("当前配置成员");
             var activationTone = userStatus?.IsInActiveProfile == true ? ModListRowTone.Success : ModListRowTone.Accent;
             var warnings = new List<string>();
             var warningTone = ModListRowTone.Warning;
             if (unitCompatibility?.IsOutdated == true)
             {
-                warnings.Add("模型过时");
+                warnings.Add(L.T("模型过时"));
                 warningTone = ModListRowTone.Danger;
             }
             if (userStatus?.Kind == ModUserStatusKind.MissingMaterial)
             {
-                warnings.Add("缺材质");
+                warnings.Add(L.T("缺材质"));
                 warningTone = ModListRowTone.Danger;
             }
             else if (userStatus?.Kind == ModUserStatusKind.Overridden)
             {
-                warnings.Add("被覆盖");
+                warnings.Add(L.T("被覆盖"));
             }
 
             return new ModListRowPresentation(
@@ -1792,7 +1793,7 @@ namespace HD2ModManager.ViewModels
                 WarningLabel: warnings.Count == 0 ? null : string.Join(" · ", warnings),
                 WarningTone: warningTone,
                 Summary: summary,
-                OrderLabel: highestPriority ? $"最高优先级 · 配置顺序 {displayOrder + 1}" : $"配置顺序 {displayOrder + 1}",
+                OrderLabel: highestPriority ? L.F($"最高优先级 · 配置顺序 {displayOrder + 1}") : L.F($"配置顺序 {displayOrder + 1}"),
                 OrderTone: ModListRowTone.Accent,
                 Note: description);
         }
@@ -1817,21 +1818,11 @@ namespace HD2ModManager.ViewModels
         private CancellationTokenSource? _assetIndexStatusCancellation;
         private bool _isRefreshingAssetIndexStatus;
         private bool _isBuildingAssetIndex;
-        private string _assetIndexState = "尚未检查";
-        private string _assetIndexSummary = "打开设置后将检查资产索引状态。";
-        private string _assetIndexBuiltUtc = "未知";
-        private string _assetIndexCounts = "未知";
-        private string _assetIndexHint = "请先配置游戏目录和在线资产信息。";
-        public string Language
-        {
-            get => SettingsService.GetLanguage() ?? "";
-            set
-            {
-                SettingsService.SetLanguage(value);
-                OnPropertyChanged(nameof(Language));
-            }
-        }
-
+        private string _assetIndexState = L.T("尚未检查");
+        private string _assetIndexSummary = L.T("打开设置后将检查资产索引状态。");
+        private string _assetIndexBuiltUtc = L.T("未知");
+        private string _assetIndexCounts = L.T("未知");
+        private string _assetIndexHint = L.T("请先配置游戏目录和在线资产信息。");
         public bool AutoImportToActiveProfile
         {
             get => SettingsService.GetAutoImportToActiveProfile();
@@ -1880,7 +1871,7 @@ namespace HD2ModManager.ViewModels
             }
         }
 
-        public string LuaSectionToggleText => IsLuaSectionOpen ? "功能设置 ▴" : "功能设置 ▾";
+        public string LuaSectionToggleText => IsLuaSectionOpen ? L.T("功能设置 ▴") : L.T("功能设置 ▾");
 
         public ICommand ToggleLuaSectionCommand => new RelayCommand(_ => IsLuaSectionOpen = !IsLuaSectionOpen);
 
@@ -1904,8 +1895,8 @@ namespace HD2ModManager.ViewModels
 
         /// <summary>总开关下面那句说明：讲清"关掉之后会发生什么"。</summary>
         public string BuiltInLuaNote => BuiltInLuaEnabled
-            ? "管理器会占用游戏启动入口（boot）来投放内置 Lua 功能。这是所有内置功能的唯一入口。"
-            : "管理器不占用启动入口；内置 Lua 功能以外置补丁包形式在部署时自动投放，不用手动加进 mod 库，但需要外置 Lua 加载器。";
+            ? L.T("管理器会占用游戏启动入口（boot）来投放内置 Lua 功能。这是所有内置功能的唯一入口。")
+            : L.T("管理器不占用启动入口；内置 Lua 功能以外置补丁包形式在部署时自动投放，不用手动加进 mod 库，但需要外置 Lua 加载器。");
 
         /// <summary>设置页「映射模式」下拉框的选项（按总开关过滤）。</summary>
         public IReadOnlyList<ArmorMappingModeOption> ArmorMappingModeOptions =>
@@ -1942,8 +1933,8 @@ namespace HD2ModManager.ViewModels
         /// </para>
         /// </summary>
         public string ArmorMappingModeHotSwitchNote => ArmorMappingMode.AllowsHotSwitch()
-            ? "该模式支持游戏运行中切换映射，不需要重启。"
-            : "外观映射已关闭，护甲保持原版外观；改成其它档位不需要重启游戏。";
+            ? L.T("该模式支持游戏运行中切换映射，不需要重启。")
+            : L.T("外观映射已关闭，护甲保持原版外观；改成其它档位不需要重启游戏。");
 
         /// <summary>设置页「物理」下拉框的选项（按总开关过滤）。</summary>
         public IReadOnlyList<PhysicsModeOption> PhysicsModeOptions =>
@@ -2041,12 +2032,12 @@ namespace HD2ModManager.ViewModels
             get
             {
                 if (!BuiltInLuaEnabled)
-                    return "低污染模式要靠管理器内置 Lua（Hider）把共用部件按人藏掉，先打开上面的「启用管理器内置 lua 类功能」。";
+                    return L.T("低污染模式要靠管理器内置 Lua（Hider）把共用部件按人藏掉，先打开上面的「启用管理器内置 lua 类功能」。");
                 if (ArmorMappingMode == ArmorMappingMode.Off)
-                    return "映射模式是「关闭」：低污染模式只作用于护甲映射，现在开着也不会有效果。";
+                    return L.T("映射模式是「关闭」：低污染模式只作用于护甲映射，现在开着也不会有效果。");
                 if (UsesExclusiveBoot)
-                    return "Hider 会并进管理器自己的启动补丁（独占 boot），不需要外置 Lua 加载器。";
-                return "映射和物理都不是「独占 boot」：Hider 会作为独立补丁交给外置 Lua 加载器（如 MDL3）加载。没装加载器时，低污染映射里该藏的部件不会被藏掉。";
+                    return L.T("Hider 会并进管理器自己的启动补丁（独占 boot），不需要外置 Lua 加载器。");
+                return L.T("映射和物理都不是「独占 boot」：Hider 会作为独立补丁交给外置 Lua 加载器（如 MDL3）加载。没装加载器时，低污染映射里该藏的部件不会被藏掉。");
             }
         }
 
@@ -2077,7 +2068,7 @@ namespace HD2ModManager.ViewModels
         public string GameDataIndexLastCheckText => FormatLastCheck(SettingsService.GetLastGameDataIndexCheckUtc());
 
         public string AssetIndexState { get => _assetIndexState; private set => SetField(ref _assetIndexState, value); }
-        public string AssetIndexSummary { get => _assetIndexSummary; private set => SetField(ref _assetIndexSummary, value); }
+        public string AssetIndexSummary { get => _assetIndexSummary; private set => SetField(ref _assetIndexSummary, L.Message(value)); }
         public string AssetIndexBuiltUtc { get => _assetIndexBuiltUtc; private set => SetField(ref _assetIndexBuiltUtc, value); }
         public string AssetIndexCounts { get => _assetIndexCounts; private set => SetField(ref _assetIndexCounts, value); }
         public string AssetIndexHint { get => _assetIndexHint; private set => SetField(ref _assetIndexHint, value); }
@@ -2098,7 +2089,7 @@ namespace HD2ModManager.ViewModels
         public string AssetMetadataStatus
         {
             get => _assetMetadataStatus;
-            private set => SetField(ref _assetMetadataStatus, value);
+            private set => SetField(ref _assetMetadataStatus, L.Message(value));
         }
 
         public string ModLibraryFolder
@@ -2158,9 +2149,7 @@ namespace HD2ModManager.ViewModels
         }
 
         public string HeadScaleHint =>
-            $"范围 {SettingsService.MinHeadScale:0.##}–{SettingsService.MaxHeadScale:0.##}，"
-            + $"默认 {SettingsService.DefaultHeadScale:0.####}（8/7，现行比例）。"
-            + "只影响 VPK 构建出的角色网格：头围绕颈/头接缝等比缩放，不碰材质与 id。";
+            L.F($"范围 {SettingsService.MinHeadScale:0.##}–{SettingsService.MaxHeadScale:0.##}，默认 {SettingsService.DefaultHeadScale:0.####}（8/7，现行比例）。只影响 VPK 构建出的角色网格：头围绕颈/头接缝等比缩放，不碰材质与 id。");
 
         /// <summary>
         /// VPK 构建时的腿部重拟合：只压缩腿（主要是小腿）让脚回到地面，髋以上、手、头不动。
@@ -2210,8 +2199,8 @@ namespace HD2ModManager.ViewModels
         public SettingsPageViewModel(ProfileService profiles, ModLibraryService library, BottomBarCoordinator bottomBar, BackgroundTaskService? backgroundTasks = null)
         {
             InitializeTextureEncodingOptions();
-            AppUpdate = new AppUpdateSectionViewModel(AppUpdateService.Instance ?? throw new InvalidOperationException("应用更新服务尚未初始化。"));
-            Title = "设置";
+            AppUpdate = new AppUpdateSectionViewModel(AppUpdateService.Instance ?? throw new InvalidOperationException(L.T("应用更新服务尚未初始化。")));
+            Title = L.T("设置");
 			_profiles = profiles;
 			_library = library;
             _bottomBar = bottomBar ?? throw new ArgumentNullException(nameof(bottomBar));
@@ -2271,14 +2260,14 @@ namespace HD2ModManager.ViewModels
             // 不新增任何控件，符合"按钮旁不许挂小字"的约定。
             if (IsVerifyingWithSteam)
             {
-                AssetIndexHint = "Steam 校验正在进行中；底栏里可以随时点「刷新状态」，完成前不会再开第二遍。";
+                AssetIndexHint = L.T("Steam 校验正在进行中；底栏里可以随时点「刷新状态」，完成前不会再开第二遍。");
                 return;
             }
 
             var gameData = GameDataFolder;
             if (string.IsNullOrWhiteSpace(gameData))
             {
-                AssetIndexHint = "还没有填游戏目录。先在上面「目录 → 游戏目录」里选到 …\\steamapps\\common\\Helldivers 2\\data，再回来点这个按钮。";
+                AssetIndexHint = L.T("还没有填游戏目录。先在上面「目录 → 游戏目录」里选到 …\\steamapps\\common\\Helldivers 2\\data，再回来点这个按钮。");
                 return;
             }
 
@@ -2293,15 +2282,15 @@ namespace HD2ModManager.ViewModels
                 // 旧备份与旧状态一律不可信，直接整个换掉，用当前位置的文件重建一份新备份。
                 if (completed) await ArmorRegistryDataMapper.ResetBaselineAsync(gameData).ConfigureAwait(true);
                 AssetIndexHint = completed
-                    ? "Steam 校验已完成，已用官方文件重建原始备份。请重新应用一次护甲映射。"
-                    : "已请求 Steam 校验，但未确认完成；请确认后再重新应用映射。";
+                    ? L.T("Steam 校验已完成，已用官方文件重建原始备份。请重新应用一次护甲映射。")
+                    : L.T("已请求 Steam 校验，但未确认完成；请确认后再重新应用映射。");
             }
             catch (Exception exception) when (exception is IOException
                 or UnauthorizedAccessException
                 or InvalidOperationException
                 or System.ComponentModel.Win32Exception)
             {
-                AssetIndexHint = $"调用 Steam 校验失败：{exception.Message}";
+                AssetIndexHint = L.F($"调用 Steam 校验失败：{L.Message(exception)}");
                 DismissSteamVerifyBar();
             }
             finally
@@ -2318,8 +2307,8 @@ namespace HD2ModManager.ViewModels
         private void ShowSteamRefreshPrompt()
         {
             ShowSteamVerifyBar(new SteamVerifyBottomBarViewModel(
-                "Steam 正在校验游戏文件，校验完成后点「刷新状态」继续。",
-                "刷新状态",
+                L.T("Steam 正在校验游戏文件，校验完成后点「刷新状态」继续。"),
+                L.T("刷新状态"),
                 () => _ = RefreshAfterSteamVerifyAsync()));
             // 120 秒是"用户没去点按钮"时的兜底，给慢机器留足时间。
             _steamVerifyBar!.StartCountdown(120, () => _ = RefreshAfterSteamVerifyAsync());
@@ -2335,17 +2324,17 @@ namespace HD2ModManager.ViewModels
             // （后台探测返回 completed）才清。
             await RefreshAssetIndexStatusAsync().ConfigureAwait(true);
             if (_steamVerifyBar is null) return;
-            if (!IsAssetIndexReportedStale)
+            if (!_isAssetIndexStale)
             {
                 DismissSteamVerifyBar();
-                AssetIndexHint = "Steam 校验后资产索引状态正常，无需重建。";
+                AssetIndexHint = L.T("Steam 校验后资产索引状态正常，无需重建。");
                 return;
             }
             ShowSteamVerifyBar(new SteamVerifyBottomBarViewModel(
-                "校验后资产索引状态过期，是否重建？",
-                "重建",
+                L.T("校验后资产索引状态过期，是否重建？"),
+                L.T("重建"),
                 () => _ = RebuildAfterSteamVerifyAsync(),
-                "取消",
+                L.T("取消"),
                 DismissSteamVerifyBar));
             _steamVerifyBar!.StartCountdown(10, () => _ = RebuildAfterSteamVerifyAsync());
         }
@@ -2373,11 +2362,8 @@ namespace HD2ModManager.ViewModels
             _bottomBar.RemoveSurfaceSource(SteamVerifySourceId);
         }
 
-        /// <summary>索引状态文字里是否包含"过期/过时"。状态文案由 <c>GameDataIndexState</c> 决定。</summary>
-        private bool IsAssetIndexReportedStale
-            => AssetIndexState is { } state
-                && (state.Contains("过期", StringComparison.Ordinal)
-                    || state.Contains("过时", StringComparison.Ordinal));
+        /// <summary>最近一次检查的结果是否为过期。不看显示文字，显示文字会随界面语言变化。</summary>
+        private bool _isAssetIndexStale;
 
         public void Refresh()
         {
@@ -2430,21 +2416,21 @@ namespace HD2ModManager.ViewModels
 			if (!_hasPendingModLibrarySwitch) return;
 			if (_backgroundTasks?.Tasks.Any(task => task.IsActive) == true)
 			{
-				HD2ModManager.Views.AppDialog.Show("请等待后台任务完成后再切换 Mod 库。", "切换 Mod 库", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+				HD2ModManager.Views.AppDialog.Show(L.T("请等待后台任务完成后再切换 Mod 库。"), L.T("切换 Mod 库"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 				return;
 			}
 			try
 			{
 				var directory = ValidateModLibraryDirectory(_modLibraryFolderCandidate);
-				if (!SettingsService.SetModLibraryFolder(directory)) throw new IOException("无法保存 Mod 库目录设置。");
+				if (!SettingsService.SetModLibraryFolder(directory)) throw new IOException(L.T("无法保存 Mod 库目录设置。"));
 				var executable = Environment.ProcessPath;
-				if (string.IsNullOrWhiteSpace(executable)) throw new InvalidOperationException("无法确定当前应用程序路径。");
+				if (string.IsNullOrWhiteSpace(executable)) throw new InvalidOperationException(L.T("无法确定当前应用程序路径。"));
 				System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute = true });
 				System.Windows.Application.Current.Shutdown();
 			}
 			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
 			{
-				HD2ModManager.Views.AppDialog.Show($"无法切换 Mod 库：{exception.Message}", "切换 Mod 库", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+				HD2ModManager.Views.AppDialog.Show(L.F($"无法切换 Mod 库：{L.Message(exception)}"), L.T("切换 Mod 库"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
 			}
 		}
 
@@ -2480,18 +2466,19 @@ namespace HD2ModManager.ViewModels
             var cancellationToken = _assetIndexStatusCancellation.Token;
             IsRefreshingAssetIndexStatus = true;
             RefreshAssetIndexStatusCommand.RaiseCanExecuteChanged();
-            AssetIndexState = "检查中";
-            AssetIndexSummary = "正在读取资产索引状态。";
+            _isAssetIndexStale = false;
+            AssetIndexState = L.T("检查中");
+            AssetIndexSummary = L.T("正在读取资产索引状态。");
             try
             {
                 var gameData = SettingsService.GetGameDataFolder();
                 if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
                 {
-                    AssetIndexState = "未设置";
-                    AssetIndexSummary = "请先配置有效的 Game Data 目录。";
-                    AssetIndexBuiltUtc = "无";
-                    AssetIndexCounts = "无";
-                    AssetIndexHint = "配置后可在此检查或明确启动索引重建。";
+                    AssetIndexState = L.T("未设置");
+                    AssetIndexSummary = L.T("请先配置有效的 Game Data 目录。");
+                    AssetIndexBuiltUtc = L.T("无");
+                    AssetIndexCounts = L.T("无");
+                    AssetIndexHint = L.T("配置后可在此检查或明确启动索引重建。");
                     return;
                 }
 
@@ -2499,16 +2486,16 @@ namespace HD2ModManager.ViewModels
                 var fingerprint = await index.GetFingerprintAsync(cancellationToken);
                 if (fingerprint is null)
                 {
-                    AssetIndexState = "缺失";
-                    AssetIndexSummary = "未找到资产反向索引数据库。";
-                    AssetIndexBuiltUtc = "无";
-                    AssetIndexCounts = "无";
-                    AssetIndexHint = "可直接建立索引；在线资料仅用于补充显示名称。";
+                    AssetIndexState = L.T("缺失");
+                    AssetIndexSummary = L.T("未找到资产反向索引数据库。");
+                    AssetIndexBuiltUtc = L.T("无");
+                    AssetIndexCounts = L.T("无");
+                    AssetIndexHint = L.T("可直接建立索引；在线资料仅用于补充显示名称。");
                     return;
                 }
 
                 AssetIndexBuiltUtc = fingerprint.BuiltUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-                AssetIndexCounts = $"Archive {fingerprint.ArchivesIndexed}/{fingerprint.ArchivesTotal}，AssetKey {fingerprint.AssetKeysTotal}";
+                AssetIndexCounts = L.F($"Archive {fingerprint.ArchivesIndexed}/{fingerprint.ArchivesTotal}，AssetKey {fingerprint.AssetKeysTotal}");
                 var archiveHashes = await CoreServices.CreateFileSystemArchiveHashesProvider(_paths)
                     .GetArchiveHashesJsonAsync(cancellationToken);
                 var status = await index.GetIndexStatusAsync(gameData, archiveHashes, cancellationToken);
@@ -2516,26 +2503,27 @@ namespace HD2ModManager.ViewModels
                 _lastDiagnosticIndexStatus = status;
                 SettingsService.SetLastGameDataIndexCheckUtc(DateTime.UtcNow);
                 OnPropertyChanged(nameof(GameDataIndexLastCheckText));
+                _isAssetIndexStale = status.State == GameDataIndexState.Stale;
                 AssetIndexState = ToDisplayState(status.State);
                 AssetIndexSummary = status.State switch
                 {
-                    GameDataIndexState.Current => "索引与当前 Game Data 匹配。",
-                    GameDataIndexState.Stale => "索引存在但已过期，游戏文件或权威装备关系表已变化。",
-                    GameDataIndexState.Invalid => "索引状态无法验证，请检查 GameData 文件。",
-                    _ => "未找到资产反向索引数据库。"
+                    GameDataIndexState.Current => L.T("索引与当前 Game Data 匹配。"),
+                    GameDataIndexState.Stale => L.T("索引存在但已过期，游戏文件或权威装备关系表已变化。"),
+                    GameDataIndexState.Invalid => L.T("索引状态无法验证，请检查 GameData 文件。"),
+                    _ => L.T("未找到资产反向索引数据库。")
                 };
                 AssetIndexHint = status.IsCurrent
                     ? (File.Exists(_paths.ArchiveHashesPath)
-                        ? "资产标签使用真实 archive 语义；在线资料仅补充显示名称。"
-                        : "资产标签使用真实 archive 语义；未安装在线显示资料，部分名称将显示为哈希。")
-                    : "索引过期或缺失；不会自动重建，请确认后手动启动重建。";
+                        ? L.T("资产标签使用真实 archive 语义；在线资料仅补充显示名称。")
+                        : L.T("资产标签使用真实 archive 语义；未安装在线显示资料，部分名称将显示为哈希。"))
+                    : L.T("索引过期或缺失；不会自动重建，请确认后手动启动重建。");
             }
             catch (OperationCanceledException) { }
             catch (Exception exception)
             {
-                AssetIndexState = "检查失败";
-                AssetIndexSummary = exception.Message;
-                AssetIndexHint = "请检查 Game Data 路径与游戏文件完整性。";
+                AssetIndexState = L.T("检查失败");
+                AssetIndexSummary = L.Message(exception);
+                AssetIndexHint = L.T("请检查 Game Data 路径与游戏文件完整性。");
             }
             finally
             {
@@ -2550,8 +2538,8 @@ namespace HD2ModManager.ViewModels
             var gameData = SettingsService.GetGameDataFolder();
             if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
             {
-                AssetIndexState = "无法建立";
-                AssetIndexSummary = "Game Data 目录未设置或不存在。";
+                AssetIndexState = L.T("无法建立");
+                AssetIndexSummary = L.T("Game Data 目录未设置或不存在。");
                 return;
             }
             IsBuildingAssetIndex = true;
@@ -2559,18 +2547,18 @@ namespace HD2ModManager.ViewModels
             RefreshAssetIndexStatusCommand.RaiseCanExecuteChanged();
             var task = _backgroundTasks?.Enqueue(
                 BackgroundTaskKind.BuildAssetIndex,
-                "建立资产索引",
+                L.T("建立资产索引"),
                 gameData,
-                origin: "设置与资产",
-                userVisibleReason: "用户手动请求建立或重建 Game Data 资产索引。",
-                suggestedAction: "完成后可在此页面确认索引状态，或打开资产浏览器。",
+                origin: L.T("设置与资产"),
+                userVisibleReason: L.T("用户手动请求建立或重建 Game Data 资产索引。"),
+                suggestedAction: L.T("完成后可在此页面确认索引状态，或打开资产浏览器。"),
                 retry: BuildAssetIndexAsync,
                 presentation: BackgroundTaskPresentation.Foreground);
             try
             {
-                task?.MarkRunning("正在准备资产索引");
-                AssetIndexState = "建立中";
-                AssetIndexSummary = "正在扫描实际 Archive TOC、权威装备关系与资源映射，并重建 Armor / Helmet Unit 部件事实。";
+                task?.MarkRunning(L.T("正在准备资产索引"));
+                AssetIndexState = L.T("建立中");
+                AssetIndexSummary = L.T("正在扫描实际 Archive TOC、权威装备关系与资源映射，并重建 Armor / Helmet Unit 部件事实。");
                 var archiveHashes = await CoreServices.CreateFileSystemArchiveHashesProvider(_paths)
                     .GetArchiveHashesJsonAsync(task?.CancellationToken ?? CancellationToken.None);
                 var index = CoreServices.CreateAssetArchiveIndexService(_paths);
@@ -2580,7 +2568,7 @@ namespace HD2ModManager.ViewModels
 					var now = Environment.TickCount64;
 					if (now - Interlocked.Read(ref lastProgressUpdate) < 200 && item.Current < item.Total) return;
 					Interlocked.Exchange(ref lastProgressUpdate, now);
-                    task?.UpdateStage($"正在索引 Archive {item.Current}/{item.Total}");
+                    task?.UpdateStage(L.F($"正在索引 Archive {item.Current}/{item.Total}"));
                     task?.UpdateProgress(item.Total <= 0 ? null : (double)item.Current / item.Total);
                     AssetIndexCounts = $"Archive {item.Current}/{item.Total}";
                 });
@@ -2593,17 +2581,17 @@ namespace HD2ModManager.ViewModels
                 // `data/hidden-unit-cache`）——用户装完包点"重建资产"再去换甲，就会撞上
                 // "索引不可用/需要重建"的提示，而他明明刚重建过。
                 // CLI 的 `gamedata index apply` 一直是两半连着做的，这里对齐它。
-                task?.MarkRunning("正在分析 Armor / Helmet Unit 部位");
-                AssetIndexState = "部位计算中";
-                AssetIndexSummary = "基础索引已就绪，正在计算 Unit 部件部位与隐藏 Unit 缓存。";
+                task?.MarkRunning(L.T("正在分析 Armor / Helmet Unit 部位"));
+                AssetIndexState = L.T("部位计算中");
+                AssetIndexSummary = L.T("基础索引已就绪，正在计算 Unit 部件部位与隐藏 Unit 缓存。");
                 var advancedIndex = CoreServices.CreateAdvancedEquipmentIndexService(_paths);
                 var unitProgress = new Progress<IndexBuildProgress>(item =>
                 {
                     task?.UpdateStage(item.Current <= 0
-                        ? item.CurrentArchiveId ?? "正在分析 Unit 部位"
-                        : $"正在分析 Unit 部位 {item.Current}/{item.Total}");
+                        ? item.CurrentArchiveId ?? L.T("正在分析 Unit 部位")
+                        : L.F($"正在分析 Unit 部位 {item.Current}/{item.Total}"));
                     task?.UpdateProgress(item.Total <= 0 ? null : (double)item.Current / item.Total);
-                    AssetIndexCounts = $"Unit 部位 {item.Current}/{item.Total}";
+                    AssetIndexCounts = L.F($"Unit 部位 {item.Current}/{item.Total}");
                 });
                 // `BuildMissing…` 而不是 `RebuildAll…`：基础索引刚重建时"缺事实"就是全部，于是它等价于
                 // 全量重算；而重复点这个按钮时它只处理真正还缺的那几个（实测 0.1 秒）。
@@ -2614,7 +2602,7 @@ namespace HD2ModManager.ViewModels
                 await Task.Run(() => advancedIndex.BuildMissingUnitPartFactsAsync(gameData, unitProgress, token).AsTask());
 
                 task?.MarkCompleted();
-                AssetIndexHint = "资产索引已重建，Unit 部件部位事实与隐藏 Unit 缓存也已就绪。";
+                AssetIndexHint = L.T("资产索引已重建，Unit 部件部位事实与隐藏 Unit 缓存也已就绪。");
                 await Task.Run(
                     () => _library.RefreshAssetSummariesAsync(task?.CancellationToken ?? CancellationToken.None),
                     task?.CancellationToken ?? CancellationToken.None);
@@ -2623,14 +2611,14 @@ namespace HD2ModManager.ViewModels
             catch (OperationCanceledException)
             {
                 task?.MarkCanceled();
-                AssetIndexState = "已取消";
-                AssetIndexSummary = "资产索引建立已取消。";
+                AssetIndexState = L.T("已取消");
+                AssetIndexSummary = L.T("资产索引建立已取消。");
             }
             catch (Exception exception)
             {
                 task?.MarkFailed(exception.Message);
-                AssetIndexState = "建立失败";
-                AssetIndexSummary = exception.Message;
+                AssetIndexState = L.T("建立失败");
+                AssetIndexSummary = L.Message(exception);
             }
             finally
             {
@@ -2646,8 +2634,8 @@ namespace HD2ModManager.ViewModels
             var gameData = SettingsService.GetGameDataFolder();
             if (string.IsNullOrWhiteSpace(gameData) || !Directory.Exists(gameData))
             {
-                AssetIndexState = "无法建立";
-                AssetIndexSummary = "Game Data 目录未设置或不存在。";
+                AssetIndexState = L.T("无法建立");
+                AssetIndexSummary = L.T("Game Data 目录未设置或不存在。");
                 return;
             }
 
@@ -2657,44 +2645,44 @@ namespace HD2ModManager.ViewModels
             BuildMissingUnitPartFactsCommand.RaiseCanExecuteChanged();
             var task = _backgroundTasks?.Enqueue(
                 BackgroundTaskKind.BuildAssetIndex,
-                rebuildAll ? "完全重算护甲类 Unit 部位" : "重算新增的护甲类 Unit 部位",
+                rebuildAll ? L.T("完全重算护甲类 Unit 部位") : L.T("重算新增的护甲类 Unit 部位"),
                 gameData,
-                origin: "设置与资产",
-                userVisibleReason: rebuildAll ? "强制重建所有 Armor / Helmet Unit 部位事实。" : "仅补齐数据库中尚无部位事实的 Armor / Helmet Unit。",
-                suggestedAction: "完成后可重新打开替换护甲规划器。",
+                origin: L.T("设置与资产"),
+                userVisibleReason: rebuildAll ? L.T("强制重建所有 Armor / Helmet Unit 部位事实。") : L.T("仅补齐数据库中尚无部位事实的 Armor / Helmet Unit。"),
+                suggestedAction: L.T("完成后可重新打开替换护甲规划器。"),
                 retry: () => BuildUnitPartFactsAsync(rebuildAll),
                 presentation: BackgroundTaskPresentation.Foreground);
             try
             {
-                task?.MarkRunning(rebuildAll ? "正在完全重算 Armor / Helmet Unit 部位" : "正在补齐缺失的 Armor / Helmet Unit 部位");
-                AssetIndexState = "部位计算中";
-                AssetIndexSummary = rebuildAll ? "正在强制重算所有 Armor / Helmet Unit 部件部位。" : "正在查找并计算缺少部位事实的 Armor / Helmet Unit。";
+                task?.MarkRunning(rebuildAll ? L.T("正在完全重算 Armor / Helmet Unit 部位") : L.T("正在补齐缺失的 Armor / Helmet Unit 部位"));
+                AssetIndexState = L.T("部位计算中");
+                AssetIndexSummary = rebuildAll ? L.T("正在强制重算所有 Armor / Helmet Unit 部件部位。") : L.T("正在查找并计算缺少部位事实的 Armor / Helmet Unit。");
                 var index = CoreServices.CreateAdvancedEquipmentIndexService(_paths);
                 var progress = new Progress<IndexBuildProgress>(item =>
                 {
-                    task?.UpdateStage(item.Current <= 0 ? item.CurrentArchiveId ?? "正在分析 Unit 部位" : $"正在分析 Unit 部位 {item.Current}/{item.Total}");
+                    task?.UpdateStage(item.Current <= 0 ? item.CurrentArchiveId ?? L.T("正在分析 Unit 部位") : L.F($"正在分析 Unit 部位 {item.Current}/{item.Total}"));
                     task?.UpdateProgress(item.Total <= 0 ? null : (double)item.Current / item.Total);
-                    AssetIndexCounts = $"Unit 部位 {item.Current}/{item.Total}";
+                    AssetIndexCounts = L.F($"Unit 部位 {item.Current}/{item.Total}");
                 });
                 if (rebuildAll)
                     await Task.Run(() => index.RebuildAllUnitPartFactsAsync(gameData, progress, task?.CancellationToken ?? CancellationToken.None).AsTask());
                 else
                     await Task.Run(() => index.BuildMissingUnitPartFactsAsync(gameData, progress, task?.CancellationToken ?? CancellationToken.None).AsTask());
                 task?.MarkCompleted();
-                AssetIndexState = "部位事实已完成";
-                AssetIndexSummary = rebuildAll ? "所有 Armor / Helmet Unit 部位事实已重算。" : "缺少部位事实的 Armor / Helmet Unit 已补齐。";
+                AssetIndexState = L.T("部位事实已完成");
+                AssetIndexSummary = rebuildAll ? L.T("所有 Armor / Helmet Unit 部位事实已重算。") : L.T("缺少部位事实的 Armor / Helmet Unit 已补齐。");
                 await RefreshAssetIndexStatusAsync();
             }
             catch (OperationCanceledException)
             {
                 task?.MarkCanceled();
-                AssetIndexState = "已取消";
+                AssetIndexState = L.T("已取消");
             }
             catch (Exception exception)
             {
                 task?.MarkFailed(exception.Message);
-                AssetIndexState = "部位计算失败";
-                AssetIndexSummary = exception.Message;
+                AssetIndexState = L.T("部位计算失败");
+                AssetIndexSummary = L.Message(exception);
             }
             finally
             {
@@ -2715,18 +2703,6 @@ namespace HD2ModManager.ViewModels
         {
             if (System.Windows.Application.Current?.MainWindow?.DataContext is ShellViewModel shell)
                 shell.OpenArmorRegistry();
-        }
-
-        public void PromptLanguageIfMissing()
-        {
-            if (!string.IsNullOrWhiteSpace(SettingsService.GetLanguage())) return;
-            var result = HD2ModManager.Views.AppDialog.Show(
-                "选择语言?\nYes: 中文(zh-CN) / No: English(en-US)",
-                "Language",
-                System.Windows.MessageBoxButton.YesNo,
-                System.Windows.MessageBoxImage.Question);
-            Language = result == System.Windows.MessageBoxResult.Yes ? "zh-CN" : "en-US";
-            HD2ModManager.Views.AppDialog.Show("语言已设置为 " + Language + "，请重启应用以生效。", "Language", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
         }
 
         private static void OpenFolder(string folder)
@@ -2759,69 +2735,69 @@ namespace HD2ModManager.ViewModels
 
         private async void UpdateAssetMetadata()
         {
-            AssetMetadataStatus = "正在更新资产信息...";
+            AssetMetadataStatus = L.T("正在更新资产信息...");
             var task = _backgroundTasks?.Enqueue(
                 BackgroundTaskKind.UpdateAssetMetadata,
-                "更新资产元数据",
-                "由设置页手动启动",
-                origin: "设置与资产",
-                userVisibleReason: "用户手动检查在线资产索引源。",
-                suggestedAction: "失败时请检查仓库地址、网络连接与访问权限。",
+                L.T("更新资产元数据"),
+                L.T("由设置页手动启动"),
+                origin: L.T("设置与资产"),
+                userVisibleReason: L.T("用户手动检查在线资产索引源。"),
+                suggestedAction: L.T("失败时请检查仓库地址、网络连接与访问权限。"),
                 presentation: BackgroundTaskPresentation.Foreground);
             try
             {
-                task?.MarkRunning("正在同步资产元数据");
+                task?.MarkRunning(L.T("正在同步资产元数据"));
                 var paths = SettingsService.CreateStoragePaths();
                 var sync = CoreServices.CreateAssetMetadataSyncService(paths);
                 var result = await sync.SyncAsync(AssetMetadataRepository);
                 if (!result.Success)
                 {
-                    AssetMetadataStatus = $"更新失败：{result.ErrorMessage}";
-                    task?.MarkFailed(result.ErrorMessage ?? "未知错误");
-                    HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, "资产信息", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                    AssetMetadataStatus = L.F($"更新失败：{result.ErrorMessage}");
+                    task?.MarkFailed(result.ErrorMessage ?? L.T("未知错误"));
+                    HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, L.T("资产信息"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
                     return;
                 }
 
-                AssetMetadataStatus = $"更新成功：{result.UpdatedFiles.Count} 个文件，{result.UpdatedAtUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+                AssetMetadataStatus = L.F($"更新成功：{result.UpdatedFiles.Count} 个文件，{result.UpdatedAtUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
                 SettingsService.SetLastAssetMetadataCheckUtc(DateTime.UtcNow);
                 await Task.Run(() => _library.RefreshAssetSummariesAsync());
                 task?.MarkCompleted();
                 OnPropertyChanged(nameof(AssetMetadataLastCheckText));
-                HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, "资产信息", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, L.T("资产信息"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                AssetMetadataStatus = $"更新失败：{ex.Message}";
+                AssetMetadataStatus = L.F($"更新失败：{L.Message(ex)}");
                 task?.MarkFailed(ex.Message);
-                HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, "资产信息", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
+                HD2ModManager.Views.AppDialog.Show(AssetMetadataStatus, L.T("资产信息"), System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
             }
         }
 
         private static string FormatLastCheck(DateTime? value)
-            => value is null ? "尚未检查" : $"上次检查：{value.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+            => value is null ? L.T("尚未检查") : L.F($"上次检查：{value.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
 
         private static string ToDisplayState(GameDataIndexState state)
             => state switch
             {
-                GameDataIndexState.Current => "可用",
-                GameDataIndexState.Stale => "过期",
-                GameDataIndexState.Missing => "缺失",
-                GameDataIndexState.Invalid => "无效",
-                _ => "未知"
+                GameDataIndexState.Current => L.T("可用"),
+                GameDataIndexState.Stale => L.T("过期"),
+                GameDataIndexState.Missing => L.T("缺失"),
+                GameDataIndexState.Invalid => L.T("无效"),
+                _ => L.T("未知")
             };
 
         private static string BuildInitialAssetMetadataStatus()
         {
             var paths = SettingsService.CreateStoragePaths();
-            if (!File.Exists(paths.AssetMetadataManifestPath)) return "尚未更新资产信息";
+            if (!File.Exists(paths.AssetMetadataManifestPath)) return L.T("尚未更新资产信息");
             try
             {
                 var updated = File.GetLastWriteTime(paths.AssetMetadataManifestPath);
-                return $"本地缓存已存在，最后写入 {updated:yyyy-MM-dd HH:mm:ss}";
+                return L.F($"本地缓存已存在，最后写入 {updated:yyyy-MM-dd HH:mm:ss}");
             }
             catch
             {
-                return "本地缓存已存在";
+                return L.T("本地缓存已存在");
             }
         }
     }

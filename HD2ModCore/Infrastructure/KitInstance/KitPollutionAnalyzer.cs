@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModCore.Infrastructure.KitInstance;
 
@@ -25,10 +26,10 @@ public sealed record KitPollutionAffectedKit(
 	public bool IsNamed => !string.IsNullOrWhiteSpace(Name) && !Name.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>点名文案用的名字：有名字就只写名字，没有就写「未命名护甲」。</summary>
-	public string Label => IsNamed ? Name : "未命名护甲";
+	public string Label => IsNamed ? Name : L.T("未命名护甲");
 
 	/// <summary>详细列表用：带上 item_id，同名的两条记录（比如玩家版与 NPC 版）也能分清。</summary>
-	public string DetailedLabel => IsNamed ? $"{Name}（{ItemId}）" : $"未命名护甲（{ItemId}）";
+	public string DetailedLabel => IsNamed ? L.F($"{Name}（{ItemId}）") : L.F($"未命名护甲（{ItemId}）");
 }
 
 public enum KitPollutionCauseKind
@@ -43,7 +44,7 @@ public sealed record KitPollutionCause(
 	ulong Id,
 	IReadOnlyList<KitPollutionAffectedKit> Kits)
 {
-	public string KindLabel => Kind == KitPollutionCauseKind.Unit ? "部件" : "材质";
+	public string KindLabel => Kind == KitPollutionCauseKind.Unit ? L.T("部件") : L.T("材质");
 	public string ShortId => Id.ToString("x16", System.Globalization.CultureInfo.InvariantCulture)[..8] + "…";
 }
 
@@ -190,9 +191,9 @@ public static class KitPollutionAnalyzer
 	{
 		ArgumentNullException.ThrowIfNull(result);
 		var parts = new List<string>();
-		if (result.UnitCauseCount > 0) parts.Add($"{result.UnitCauseCount} 个原版部件");
-		if (result.MaterialCauseCount > 0) parts.Add($"{result.MaterialCauseCount} 个原版材质");
-		return string.Join("、", parts);
+		if (result.UnitCauseCount > 0) parts.Add(L.F($"{result.UnitCauseCount} 个原版部件"));
+		if (result.MaterialCauseCount > 0) parts.Add(L.F($"{result.MaterialCauseCount} 个原版材质"));
+		return string.Join(L.T("、"), parts);
 	}
 
 	/// <summary>
@@ -228,10 +229,10 @@ public static class KitPollutionAnalyzer
 	public static string FormatDeploymentWarning(string modName, KitPollutionResult result)
 	{
 		ArgumentNullException.ThrowIfNull(result);
-		var shown = string.Join("、", PickLabels(result.Kits, 2, out var complete));
-		var joiner = complete ? "共" : "等";
+		var shown = string.Join(L.T("、"), PickLabels(result.Kits, 2, out var complete));
+		var joiner = complete ? L.T("共") : L.T("等");
 		var replaced = DescribeReplaced(result);
-		var cause = replaced.Length == 0 ? string.Empty : $"替换了 {replaced}，";
-		return $"『{modName}』{cause}会连带改变 {shown} {joiner} {result.Kits.Count} 套护甲，可在详情页转专属";
+		var cause = replaced.Length == 0 ? string.Empty : L.F($"替换了 {replaced}，");
+		return L.F($"『{modName}』{cause}会连带改变 {shown} {joiner} {result.Kits.Count} 套护甲，可在详情页转专属");
 	}
 }

@@ -1,6 +1,7 @@
 <UserControl x:Class="HD2ModManager.Views.ArmorRegistryPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization"
              xmlns:vm="clr-namespace:HD2ModManager.ViewModels"
              xmlns:lists="clr-namespace:HD2ModManager.Controls.Lists"
              xmlns:local="clr-namespace:HD2ModManager.Views">
@@ -30,8 +31,8 @@
                     <TextBlock Text="{Binding RevisionText}" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
                 </Border>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="启用映射" IsChecked="{Binding Enabled}" VerticalAlignment="Center" Margin="12,0,8,0"/>
-                    <Button Style="{StaticResource AppPrimaryButton}" Content="应用" Command="{Binding ApplyCommand}"/>
+                    <CheckBox Style="{StaticResource AppToggleSwitch}" Content="{l:T 启用映射}" IsChecked="{Binding Enabled}" VerticalAlignment="Center" Margin="12,0,8,0"/>
+                    <Button Style="{StaticResource AppPrimaryButton}" Content="{l:T 应用}" Command="{Binding ApplyCommand}"/>
                 </StackPanel>
             </Grid>
         </Border>
@@ -46,14 +47,14 @@
                 <local:ModListPanel x:Name="ProviderList"
                                     Grid.Row="0"
                                     ItemsSource="{Binding ProvidersView}"
-                                    HeaderTitle="视觉来源"
+                                    HeaderTitle="{l:T 视觉来源}"
                                     HeaderSummary="{Binding ProvidersSummary}"
                                     SearchText="{Binding ProvidersSearchText, UpdateSourceTrigger=PropertyChanged}"
                                     EmptyMessage="{Binding ProvidersEmptyMessage}"
                                     SelectionPolicy="Multiple"
                                     RowActions="ArmorRelease, ArmorOpenDetails"
-                                    ArmorReleaseToolTip="解除视觉对象"
-                                    ArmorOpenDetailsToolTip="查看映射目标"
+                                    ArmorReleaseToolTip="{l:T 解除视觉对象}"
+                                    ArmorOpenDetailsToolTip="{l:T 查看映射目标}"
                                     RelationshipDragOperation="ArmorRegistryRelease"
                                     SelectionRequested="OnProviderSelectionRequested"
                                     RowRightClicked="OnProviderRightClicked"
@@ -76,10 +77,10 @@
                                         HeaderSummary="{Binding ProviderDetailSummary}"
                                         SearchText="{Binding ProviderDetailSearchText, UpdateSourceTrigger=PropertyChanged}"
                                         HeaderTitleClickable="True"
-                                        EmptyMessage="此来源尚无目标；可从右侧添加护甲。"
+                                        EmptyMessage="{l:T 此来源尚无目标；可从右侧添加护甲。}"
                                         SelectionPolicy="Multiple"
                                         RowActions="ArmorRelease"
-                                        ArmorReleaseToolTip="解除映射目标"
+                                        ArmorReleaseToolTip="{l:T 解除映射目标}"
                                         RelationshipDragOperation="ArmorRegistryRelease"
                                         SelectionRequested="OnDetailSelectionRequested"
                                         HeaderTitleClicked="OnBackToProvidersClick"
@@ -98,7 +99,7 @@
                 -->
                 <local:ModListPanel x:Name="AvailableArmorList"
                                     ItemsSource="{Binding AvailableArmorsView}"
-                                    HeaderTitle="可用护甲"
+                                    HeaderTitle="{l:T 可用护甲}"
                                     HeaderSummary="{Binding AvailableSummary}"
                                     SearchText="{Binding AvailableSearchText, UpdateSourceTrigger=PropertyChanged}"
                                     SearchFilters="{Binding SearchFilters}"

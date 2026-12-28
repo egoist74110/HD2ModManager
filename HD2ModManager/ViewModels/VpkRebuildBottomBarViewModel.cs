@@ -1,5 +1,6 @@
 using System.Globalization;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -54,10 +55,10 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 		status = sourceKind == VpkRebuildSourceKind.SectionalSource
 			// sectional 档的来源是"根上的来源 patch"，范围已经记在依据文件里，
 			// 所以这里不能再说"来源 VPK"，也不提供"含子级"（子级本来就是来源的一部分）。
-			? "将用 Mod 根上那份来源 patch 重新转换（范围取自 sectional-source.json 记录的护甲/头盔）：保住目标护甲与 section 勾选。"
+			? L.T("将用 Mod 根上那份来源 patch 重新转换（范围取自 sectional-source.json 记录的护甲/头盔）：保住目标护甲与 section 勾选。")
 			: descendantCount == 0
-				? "将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。"
-				: $"将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。可选择一起重构建 {descendantCount} 个子级。";
+				? L.T("将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。")
+				: L.F($"将用 Mod 文件夹里的来源包重新转换，保留目标护甲与 section 勾选。可选择一起重构建 {descendantCount} 个子级。");
 		// 不挂 canExecute：契约 §2.2 里没有"禁用"这一态，按钮永远可点。
 		// "这次能不能跑"由 StartAsync 当场判一次，判不过就写进本栏已有的状态行。
 		StartCommand = new RelayCommand(async _ => await StartAsync());
@@ -75,7 +76,7 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 	public bool HasDescendants => DescendantCount != 0;
 
 	public string DefaultHint
-		=> $"默认 {VpkBulkRebuildService.DefaultConcurrency} 个，可设 {VpkBulkRebuildService.MinConcurrency}–{VpkBulkRebuildService.MaxConcurrency} 个；数字越大越快也越吃内存。";
+		=> L.F($"默认 {VpkBulkRebuildService.DefaultConcurrency} 个，可设 {VpkBulkRebuildService.MinConcurrency}–{VpkBulkRebuildService.MaxConcurrency} 个；数字越大越快也越吃内存。");
 
 	public RelayCommand StartCommand { get; }
 	public RelayCommand CancelCommand { get; }
@@ -99,10 +100,10 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 	}
 
 	public string ScopeText => !HasDescendants
-		? "仅这一个 Mod"
+		? L.T("仅这一个 Mod")
 		: IncludeDescendants
-			? $"这一个 Mod + {DescendantCount} 个子级"
-			: "仅这一个 Mod";
+			? L.F($"这一个 Mod + {DescendantCount} 个子级")
+			: L.T("仅这一个 Mod");
 
 	/// <summary>
 	/// 并发数的**文本**。用字符串而不是 int：绑定到文本框时，"清空再输入 5"这种中间态必须允许，
@@ -143,7 +144,7 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 	// 否则"再跑一遍"只能原样重放上一次的并发，想换个数就得先把底栏关掉再开一次。
 	public bool CanEditConcurrency => !IsRunning;
 
-	public string Status { get => status; set => SetField(ref status, value); }
+	public string Status { get => status; set => SetField(ref status, L.Message(value)); }
 
 	public bool IsRunning
 	{
@@ -182,8 +183,8 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 
 	public bool HasProgress => progress > 0d;
 
-	public string StartText => IsFinished ? "再跑一遍" : "开始重构建";
-	public string CancelText => IsFinished ? "关闭" : "取消";
+	public string StartText => IsFinished ? L.T("再跑一遍") : L.T("开始重构建");
+	public string CancelText => IsFinished ? L.T("关闭") : L.T("取消");
 
 	private async Task StartAsync()
 	{
@@ -191,7 +192,7 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 		// 本栏已有的状态行，不做静默 return —— 点了没反应和灰着不知道为啥是同一类毛病。
 		if (IsRunning)
 		{
-			Status = "正在重构建，等这一轮跑完再点；要中途停下就点「取消」。";
+			Status = L.T("正在重构建，等这一轮跑完再点；要中途停下就点「取消」。");
 			return;
 		}
 
@@ -199,8 +200,8 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 		{
 			// 输入框只放行数字、越界会被夹到边界，所以真正能漏过去的只有"被清空"这一种；
 			// 范围与当前值仍然一起说出来，用户才知道填什么就能继续。
-			var current = string.IsNullOrWhiteSpace(concurrencyText) ? "（空）" : concurrencyText;
-			Status = $"并发数量必须是 {VpkBulkRebuildService.MinConcurrency}–{VpkBulkRebuildService.MaxConcurrency} 之间的整数，现在填的是「{current}」——填好之后再点这个按钮。";
+			var current = string.IsNullOrWhiteSpace(concurrencyText) ? L.T("（空）") : concurrencyText;
+			Status = L.F($"并发数量必须是 {VpkBulkRebuildService.MinConcurrency}–{VpkBulkRebuildService.MaxConcurrency} 之间的整数，现在填的是「{current}」——填好之后再点这个按钮。");
 			return;
 		}
 
@@ -215,12 +216,12 @@ public sealed class VpkRebuildBottomBarViewModel : BaseViewModel
 		}
 		catch (OperationCanceledException)
 		{
-			Status = "已取消；已经重建完的部分保留。";
+			Status = L.T("已取消；已经重建完的部分保留。");
 			IsFinished = true;
 		}
 		catch (Exception exception)
 		{
-			Status = "重构建失败：" + exception.Message;
+			Status = L.T("重构建失败：") + L.Message(exception);
 			LogService.Error(exception.ToString());
 			IsFinished = true;
 		}

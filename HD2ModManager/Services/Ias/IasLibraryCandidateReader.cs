@@ -6,13 +6,14 @@ using HD2ModCore.Domain;
 using HD2ModCore.Ias;
 using HD2ModCore.Infrastructure;
 using HD2SourceModel;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
 internal sealed record IasLibraryInput(IasLibrarySource Route, bool IsBody, bool MissingOriginal,
     string? Format, IReadOnlyList<string> Files)
 {
-    public const string Changed = "转换来源已变化，请重新从库里选择。";
+    public static string Changed => L.T("转换来源已变化，请重新从库里选择。");
 
     public void Verify(IasLibraryModFacts current)
     {
@@ -40,10 +41,10 @@ internal sealed record IasLibraryModFacts(IasLibrarySource Source, IReadOnlyList
 /// </summary>
 internal static partial class IasLibraryCandidateReader
 {
-    public const string AlreadyRoleReason = "已经是 IAS 角色";
-    public const string ManagedModReason = "IAS 管理 Mod";
-    public const string CustomModelReason = "素体没有可用的原版护甲补丁";
-    public const string MissingVpkReason = "未找到原件或可用护甲补丁";
+    public static string AlreadyRoleReason => L.T("已经是 IAS 角色");
+    public static string ManagedModReason => L.T("IAS 管理 Mod");
+    public static string CustomModelReason => L.T("素体没有可用的原版护甲补丁");
+    public static string MissingVpkReason => L.T("未找到原件或可用护甲补丁");
 
     public static async Task<IasLibraryModFacts> InspectAsync(string modDirectory, CancellationToken ct)
     {
@@ -61,10 +62,10 @@ internal static partial class IasLibraryCandidateReader
             var manifest = payload is null ? null :
                 await SectionalPatchManifestFile.TryReadAsync(payload, ct).ConfigureAwait(false);
             if (payload != null && File.Exists(SectionalPatchManifestFile.GetPath(payload)) && manifest is null)
-                throw new InvalidDataException("无法读取转换清单");
+                throw new InvalidDataException(L.T("无法读取转换清单"));
             var reportPath = VpkConversionReport.GetPath(root);
             var report = files.Contains(reportPath, StringComparer.OrdinalIgnoreCase)
-                ? VpkConversionReport.TryRead(root) ?? throw new InvalidDataException("无法读取转换记录") : null;
+                ? VpkConversionReport.TryRead(root) ?? throw new InvalidDataException(L.T("无法读取转换记录")) : null;
             var packs = manifest?.Patches.Count(p => p.Role == SectionalPatchRole.Material &&
                 p.OptionName != SectionalPatchManifest.BuiltInMaterialOptionName) ?? 0;
 
@@ -75,7 +76,7 @@ internal static partial class IasLibraryCandidateReader
                 .Where(name => SourceAssetArchive.HasSourceExtension(name) || PmxSourcePackage.IsLooseModel(name) ||
                     name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (recorded.Count > 1) throw new InvalidDataException("转换记录中的角色原件不一致");
+            if (recorded.Count > 1) throw new InvalidDataException(L.T("转换记录中的角色原件不一致"));
             var converted = report != null || recorded.Count != 0;
             var packages = new List<string>();
             foreach (var path in files)
@@ -88,13 +89,13 @@ internal static partial class IasLibraryCandidateReader
                     if (zip.Entries.Any(e => PmxSourcePackage.IsLooseModel(e.FullName)))
                     {
                         if (SourceAssetArchive.ListPmxModels(path).Count == 0)
-                            throw new InvalidDataException("PMX 压缩包混有其他输入或无法识别");
+                            throw new InvalidDataException(L.T("PMX 压缩包混有其他输入或无法识别"));
                         packages.Add(path);
                     }
                     else if (path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("PMX 压缩包内没有模型");
+                        throw new InvalidDataException(L.T("PMX 压缩包内没有模型"));
                     else if (SourceAssetArchive.IsSupportedPath(path)) packages.Add(path);
-                    else if (recorded.Contains(Path.GetFileName(path))) throw new InvalidDataException("无法识别原件格式");
+                    else if (recorded.Contains(Path.GetFileName(path))) throw new InvalidDataException(L.T("无法识别原件格式"));
                 }
                 else if (PmxSourcePackage.IsLooseModel(path) || SourceAssetArchive.HasSourceExtension(path))
                 {
@@ -113,7 +114,7 @@ internal static partial class IasLibraryCandidateReader
             var facts = new IasLibraryModFacts(source, vpks, converted, packs, target,
                 files.Any(IsBase), format, [.. vpks, .. others]) { IsBody = body };
             if (others.Length > 1 || others.Length > 0 && vpks.Length > 0)
-                return facts with { Error = "找到多个角色原件，无法确定来源" };
+                return facts with { Error = L.T("找到多个角色原件，无法确定来源") };
             if (vpks.Length != 0)
             {
                 var warnings = new List<string>();
@@ -126,7 +127,7 @@ internal static partial class IasLibraryCandidateReader
                 }
                 else if (plan.Groups.Count == 0)
                     return facts with { Error = string.Join(" ", warnings.Prepend(plan.NoModelsMessage)) };
-                else if (plan.Groups.Count != 1) return facts with { Error = "VPK 中有多个角色主体" };
+                else if (plan.Groups.Count != 1) return facts with { Error = L.T("VPK 中有多个角色主体") };
                 else
                 {
                     var group = plan.Groups.Single();
@@ -137,7 +138,7 @@ internal static partial class IasLibraryCandidateReader
             {
                 var model = vpks.Length != 0 ? vpks[0] : others[0];
                 if (recorded.Count != 0 && !recorded.Contains(Path.GetFileName(model)))
-                    return facts with { Error = "角色原件与转换记录不符" };
+                    return facts with { Error = L.T("角色原件与转换记录不符") };
                 var inputs = vpks.Length == 0 ? others : vpks;
                 var payloadFiles = inputs.SelectMany(path => SourcePackageFiles.EnumeratePayload(path)
                     .OrderBy(file => file != path).ThenBy(file => file, StringComparer.OrdinalIgnoreCase))
@@ -146,7 +147,7 @@ internal static partial class IasLibraryCandidateReader
                 {
                     RejectLink(file);
                     using var stream = File.OpenRead(file);
-                    if (stream.Length == 0) return facts with { Error = "原件为空：" + Path.GetFileName(file) };
+                    if (stream.Length == 0) return facts with { Error = L.T("原件为空：") + Path.GetFileName(file) };
                 }
                 return facts with { SourceVpks = vpks, SourcePackages = inputs, Files = payloadFiles };
             }
@@ -159,14 +160,14 @@ internal static partial class IasLibraryCandidateReader
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException)
         {
             return new(body ? IasLibrarySource.CustomModel : IasLibrarySource.Standard, [], false, 0, null)
-                { IsBody = body, Error = "读取转换来源失败：" + ex.Message };
+                { IsBody = body, Error = L.T("读取转换来源失败：") + ex.Message };
         }
     }
 
     private static void RejectLink(string path)
     {
         if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("无法使用链接文件：" + Path.GetFileName(path));
+            throw new InvalidDataException(L.T("无法使用链接文件：") + Path.GetFileName(path));
     }
 
     public static string? UnavailableReason(IasLibraryModFacts facts) => facts.Error;

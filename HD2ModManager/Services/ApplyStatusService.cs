@@ -1,4 +1,5 @@
 using HD2ModCore.Domain;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services
 {
@@ -19,12 +20,12 @@ namespace HD2ModManager.Services
         {
             get
             {
-                if (LastActivation == null) return "尚未应用配置";
+                if (LastActivation == null) return L.T("尚未应用配置");
                 var core = LastActivation.CoreResult;
                 if (core == null) return LastActivation.Message;
                 var errors = core.Issues.Count(i => i.Severity == CoreIssueSeverity.Error);
                 var warnings = core.Issues.Count(i => i.Severity == CoreIssueSeverity.Warning);
-                return $"{(core.Success ? "成功" : "失败")} · 操作 {core.Operations.Count} · 错误 {errors} · 警告 {warnings}";
+                return L.F($"{(core.Success ? L.T("成功") : L.T("失败"))} · 操作 {core.Operations.Count} · 错误 {errors} · 警告 {warnings}");
             }
         }
 
@@ -41,9 +42,9 @@ namespace HD2ModManager.Services
                     .Select(g => $"{g.Key}: {g.Count()}");
                 var issues = core.Issues.Take(20).Select(i =>
                 {
-                    var path = string.IsNullOrWhiteSpace(i.FilePath) ? string.Empty : $" | 路径: {i.FilePath}";
-                    var exception = string.IsNullOrWhiteSpace(i.ExceptionMessage) ? string.Empty : $" | 异常: {i.ExceptionMessage}";
-                    return $"[{i.Severity}] {i.Code}: {i.Message}{path}{exception}";
+                    var path = string.IsNullOrWhiteSpace(i.FilePath) ? string.Empty : L.F($" | 路径: {i.FilePath}");
+                    var exception = string.IsNullOrWhiteSpace(i.ExceptionMessage) ? string.Empty : L.F($" | 异常: {i.ExceptionMessage}");
+                    return $"[{i.Severity}] {i.Code}: {L.Message(i.Message)}{path}{exception}";
                 });
                 return methodGroups.Concat(issues).ToList();
             }

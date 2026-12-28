@@ -4,6 +4,7 @@ using System.Windows.Input;
 using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -37,7 +38,7 @@ public partial class ModDetailsPageViewModel
 		// 按钮永远可点，所以两条"做不了"都在这里说清，而不是让它静默什么都不发生。
 		if (!TryGetCurrentNode(out var node))
 		{
-			_notifications?.Show("这个条目已经不在库里了（可能刚被删掉）；刷新列表后再试。",
+			_notifications?.Show(L.T("这个条目已经不在库里了（可能刚被删掉）；刷新列表后再试。"),
 				NotificationLevel.Warning, TimeSpan.FromSeconds(8));
 			return;
 		}
@@ -46,17 +47,17 @@ public partial class ModDetailsPageViewModel
 		var sourceDirectory = Path.Combine(libraryRoot, node.RelativePath);
 		if (!Directory.Exists(sourceDirectory))
 		{
-			_notifications?.Show($"找不到「{node.Metadata.Name}」的目录，无法复制；请先刷新 Mod 库。",
+			_notifications?.Show(L.F($"找不到「{node.Metadata.Name}」的目录，无法复制；请先刷新 Mod 库。"),
 				NotificationLevel.Warning, TimeSpan.FromSeconds(8));
 			return;
 		}
 
 		var variant = ModCloneService.NextVariantName(libraryRoot, node.Metadata.Name);
 		var task = _backgroundTasks?.Enqueue(
-			BackgroundTaskKind.Other, "复制为变体", sourceDirectory,
-			origin: "Mod 详情", userVisibleReason: "复制来源并用新命名空间重新转换，两套外观可以同时部署。",
+			BackgroundTaskKind.Other, L.T("复制为变体"), sourceDirectory,
+			origin: L.T("Mod 详情"), userVisibleReason: L.T("复制来源并用新命名空间重新转换，两套外观可以同时部署。"),
 			canCancel: true, presentation: BackgroundTaskPresentation.Foreground);
-		task?.MarkRunning($"正在复制为「{variant}」…");
+		task?.MarkRunning(L.F($"正在复制为「{variant}」…"));
 
 		try
 		{
@@ -73,13 +74,13 @@ public partial class ModDetailsPageViewModel
 
 			if (!result.Ok)
 			{
-				task?.MarkFailed(result.Error ?? "复制失败。");
+				task?.MarkFailed(result.Error ?? L.T("复制失败。"));
 				return;
 			}
 
 			// 副本已经在库目录里了，同步一次把它登记成节点。
 			await _library.SynchronizeAsync().ConfigureAwait(true);
-			task?.UpdateStage($"已复制为「{result.CloneName}」：两套外观的材质 id 不同，可以同时启用。");
+			task?.UpdateStage(L.F($"已复制为「{result.CloneName}」：两套外观的材质 id 不同，可以同时启用。"));
 			task?.MarkCompleted();
 		}
 		catch (Exception exception) when (exception is IOException

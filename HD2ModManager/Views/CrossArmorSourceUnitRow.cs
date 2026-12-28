@@ -1,6 +1,7 @@
 using HD2ModAdaptation.Analysis;
 using HD2ModCore.Domain;
 using HD2ModManager.ViewModels;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
@@ -21,7 +22,7 @@ public sealed class CrossArmorSourceUnitRow : BaseViewModel
 	private bool isEnabled;
 	private bool hasUserOverride;
 	private bool isScanned;
-	private string statusText = "待计算";
+	private string statusText = L.T("待计算");
 
 	public CrossArmorSourceUnitRow(AssetKey unitAssetKey, ArmorCell cell, UnitMeshBodyVariant body)
 	{
@@ -34,13 +35,13 @@ public sealed class CrossArmorSourceUnitRow : BaseViewModel
 	public ArmorCell Cell { get; }
 	public UnitMeshBodyVariant Body { get; }
 
-	public string PartText => Cell.IsKnown ? ArmorStructure.Display(Cell.Part) : "未定位";
+	public string PartText => Cell.IsKnown ? ArmorStructure.Display(Cell.Part) : L.T("未定位");
 	public string LayerText => Cell.IsKnown ? ArmorStructure.DisplayPieceSlot((uint)Cell.Layer) : "—";
 	public string BodyText => Body switch
 	{
-		UnitMeshBodyVariant.Slim => "纤细",
-		UnitMeshBodyVariant.Stocky => "壮硕",
-		UnitMeshBodyVariant.Any => "通用",
+		UnitMeshBodyVariant.Slim => L.T("纤细"),
+		UnitMeshBodyVariant.Stocky => L.T("壮硕"),
+		UnitMeshBodyVariant.Any => L.T("通用", "body"),
 		_ => "—",
 	};
 	public string IdText => $"0x{UnitAssetKey.FileId:x16}";
@@ -78,7 +79,7 @@ public sealed class CrossArmorSourceUnitRow : BaseViewModel
 	/// 这一格的显示文字。全部是单字符或两字短词，避免不同状态宽度不同把行高顶变。
 	/// </summary>
 	public string EnabledText => IsCape
-		? "披风"
+		? L.T("披风")
 		: !isScanned
 			? "…"
 			: IsEnabled ? "✓" : "x";
@@ -96,7 +97,7 @@ public sealed class CrossArmorSourceUnitRow : BaseViewModel
 	public void BeginScan()
 	{
 		isScanned = false;
-		StatusText = "计算中";
+		StatusText = L.T("计算中");
 		OnPropertyChanged(nameof(EnabledText));
 	}
 

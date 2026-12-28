@@ -4,6 +4,7 @@ using HD2ModCore.Domain;
 using HD2ModCore.Infrastructure;
 using HD2ModManager.Models;
 using HD2ModManager.Services;
+using HD2ModCore.Localization;
 
 namespace HD2ModManager.ViewModels;
 
@@ -26,7 +27,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
     private string _query = string.Empty;
     private bool _showOnlyConflicts;
     private string _outputDirectory = SettingsService.GetResolvedDefaultExportPath();
-    private string _state = "正在读取可重打包的 Mod。";
+    private string _state = L.T("正在读取可重打包的 Mod。");
     private string _patchGroupSummary = string.Empty;
     private bool _isInspecting;
     private bool _isGenerating;
@@ -43,7 +44,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
         _notifications = notifications;
         _backgroundTasks = backgroundTasks;
         _repackaging = CoreServices.CreatePatchResourceRepackagingService();
-        Title = "Patch 资源重打包";
+        Title = L.T("Patch 资源重打包");
 
         _sourceMods = new ModListItemProjectionController<PatchResourceRepackagingModItem>(item => item.SelectionKey);
         AssetRows = new BulkObservableCollection<PatchResourceAssetRowViewModel>(item => item.SelectionKey);
@@ -96,10 +97,10 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
         }
     }
 
-    public string ConflictFilterText => ShowOnlyConflicts ? "显示全部" : "仅冲突";
+    public string ConflictFilterText => ShowOnlyConflicts ? L.T("显示全部") : L.T("仅冲突");
     public string OutputDirectory { get => _outputDirectory; set => SetField(ref _outputDirectory, value); }
     public bool AutoImport { get => _autoImport; set => SetField(ref _autoImport, value); }
-    public string State { get => _state; private set => SetField(ref _state, value); }
+    public string State { get => _state; private set => SetField(ref _state, L.Message(value)); }
     public string PatchGroupSummary { get => _patchGroupSummary; private set => SetField(ref _patchGroupSummary, value); }
     public bool IsInspecting { get => _isInspecting; private set => SetField(ref _isInspecting, value); }
     public bool IsGenerating { get => _isGenerating; private set { if (SetField(ref _isGenerating, value)) GenerateCommand.RaiseCanExecuteChanged(); } }
@@ -150,7 +151,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
         }
         catch (Exception exception)
         {
-            State = $"读取 Mod 失败：{exception.Message}";
+            State = L.F($"读取 Mod 失败：{L.Message(exception)}");
             LogService.Error($"Patch 资源重打包页面初始化失败：{exception}");
         }
     }
@@ -197,19 +198,19 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
             _allAssetRows.Clear();
             AssetRows.ReplaceWith(Array.Empty<PatchResourceAssetRowViewModel>(), ListTransitionKind.Replace);
             PatchGroupSummary = string.Empty;
-            State = "请在中间选择至少一个包含 Patch 的 Mod。";
+            State = L.T("请在中间选择至少一个包含 Patch 的 Mod。");
             FinishInspectionState();
             return;
         }
 
         try
         {
-            State = $"正在读取 {selectedNodes.Length} 个 Mod 的 Patch 资源…";
+            State = L.F($"正在读取 {selectedNodes.Length} 个 Mod 的 Patch 资源…");
             var groups = _repackaging.DiscoverPatchGroups(selectedNodes, _library.ModsRootDirectory);
             PatchGroupSummary = groups.Count == 0
-                ? "未发现 Patch 组。"
-                : string.Join("；", groups.GroupBy(group => group.ModName, StringComparer.OrdinalIgnoreCase)
-                    .Select(group => $"{group.Key}: {group.Count()} 个 Patch"));
+                ? L.T("未发现 Patch 组。")
+                : string.Join(L.T("；"), groups.GroupBy(group => group.ModName, StringComparer.OrdinalIgnoreCase)
+                    .Select(group => L.F($"{group.Key}: {group.Count()} 个 Patch")));
             var inspection = await _repackaging.InspectAsync(groups, cancellationToken).ConfigureAwait(true);
             if (generation != _inspectionGeneration || cancellationToken.IsCancellationRequested) return;
 
@@ -219,8 +220,8 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
             foreach (var row in _allAssetRows) row.IsSelected = true;
             ApplyAssetFilter(ListTransitionKind.Replace);
             State = inspection.Issues.Any(issue => issue.Severity == CoreIssueSeverity.Error)
-                ? $"读取完成，但有 {inspection.Issues.Count(issue => issue.Severity == CoreIssueSeverity.Error)} 个错误；请先检查消息。"
-                : $"已读取 {AssetCount} 个 AssetKey 变体，其中 {ConflictCount} 个属于冲突变体。";
+                ? L.F($"读取完成，但有 {inspection.Issues.Count(issue => issue.Severity == CoreIssueSeverity.Error)} 个错误；请先检查消息。")
+                : L.F($"已读取 {AssetCount} 个 AssetKey 变体，其中 {ConflictCount} 个属于冲突变体。");
             _notifications?.Show(State, inspection.Issues.Any(issue => issue.Severity == CoreIssueSeverity.Error) ? NotificationLevel.Error : NotificationLevel.Info, TimeSpan.FromSeconds(8));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
@@ -230,7 +231,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
             _inspection = null;
             _allAssetRows.Clear();
             AssetRows.ReplaceWith(Array.Empty<PatchResourceAssetRowViewModel>(), ListTransitionKind.Replace);
-            State = $"读取 Patch 资源失败：{exception.Message}";
+            State = L.F($"读取 Patch 资源失败：{L.Message(exception)}");
             LogService.Error($"Patch 资源重打包分析失败：{exception}");
             _notifications?.Show(State, NotificationLevel.Error, TimeSpan.FromSeconds(10));
         }
@@ -323,7 +324,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
             for (var index = 0; index < ordered.Length; index++) ordered[index].IsSelected = index == next;
         }
         OnAssetSelectionChanged();
-        State = "已为每个冲突 AssetKey 选择一个来源；再次点击可轮换来源。";
+        State = L.T("已为每个冲突 AssetKey 选择一个来源；再次点击可轮换来源。");
     }
 
     private int SourcePriority(PatchResourceAssetRowViewModel row)
@@ -334,7 +335,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
 
     private void BrowseOutput()
     {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "选择 Patch 资源重打包输出目录", Multiselect = false, InitialDirectory = OutputDirectory };
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = L.T("选择 Patch 资源重打包输出目录"), Multiselect = false, InitialDirectory = OutputDirectory };
         if (dialog.ShowDialog() == true) OutputDirectory = dialog.FolderName;
     }
 
@@ -342,7 +343,7 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
     {
         if (!CanGenerate)
         {
-            _notifications?.Show(HasSelectedConflict ? "当前仍有同 AssetKey 的多个冲突版本被选中，请点击“自动移除冲突选择”。" : "请选择至少一个无冲突的 AssetKey。", NotificationLevel.Info, TimeSpan.FromSeconds(8));
+            _notifications?.Show(HasSelectedConflict ? L.T("当前仍有同 AssetKey 的多个冲突版本被选中，请点击“自动移除冲突选择”。") : L.T("请选择至少一个无冲突的 AssetKey。"), NotificationLevel.Info, TimeSpan.FromSeconds(8));
             return;
         }
 
@@ -353,16 +354,16 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
         var importToLibrary = AutoImport;
         var outputRoot = importToLibrary
             ? Path.Combine(Path.GetTempPath(), "HD2ModManager", "PatchResourceRepackaging", Guid.NewGuid().ToString("N"))
-            : Path.Combine(OutputDirectory, $"Patch资源重打包+{DateTime.Now:yyyyMMdd-HHmmssfff}");
+            : Path.Combine(OutputDirectory, L.F($"Patch资源重打包+{DateTime.Now:yyyyMMdd-HHmmssfff}"));
         IsGenerating = true;
-        State = "正在写出选中的 Patch 资源…";
+        State = L.T("正在写出选中的 Patch 资源…");
         var task = _backgroundTasks?.Enqueue(
             BackgroundTaskKind.Other,
-            "Patch 资源重打包",
-            "多 Mod AssetKey 资源选择",
-            "Patch 工具",
+            L.T("Patch 资源重打包"),
+            L.T("多 Mod AssetKey 资源选择"),
+            L.T("Patch 工具"),
             presentation: BackgroundTaskPresentation.Foreground);
-        task?.MarkRunning("正在复制资源并重建 Patch 索引");
+        task?.MarkRunning(L.T("正在复制资源并重建 Patch 索引"));
         try
         {
             var output = await _repackaging.WriteAsync(selected, outputRoot, task?.CancellationToken ?? CancellationToken.None).ConfigureAwait(true);
@@ -371,11 +372,11 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
                 var importer = new ImportService(_library, informationCenter: _library.InformationCenter);
                 await importer.ImportPathAsync(output, task?.CancellationToken ?? CancellationToken.None).ConfigureAwait(true);
                 TryDeleteTemporaryDirectory(outputRoot);
-                State = "Patch 资源已生成并导入 Mod 库。";
+                State = L.T("Patch 资源已生成并导入 Mod 库。");
             }
             else
             {
-                State = $"Patch 资源重打包完成：{output}";
+                State = L.F($"Patch 资源重打包完成：{output}");
             }
             task?.MarkCompleted();
             if (task is null) _notifications?.Show(State, NotificationLevel.Info, TimeSpan.FromSeconds(10));
@@ -383,12 +384,12 @@ public sealed class PatchResourceRepackagingPageViewModel : PageViewModel
         catch (OperationCanceledException)
         {
             task?.MarkCanceled();
-            State = "Patch 资源重打包已取消。";
+            State = L.T("Patch 资源重打包已取消。");
         }
         catch (Exception exception)
         {
             task?.MarkFailed(exception.Message);
-            State = $"Patch 资源重打包失败：{exception.Message}";
+            State = L.F($"Patch 资源重打包失败：{L.Message(exception)}");
             LogService.Error($"Patch 资源重打包失败：{exception}");
             if (task is null) _notifications?.Show(State, NotificationLevel.Error, TimeSpan.FromSeconds(12));
         }
@@ -425,9 +426,9 @@ public sealed class PatchResourceRepackagingModItem : BaseViewModel, IModListSel
     {
         Mod = mod;
         _rowPresentation = new ModListRowPresentation(
-            mod.IsReShade ? "ReShade" : mod.IsDecoration ? "装饰" : mod.IsOption ? "选项" : null,
+            mod.IsReShade ? "ReShade" : mod.IsDecoration ? L.T("装饰") : mod.IsOption ? L.T("选项") : null,
             ModListRowTone.Muted,
-            Summary: "Patch 资源来源");
+            Summary: L.T("Patch 资源来源"));
     }
     public ModEntity Mod { get; }
     public string SelectionKey => Mod.Guid;
@@ -440,10 +441,10 @@ public sealed class PatchResourceRepackagingModItem : BaseViewModel, IModListSel
     public string Name => Mod.Name;
     public string? Description => Mod.Description;
     public string? ImagePath => Mod.Image;
-    public string AssetSummaryText => Mod.IsDecoration ? "装饰 Mod" : Mod.IsOption ? "选项 Mod" : "Patch 资源来源";
+    public string AssetSummaryText => Mod.IsDecoration ? L.T("装饰 Mod") : Mod.IsOption ? L.T("选项 Mod") : L.T("Patch 资源来源");
     public ModListRowPresentation RowPresentation => _rowPresentation;
     public bool IsModelOutdated => false;
-    public string UserStatusTitle => Mod.IsDecoration ? "装饰 Mod" : Mod.IsOption ? "选项 Mod" : "普通 Mod";
+    public string UserStatusTitle => Mod.IsDecoration ? L.T("装饰 Mod") : Mod.IsOption ? L.T("选项 Mod") : L.T("普通 Mod");
 }
 
 public sealed class PatchResourceAssetRowViewModel : BaseViewModel
@@ -462,18 +463,18 @@ public sealed class PatchResourceAssetRowViewModel : BaseViewModel
     public string AssetKeyText => $"0x{AssetKey.TypeId:x16}/0x{AssetKey.FileId:x16}";
     public string TypeName => Variant.TypeName;
     public bool IsConflict => Variant.IsConflict;
-    public string ConflictText => IsConflict ? "冲突" : string.Empty;
-    public string SourceModText => string.Join("、", Variant.Occurrences.Select(item => item.ModName).Distinct(StringComparer.OrdinalIgnoreCase));
-    public string SourcePatchText => string.Join("、", Variant.Occurrences.Select(item => item.PatchLabel).Distinct(StringComparer.OrdinalIgnoreCase));
+    public string ConflictText => IsConflict ? L.T("冲突") : string.Empty;
+    public string SourceModText => string.Join(L.T("、"), Variant.Occurrences.Select(item => item.ModName).Distinct(StringComparer.OrdinalIgnoreCase));
+    public string SourcePatchText => string.Join(L.T("、"), Variant.Occurrences.Select(item => item.PatchLabel).Distinct(StringComparer.OrdinalIgnoreCase));
     public string ReferenceTargetsText => Variant.ReferenceTargets.Count == 0
-        ? "无"
-        : string.Join("、", Variant.ReferenceTargets.Select(key => $"0x{key.TypeId:x16}/0x{key.FileId:x16}"));
+        ? L.T("无")
+        : string.Join(L.T("、"), Variant.ReferenceTargets.Select(key => $"0x{key.TypeId:x16}/0x{key.FileId:x16}"));
     public string SizeText
     {
         get
         {
             var occurrence = Variant.Occurrences[0];
-            return $"TOC {FormatBytes(occurrence.TocBytes)}；Stream {FormatBytes(occurrence.StreamBytes)}；GPU {FormatBytes(occurrence.GpuBytes)}；总计 {FormatBytes(occurrence.TotalBytes)}";
+            return L.F($"TOC {FormatBytes(occurrence.TocBytes)}；Stream {FormatBytes(occurrence.StreamBytes)}；GPU {FormatBytes(occurrence.GpuBytes)}；总计 {FormatBytes(occurrence.TotalBytes)}");
         }
     }
     public bool IsSelected { get => _isSelected; set { if (SetField(ref _isSelected, value)) _changed(); } }
