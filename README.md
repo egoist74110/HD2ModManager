@@ -47,7 +47,7 @@ All builds are for 64-bit Windows. `SHA256SUMS` lists the checksums.
 5. Check that the mod is in the active profile on the left. When two mods change the same item, the lower one wins.
 6. Click "Launch game". Pending changes are deployed first.
 
-Step-by-step tutorials with screenshots are in [docs/guide/en](docs/guide/en). GitHub shows HTML files as source, so download the [single-file version](docs/guide/en/HD2ModManager-tutorial.html) and open it in a browser.
+Read the [step-by-step tutorials with screenshots](https://egoist74110.github.io/HD2ModManager/docs/guide/en/index.html) online. For offline use, open the [single-file version](https://egoist74110.github.io/HD2ModManager/docs/guide/en/HD2ModManager-tutorial.html) and save the page.
 
 ## Troubleshooting
 

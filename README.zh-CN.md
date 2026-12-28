@@ -45,7 +45,7 @@ Windows 上的**《绝地潜兵 2》Mod 管理器**。把 Mod 拖进来，启用
 5. 确认 Mod 已经在左边的活动配置里。两个 Mod 改了同一件东西时，靠下的生效。
 6. 点「启动游戏」。还没部署的改动会先自动部署。
 
-带截图的分步教程在 [docs/guide](docs/guide)。GitHub 会把 HTML 显示成源码，请下载[单文件版教程](docs/guide/HD2ModManager-使用教程.html)，再用浏览器打开。
+[带截图的分步教程](https://egoist74110.github.io/HD2ModManager/docs/guide/index.html)可以在线看。需要离线看时，打开[单文件版教程](https://egoist74110.github.io/HD2ModManager/docs/guide/HD2ModManager-%E4%BD%BF%E7%94%A8%E6%95%99%E7%A8%8B.html)，把网页保存下来。
 
 ## 常见问题
 
