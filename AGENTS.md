@@ -99,6 +99,9 @@
 
 - **`docs/` 是给人看的**：用户自己写的说明、教程、发布说明。**agent 不要往这里加新文件。**
 - **agent 写的文档一律放 `docs/agent/`**：分析、计划、审计、交接、复盘、踩坑记录都算。
+- **`docs/agent/` 是独立的私有仓库** [HD2ModManager-docs](https://github.com/egoist74110/HD2ModManager-docs)，本仓库已忽略它，只留指引。
+  文档在 `docs/agent/` 里单独提交和推送，禁止用 `git add -f` 加进本仓库。换机时在仓库根目录运行
+  `git clone https://github.com/egoist74110/HD2ModManager-docs.git docs/agent`。
 - 第三方与参考项目的资料放 `docs/agent/external/`。
 - `docs/` 根长期只保留 `app-update.md`（随应用分发）。
 - 已经在 `docs/` 里的历史文档不搬；**新写的**一律进 `docs/agent/`。
