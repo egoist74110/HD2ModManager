@@ -50,6 +50,7 @@ def main() -> None:
     parser.add_argument("--check-interface", action="store_true")
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--with-physics", action="store_true")
+    parser.add_argument("--full-physics", action="store_true")
     args = parser.parse_args()
     if not args.check_interface and any(value is None for value in
             (args.raw, args.out, args.warnings, args.name, args.id, args.rig_gender)):
@@ -88,7 +89,7 @@ def main() -> None:
     capacity = {}
     try:
         warnings = pack(args.raw, args.out, args.raw.parent / "package", args.id,
-                        args.name, args.rig_gender, args.with_physics, capacity)
+                        args.name, args.rig_gender, args.with_physics, capacity, args.full_physics)
     finally:
         if capacity:
             (args.raw.parent / "preview-capacity.json").write_text(

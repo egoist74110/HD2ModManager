@@ -109,7 +109,7 @@ internal sealed class IasPythonGuide : Window
             local.ToolTip=IasPreviewPython.PrivateExe;
             active.Text=L.F($"模型工具  {Source(false)}    ·    物理工具  {Source(true)}");
             plan.Text=status.Managed.Lua && status.Managed.Numpy ? L.T("卸载只移除管理器内置环境及其下载缓存。") :
-                (status.SystemPython.Lua ? L.T("系统环境可用于模型和物理预览。\n") : "") + await Task.Run(installer.Plan,cts.Token);
+                (status.SystemPython.Lua ? L.T("系统环境可用于模型预览和物理调整。\n") : "") + await Task.Run(installer.Plan,cts.Token);
             install.Content=Directory.Exists(installer.Runtime) ? L.T("修复内置环境") : L.T("一键安装");
             state.Text=operation switch { "remove"=>L.T("已卸载内置环境。"),null=>L.T("检测完成。"),_=>L.T("安装完成，已验证 LuaJIT 和 NumPy。请重新打开正在使用的工具。") };
         }

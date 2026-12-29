@@ -9112,7 +9112,7 @@ HD2 Mod Manager 命令行
 	  hd2mod ias reshade on|off --manager-root <目录> --game-root <目录> [--json]
 	  hd2mod ias dlss off|fg|nr --manager-root <目录> --game-root <目录> [--json]
 	  hd2mod ias recover --manager-root <目录> --game-root <目录> [--json]
-	    [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--auto-ias-physics] [--json]
+	    [--texconv <exe>] [--name <名称>] [--rig-gender female|male] [--id <UUID>] [--no-ias-phys] [--full-physics] [--auto-ias-physics] [--json]
 	  hd2mod custom-model inspect <Mod GUID> --manager-root <管理器目录> --library <Mod库目录> --game-data <游戏data目录> --json
 	  hd2mod custom-model convert <Mod GUID> <来源Archive[,头盔Archive]> <素体名称> --manager-root <管理器目录> --library <Mod库目录> --game-data <游戏data目录> --output <输出根目录> --confirm --json
 	  hd2mod armor-registry status [--registry-root <协议目录>] --json

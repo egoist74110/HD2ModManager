@@ -8,12 +8,15 @@ internal sealed record IasFitSkin(IasFitRig Rig, IReadOnlyList<(int Slot, float 
 internal sealed class IasFitRig
 {
 	private readonly Mat4[] bind;
+	// IAS copies these poses from the avatar, so the pelvis sinks with each step. Every other joint keeps its bone length.
+	private static readonly uint[] Anchors = [Hd2NameHash.Of("root"), Hd2NameHash.Of("boss")];
 	private readonly uint[] hashes;
 	private readonly int[] parents;
 	private readonly int[] order;
 	private readonly bool independent;
 
 	internal int Slot(string name) => Array.IndexOf(hashes, Hd2NameHash.Of(name));
+	internal int Count => bind.Length;
 	internal Mat4 Bind(int slot) => bind[slot];
 	internal uint Hash(int slot) => hashes[slot];
 	internal int Parent(int slot) => parents[slot];
@@ -38,7 +41,7 @@ internal sealed class IasFitRig
 			var parent = parents[slot];
 			var inherited = parent < 0 ? Mat4.Identity : palette[parent];
 			if (!avatar.TryGetValue(hashes[slot], out var delta)) { palette[slot] = inherited; continue; }
-			if ((!independent && !preserveLengths) || parent < 0) { palette[slot] = delta; continue; }
+			if ((!independent && !preserveLengths) || parent < 0 || Anchors.Contains(hashes[slot])) { palette[slot] = delta; continue; }
 			// Preserve IAS bone lengths. Apply the avatar world rotation about the IAS joint
 			// carried by its posed parent, including custom nodes between semantic joints.
 			var offset = inherited.TransformPoint(bind[slot].Origin) - delta.TransformPoint(bind[slot].Origin);

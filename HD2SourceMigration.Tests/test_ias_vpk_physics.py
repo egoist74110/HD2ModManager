@@ -125,7 +125,7 @@ class IasVpkPhysicsTests(unittest.TestCase):
         self.assertEqual({c["name"] for c in result}, {f"body_{i}" for i in range(12)})
         self.assertTrue(all(c["group_mask"] & tip["collision_mask"] for c in result))
 
-        close = [sphere(i, .037) for i in range(20)]
+        close = [dict(sphere(i, .037), bone=f"part_{i}") for i in range(20)]
         self.assertEqual(len(body_colliders(dict(facts, colliders=close), chains, world)), 20)
 
     def test_pmx_strip_requires_two_authored_links_between_aligned_levels(self):
@@ -158,7 +158,10 @@ class IasVpkPhysicsTests(unittest.TestCase):
 
         tuned = build_domain_chains([row], {"hair"}, "helmet", rest_world=rest,
                                     native_head_motion=True)[0]
-        self.assertEqual(tuned, chain)
+        # A ten centimetre pendant is slowed, its authored axis and range are kept.
+        limits = lambda c: [{k: v for k, v in j.items() if not k.endswith("_scale")} for j in c["joints"]]
+        self.assertEqual(limits(tuned), limits(chain))
+        self.assertGreater(tuned["gravity"][2], chain["gravity"][2])
 
         rows = [dict(row, bone=f"hair{i}", tipBone=f"hair{i + 1}", parentInExtra=f"hair{i - 1}")
                 for i in range(8)]
@@ -170,7 +173,9 @@ class IasVpkPhysicsTests(unittest.TestCase):
         self.assertGreater(long_chain["damping"], chain["damping"])
         self.assertFalse(long_chain["local_bend"])
         self.assertEqual(long_chain["gravity"][2], 0.)
-        self.assertTrue(all(abs(j["limit_angle"]-.4)<1e-6 for j in long_chain["joints"][1:]))
+        angles = [j["limit_angle"] for j in long_chain["joints"][1:]]
+        self.assertAlmostEqual(.4, angles[0])
+        self.assertTrue(all(abs(a-math.radians(40.))<1e-6 for a in angles[1:]))
 
     def test_head_chain_in_body_uses_same_arc_bound_as_helmet(self):
         joint = dict(mode=2, minimum=[-.4]*3, maximum=[.4]*3,
@@ -180,12 +185,12 @@ class IasVpkPhysicsTests(unittest.TestCase):
         rest = {str(i):[1,0,0,.08*i,0,1,0,0,0,0,1,0] for i in range(15)}
         def make(domain):
             return build_domain_chains(rows, {"13"}, domain, rest_world=rest, native_head_motion=True)[0]
-        self.assertEqual(make("body")["stiffness"], 0.)
+        self.assertAlmostEqual(make("body")["stiffness"], .2)
         rows[0]["headRoot"] = True
         body = make("body")
         self.assertEqual(body["joints"], make("helmet")["joints"])
-        self.assertAlmostEqual(sum(j["limit_angle"] for j in body["joints"][1:]), .6283185307)
-        self.assertGreater(body["damping"], .3)
+        self.assertAlmostEqual(max(j["limit_angle"] for j in body["joints"][1:]), .6981317008)
+        self.assertFalse(body["local_bend"])
 
     def test_pmx_skirt_damping_follows_bind_length_and_solver_step(self):
         joint = {"mode": 1, "minimum": [0., 0., -.4], "maximum": [0., 0., .4],

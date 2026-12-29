@@ -10,11 +10,17 @@ public sealed partial class IasPhysicsScene
 {
 	private IEnumerable<Layer> Changes => Layers.Where(l => l.Payload != null);
 
-	public async Task<IReadOnlyDictionary<string, string>> WritePatchesAsync(string stage, CancellationToken ct)
+	public Task<IReadOnlyDictionary<string, string>> WritePatchesAsync(string stage, CancellationToken ct)
 	{
 		if (!Improved) throw new InvalidOperationException(PreviewOnlyReason ?? "没有可导出的改动。");
+		return WriteProfilesAsync(Changes.Select(l => (l.Part, l.Payload!)).ToArray(), stage, ct);
+	}
+
+	internal static async Task<IReadOnlyDictionary<string, string>> WriteProfilesAsync(
+		IReadOnlyList<(IasPreviewPart Part, string Payload)> changes, string stage, CancellationToken ct)
+	{
 		var replacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-		foreach (var group in Changes.GroupBy(l => l.Part.PhysicsEntry!.SourceFilePath))
+		foreach (var group in changes.GroupBy(l => l.Part.PhysicsEntry!.SourceFilePath))
 		{
 			var edits = new List<PatchUnitMeshEditResult>();
 			var current = await new PatchTocScanner().ScanEntriesAsync(group.Key, ct).ConfigureAwait(false);
@@ -26,7 +32,7 @@ public sealed partial class IasPhysicsScene
 					BinaryPrimitives.ReadUInt32LittleEndian(payload.TocData.AsSpan(4)) != LuaResourceFormat.LegacySourceVersion ||
 					Encoding.UTF8.GetString(payload.TocData, 8, payload.TocData.Length - 8).TrimEnd('\0') != layer.Part.Data.Profile)
 					throw new InvalidDataException("原物理资源已变化，请重新测试。");
-				var text = Encoding.UTF8.GetBytes(layer.Payload!);
+				var text = Encoding.UTF8.GetBytes(layer.Payload);
 				var bytes = new byte[8 + text.Length];
 				BinaryPrimitives.WriteInt32LittleEndian(bytes, text.Length);
 				BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), LuaResourceFormat.LegacySourceVersion);
@@ -40,7 +46,7 @@ public sealed partial class IasPhysicsScene
 					replacements.Add(group.Key + suffix, output.TocFilePath + suffix);
 		}
 		if (replacements.Count == 0) throw new InvalidOperationException("没有可导出的改动。");
-		foreach (var group in Changes.GroupBy(l => l.Part.PhysicsEntry!.SourceFilePath))
+		foreach (var group in changes.GroupBy(l => l.Part.PhysicsEntry!.SourceFilePath))
 		{
 			var toc = await new PatchTocScanner().ScanEntriesAsync(replacements[group.Key], ct).ConfigureAwait(false);
 			foreach (var change in group)

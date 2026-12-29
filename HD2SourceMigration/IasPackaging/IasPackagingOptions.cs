@@ -15,6 +15,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public string? Name { get; init; }
 	public IasRigGender RigGender { get; init; } = IasRigGender.Female;
 	public bool WithIasPhys { get; init; } = true;
+	/// <summary>PMX 布料与身体逐节碰撞，防穿模最好但明显更耗性能。默认用轻量规则，裙子跟随大腿抬起。</summary>
+	public bool FullPhysics { get; init; }
 	public bool AutoIasPhysics { get; init; }
 	/// <summary>手工指定摆动链的 JSON 文件，仅非 PMX 来源。</summary>
 	public string? JiggleChainsPath { get; init; }
@@ -40,6 +42,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	internal int? PatchLooksPerSlot { get; init; }
 	public string? ModelStem { get; init; }
 	public IReadOnlyList<IasPmxAccessory> PmxAccessories { get; init; } = [];
+	/// <summary>用户在物理调整窗口里圈出的区域，仅 PMX 来源。</summary>
+	public IReadOnlyList<IasPhysicsRegion> PhysicsRegions { get; init; } = [];
 	public string? BodyArchive { get; init; }
 	public string? HelmetArchive { get; init; }
 	public Action<string, TimeSpan>? RecordTiming { get; init; }

@@ -65,6 +65,19 @@ public sealed class ModSettingsFileTests : IDisposable
 	}
 
 	[Fact]
+	public void TryWrite_ReplacesReadOnlyFileThatCameWithAPackage()
+	{
+		var path = Path.Combine(_root, ModSettingsFile.FileName);
+		File.WriteAllText(path, "{}");
+		File.SetAttributes(path, FileAttributes.ReadOnly);
+
+		Assert.Null(ModSettingsFile.TryWrite(_root, new ModSettingsFile.Document(ModSettingsFile.CurrentSchema, ["新的"])));
+
+		Assert.Equal("新的", Assert.Single(ModSettingsFile.TryRead(_root)!.EnabledMaterialPatches!));
+		Assert.Single(Directory.GetFiles(_root));
+	}
+
+	[Fact]
 	public void TryWrite_OnEmptyDirectoryArgument_ReturnsReason()
 		=> Assert.NotNull(ModSettingsFile.TryWrite(string.Empty, new ModSettingsFile.Document(
 			ModSettingsFile.CurrentSchema, [])));

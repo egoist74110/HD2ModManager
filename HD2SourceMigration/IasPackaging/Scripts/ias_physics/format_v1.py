@@ -185,6 +185,7 @@ CAP_LOCAL_BEND = 1 << 7
 CAP_STRIP_LINKS = 1 << 8
 CAP_DUAL_ENDPOINT_CAPSULES = 1 << 9
 CAP_COLLISION_FILTERS = 1 << 10
+CAP_PATCH_SEGMENTS = 1 << 13
 KNOWN_CAPABILITIES = (
     CAP_LIMIT_REFERENCE_DIRECTION
     | CAP_LIMIT_REFERENCE_FRAME
@@ -197,6 +198,7 @@ KNOWN_CAPABILITIES = (
     | CAP_STRIP_LINKS
     | CAP_DUAL_ENDPOINT_CAPSULES
     | CAP_COLLISION_FILTERS
+    | CAP_PATCH_SEGMENTS
 )
 
 CHAIN_FLAG_SEGMENT_CONTACTS = 1 << 0
@@ -553,9 +555,18 @@ def build(document: dict) -> tuple[bytes, dict]:
             capabilities |= CAP_LOCAL_BEND
         if root_swing:
             capabilities |= CAP_ROOT_SWING
+        segments = raw_chain.get("patch_segments", ())
+        if (not isinstance(segments, (list, tuple)) or len(segments) >= len(raw_joints)
+                or any(type(v) is not int or not 1 <= v < len(raw_joints)
+                       or v != segments[0] + i for i, v in enumerate(segments))):
+            raise Gate(f"{where}.patch_segments 应为从 1 开始编号的有效连续骨段")
+        segment_range = 0
+        if segments:
+            capabilities |= CAP_PATCH_SEGMENTS
+            segment_range = segments[0] | (len(segments) << 8)
         chain_records += CHAIN.pack(_name64(name, where), start, len(raw_joints), stiffness,
                                     damping, *gravity, *wind, group_mask, collision_mask,
-                                    chain_flags, 0)
+                                    chain_flags, segment_range)
         previous: dict | None = None
         for local_index, raw_joint in enumerate(raw_joints):
             joint_where = f"{where}.joints[{local_index}]"
@@ -809,7 +820,11 @@ def parse(blob: bytes | bytearray | memoryview) -> dict[str, Any]:
         gravity = tuple(values[5:8])
         wind = tuple(values[8:11])
         group_mask, collision_mask, flags, reserved = values[11:15]
-        if (reserved or flags & ~(CHAIN_FLAG_SEGMENT_CONTACTS | CHAIN_FLAG_SELF_CONTACTS | CHAIN_FLAG_ROOT_SWING | CHAIN_FLAG_LOCAL_BEND)
+        first_segment, segment_count = reserved & 0xff, reserved >> 8
+        if reserved and (not capabilities & CAP_PATCH_SEGMENTS or not first_segment or not segment_count
+                         or first_segment + segment_count > count):
+            raise Gate("骨段碰撞范围越界或缺少 capability")
+        if (flags & ~(CHAIN_FLAG_SEGMENT_CONTACTS | CHAIN_FLAG_SELF_CONTACTS | CHAIN_FLAG_ROOT_SWING | CHAIN_FLAG_LOCAL_BEND)
                 or not group_mask or (not collision_mask and not capabilities & CAP_COLLISION_FILTERS)
                 or flags & CHAIN_FLAG_SELF_CONTACTS and not flags & CHAIN_FLAG_SEGMENT_CONTACTS
                 or not all(math.isfinite(value) for value in
@@ -828,6 +843,8 @@ def parse(blob: bytes | bytearray | memoryview) -> dict[str, Any]:
                 "self_contacts": bool(flags & CHAIN_FLAG_SELF_CONTACTS),
                 "root_swing": bool(flags & CHAIN_FLAG_ROOT_SWING),
                 "local_bend": bool(flags & CHAIN_FLAG_LOCAL_BEND)}
+        if reserved:
+            item["patch_segments"] = list(range(first_segment, first_segment + segment_count))
         chain_by_name[name] = item
         chains.append(item)
         for local_index in range(count):
@@ -1043,7 +1060,7 @@ def parse(blob: bytes | bytearray | memoryview) -> dict[str, Any]:
         raise Gate("HD2PHY1 Link Collision child range 不完整")
 
     offset += extension_size
-    expected_capabilities = 0
+    expected_capabilities = CAP_PATCH_SEGMENTS if any(c.get("patch_segments") for c in chains) else 0
     if (any(j['override_collision_filter'] for j in joints)
             or any(c['collision_mask'] == 0 for c in chains + colliders)):
         expected_capabilities |= CAP_COLLISION_FILTERS
@@ -1095,6 +1112,7 @@ __all__ = (
     "CAP_LINK_COLLISIONS",
     "CAP_LIMIT_REFERENCE_DIRECTION",
     "CAP_LIMIT_REFERENCE_FRAME",
+    "CAP_PATCH_SEGMENTS",
     "CAP_SEGMENT_CONTACTS",
     "CHAIN",
     "CHAIN_LINK",

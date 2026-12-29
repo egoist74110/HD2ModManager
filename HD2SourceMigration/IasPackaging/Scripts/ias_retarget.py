@@ -95,7 +95,8 @@ def with_id(blob, at, old, new):
 def relocate_pose(blob, old_unit, new_unit, old_digest, new_digest):
     from hd2_system import clothing_pose
     head = clothing_pose.HEADER.unpack_from(blob)
-    require(head[:4] == (clothing_pose.MAGIC, 1, clothing_pose.HEADER.size, len(blob)) and
+    require(head[:2] in ((b'HD2POSE1', 1), (b'HD2POSE2', 2)) and
+            head[2:4] == (clothing_pose.HEADER.size, len(blob)) and
             head[4] == zlib.crc32(blob[head[2]:]) and head[8] == old_digest, 'Pose 版本、CRC 或 Rig 摘要不符')
     out = with_id(blob, 32, old_unit, new_unit)
     out[40:72] = new_digest
@@ -363,7 +364,8 @@ class Pair:
                                      {Path(rig).name: Path(rig).name}, set(profiles))
                 else:
                     require(path == rig or path == f'{RIG}{project}.{archive}.hd2author' or
-                            (path.endswith('.requires-clothing-v1.rigbin') and blob == b'HD2POSE_REQUIRES_V1\0'),
+                            any(path.endswith(f'.requires-clothing-v{v}.rigbin') and
+                                blob == b'HD2POSE_REQUIRES_V%d\0' % v for v in (1, 2)),
                             '头盔存在未知配套格式或版本')
 
     def read_main(self):
@@ -467,17 +469,17 @@ class Pair:
             files[new_name] = blob
             for name, blob in self.body.items():
                 match = re.fullmatch(re.escape(base) + r'\.([A-Za-z0-9_]+)\.([0-9a-f]{16})\.hd2phys', name)
-                pose_match = re.fullmatch(re.escape(base) + r'\.([0-9a-f]{16})\.(hd2pose|requires-clothing-v1\.rigbin)', name)
+                pose_match = re.fullmatch(re.escape(base) + r'\.([0-9a-f]{16})\.(hd2pose|requires-clothing-v([12])\.rigbin)', name)
                 if pose_match:
-                    uid, file_type = pose_match.groups()
+                    uid, file_type, version = pose_match.groups()
                     unit = int(uid, 16)
                     require(unit in ordinary, 'Pose 引用了非作者 Unit')
                     if file_type == 'hd2pose':
                         digest = ordinary[unit][1]
                         relocate_pose(blob, unit, unit, digest, digest)
-                        require(base + f'.{uid}.requires-clothing-v1.rigbin' in self.body, 'Pose 缺少版本 guard')
+                        require(base + f'.{uid}.requires-clothing-v{chr(blob[7])}.rigbin' in self.body, 'Pose 缺少版本 guard')
                     else:
-                        require(blob == b'HD2POSE_REQUIRES_V1\0' and base + f'.{uid}.hd2pose' in self.body,
+                        require(blob == b'HD2POSE_REQUIRES_V%s\0' % version.encode() and base + f'.{uid}.hd2pose' in self.body,
                                 'Pose 版本 guard 不符')
                     new_name = f'{new_base}.{uid}.{file_type}'
                     renamed[name] = new_name

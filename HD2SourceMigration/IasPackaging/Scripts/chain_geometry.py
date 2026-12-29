@@ -125,10 +125,19 @@ def active_paths(rows, weighted, rest):
     roots = []
     for n, row in rows.items():
         parent = row.get("parentInExtra")
-        if parent in rows:
+        # A cloth strip never continues the ornament it is sewn to.
+        if parent in rows and bool(row.get("cloth")) == bool(rows[parent].get("cloth")):
             children[parent].append(n)
         else:
             roots.append(n)
+    # The ornament is solved down to the bone which carries the cloth, even
+    # where that bone has no vertices of its own.
+    carriers = set()
+    for n in weighted:
+        while n in rows and rows[n].get("cloth"):
+            n = rows[n].get("parentInExtra")
+            if n in rows and not rows[n].get("cloth"):
+                carriers.add(n)
     order = list(roots)
     for n in order:
         order.extend(children[n])
@@ -136,7 +145,7 @@ def active_paths(rows, weighted, rest):
     continuation = {}
     for n in reversed(order):
         branches = [c for c in children[n] if c in support]
-        if not branches and n not in weighted:
+        if not branches and n not in weighted and n not in carriers:
             continue
         support[n] = int(n in weighted) + sum(support[c] for c in branches)
         if not branches:

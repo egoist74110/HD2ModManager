@@ -20,8 +20,17 @@ public sealed record PmxRigidJoint(byte Type, int A, int B,
 	public Vec3 BindPosition => new Vec3(SourcePosition.X, SourcePosition.Z, SourcePosition.Y) * PmxReader.InchesPerUnit;
 	public Vec3 TranslationMinimum { get; init; }
 	public Vec3 TranslationMaximum { get; init; }
+	// Extent per joint axis in the units of body.Center.
+	public Vec3 TranslationRange => (TranslationMaximum - TranslationMinimum) * PmxReader.InchesPerUnit;
 	public Vec3 LinearSpring { get; init; }
 	public Vec3 SourceAngularSpring { get; init; }
+
+	/// <summary>A joint at a bind position with the same stop on every axis, for parts the author left without physics.</summary>
+	public static PmxRigidJoint At(Vec3 position, int a, int b, double stop) =>
+		new(0, a, b, Vec3.Zero, new Vec3(-stop, -stop, -stop), new Vec3(stop, stop, stop), Vec3.Zero)
+	{
+		SourcePosition = new Vec3(position.X, position.Z, position.Y) * (1 / PmxReader.InchesPerUnit),
+	};
 
 	public PmxJointMotion MotionFor(int index, PmxRigidBody body, double length)
 	{
@@ -44,4 +53,6 @@ public sealed record PmxRigidJoint(byte Type, int A, int B,
 public sealed record PmxPhysicsData(IReadOnlyList<PmxRigidBody> Bodies, IReadOnlyList<PmxRigidJoint> Joints)
 {
 	public IReadOnlyList<PmxRigidJoint> UnsupportedJoints { get; init; } = [];
+	/// <summary>Source bones of neighbouring cloth links whose skin is one connected surface.</summary>
+	public IReadOnlyList<(int A, int B)> ClothSeams { get; init; } = [];
 }

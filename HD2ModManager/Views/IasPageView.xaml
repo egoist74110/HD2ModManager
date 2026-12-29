@@ -287,26 +287,16 @@
                                TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
                     <StackPanel Grid.IsSharedSizeScope="True" Visibility="{Binding FeaturesOpen, Converter={StaticResource BoolToVis}}">
-                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{l:T 管理器转换}" FontWeight="SemiBold" Margin="20,12,0,0"/>
+                        <Grid Margin="20,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="{l:T 手动第一人称}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                      IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
-                            <TextBlock Grid.Column="1" Text="{l:T 'F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。'}" Margin="12,0,0,0"
-                                       Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </Grid>
-
-                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowSquad, Converter={StaticResource BoolToVis}}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="{l:T 队友幻化}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                      IsChecked="{Binding SquadEnabled, Mode=OneWay}" Command="{Binding ToggleSquadCommand}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding SquadHint}" Margin="12,0,0,0" Style="{StaticResource AppSupportingText}"
-                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 高质量物理}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsEnabled="{Binding CanSetHighQualityPhysics}" IsChecked="{Binding HighQualityPhysics, Mode=TwoWay}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding PhysicsQualityHint}"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                         <Grid Margin="20,10,0,0" Visibility="{Binding ShowAutoFitEquipment, Converter={StaticResource BoolToVis}}">
                             <Grid.ColumnDefinitions>
@@ -318,16 +308,6 @@
                             <TextBlock Grid.Column="1" Text="{l:T 新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
-                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="{l:T '老 Mod 免转换幻化'}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                      IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
-                            <TextBlock Grid.Column="1" Text="{l:T '注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。'}"
-                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </Grid>
                         <Grid Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
@@ -336,6 +316,38 @@
                             <CheckBox HorizontalAlignment="Left" Content="{l:T 动漫渲染}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
                             <TextBlock Grid.Column="1" Text="{l:T 新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。}"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                        <TextBlock Text="{l:T 'IAS 游戏内功能'}" FontWeight="SemiBold" Margin="20,18,0,0"
+                                   Visibility="{Binding ShowIasFeatures, Converter={StaticResource BoolToVis}}"/>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowFirstPerson, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 手动第一人称}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding FirstPersonEnabled, Mode=OneWay}" Command="{Binding ToggleFirstPersonCommand}"/>
+                            <TextBlock Grid.Column="1" Text="{l:T 'F9 切换视角，F4 改键。请勿同时启用其他第一人称 Mod。'}" Margin="12,0,0,0"
+                                       Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowSquad, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 队友幻化}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding SquadEnabled, Mode=OneWay}" Command="{Binding ToggleSquadCommand}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding SquadHint}" Margin="12,0,0,0" Style="{StaticResource AppSupportingText}"
+                                       VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding ShowStock, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T '老 Mod 免转换幻化'}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsChecked="{Binding StockEnabled, Mode=OneWay}" Command="{Binding ToggleStockCommand}"/>
+                            <TextBlock Grid.Column="1" Text="{l:T '注入组件有封号风险。普通护甲在模组库启用，部署后重启游戏，按 F4 选择外观。'}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                     </StackPanel>
@@ -634,7 +646,7 @@
                                             <Button Content="{l:T 模型编辑}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="{l:T 调整外观、装备挂点，保存并应用或另存为新角色}"
                                                     Command="{Binding DataContext.EditModelCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
-                                            <Button Content="{l:T 物理预览}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                            <Button Content="{l:T 物理调整}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="{l:T 测试成品的摆动和回弹，不修改角色}"
                                                     Command="{Binding DataContext.PhysicsPreviewCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="{l:T 重构}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"

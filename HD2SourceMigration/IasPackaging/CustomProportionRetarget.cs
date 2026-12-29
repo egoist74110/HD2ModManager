@@ -121,8 +121,8 @@ internal static class CustomProportionRetarget
 			var lUpper = (e0 - sPos).Length;
 			var lFore = (w0 - e0).Length;
 
-			var uUpper = RetargetMath.SafeNormalize(restHd2[elIdx].Origin - restHd2[shIdx].Origin);
-			var uFore = RetargetMath.SafeNormalize(restHd2[haIdx].Origin - restHd2[elIdx].Origin);
+			var (uUpper, uFore) = ArmDirections(e0 - sPos, w0 - e0,
+				restHd2[elIdx].Origin - restHd2[shIdx].Origin, restHd2[haIdx].Origin - restHd2[elIdx].Origin);
 
 			var eCustom = sPos + (uUpper * lUpper);
 			var wCustom = eCustom + (uFore * lFore);
@@ -184,7 +184,8 @@ internal static class CustomProportionRetarget
 			// 比较应用 D_el 后的掌部坐标系和原版 HD2 掌部坐标系。
 			var fHd2 = ComputePalmFrame(byName, side, idx => restHd2[idx].Origin);
 			var fEl = ComputePalmFrame(byName, side, idx => meta.DEl.TransformPoint(unposed.WorkingRest[idx].Origin));
-			var rPalm = fHd2 * fEl.Transposed();
+			var rPalm = PalmRotation(fHd2, fEl,
+				RetargetMath.SafeNormalize(restHd2[haIdx].Origin - restHd2[elIdx].Origin), meta.UFore);
 
 			var (rTwist, twistRad, rSwing, swingAxis, swingRad) = DecomposeSwingTwist(rPalm, meta.UFore);
 
@@ -476,6 +477,11 @@ internal static class CustomProportionRetarget
 				dir = frame.Forward;
 				rawLen = motion.Length * RetargetConstants.InchesToMetres * scale;
 			}
+			if (authoredPmxPhysics && sb.PmxMotion?.ClothTip is { } clothTip)
+			{
+				dir = extra.SourceAxes.Transform(clothTip - sb.WorldOrigin);
+				rawLen = dir.Length * RetargetConstants.InchesToMetres * scale;
+			}
 			dir = dir.Length > 1e-4
 				? dir.Normalized()
 				: new Vec3(0, 0, -1);
@@ -510,6 +516,22 @@ internal static class CustomProportionRetarget
 			forward.X, width.X, normal.X,
 			forward.Y, width.Y, normal.Y,
 			forward.Z, width.Z, normal.Z);
+	}
+
+	/// <summary>
+	/// 掌面朝向和腕部折弯的方位沿用原版，跟随前臂；弯度取模型与原版的中间值。
+	/// 完全照搬原版时，比原版直的手腕在站姿里会多折一次；完全照搬模型时，手掌会偏离握持姿势。
+	/// </summary>
+	internal static Mat3 PalmRotation(Mat3 nativePalm, Mat3 modelPalm, Vec3 nativeFore, Vec3 fore)
+	{
+		static Vec3 Forward(Mat3 palm) => palm.Transform(new(1, 0, 0));
+		static double Bend(Mat3 palm, Vec3 axis) => RetargetMath.SafeAcos(Vec3.Dot(Forward(palm), axis));
+		var target = RetargetMath.MinArcRotation(nativeFore, fore) * nativePalm;
+		var bend = Bend(target, fore);
+		var excess = bend - Bend(modelPalm, fore);
+		if (excess > 0 && bend > 1e-6)
+			target = RetargetMath.RotAxisAngle(Vec3.Cross(Forward(target), fore).Normalized(), excess / 2) * target;
+		return target * modelPalm.Transposed();
 	}
 
 	private static (Mat3 RTwist, double TwistRad, Mat3 RSwing, Vec3 SwingAxis, double SwingRad) DecomposeSwingTwist(
@@ -832,6 +854,29 @@ internal static class CustomProportionRetarget
 
 	private static Mat4 AroundPoint(Vec3 pivot, Mat3 rot) =>
 		RetargetMath.Trans(pivot) * rot.ToMat4() * RetargetMath.Trans(pivot * -1.0);
+
+	/// <summary>
+	/// 肩到腕的连线和肘弯幅度沿用原版，让动作和握持保持一致；肘尖朝向取自模型。
+	/// 原版肘尖为厚护甲外撑，照搬到纤细角色上，站立时上臂外张而前臂垂直，肘部像折断。
+	/// </summary>
+	internal static (Vec3 Upper, Vec3 Fore) ArmDirections(Vec3 sourceUpper, Vec3 sourceFore, Vec3 nativeUpper, Vec3 nativeFore)
+	{
+		var (lUpper, lFore) = (sourceUpper.Length, sourceFore.Length);
+		var upper = RetargetMath.SafeNormalize(nativeUpper);
+		var fore = RetargetMath.SafeNormalize(nativeFore);
+		var axis = RetargetMath.SafeNormalize(upper * lUpper + fore * lFore);
+		var sourceAxis = RetargetMath.SafeNormalize(sourceUpper + sourceFore);
+		var nativeElbow = upper - axis * Vec3.Dot(upper, axis);
+		var turned = RetargetMath.MinArcRotation(sourceAxis, axis).Transform(RetargetMath.SafeNormalize(sourceUpper));
+		var sourceElbow = turned - axis * Vec3.Dot(turned, axis);
+		// 手臂几乎伸直，或肘尖与原版相差过大时，模型没有给出可信的弯肘方向。
+		if (sourceElbow.Length < Math.Sin(Math.PI / 180) || nativeElbow.Length < 1e-6) return (upper, fore);
+		var pole = sourceElbow.Normalized();
+		if (Vec3.Dot(pole, nativeElbow.Normalized()) < Math.Cos(Math.PI / 4)) return (upper, fore);
+		var elbow = axis * Vec3.Dot(upper, axis) * lUpper + pole * (nativeElbow.Length * lUpper);
+		var wrist = axis * (upper * lUpper + fore * lFore).Length;
+		return (RetargetMath.SafeNormalize(elbow), RetargetMath.SafeNormalize(wrist - elbow));
+	}
 
 	private static Mat4 MakeWorld(Mat3 rot, Vec3 origin) =>
 		new(

@@ -41,7 +41,7 @@ internal static class VpkExtractor
 		PackagingTiming timing, CancellationToken cancellationToken, IasPmxPhysicsTrial pmxTrial = IasPmxPhysicsTrial.Automatic,
 		IasBudgetPass budgetPass = IasBudgetPass.Original, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null,
 		IReadOnlySet<int>? includedVisibilityChoices = null, Dictionary<int, string>? availableChoices = null,
-		bool autoFitEquipment = true)
+		bool autoFitEquipment = true, IReadOnlyList<IasPhysicsRegion>? physicsRegions = null)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -102,6 +102,15 @@ internal static class VpkExtractor
 		var slender = new HashSet<int>();
 		if (sourceJiggle && budgetPass == IasBudgetPass.Original)
 			inputs = SourceStrandRefinement.Apply(inputs, refined, cancellationToken, slender);
+		var garments = new PmxGarmentRig.Report(0, 0, 0);
+		if (pmxTrial == IasPmxPhysicsTrial.Automatic)
+		{
+			inputs = PmxClothStrips.Apply(inputs, cancellationToken);
+			inputs = PmxGarmentRig.MeasureRoom(PmxGarmentRig.Apply(inputs, out garments, cancellationToken, physicsRegions));
+			if (garments.Regions > 0) timing.Record($"按选区生成物理：{garments.Regions} 处", TimeSpan.Zero);
+			if (garments.Chains + garments.Columns > 0)
+				timing.Record($"补齐物理：骨链 {garments.Chains}，下摆 {garments.Columns} 列，身体碰撞 {garments.Colliders}", TimeSpan.Zero);
+		}
 		var sourceInputs = inputs;
 		var skirtGeometry = embedded is PmxAssetArchive
 			? PmxSkirtAnalysis.Analyze(sourceInputs.Model, sourceInputs.Geometry)
@@ -288,7 +297,7 @@ internal static class VpkExtractor
 		var tipBySourceIndex = new Dictionary<int, RetargetExtraBone>();
 		var tipNames = new IasBoneNames(customAvatarTransform.NameHashes.Concat(iasRetarget.ExtraBones.Select(extra => extra.NameHash)));
 		var tipOwners = authoredPmxPhysics || fitBoneBudget
-			? ChainTipOwners(regionGroups, inputs.Geometry, iasRetarget, extraBaseCount) : null;
+			? ChainTipOwners(regionGroups, inputs.Geometry, iasRetarget, extraBaseCount, inputs.Model.Bones) : null;
 		for (var eIdx = 0; withIasPhysics && eIdx < iasRetarget.ExtraBones.Count; eIdx++)
 		{
 			var eb = iasRetarget.ExtraBones[eIdx];
@@ -328,6 +337,14 @@ internal static class VpkExtractor
 		}
 
 		var warnings = new List<string>();
+		if (garments.Missed.Count > 0)
+			warnings.Add($"有 {garments.Missed.Count}{IasPhysicsRegion.MissedNote}");
+		if (garments.Chains > 0)
+			warnings.Add($"原模型有 {garments.Chains} 条头发或布料没有物理，已自动补上。");
+		if (garments.Columns > 0)
+			warnings.Add($"原模型的裙摆或下摆焊在身体上，已自动补了 {garments.Columns} 列骨骼让它摆动。");
+		if (garments.Unsure)
+			warnings.Add("有一块垂下来的布料认不准，没有补物理，它可能不会摆动。");
 		if (pinnedVertices > 0)
 			warnings.Add($"PMX 双端固定附件有 {pinnedVertices} 个顶点平滑了末端和固定骨的混合权重。IAS 弹簧链近似保留第二个固定端。");
 		if (seamVertices > 0)
@@ -466,8 +483,7 @@ internal static class VpkExtractor
 		Directory.CreateDirectory(pointUnitsDir);
 		var completeExtraFamilies = fitBoneBudget && withIasPhysics
 			? IasSourceBoneBudget.CompleteFamilies(iasRetarget.ExtraBones, extraBaseCount) : null;
-		bool completePmxChains = authoredPmxPhysics && !fitBoneBudget &&
-			fullCustomTransform.Matrices.Count > IasSourceBoneBudget.SlotLimit;
+		bool completePmxChains = authoredPmxPhysics && !fitBoneBudget;
 
 		var toggles = inputs.Model.VisibilityOptions.Concat(
 			IasMaterialVisibility.FromSwitches(inputs.Model.MaterialPaths, switches)).ToArray();
@@ -492,6 +508,7 @@ internal static class VpkExtractor
 			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
 			completePmxChains: completePmxChains,
+			clothSeams: inputs.Model.PmxPhysics?.ClothSeams ?? [],
 			sourceJiggle: sourceJiggle,
 			fitBoneBudget: fitBoneBudget,
 			materialVisibility: materialVisibility,
@@ -524,6 +541,7 @@ internal static class VpkExtractor
 			tipBySourceIndex: tipBySourceIndex,
 			completeExtraFamilies: completeExtraFamilies,
 			completePmxChains: completePmxChains,
+			clothSeams: inputs.Model.PmxPhysics?.ClothSeams ?? [],
 			sourceJiggle: sourceJiggle,
 			fitBoneBudget: fitBoneBudget,
 			materialVisibility: materialVisibility,
@@ -824,7 +842,7 @@ internal static class VpkExtractor
 	}
 
 	private static HashSet<int> ChainTipOwners(IReadOnlyDictionary<BodyRegion, MeshGroup> groups,
-		SourceGeometry geometry, RetargetResult retarget, int extraBaseCount)
+		SourceGeometry geometry, RetargetResult retarget, int extraBaseCount, IReadOnlyList<SourceBone> bones)
 	{
 		// An interior bone already has an endpoint. Adding a second invisible endpoint
 		// to every physical bone consumes the IAS rig budget on long skirts.
@@ -843,7 +861,11 @@ internal static class VpkExtractor
 						node = retarget.ExtraBones[node - extraBaseCount].ParentIndex;
 				}
 			}
-			var interior = active.Select(i => retarget.ExtraBones[i - extraBaseCount].ParentIndex).ToHashSet();
+			// A cloth strip starts its own chain, so the ornament it hangs from still needs an endpoint.
+			bool Cloth(int i) => i >= extraBaseCount
+				&& bones[retarget.ExtraBones[i - extraBaseCount].SourceIndex].PmxMotion?.ClothTip is not null;
+			var interior = active.Where(i => Cloth(i) == Cloth(retarget.ExtraBones[i - extraBaseCount].ParentIndex))
+				.Select(i => retarget.ExtraBones[i - extraBaseCount].ParentIndex).ToHashSet();
 			result.UnionWith(active.Where(i => !interior.Contains(i))
 				.Select(i => retarget.ExtraBones[i - extraBaseCount].SourceIndex));
 		}
@@ -865,6 +887,7 @@ internal static class VpkExtractor
 		IReadOnlyDictionary<int, RetargetExtraBone> tipBySourceIndex,
 		IReadOnlyDictionary<uint, uint[]>? completeExtraFamilies,
 		bool completePmxChains,
+		IReadOnlyList<(int A, int B)> clothSeams,
 		bool sourceJiggle,
 		bool fitBoneBudget,
 		IasMaterialVisibility materialVisibility,
@@ -894,6 +917,24 @@ internal static class VpkExtractor
 				.ToDictionary(slot => slot.Region, slot => BuildPartMesh(regionGroups[slot.Region]))
 			: null;
 		var weightsByRegion = preparedMeshes?.ToDictionary(part => part.Key, part => CollectWeightedBoneHashes(part.Value));
+		var domainExtras = weightsByRegion is null ? [] : ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount,
+			weightsByRegion.Values.SelectMany(weights => weights).ToHashSet()).Extras;
+		var domainTrees = IasSourceBoneBudget.CompleteFamilies(domainExtras, extraBaseCount);
+		var domainHashes = domainExtras.ToDictionary(extra => extra.SourceIndex, extra => extra.NameHash);
+		var joinedCloth = clothSeams.Where(seam => domainHashes.ContainsKey(seam.A) && domainHashes.ContainsKey(seam.B))
+			.SelectMany(seam => new[] { (From: domainHashes[seam.A], To: domainHashes[seam.B]), (From: domainHashes[seam.B], To: domainHashes[seam.A]) })
+			.ToLookup(seam => seam.From, seam => seam.To);
+		// IAS moves panels that are joined at the side together, so a unit needs all of them or none.
+		HashSet<uint> ActiveTrees(IEnumerable<RetargetExtraBone> extras)
+		{
+			var trees = new HashSet<uint>();
+			var pending = new Queue<uint>(extras.Select(extra => extra.NameHash));
+			while (pending.TryDequeue(out uint hash))
+				foreach (uint bone in domainTrees.GetValueOrDefault(hash) ?? [hash])
+					if (trees.Add(bone))
+						foreach (uint other in joinedCloth[bone]) pending.Enqueue(other);
+			return trees;
+		}
 		var activeChains = weightsByRegion is null ? null : IasSourceBoneBudget.ActiveChains(
 			iasRetarget.ExtraBones, extraBaseCount, weightsByRegion.Values.SelectMany(weights => weights).ToHashSet());
 
@@ -919,7 +960,8 @@ internal static class VpkExtractor
 			if (iasRetarget.ExtraBones.Count > 0)
 			{
 				var selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, builtMesh);
-				if (completeExtraFamilies is null && sourceJiggle)
+				bool wholeRig = !fitBoneBudget && fullCustomTransform.Matrices.Count <= IasSourceBoneBudget.SlotLimit;
+				if (completeExtraFamilies is null && (sourceJiggle || completePmxChains && wholeRig))
 				{
 					// 跨部件的摆动链要整条带上，否则缺链节的部件会让整条链被丢弃。
 					var bones = iasRetarget.ExtraBones;
@@ -938,7 +980,7 @@ internal static class VpkExtractor
 					var required = selection.Extras.SelectMany(extra => completeExtraFamilies[extra.NameHash]).Distinct().ToArray();
 					selection = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, required);
 				}
-				if (!fitBoneBudget && fullCustomTransform.Matrices.Count <= IasSourceBoneBudget.SlotLimit)
+				if (wholeRig)
 				{
 					// 在 IAS 256 节点限制内时，每个 Unit 都保留完整的共享链。
 					// 末端骨只跟这个 Unit 真正带的合成骨走：官方 2.0 转换器要求一条链在一个 Unit 里
@@ -956,13 +998,17 @@ internal static class VpkExtractor
 						foreach (var extra in used.Extras)
 							if (activeChains.TryGetValue(extra.NameHash, out var chain))
 								required.UnionWith(chain);
-						if (required.Count > selection.Extras.Count)
+						// The packer chooses where a forked chain continues, so prefer the whole
+						// active tree and fall back to the predicted chain when it does not fit.
+						foreach (var wanted in new[] { ActiveTrees(selection.Extras), required })
 						{
-							var complete = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, required);
+							if (wanted.Count <= selection.Extras.Count) continue;
+							var complete = ExtraBoneSubset.Select(iasRetarget.ExtraBones, extraBaseCount, wanted);
 							int slotsUsed = extraBaseCount + complete.Extras.Count +
 								complete.Extras.Count(extra => tipBySourceIndex.ContainsKey(extra.SourceIndex));
-							if (slotsUsed <= IasSourceBoneBudget.SlotLimit)
-								completedRig = BuildSubset(complete);
+							if (slotsUsed > IasSourceBoneBudget.SlotLimit) continue;
+							completedRig = BuildSubset(complete);
+							break;
 						}
 					}
 				}
@@ -1431,6 +1477,10 @@ internal static class VpkExtractor
 				sourceAngularDamping = p is { IsFlexible: true } ? Math.Max(p.YawDamping, p.PitchDamping) : (float?)null,
 				angleLimitRad = Math.Round(angleLimRad, 5),
 				pmxJoint = pmxBone?.PmxMotion is { } motion ? ExportPmxJoint(motion, extra.SourceAxes) : null,
+				cloth = pmxBone?.PmxMotion?.ClothTip is not null,
+				clothDrop = (pmxBone?.PmxMotion?.ClothDrop ?? 0) * RetargetConstants.InchesToMetres * retarget.Metrics.Scale,
+				clothRoom = pmxBone?.PmxMotion?.ClothRoom * RetargetConstants.InchesToMetres * retarget.Metrics.Scale,
+				firmness = pmxBone?.PmxMotion?.Firmness ?? 1,
 				isSkirt = pmxBone is not null && skirtBones.Contains(pmxBone.Index),
 				panelNeighbours = neighbours.GetValueOrDefault(extra.SourceIndex),
 				flags = fact?.FlagNames ?? [],

@@ -233,6 +233,53 @@ class SourceMotionTests(unittest.TestCase):
         self.assertEqual(tuple(j["limit_axis"]), (0, 1, 0))
         self.assertAlmostEqual(1-math.exp(-doc["chains"][0]["stiffness"]/60), 100/3600)
 
+    def test_one_sided_stops_swing_to_their_open_side(self):
+        def dirs(j):
+            r = j["reference_direction"]
+            return math.atan2(r[0], r[2]), math.atan2(r[1], r[2])
+        quarter = dict(flags=FLEXIBLE | LENGTH | YAW | PITCH | ANGLE, angleLimit=.3,
+                       minYaw=-1.5, maxYaw=0., minPitch=0., maxPitch=1.5)
+        for domain in ("body", "helmet"):
+            doc = compile_motion([row(**quarter)], domain, 60)
+            chain, j = doc["chains"][0], doc["joints"][1]
+            y, z = dirs(j)
+            self.assertLess(y, 0.)
+            self.assertGreater(z, 0.)
+            offset = math.acos(j["reference_direction"][2])
+            # Bind stays strictly inside, and the far side stays in the cone.
+            self.assertLess(offset, j["limit_angle"])
+            self.assertLessEqual(offset + j["limit_angle"], .3 + 1e-6)
+            self.assertGreater(j["limit_angle"], .1)
+            self.assertAlmostEqual(1-math.exp(-chain["stiffness"]/60), 100/3600)
+            self.assertGreater(chain["damping"], 0.)
+        half = compile_motion([row(**quarter | dict(minYaw=-1.5, maxYaw=1.5))], "body", 60)["joints"][1]
+        self.assertEqual(half["limit_kind"], "SPHERICAL")
+        self.assertAlmostEqual(dirs(half)[0], 0.)
+        self.assertGreater(half["limit_angle"], half["limit_angle2"])
+        for closed, axis in ((dict(minYaw=0., maxYaw=0.), 0), (dict(minPitch=0., maxPitch=0.), 1)):
+            hinge = compile_motion([row(**quarter | closed)], "body", 60)["joints"][1]
+            self.assertEqual(hinge["limit_kind"], "HINGE")
+            self.assertAlmostEqual(dirs(hinge)[axis], 0.)
+            self.assertAlmostEqual(abs(hinge["limit_axis"][axis]), 1.)
+        locked = row(**quarter | dict(minYaw=0., maxYaw=0., minPitch=0., maxPitch=0.))
+        self.assertEqual(compile_motion([locked], "body", 60)["joints"][1]["limit_angle"], 0.)
+        warnings = []
+        rest = {n: [1,0,0,0,0,1,0,0,0,0,1,z] for n, z in (("a", 0.), ("tip", .1))}
+        build_domain_chains([row(**quarter)], {"a"}, "body", rest_world=rest, warnings=warnings)
+        self.assertNotIn("几乎不能动", "".join(warnings))
+        unframed, = build_domain_chains([row(**quarter) | dict(sourceLeft=None)], {"a"}, "body", rest_world=rest)
+        self.assertAlmostEqual(unframed["joints"][1]["limit_angle"], .1875)
+
+    def test_motionless_check_flags_lost_motion_only(self):
+        from package_model import motionless_chains
+        chain, = build_domain_chains([row()], {"a"}, "body")
+        rows = {"a": row()}
+        self.assertEqual(motionless_chains([chain], rows, {}), [])
+        chain["joints"][1]["limit_angle"] = 0.
+        self.assertEqual(motionless_chains([chain], rows, {}), [chain["name"]])
+        pinned = {"a": row(angleLimit=0.)}
+        self.assertEqual(motionless_chains([chain], pinned, {}), [])
+
     def test_rigid_has_only_authored_acceleration(self):
         chain, = build_domain_chains([row(flags=RIGID)], {"a"}, "body")
         self.assertEqual((chain["stiffness"], chain["damping"]), (0, 0))

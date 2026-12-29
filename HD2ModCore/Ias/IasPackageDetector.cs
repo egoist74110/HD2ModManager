@@ -123,7 +123,7 @@ public static class IasPackageDetector
 
 	public static bool IsPatch(string path) => PatchParser.TryParse(Path.GetFileName(path), out _);
 
-	internal static bool IsPatchPayload(string path) => IsPatch(path) &&
+	public static bool IsPatchPayload(string path) => IsPatch(path) &&
 		!path.EndsWith(".gpu_resources", StringComparison.OrdinalIgnoreCase) &&
 		!path.EndsWith(".stream", StringComparison.OrdinalIgnoreCase);
 

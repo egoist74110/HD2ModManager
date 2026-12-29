@@ -2593,6 +2593,7 @@ namespace HD2ModManager.ViewModels
                 getOfficialDirectory: IasInstallerUpdateService.ReadOfficialDirectory,
                 getTextureEncodingDevice: SettingsService.GetTextureEncodingDevice,
                 animeRendering: SettingsService.GetIasAnimeRendering(), saveAnimeRendering: SettingsService.SetIasAnimeRendering,
+                highQualityPhysics: SettingsService.GetIasHighQualityPhysics(), saveHighQualityPhysics: SettingsService.SetIasHighQualityPhysics,
                 readArmorIcons: async (catalog, ct) => (await ArmorRegistryPageViewModel
                     .ReadArmorDisplayFactsAsync(_libraryService, catalog, ct).ConfigureAwait(false))
                     .ToDictionary(pair => pair.Key, pair => pair.Value.ImagePath, StringComparer.OrdinalIgnoreCase));

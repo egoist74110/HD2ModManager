@@ -54,6 +54,23 @@ public sealed class IasPhysicsTests
 		Assert.True(Assert.Single(IasPhysicsReader.Read(bytes).Chains).RootSwing);
 	}
 
+	[Theory]
+	[InlineData(1 << 13, 1 | 1 << 8, true)]
+	[InlineData(0, 1 | 1 << 8, false)] // The range needs its feature bit.
+	[InlineData(1 << 13, 1 | 2 << 8, false)] // Longer than the chain.
+	[InlineData(1 << 13, 1 << 8, false)] // Segments count from one.
+	public void ReadsCollidingSegments(uint features, uint range, bool valid)
+	{
+		var bytes = Fixture();
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(72), features);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(80 + 116), range);
+		BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(80)));
+		if (valid)
+			Assert.True(Assert.Single(IasPhysicsReader.Read(bytes).Chains).SegmentContacts);
+		else
+			Assert.Throws<InvalidDataException>(() => IasPhysicsReader.Read(bytes));
+	}
+
 	[Fact]
 	public void ReadsDualEndpointColliderAndChainLayer()
 	{
@@ -208,6 +225,51 @@ public sealed class IasPhysicsTests
 		Assert.Equal("0000000000000002", ReadName());
 		bytes[40] ^= 1;
 		Assert.Throws<InvalidDataException>(() => IasPoseReader.Read(bytes, profile));
+	}
+
+	[Fact]
+	public void ExtendedPoseRuleOnASimulatedRootLeavesTheSpringInCharge()
+	{
+		var id = Mat4.Identity;
+		var profile = new IasRigProfile(["root", "hips"], [new("root", -1, 0, 0, 1, id), new("hips", 0, 1, 1, 1, id),
+			new("skirt", 1, -1, 2, 256, id), new("hem", 2, -1, 3, 256, id)])
+		{ PaletteSlots = 4, PoseDigest = new byte[32] };
+		var rule = Assert.Single(IasPoseReader.Read(Pose(2, 0, 0), profile).Rules);
+		Assert.True(rule.MayDriveSimulated);
+		Assert.Equal(("skirt", "hips", "root"), (rule.Target, rule.Primary.Bone, rule.Primary.Reference));
+		Assert.Throws<InvalidDataException>(() => IasPoseReader.Read(Pose(2, 1, 0), profile));
+		Assert.Throws<InvalidDataException>(() => IasPoseReader.Read(Pose(2, 0, 2), profile));
+
+		IasPhysicsJoint Joint(string name, int slot) => new(name, slot, 0, IasLimit.None, 0, 0, 0, 0);
+		var physics = new IasPhysicsSource(1, 1f / 60, [new("skirt", 0, 0, Vec3.Zero, [Joint("skirt", 2), Joint("hem", 3)]) { RootSwing = true }]);
+		Assert.True(new IasPhysicsMigration(physics, 1, profile, profile, pose: IasPoseReader.Read(Pose(2, 0, 0), profile)).HasBones);
+		Assert.Throws<InvalidDataException>(() =>
+			new IasPhysicsMigration(physics, 1, profile, profile, pose: IasPoseReader.Read(Pose(1, 0, 0), profile)));
+
+		byte[] Pose(int ruleVersion, int falloff, int interpolation)
+		{
+			using var stream = new MemoryStream();
+			using var w = new BinaryWriter(stream);
+			w.Write("HD2POSE2"u8);
+			foreach (var value in new[] { 2, 120, 0, 0, 1, 0 }) w.Write(value);
+			w.Write(1ul);
+			w.Write(profile.PoseDigest);
+			foreach (var v in new float[] { 1,0,0,0,0,1,0,0,0,0,1,0 }) w.Write(v);
+			foreach (var v in new[] { 1, 2, 0, 0, -1, 0 }) w.Write(v);
+			w.Write(1f);
+			foreach (var v in new float[] { 1,0,0,0,1,0,0,0 }) w.Write(v);
+			w.Write(ruleVersion);
+			w.Write(falloff);
+			for (var i = 0; i < 3; i++)
+			{
+				foreach (var v in new[] { 0, i, 2, interpolation }) w.Write(v);
+				foreach (var v in new float[] { -30,0,0,30,30,0,0,-30 }) w.Write(v);
+			}
+			var bytes = stream.ToArray();
+			BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), bytes.Length);
+			BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(20), IasRigReader.Crc32(bytes.AsSpan(120)));
+			return bytes;
+		}
 	}
 
 	[Fact]

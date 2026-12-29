@@ -74,6 +74,9 @@ public static class ModSettingsFile
 			var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
 			File.WriteAllText(temporary, JsonSerializer.Serialize(document, JsonOptions) + "\n",
 				new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+			// A package can bring this file along, and imported files are read-only.
+			if (File.Exists(path) && File.GetAttributes(path) is var attributes && attributes.HasFlag(FileAttributes.ReadOnly))
+				File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
 			File.Move(temporary, path, overwrite: true);
 			return null;
 		}

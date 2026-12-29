@@ -21,6 +21,72 @@ def _radius(p, flag, axis, cap, notes):
     return max(0., min(-lo, hi, cap))
 
 
+def _offset_axis(p, flag, axis, cap):
+    """Return the centre and half-width of one authored angular interval."""
+    if not p["flags"] & flag:
+        return 0., cap
+    lo = min(0., max(-cap, p["min" + axis]))
+    hi = max(0., min(cap, p["max" + axis]))
+    outer, inner = max(-lo, hi), min(-lo, hi)
+    if inner == outer:
+        return 0., outer
+    # With bind exactly on the edge of an ellipse even a tangential swing
+    # is blocked. Leave a quarter of the open side as clearance around it.
+    inner = max(inner, .25 * outer)
+    return math.copysign(.5 * (outer - inner), hi + lo), .5 * (outer + inner)
+
+
+def authored_swing(p):
+    """Largest half-width the source lets this bone swing about either axis."""
+    if not p or not p["flags"] & FLEXIBLE:
+        return 0.
+    cap = min(math.pi, max(0., p["angleLimit"])) if p["flags"] & ANGLE else math.pi
+    return max(_offset_axis(p, YAW, "Yaw", cap)[1], _offset_axis(p, PITCH, "Pitch", cap)[1])
+
+
+def _offset_limit(row, parent, child, notes):
+    """Keep a one-sided stop open by moving its centre, not its return goal.
+
+    IAS measures limits from reference_direction, while its spring still
+    returns to the animated edge. Taking the interval inscribed around bind
+    instead would lock every [0, x] stop.
+    """
+    p = row["sourceJiggle"]
+    cap = min(math.pi, max(0., p["angleLimit"])) if p["flags"] & ANGLE else math.pi
+    (y, yaw), (z, pitch) = _offset_axis(p, YAW, "Yaw", cap), _offset_axis(p, PITCH, "Pitch", cap)
+    if y == z == 0:
+        return None
+    left, up, forward = (row.get("source" + n) for n in ("Left", "Up", "Forward"))
+    edge = [child[i] - parent[i] for i in (3, 7, 11)] if parent and child else []
+    if not left or not up or not forward or math.hypot(*edge) < 1e-6 or dot(unit(edge), forward) < .999:
+        # Without a frame only the narrower width is known to be reachable.
+        angle = min(yaw, pitch)
+        notes.add("绑定轴缺失或偏离源轴，单侧限位按有效角宽近似")
+        return dict(limit_kind="CONE", limit_angle=angle, limit_angle2=angle), angle, angle
+    # The ellipse may not leave the authored cone around bind.
+    reach = max(math.hypot(y + yaw * math.cos(t), z + pitch * math.sin(t))
+                for t in (math.tau * i / 64 for i in range(64)))
+    fit = min(1., cap / reach)
+    y, z, yaw, pitch = (v * fit for v in (y, z, yaw, pitch))
+    turn = math.hypot(y, z)
+    reference = unit([math.cos(turn) * f + math.sin(turn) * (y * a + z * b) / turn
+                      for f, a, b in zip(forward, left, up)])
+
+    def local(v):
+        return unit(tuple(dot(v, parent[i:12:4]) for i in range(3)))
+
+    notes.add("单侧限位按偏移中心保留")
+    result = dict(reference_mode="EXPLICIT_LOCAL", reference_direction=local(reference),
+                  limit_angle=max(yaw, pitch), limit_angle2=min(yaw, pitch) or max(yaw, pitch))
+    if yaw == pitch:
+        result.update(limit_kind="CONE")
+    elif min(yaw, pitch) == 0:
+        result.update(limit_kind="HINGE", limit_axis=local(cross(forward, left if yaw else up)))
+    else:
+        result.update(limit_kind="SPHERICAL", limit_axis=local(left if yaw > pitch else up))
+    return result, yaw, pitch
+
+
 def _limit(row, parent, child, notes):
     p = row["sourceJiggle"]
     cap = min(math.pi, max(0., p["angleLimit"])) if p["flags"] & ANGLE else math.pi
@@ -209,7 +275,8 @@ def source_chain(name, bones, rows, rest, dt, warnings, approximations, weighted
             a, b = rest.get(parent), rest.get(child)
             if a and b and math.dist(a[3:12:4], b[3:12:4]) < 1e-6:
                 raise ValueError("绑定段为零长度")
-            limit, yaw, pitch = _limit(row, a, b, notes)
+            stop_notes = set()
+            limit, yaw, pitch = _limit(row, a, b, stop_notes)
             if strand and flags & ANGLE and 0 < p["angleLimit"] <= math.pi:
                 # A one-sided interval touching zero collapses to a locked
                 # cone when the Source axis and the exported edge disagree.
@@ -225,6 +292,15 @@ def source_chain(name, bones, rows, rest, dt, warnings, approximations, weighted
                     yaw = pitch = angle
                     projected.add(parent)
                     notes.add("长链单侧限位按有效角宽近似")
+            # Long strands above fit their own symmetric cones. Every other
+            # edge keeps the authored side of an asymmetric stop.
+            elif not strand and flags & FLEXIBLE:
+                offset_notes = set()
+                offset = _offset_limit(row, a, b, offset_notes)
+                if offset and (offset[0].get("reference_direction") or min(yaw, pitch) == 0):
+                    limit, yaw, pitch = offset
+                    stop_notes = offset_notes
+            notes |= stop_notes
             k, d, retain = _rates(p, yaw, pitch, dt, notes)
             if strand and k > 0:
                 # Fewer, longer links need less per-joint resistance.

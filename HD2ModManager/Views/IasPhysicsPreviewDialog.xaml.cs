@@ -49,6 +49,7 @@ public partial class IasPhysicsPreviewDialog : Window
         this.id = id;
         Themes.IasTools.Apply(this);
         InitializeComponent();
+        BuildKinds();
         PartSearch.Attach(Parts, L.T("搜索分件名称或 ID"));
         if (Application.Current?.MainWindow is { IsLoaded: true } owner && owner != this) Owner = owner;
         Role.Text = name;
@@ -56,6 +57,7 @@ public partial class IasPhysicsPreviewDialog : Window
         Before.Camera = After.Camera = camera;
         Before.Children.Add(left);
         After.Children.Add(right);
+        Before.Children.Add(marks);
         timer.Tick += Tick;
         Before.SizeChanged += (_, _) => UpdateCamera();
     }
@@ -68,6 +70,7 @@ public partial class IasPhysicsPreviewDialog : Window
     {
         var token = lifetime.Token;
         comparison = clip = null;
+        DropCandidate();
         ClearTextures();
         Parts.IsEnabled = false;
         Parts.ItemsSource = null;
@@ -77,6 +80,9 @@ public partial class IasPhysicsPreviewDialog : Window
         try
         {
             var parts = await service.ReadPartsAsync(id, token);
+            if (token.IsCancellationRequested) return;
+            regionState = await service.ReadRegionsAsync(id, token);
+            regions = regionState.Regions;
             if (token.IsCancellationRequested) return;
             if (parts.Count == 0) throw new InvalidDataException(L.T("默认外观没有可供预览的分件。"));
             Parts.ItemsSource = parts;
@@ -99,22 +105,27 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private void SetActions(bool ready)
     {
-        Motion.IsEnabled = Run.IsEnabled = Optimize.IsEnabled = Fill.IsEnabled = ready;
-        Transport.IsEnabled = DisplayOptions.IsEnabled = ready && clip != null;
-        Apply.IsEnabled = ready && clip?.CanApply == true;
-        Export.IsEnabled = ready && clip?.Improved == true;
+        Motion.IsEnabled = Run.IsEnabled = ready;
+        Optimize.IsEnabled = ready && candidate == null;
+        Transport.IsEnabled = DisplayOptions.IsEnabled = MoreOptions.IsEnabled = ready && this.clip != null;
+        Apply.IsEnabled = ready && (generated != null || candidate == null && this.clip?.CanApply == true);
+        Export.IsEnabled = ready && (generated != null || candidate == null && this.clip?.Improved == true);
+        var clip = Shown;
         CrossingPeak.IsEnabled = ready && clip?.CrossingFrame != null;
         StretchPeak.IsEnabled = ready && clip?.StretchFrame != null;
         ExtraPeak.IsEnabled = ready && clip?.ExtraStretch != null;
         JumpPeak.IsEnabled = ready && clip?.JumpFrame != null;
         SkinPeak.IsEnabled = ready && clip?.SkinStep is { Mm: >= .05 };
         ShowReview.IsEnabled = ready && clip?.Reviews.Count > 0;
-        var history = clip?.Subject is { IsOutfit: true } part ? service.PhysicsHistory(part) : default;
+        var history = this.clip?.Subject is { IsOutfit: true } part ? service.PhysicsHistory(part) : default;
         Undo.IsEnabled = ready && history.CanUndo;
         Restore.IsEnabled = ready && history.CanRestore;
+        idle = ready;
+        UpdateEdit();
     }
 
-    private async void ApplyTest(object sender, RoutedEventArgs args) => await ChangeAsync(IasPhysicsEdit.Apply);
+    private async void ApplyTest(object sender, RoutedEventArgs args) =>
+        await (candidate != null ? ApplyCandidateAsync() : ChangeAsync(IasPhysicsEdit.Apply));
     private async void UndoTest(object sender, RoutedEventArgs args) => await ChangeAsync(IasPhysicsEdit.Undo);
     private async void RestoreTest(object sender, RoutedEventArgs args) => await ChangeAsync(IasPhysicsEdit.Restore);
 
@@ -126,7 +137,7 @@ public partial class IasPhysicsPreviewDialog : Window
         {
             IasPhysicsEdit.Apply => L.T("应用这组物理参数并备份当前配置"),
             IasPhysicsEdit.Undo => L.T("撤销上一次应用"),
-            _ => L.T("恢复本次重构或首次优化前的物理配置")
+            _ => L.T("恢复首次调整前的物理")
         };
         if (AppDialog.Show(this, L.F($"为『{Role.Text}』{action}？\n已启用的角色会重新部署。保留原骨架、蒙皮和启停状态。"),
             L.T("确认角色物理变更"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
@@ -143,10 +154,10 @@ public partial class IasPhysicsPreviewDialog : Window
             Status.Text = L.Message(result.Message);
             Status.ToolTip = string.Join("\n", result.Warnings.Prepend(result.Message).Select(L.Message));
             refresh = result.Success;
-            if (!refresh) Details.Text = L.Message(result.Message);
+            if (!refresh) Say(L.Message(result.Message));
         }
         catch (OperationCanceledException) { Status.Text = L.T("已取消物理变更。"); }
-        catch (Exception ex) { Details.Text = L.Message(ex); Status.Text = L.T("物理变更失败"); }
+        catch (Exception ex) { Say(L.Message(ex)); Status.Text = L.T("物理变更失败"); }
         finally
         {
             pending = null;
@@ -159,8 +170,9 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private async void ExportTest(object sender, RoutedEventArgs args)
     {
-        if (clip is not { Improved: true } current || pending != null) return;
-        var dialog = new IasFilePicker(this, L.T("另存候选包"), [".zip"], saveAs: L.T("IAS-物理候选.zip"));
+        var made = generated == null ? null : candidate;
+        if (clip is not { } current || made == null && !current.Improved || pending != null) return;
+        var dialog = new IasFilePicker(this, L.T("另存为新包"), [".zip"], saveAs: L.T("IAS-物理调整.zip"));
         if (dialog.ShowDialog() != true) return;
         Stop();
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -168,14 +180,15 @@ public partial class IasPhysicsPreviewDialog : Window
         Parts.IsEnabled = false;
         SetActions(false);
         CancelJob.Visibility = Visibility.Visible;
-        Details.Text = L.T("正在写入副本并回读物理资源…");
+        Say(L.T("正在写入副本并回读物理资源…"));
         try
         {
-            await service.ExportPhysicsAsync(id, current, dialog.FileName, job.Token);
-            Details.Text = L.F($"已回读候选包 · {dialog.FileName}。原角色未更改。");
+            if (made != null) await service.ExportCandidateAsync(made, dialog.FileName, job.Token);
+            else await service.ExportPhysicsAsync(id, current, dialog.FileName, job.Token);
+            said = L.F($"已另存为 {dialog.FileName}。原角色未更改。");
         }
-        catch (OperationCanceledException) { Details.Text = L.T("已取消导出。"); }
-        catch (Exception ex) { Details.Text = L.Message(ex); }
+        catch (OperationCanceledException) { said = L.T("已取消导出。"); }
+        catch (Exception ex) { said = L.Message(ex); }
         finally
         {
             pending = null;
@@ -195,6 +208,9 @@ public partial class IasPhysicsPreviewDialog : Window
         var ct = work.Token;
         var sameSubject = clip?.Subject == part;
         if (textureSubject != part) ClearTextures();
+        if (!sameSubject) ForgetSelection();
+        generated = null;
+        said = null;
         focusEdge = null;
         extraMarker = null;
         stepMarker = null;
@@ -213,28 +229,32 @@ public partial class IasPhysicsPreviewDialog : Window
         Timeline.Value = 0;
         try
         {
-            var client = IasOfficialClient.Find();
-            var game = client?.Directory is { } directory ? IasOfficialClient.GamePackage(directory) : null;
-            if (client is null || game is null || !File.Exists(game))
-                throw new InvalidOperationException(L.T("没有找到本机 IAS 客户端的 Game.zip，无法启动离线测试。"));
+            var (version, game) = FindGame();
             var motion = Motion.SelectedIndex;
-            var fill = optimize && Fill.IsChecked == true;
             var gameData = service.PreviewGameData;
             var previousComparison = optimize ? null : comparison;
             var progress = new Progress<string>(text => { if (pending == work && !ct.IsCancellationRequested) Message.Text = L.Message(text); });
             var result = await Task.Run(() => IasStandardConverter.TestPhysicsAsync(part, motion, game, ct,
-                optimize, fill, gameData, progress, previousComparison), ct);
+                optimize, optimize, gameData, progress, previousComparison), ct);
+            ct.ThrowIfCancellationRequested();
+            if (pending != work) return;
+            IasPhysicsScene? trial = null;
+            if (candidate is { } waiting && part.IsOutfit)
+                trial = await Task.Run(() => IasStandardConverter.TestPhysicsAsync(waiting.Outfit, motion, game, ct, false, false, gameData, progress), ct);
+            var regionPicker = part.IsOutfit && regionState.Reason == null
+                ? selection is { } known && sameSubject ? known : await Task.Run(() => new IasPhysicsSelection(result.Model, ct), ct) : null;
             ct.ThrowIfCancellationRequested();
             if (pending != work) return;
             clip = result;
+            generated = trial;
+            selection = regionPicker;
             (comparison, var attemptedComparison) = UpdateComparison(result, previousComparison, optimize);
             if (sameSubject) UpdateCamera();
             else ResetCamera();
             Timeline.Maximum = result.Count - 1;
             timer.Interval = TimeSpan.FromSeconds(result.Interval);
-            LeftLabel.Text = result.HasComparison ? L.T("原版回放") : result.HasWalkReference ? L.T("仅步行动作") : L.T("绑定姿势");
-            RightLabel.Text = result.PreviewOnlyReason != null ? L.T("补链试算 · 只读") : result.Improved ? L.T("候选回放") : L.T("物理回放");
-            Metrics.Text = L.F($"IAS {client.Version}   ·   {result.Chains} 条链   ·   {result.Bones} 个骨槽   ·   {result.Colliders} 个碰撞体");
+            NameSides();
+            Metrics.Text = L.F($"IAS {version}   ·   {result.Chains} 条链   ·   {result.Bones} 个骨槽   ·   {result.Colliders} 个碰撞体");
             if (result.Actions > 1)
                 Metrics.Text += L.F($"   ·   {result.Actions} 个动作   ·   {result.Rounds} 轮 / {result.Trials} 组试算   ·   {result.Reviewed} 组网格复检");
             var review = result.Reviews.FirstOrDefault(r => r.Motion == motion);
@@ -269,6 +289,7 @@ public partial class IasPhysicsPreviewDialog : Window
             else if (attemptedComparison) Status.Text = L.T("保留原版 · 未找到通过检查的候选");
             MessageBox.Visibility = Visibility.Collapsed;
             if (textureSubject != part) LoadTextures(part,result.Model,gameData);
+            if (trial != null && trialTextures == null) LoadTrialTextures(trial, gameData);
             DrawFrame();
             Start();
         }
@@ -312,7 +333,7 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private void FocusCrossing(object sender, RoutedEventArgs args)
     {
-        if (clip?.CrossingFrame is not { } frame) return;
+        if (Shown?.CrossingFrame is not { } frame) return;
         Stop();
         ShowContacts.IsChecked = true;
         UpdateOverlay(ShowContacts, frame);
@@ -320,16 +341,16 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private void FocusJump(object sender, RoutedEventArgs args)
     {
-        if (clip?.JumpFrame is not { } frame) return;
+        if (Shown?.JumpFrame is not { } frame) return;
         Stop();
         ShowBones.IsChecked = true;
-        ShowLevers.IsChecked = !clip.HasWeightedMotion;
+        ShowLevers.IsChecked = !Shown.HasWeightedMotion;
         UpdateOverlay(ShowBones, frame);
     }
 
     private void FocusStretch(object sender, RoutedEventArgs args)
     {
-        if (clip?.StretchFrame is not { } frame) return;
+        if (Shown?.StretchFrame is not { } frame) return;
         Stop();
         focusEdge = frame;
         ShowStretch.IsChecked = true;
@@ -348,7 +369,7 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private void FocusSkin(object sender, RoutedEventArgs args)
     {
-        if (clip?.SkinStep is not { } step) return;
+        if (Shown?.SkinStep is not { } step) return;
         Stop();
         focusEdge = null;
         stepMarker = step;
@@ -361,7 +382,7 @@ public partial class IasPhysicsPreviewDialog : Window
         textureJob?.Cancel();
         textureSubject = null;
         textures = null;
-        ShowTextures.Content = L.T("底色贴图");
+        ShowTextures.ToolTip = null;
     }
 
     private async void LoadTextures(IasPreviewPart part, IasFitModel model, string? gameData)
@@ -369,33 +390,21 @@ public partial class IasPhysicsPreviewDialog : Window
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         textureJob = job;
         textureSubject = part;
-        ShowTextures.ToolTip = L.T("两侧使用相同的底色贴图。显示物理权重时临时隐藏底色。");
-        ShowTextures.Content = L.T("底色贴图（读取中）");
+        ShowTextures.ToolTip = L.T("正在读取底色贴图…");
         var ct = job.Token;
         try
         {
-            var loaded = await Task.Run(async () =>
-            {
-                var maps = await IasStandardConverter.ReadPreviewTexturesAsync(part,model,gameData,ct);
-                AnimeTone? tone = null;
-                try { tone = AnimeTone.Read(part,ct); }
-                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
-                {
-                    System.Diagnostics.Trace.TraceWarning($"物理预览使用未调色底图：{ex.Message}");
-                }
-                return IasPreviewMaterials.Prepare(maps,tone,part.Hair,ct);
-            },ct);
+            var loaded = await ReadTexturesAsync(part,model,gameData,ct);
             if (ct.IsCancellationRequested || textureJob != job) return;
             textures = loaded.Materials.Count == 0 ? null : loaded;
-            ShowTextures.Content = textures == null ? L.T("底色贴图（无可用贴图）") : L.F($"底色贴图（{loaded.Materials.Count} 组）");
+            ShowTextures.ToolTip = textures == null ? L.T("没有可用的底色贴图，显示素模。") : L.F($"已读取 {loaded.Materials.Count} 组底色贴图。显示会动的部位时临时隐藏。");
             displayRevision++;
             DrawFrame();
         }
         catch (Exception ex)
         {
             if (ct.IsCancellationRequested || textureJob != job) return;
-            ShowTextures.Content = L.T("底色贴图（读取失败）");
-            ShowTextures.ToolTip = L.Message(ex);
+            ShowTextures.ToolTip = L.T("底色贴图读取失败，显示素模。") + "\n" + L.Message(ex);
             textureSubject = null;
         }
         finally { if (textureJob == job) textureJob = null; }
@@ -440,6 +449,7 @@ public partial class IasPhysicsPreviewDialog : Window
         if (ShowContacts.IsChecked != true) ShowSeams.IsChecked = false;
         Legend.Text = ShowWeights.IsChecked == true ? L.T("深蓝 0%  ·  青色 50%  ·  黄色 100%") :
             ShowContacts.IsChecked == true ? L.T("红色为新增交线，橙色为已有接缝") : "";
+        Legend.Visibility = Legend.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         displayRevision++;
         if (frame.HasValue && (int)Timeline.Value != frame) Timeline.Value = frame.Value;
         else DrawFrame();
@@ -455,6 +465,7 @@ public partial class IasPhysicsPreviewDialog : Window
         if (drawing || clip is null || lifetime.IsCancellationRequested) return;
         drawing = true;
         var current = clip;
+        var trial = generated;
         var index = (int)Timeline.Value;
         var token = lifetime.Token;
         var revision = displayRevision;
@@ -465,7 +476,22 @@ public partial class IasPhysicsPreviewDialog : Window
         var originalWeights = weights == null ? null : current.OriginalWeights;
         var paint = ShowTextures.IsChecked == true ? textures : null;
         var direction = camera.LookDirection;
+        var trialPaint = ShowTextures.IsChecked == true ? trialTextures : null;
         var marker = stepMarker?.Frame == index ? stepMarker : null;
+        // The generated character has its own mesh, so faces are compared by view and not by number.
+        Rendered RenderTrial(IasPhysicsScene scene)
+        {
+            int at = Math.Min(index, scene.Count - 1);
+            var pose = scene.Frame(at, token);
+            var intersections = contacts || stretch ? scene.Contacts(pose, token) : null;
+            var guides = bones || capsules || levers
+                ? scene.Lines(at, true).Where(l => l.Radius > 0 ? capsules : l.Lever ? levers : bones).ToArray() : [];
+            IasPhysicsLine? step = null;
+            if (marker != null)
+                step = new(scene.Frame(Math.Max(0, at - 2), token).Meshes[marker.Mesh].Points[marker.Vertex],
+                    pose.Meshes[marker.Mesh].Points[marker.Vertex], 0);
+            return new(Draw(pose, true, token, weights == null ? null : scene.Weights, trialPaint, direction), guides, intersections, pose, step);
+        }
         Rendered Render(bool candidate, bool walkOnly = false)
         {
             IasFitModel Pose(int t) => walkOnly ? current.WalkFrame(t, token) : current.Frame(t, token, candidate);
@@ -474,7 +500,7 @@ public partial class IasPhysicsPreviewDialog : Window
             var guides = !walkOnly && (bones || capsules || levers)
                 ? current.Lines(index, candidate).Where(l => l.Radius > 0 ? capsules : l.Lever ? levers : bones).ToArray() : [];
             IasPhysicsLine? step = null;
-            if (marker != null)
+            if (marker != null && trial == null)
             {
                 var prior = Pose(index-2);
                 step = new(prior.Meshes[marker.Mesh].Points[marker.Vertex],
@@ -495,19 +521,19 @@ public partial class IasPhysicsPreviewDialog : Window
             bool renderBind = lastBind != current || lastDisplay != revision;
             var (scene, baseline) = await Task.Run(() =>
             {
-                var reference = current.HasComparison ? Render(false) : current.HasWalkReference ? Render(false, walkOnly: true) : renderBind
+                var reference = trial != null || current.HasComparison ? Render(false) : current.HasWalkReference ? Render(false, walkOnly: true) : renderBind
                     ? new Rendered(Draw(current.Model, false, token, originalWeights, paint, direction), [], null, current.Model) : null;
-                return (Render(true), reference);
+                return (trial != null ? RenderTrial(trial) : Render(true), reference);
             }, token);
-            if (!token.IsCancellationRequested && clip == current && revision == displayRevision)
+            if (!token.IsCancellationRequested && clip == current && generated == trial && revision == displayRevision)
             {
                 // The maximum in the proposed frame may occur on a different
                 // triangle. Compare the very same vertices in both viewports.
                 var edge = !stretch ? null : extraMarker?.Frame == index ? extraMarker.Edge
                     : (baseline?.Frame?.StretchMm ?? 0) > (scene.Frame?.StretchMm ?? 0)
                         ? baseline?.Frame?.WorstEdge : scene.Frame?.WorstEdge;
-                var leftEdge = edge?.At((baseline?.Pose ?? current.Model).Meshes);
-                var rightEdge = edge?.At(scene.Pose.Meshes);
+                var leftEdge = (trial != null && stretch ? baseline?.Frame?.WorstEdge : edge)?.At((baseline?.Pose ?? current.Model).Meshes);
+                var rightEdge = (trial != null && stretch ? scene.Frame?.WorstEdge : edge)?.At(scene.Pose.Meshes);
                 if (focusEdge == index && leftEdge != null && rightEdge != null)
                 {
                     detailCenter = (leftEdge.A + leftEdge.B + rightEdge.A + rightEdge.B) * .25;
@@ -534,6 +560,8 @@ public partial class IasPhysicsPreviewDialog : Window
                 if (baseline != null)
                 {
                     left.Content = baseline.Model;
+                    leftPose = baseline.Pose;
+                    DrawMarks();
                     LeftOverlay.Show(camera, baseline.Lines, contacts ? baseline.Frame : null, seams, leftEdge, baseline.Step);
                     LeftContact.Text = ContactLabel(baseline.Frame, leftEdge);
                     lastBind = current;
@@ -560,7 +588,7 @@ public partial class IasPhysicsPreviewDialog : Window
         finally
         {
             drawing = false;
-            if (clip != current || (int)Timeline.Value != index || displayRevision != revision) DrawFrame();
+            if (clip != current || generated != trial || (int)Timeline.Value != index || displayRevision != revision) DrawFrame();
         }
     }
 
@@ -626,6 +654,7 @@ public partial class IasPhysicsPreviewDialog : Window
         camera.Width = radius * 1.1 * scale * Math.Max(1, Before.ActualWidth / Before.ActualHeight);
         LeftOverlay.InvalidateVisual();
         RightOverlay.InvalidateVisual();
+        if (rotated) DrawMarks();
         if (rotated && textures?.Masked.Count > 0 && ShowTextures.IsChecked == true && ShowWeights.IsChecked != true)
         {
             displayRevision++;
@@ -635,15 +664,38 @@ public partial class IasPhysicsPreviewDialog : Window
 
     private void BeginDrag(object sender, MouseButtonEventArgs args)
     {
-        if (args.ClickCount == 2) { ResetCamera(); return; }
         drag = args.GetPosition(Stage);
+        if (CanPick && args.GetPosition(Before) is var start && start.X >= 0 && start.X < Before.ActualWidth)
+        {
+            pickStart = start;
+            Stop();
+            Stage.CaptureMouse();
+            return;
+        }
+        if (args.ClickCount == 2) { ResetCamera(); return; }
         Stage.CaptureMouse();
     }
-    private void EndDrag(object sender, MouseButtonEventArgs args) => Stage.ReleaseMouseCapture();
+    private void EndDrag(object sender, MouseButtonEventArgs args)
+    {
+        if (!Stage.IsMouseCaptured) return;
+        Stage.ReleaseMouseCapture();
+        Band.Visibility = Visibility.Collapsed;
+        if (pickStart is not { } start) return;
+        pickStart = null;
+        if (BoxMode.IsChecked == true) SelectBox(start, args.GetPosition(Before), Keyboard.Modifiers);
+        else SelectAt(start, Keyboard.Modifiers);
+    }
     private void Rotate(object sender, MouseEventArgs args)
     {
         if (!Stage.IsMouseCaptured) return;
         var p = args.GetPosition(Stage);
+        if (pickStart is { } start)
+        {
+            if (BoxMode.IsChecked == true) { ShowBand(start, args.GetPosition(Before)); return; }
+            // A press that moves turns the view, so picking never needs a mode change.
+            if ((p - drag).Length < 5) return;
+            pickStart = null;
+        }
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
         {
             var factor = camera.Width / Before.ActualWidth;
@@ -666,6 +718,7 @@ public partial class IasPhysicsPreviewDialog : Window
     {
         timer.Stop();
         timer.Tick -= Tick;
+        DropCandidate();
         lifetime.Cancel();
         lifetime.Dispose();
     }
