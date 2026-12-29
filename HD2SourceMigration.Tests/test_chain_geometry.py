@@ -579,16 +579,26 @@ class ChainGeometryTests(unittest.TestCase):
         self.assertGreater(moved(lifted, "front2"), .25)
         self.assertAlmostEqual(0, moved(lifted, "back2"))
         # Light cloth sinks onto its stops. Where it lies on the body they lean outwards by the
-        # hold. Where there is room, they lean only as far as the hem would otherwise sink in.
-        for room, lean in ((.005, math.degrees(THIGH_HOLD) - 2.), (.13, math.degrees(THIGH_HOLD - math.atan2(.13, .5)))):
+        # hold. Where there is room, all links together sink no further than to the body.
+        for room in (.0, .04, .13):
             _, _, _, tight, _, _, _ = self.skirt()
             for chain in tight:
                 chain["rooms"] = [room] * 4
             follow_thighs(tight, {"front", "back"}, bones, rest, [], [set(body)])
             for chain, side in zip(tight, (1., -1.)):
-                joint, parent = chain["joints"][2], rest[chain["joints"][1]["bone"]]
-                way = [sum(parent[row + c] * joint["reference_direction"][c] for c in range(3)) for row in (0, 4, 8)]
-                self.assertAlmostEqual(lean, math.degrees(math.atan2(side * way[1], -way[2])), delta=1.)
+                points = [[rest[j["bone"]][i] for i in (3, 7, 11)] for j in chain["joints"]]
+                inward = []
+                for index, joint in enumerate(chain["joints"][1:4]):
+                    lean = 0.
+                    if "reference_direction" in joint:
+                        parent = rest[chain["joints"][index]["bone"]]
+                        way = [sum(parent[row + c] * joint["reference_direction"][c] for c in range(3)) for row in (0, 4, 8)]
+                        self.assertGreaterEqual(side * way[1], 0.)
+                        lean = math.atan2(math.hypot(*way[:2]), -way[2])
+                    inward.append(joint["limit_angle"] - lean)
+                sunk = sum(math.sin(angle) * math.dist(points[index], points[3]) for index, angle in enumerate(inward))
+                self.assertLess(sunk, room + .014)
+                self.assertGreater(sunk, .8 * room)
         trailing = play("r_thigh", about(0, -30))
         self.assertLess(moved(trailing, "back2"), -.2)
         self.assertAlmostEqual(0, moved(trailing, "front2"))

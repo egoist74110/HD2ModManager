@@ -3151,6 +3151,8 @@
   "已读取 {0} 组底色贴图。显示会动的部位时临时隐藏。": "Read {0} sets of base textures. They are hidden while moving parts are shown.",
   "底色贴图读取失败，显示素模。": "Couldn't read the base textures. Showing the plain model.",
   "裙子": "Skirt",
+  "循环": "Loop",
+  "播完自动从头再播，直到暂停": "Start over at the end until paused",
   "头发": "Hair",
   "飘带": "Ribbon",
   "袖子": "Sleeve",

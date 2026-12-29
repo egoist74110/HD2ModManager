@@ -573,7 +573,7 @@ WAIST_HOLD = math.radians(4.)
 THIGH_REACH = 100.
 # Nothing carries light cloth, so it sinks until a stop holds it. It may sink as far as the
 # body leaves room, and a tight skirt keeps this much play.
-BODY_SLACK = math.radians(2.)
+BODY_SLACK = math.radians(.5)
 
 
 def _lean_off_body(chain, rest, outward, knee):
@@ -582,13 +582,20 @@ def _lean_off_body(chain, rest, outward, knee):
     count = next((i for i, p in enumerate(points) if p[2] <= knee), len(points))
     # The first entry belongs to the root, which does not sink.
     rooms = [None, *chain.get("rooms", ())][:count + 1]
+    # Every joint turns all links below it, so what one uses up is gone for the others.
+    used = [0.] * len(rooms)
     for index, joint in enumerate(chain["joints"][1:count + 1]):
         room = math.inf
         travel = 0.
         for end in range(index + 1, len(rooms)):
             travel += math.dist(points[end - 1], points[end])
             if rooms[end] is not None and travel > 1e-6:
-                room = min(room, math.atan2(rooms[end], travel))
+                room = min(room, math.atan2(max(0., rooms[end] - used[end]), travel))
+        inward = min(joint["limit_angle"], max(BODY_SLACK, room))
+        travel = 0.
+        for end in range(index + 1, len(rooms)):
+            travel += math.dist(points[end - 1], points[end])
+            used[end] += travel * math.sin(inward)
         lean = joint["limit_angle"] - max(BODY_SLACK, room)
         segment = [b - a for a, b in zip(points[index], points[index + 1])]
         axis = cross(segment, outward)

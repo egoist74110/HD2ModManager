@@ -74,6 +74,8 @@
                         <Button Content="›" ToolTip="{l:T 下一帧}" Width="34" Margin="4,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="NextFrame"/>
                         <Button x:Name="Rate" Content="1×" Width="60" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
                                 ToolTip="{l:T 切换正常、半速和四分之一速播放}" Click="CycleRate"/>
+                        <ToggleButton x:Name="Loop" Content="{l:T 循环}" MinWidth="52" Margin="6,0,0,0"
+                                ToolTip="{l:T 播完自动从头再播，直到暂停}"/>
                         <TextBlock x:Name="TimeLabel" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="100" Margin="0,0,14,0" TextAlignment="Right"/>
                         <Slider x:Name="Timeline" Margin="12,0,4,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1"
                                 IsMoveToPointEnabled="True" ValueChanged="Seek" PreviewMouseLeftButtonDown="Pause"/>

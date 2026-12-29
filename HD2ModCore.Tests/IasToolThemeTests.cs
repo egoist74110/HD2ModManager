@@ -82,6 +82,21 @@ public class IasToolThemeTests
             Assert.NotNull(button.Style);
         }
         Assert.NotNull(physics.Firmness.Style);
+        Assert.False(physics.Loop.IsChecked);
+        // At the last frame the player stops, or starts over when looping.
+        var tick = typeof(IasPhysicsPreviewDialog).GetMethod("Tick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        physics.Timeline.Maximum = physics.Timeline.Value = 10;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal((10d, "播放"), (physics.Timeline.Value, physics.Play.Content));
+        physics.Loop.IsChecked = true;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal((0d, "暂停"), (physics.Timeline.Value, physics.Play.Content));
+        physics.Loop.IsChecked = false;
+        physics.Timeline.Value = 10;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal("播放", physics.Play.Content);
+        physics.Timeline.Value = physics.Timeline.Maximum = 0;
+        Assert.NotNull(physics.Loop.Template.FindName("Tile", physics.Loop));
         Assert.Equal(Visibility.Collapsed, physics.MorePanel.Visibility);
         Assert.False(string.IsNullOrEmpty(physics.Hint.Text));
         var slider = Assert.IsType<Slider>(((DockPanel)gear.Sliders.Children[0]).Children[1]);

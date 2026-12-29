@@ -106,7 +106,10 @@ internal static class VpkExtractor
 		if (pmxTrial == IasPmxPhysicsTrial.Automatic)
 		{
 			inputs = PmxClothStrips.Apply(inputs, cancellationToken);
-			inputs = PmxGarmentRig.MeasureRoom(PmxGarmentRig.Apply(inputs, out garments, cancellationToken, physicsRegions));
+			inputs = PmxGarmentRig.Apply(inputs, out garments, cancellationToken, physicsRegions);
+			inputs = PmxClothLayers.Apply(inputs, out int layered, cancellationToken);
+			if (layered > 0) timing.Record($"里层布料跟随外层：{layered} 列", TimeSpan.Zero);
+			inputs = PmxGarmentRig.MeasureRoom(inputs);
 			if (garments.Regions > 0) timing.Record($"按选区生成物理：{garments.Regions} 处", TimeSpan.Zero);
 			if (garments.Chains + garments.Columns > 0)
 				timing.Record($"补齐物理：骨链 {garments.Chains}，下摆 {garments.Columns} 列，身体碰撞 {garments.Colliders}", TimeSpan.Zero);

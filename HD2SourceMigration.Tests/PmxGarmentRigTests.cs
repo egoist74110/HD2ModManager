@@ -203,6 +203,66 @@ public sealed class PmxGarmentRigTests
 			Assert.Equal(swings, sleeves.Where(v => input.Vertices[v].Position.X * side > 0).Any(Moves));
 	}
 
+	// Ten columns of cloth links around the hips, as a rigged skirt has them.
+	private static List<int> AddSkirt(Model input, string name, double radius, double from, double to)
+	{
+		var roots = new List<int>();
+		var rows = AddTube(input, default, 40, 24, _ => radius, Pelvis);
+		foreach (int c in Enumerable.Range(0, 10).Where(c => c >= from * 10 && c < to * 10))
+		{
+			double turn = 2 * Math.PI * (c + .5) / 10;
+			for (int i = 0; i < 4; i++)
+			{
+				var at = new Vec3(radius * Math.Sin(turn), radius * Math.Cos(turn), 40 - 4 * i);
+				int bone = input.Bones.Count;
+				input.Bones.Add(TestRig.SourceBone(bone, name, at.X, at.Y, at.Z) with
+				{
+					Name = $"{name}_{c}_{i}", ParentIndex = i == 0 ? Pelvis : bone - 1,
+					PmxMotion = PmxRigidJoint.At(default, 0, 0, .1).MotionFor(0, input.Bodies[0], 1) with { ClothTip = at - new Vec3(0, 0, 4) },
+				});
+				if (i == 0) roots.Add(bone);
+			}
+		}
+		foreach (int v in rows.Skip(1).SelectMany(r => r))
+		{
+			var p = input.Vertices[v].Position;
+			int c = (int)((Math.Atan2(p.X, p.Y) / (2 * Math.PI) + 1) % 1 * 10);
+			if (c < from * 10 || c >= to * 10) continue;
+			input.Vertices[v] = input.Vertices[v] with { Weight0 = new(roots[c - (int)(from * 10)] + Math.Min(3, (int)((40 - p.Z) / 4)), 1) };
+		}
+		return roots;
+	}
+
+	[Fact]
+	public void LiningUnderACoatMovesWithTheCoatAndTheOpenFrontKeepsItsOwnSwing()
+	{
+		var input = Person();
+		var lining = AddSkirt(input, "lining", 7, 0, 1);
+		var coat = AddSkirt(input, "coat", 8, .3, 1);
+		var result = PmxClothLayers.Apply(input.Inputs, out int layered, default);
+		Assert.Equal(7, layered);
+		Assert.All(coat, b => Assert.NotNull(result.Model.Bones[b].PmxMotion));
+		Assert.All(lining.Take(3), b => Assert.NotNull(result.Model.Bones[b].PmxMotion));
+		Assert.All(lining.Skip(3), b => Assert.Null(result.Model.Bones[b].PmxMotion));
+		for (int v = 0; v < input.Vertices.Count; v++)
+		{
+			var before = input.Vertices[v].Weight0.BoneIndex;
+			var after = result.Geometry.Vertices[v];
+			Assert.Equal(1, after.Influences().Sum(w => w.Weight), 3);
+			if (before < lining[3] || before >= lining[^1] + 4) Assert.Equal(input.Vertices[v], after);
+			else Assert.All(after.Influences(), w => Assert.True(w.BoneIndex >= coat[0] || w.BoneIndex == Pelvis));
+		}
+	}
+
+	[Fact]
+	public void OneSkirtStaysAsItIs()
+	{
+		var input = Person();
+		AddSkirt(input, "skirt", 7, 0, 1);
+		Assert.Same(input.Inputs, PmxClothLayers.Apply(input.Inputs, out int layered, default));
+		Assert.Equal(0, layered);
+	}
+
 	private static void Unwrap(Model model)
 	{
 		// Every vertex gets its own place on the picture, like an unwrapped model.

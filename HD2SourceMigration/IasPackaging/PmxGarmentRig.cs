@@ -81,7 +81,7 @@ internal static partial class PmxGarmentRig
 			var behind = skin.Where(s => Math.Abs(s.P.Z - tip.Z) < height && s.Radius < 1.1 * radius
 				&& Math.Abs(Math.IEEERemainder(s.Angle - angle, 2 * Math.PI)) < .25).Select(s => s.Radius).Order().ToArray();
 			if (behind.Length > 7)
-				bones[bone.Index] = bone with { PmxMotion = bone.PmxMotion with { ClothRoom = Math.Max(0, radius - behind[behind.Length * 9 / 10]) } };
+				bones[bone.Index] = bone with { PmxMotion = bone.PmxMotion with { ClothRoom = Math.Max(0, radius - behind[behind.Length * 97 / 100]) } };
 		}
 		return inputs with { Model = inputs.Model with { Bones = bones } };
 

@@ -595,7 +595,8 @@ public partial class IasPhysicsPreviewDialog : Window
     private void Tick(object? sender, EventArgs args)
     {
         if (drawing) return;
-        if (Timeline.Value >= Timeline.Maximum) Stop();
+        if (Timeline.Value >= Timeline.Maximum && Loop.IsChecked == true) Start();
+        else if (Timeline.Value >= Timeline.Maximum) Stop();
         else Timeline.Value = Math.Min(Timeline.Maximum, Math.Round(startFrame + clock.Elapsed.TotalSeconds * playbackRate / clip!.Interval));
     }
 
