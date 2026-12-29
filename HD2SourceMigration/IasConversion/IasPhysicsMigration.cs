@@ -51,7 +51,14 @@ internal sealed partial class IasPhysicsMigration
 		}
 		if (pose is not null)
 		{
-			foreach (var rule in pose.Rules)
+			// IAS 第二版规则可以转动模拟骨的弹簧目标。自有物理的弹簧不接受外部目标，这类骨只保留弹簧。
+			var simulated = source.Chains.SelectMany(chain => chain.Joints.Skip(chain.RootSwing ? 0 : 1))
+				.Select(joint => joint.Name).ToHashSet(StringComparer.Ordinal);
+			this.pose = pose with
+			{
+				Rules = pose.Rules.Where(rule => !rule.MayDriveSimulated || !simulated.Contains(rule.Target)).ToArray(),
+			};
+			foreach (var rule in this.pose.Rules)
 			{
 				if (!consumerByName.TryGetValue(rule.Target, out var index)) continue;
 				var node = profile.Nodes[index];

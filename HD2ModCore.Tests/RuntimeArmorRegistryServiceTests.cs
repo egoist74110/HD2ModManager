@@ -624,9 +624,16 @@ public sealed class RuntimeArmorRegistryServiceTests
 	// 独占模式下运行时必须独占 Lua 启动入口。第三方 mod 也提供 boot 时，管理器不再
 	// 合并（引擎只执行一个 Lua 启动脚本），必须明确报错让用户二选一，而不是让某一方
 	// 静默不生效。
-	[Fact]
-	public async Task LuaDeployment_ExclusiveRuntimeWithThirdPartyBootMod_ReportsConflict()
+	// 解决办法要指向真正占着 boot 的那一项设置。
+	[Theory]
+	[InlineData(ArmorMappingMode.ExclusiveLuaEntry, PhysicsMode.Off, "把设置里的「映射模式」改成")]
+	[InlineData(ArmorMappingMode.Off, PhysicsMode.ExclusiveLuaEntry, "把设置里的「物理模式」改成")]
+	[InlineData(ArmorMappingMode.ExclusiveLuaEntry, PhysicsMode.ExclusiveLuaEntry, "把设置里的「映射模式」和「物理模式」都改成")]
+	public async Task LuaDeployment_ExclusiveRuntimeWithThirdPartyBootMod_ReportsConflict(
+		ArmorMappingMode mapping, PhysicsMode physics, string advice)
 	{
+		LuaDeploymentService.MappingMode = mapping;
+		LuaDeploymentService.PhysicsMode = physics;
 		await using var fixture = await Fixture.CreateAsync();
 		var initial = await fixture.Service.ReadSnapshotAsync();
 		await fixture.Service.ApplyAsync(initial.Fingerprint, true, [new RuntimeArmorRegistryMapping(10, 20)]);
@@ -679,7 +686,9 @@ public sealed class RuntimeArmorRegistryServiceTests
 		Assert.True(result.HasErrors);
 		var issue = Assert.Single(result.Issues, candidate => candidate.Code == "LuaBootEntryConflict");
 		Assert.Equal(CoreIssueSeverity.Error, issue.Severity);
-		Assert.Contains(Path.GetFileName(patchPath), issue.Message, StringComparison.Ordinal);
+		Assert.Contains("「loader」", issue.Message, StringComparison.Ordinal);
+		Assert.Contains(advice, issue.Message, StringComparison.Ordinal);
+		Assert.DoesNotContain(Path.GetFileName(patchPath), issue.Message, StringComparison.Ordinal);
 		Assert.Empty(result.GeneratedPatchGroups);
 	}
 

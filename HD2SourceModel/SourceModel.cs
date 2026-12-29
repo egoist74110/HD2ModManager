@@ -85,6 +85,14 @@ public sealed record PmxJointMotion(byte BodyMode, Vec3 Rotation, Vec3 Minimum, 
 	Vec3 Spring, float AngularDamping, SourceJiggleBone Jiggle)
 {
 	public int RigidBodyIndex { get; init; } = -1;
+	/// <summary>Set on the links of a merged cloth strip: where this link ends in bind pose.</summary>
+	public Vec3? ClothTip { get; init; }
+	/// <summary>How far the vertices of this link reach below its axis once it lies flat on the floor.</summary>
+	public double ClothDrop { get; init; }
+	/// <summary>Free space between the lower end of this cloth link and the skin behind it. Null where there is no skin.</summary>
+	public double? ClothRoom { get; init; }
+	/// <summary>The user's choice for this part: above 1 is stiffer than the rules, below 1 is softer.</summary>
+	public double Firmness { get; init; } = 1;
 }
 
 /// <summary>源模型里的一根骨骼。</summary>

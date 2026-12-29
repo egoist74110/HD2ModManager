@@ -67,6 +67,38 @@ public class IasToolThemeTests
         foreach (Control control in new Control[] { gear.Item, gear.Single, gear.Phase, fit.PoseChoice, fit.HeadValue,
             physics.ShowTextures, physics.Timeline, confirm.LoaderMdl })
             Assert.NotNull(control.Style);
+        // Editing needs a loaded character. Until then every edit control is themed but off.
+        Assert.Equal("物理调整", physics.Title);
+        var kinds = physics.Kinds.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>().ToArray();
+        Assert.Equal(Enum.GetValues<HD2SourceMigration.IasPackaging.IasPhysicsKind>().Length, kinds.Length);
+        foreach (var button in kinds.Concat([physics.TurnMode, physics.PickMode, physics.BoxMode]))
+        {
+            Assert.False(button.IsEnabled);
+            Assert.NotNull(button.Template.FindName("Tile", button));
+        }
+        foreach (var button in new[] { physics.Generate, physics.Apply, physics.Export, physics.Undo, physics.Restore })
+        {
+            Assert.False(button.IsEnabled);
+            Assert.NotNull(button.Style);
+        }
+        Assert.NotNull(physics.Firmness.Style);
+        Assert.False(physics.Loop.IsChecked);
+        // At the last frame the player stops, or starts over when looping.
+        var tick = typeof(IasPhysicsPreviewDialog).GetMethod("Tick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        physics.Timeline.Maximum = physics.Timeline.Value = 10;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal((10d, "播放"), (physics.Timeline.Value, physics.Play.Content));
+        physics.Loop.IsChecked = true;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal((0d, "暂停"), (physics.Timeline.Value, physics.Play.Content));
+        physics.Loop.IsChecked = false;
+        physics.Timeline.Value = 10;
+        tick.Invoke(physics, [null, EventArgs.Empty]);
+        Assert.Equal("播放", physics.Play.Content);
+        physics.Timeline.Value = physics.Timeline.Maximum = 0;
+        Assert.NotNull(physics.Loop.Template.FindName("Tile", physics.Loop));
+        Assert.Equal(Visibility.Collapsed, physics.MorePanel.Visibility);
+        Assert.False(string.IsNullOrEmpty(physics.Hint.Text));
         var slider = Assert.IsType<Slider>(((DockPanel)gear.Sliders.Children[0]).Children[1]);
         var track = Assert.IsType<Track>(slider.Template.FindName("PART_Track", slider));
         slider.Value = 15;

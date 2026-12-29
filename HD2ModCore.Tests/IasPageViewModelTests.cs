@@ -34,6 +34,11 @@ public sealed class IasPageViewModelTests
         page.ToggleFeaturesCommand.Execute(null);
         Assert.False(page.FeaturesOpen);
         Assert.True(service.AnimeRendering);
+        Assert.False(service.HighQualityPhysics);
+        var hint = page.PhysicsQualityHint;
+        page.HighQualityPhysics = true;
+        Assert.True(service.HighQualityPhysics);
+        Assert.NotEqual(hint, page.PhysicsQualityHint);
         Assert.False(service.AutoFitEquipment);
         Assert.True(IasDeploymentService.ShouldApplyAnime(false,null));
         Assert.True(IasDeploymentService.ShouldApplyAnime(true,Guid.NewGuid()));
@@ -256,6 +261,16 @@ public sealed class IasPageViewModelTests
                 Assert.False(anime.IsChecked);
                 anime.SetCurrentValue(CheckBox.IsCheckedProperty,true);
                 Assert.True(componentPage.AnimeRendering);
+                var quality = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "高质量物理"));
+                Assert.False(quality.IsChecked);
+                Assert.Same(app.Resources["AppToggleSwitch"], quality.Style);
+                quality.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                Assert.True(componentPage.HighQualityPhysics);
+                double Top(string text) => VisibleElements(canvas).OfType<FrameworkElement>()
+                    .First(e => e is TextBlock block && block.Text == text || e is CheckBox box && Equals(box.Content, text))
+                    .TranslatePoint(new(), canvas).Y;
+                var order = new[] { "管理器转换", "高质量物理", "自动适配挂点", "动漫渲染", "IAS 游戏内功能", "手动第一人称", "队友幻化", "老 Mod 免转换幻化" };
+                Assert.Equal(order, order.OrderBy(Top));
                 var toggle = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "自动适配挂点"));
                 Assert.False(toggle.IsChecked);
                 toggle.SetCurrentValue(CheckBox.IsCheckedProperty, true);
@@ -284,10 +299,10 @@ public sealed class IasPageViewModelTests
             interact: canvas => ((FrameworkElement)canvas.Child).DataContext = new { HasOptionPrompt = true, OptionPrompt = capacity });
 
         var previewRow = page.Characters.Single(item => item.Id == roles[0].Id);
-        Save("physics-preview", "物理预览", interact: canvas =>
+        Save("physics-preview", "物理调整", interact: canvas =>
         {
             var buttons = VisibleElements(canvas).OfType<Button>().ToArray();
-            var preview = Assert.Single(buttons, b => Equals(b.Content, "物理预览") && b.CommandParameter == previewRow);
+            var preview = Assert.Single(buttons, b => Equals(b.Content, "物理调整") && b.CommandParameter == previewRow);
             var rebuild = Assert.Single(buttons, b => Equals(b.Content, "重构") && b.CommandParameter == previewRow);
             Assert.Same(page.RebuildCharacterCommand, rebuild.Command);
             Assert.False(rebuild.IsEnabled);
@@ -2491,6 +2506,7 @@ public sealed class IasPageViewModelTests
         public bool UsesOfficialBootstrap { get; init; }
         public bool AutoFitEquipment { get; set; }
         public bool AnimeRendering { get; set; }
+        public bool HighQualityPhysics { get; set; }
         public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
         public bool Mdl3Enabled { get; init; }
         public List<bool> RedeployCalls { get; } = [];

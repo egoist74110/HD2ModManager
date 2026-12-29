@@ -33,10 +33,12 @@ from hd2_system import (  # type: ignore
 )
 
 from ias_physics.format_v1 import build as physbone_build
-from pmx_contacts import body_colliders as pmx_body_colliders, strip_links as pmx_strip_links
+from pmx_contacts import (body_colliders as pmx_body_colliders, cloth_links, ground_plane,
+                          strip_links as pmx_strip_links)
 from chain_geometry import active_paths
-from pmx_swing import apply_motion as apply_pmx_motion, support_forks
-from source_motion import FLEXIBLE, RIGID, source_chain, support_contact_stems
+from pmx_swing import apply_cloth, apply_motion as apply_pmx_motion, authored_swing as pmx_swing_range, settle_pendants, steady_cloth, steady_sleeves, follow_thighs, free_strands, support_forks, apply_firmness
+from source_motion import (FLEXIBLE, RIGID, authored_swing as source_swing_range, source_chain,
+                           support_contact_stems)
 from project_identity import owner_id, point_id, project_filename
 
 UNIT_TYPE = 0xE0A48D0BE9A7453F
@@ -142,6 +144,31 @@ def entries_to_patch_files(entries: list[SimpleEntry], out_base: Path) -> None:
     Path(str(out_base) + ".stream").write_bytes(stm_b)
 
 
+def motionless_chains(chains, rows, rest):
+    """Return chains whose source can swing but whose converted stops cannot.
+
+    Compare achievable angles, not a simulated response. Ornaments the author
+    pinned have no source range and are therefore never reported.
+    """
+    stuck = []
+    for chain in chains:
+        joints = chain["joints"]
+        names = [j["bone"] for j in joints]
+        driven = [n for n in names if n in rows]
+        if any(rows[n].get("sourceJiggle") for n in driven):
+            expected = max(source_swing_range(rows[n].get("sourceJiggle")) for n in driven)
+        elif all(n in rows for n in names[:-1]):
+            expected = pmx_swing_range(names, rows, rest or {})
+        else:
+            continue
+        angles = [math.pi if j["limit_kind"] == "NONE" else j["limit_angle"] for j in joints[1:]]
+        # Locally bent joints add up. Edges following the animation do not.
+        reach = math.fsum(angles) if chain.get("local_bend") else max(angles)
+        if reach < .5 * min(expected, math.radians(6.)):
+            stuck.append(chain["name"])
+    return stuck
+
+
 def build_domain_chains(
     jiggle_rows: list[dict],
     weighted_bones_in_domain: set[str],
@@ -155,6 +182,7 @@ def build_domain_chains(
     by_bone = {row["bone"]: row for row in jiggle_rows}
     chains: list[dict] = []
     approximations = {}
+    sheet_roots = {bone for bone, row in by_bone.items() if row.get("laterals")}
     for idx, seq in enumerate(active_paths(by_bone, weighted_bones_in_domain, rest_world)):
         root_bone = seq[0]
         if any(by_bone[b].get("sourceJiggle") is not None for b in seq):
@@ -232,6 +260,12 @@ def build_domain_chains(
                 chain["damping"] = -math.expm1(-fixed_dt * max(0.0, sum(angular) / len(angular)))
             else:
                 del chain["damping"]
+        if by_bone[root_bone].get("cloth"):
+            apply_cloth(chain, full_bones, rest_world, fixed_dt, sheet=root_bone in sheet_roots)
+            chain["drops"] = [by_bone[b].get("clothDrop", 0.) for b in seq]
+            chain["rooms"] = [by_bone[b].get("clothRoom") for b in seq]
+            chains.append(chain)
+            continue
         apply_pmx_motion(chain, full_bones, by_bone, rest_world, fixed_dt,
                          native_head_motion and (domain_label == "helmet" or by_bone[root_bone].get("headRoot")
                                                  or by_bone[root_bone].get("chestRoot") and not any(
@@ -242,7 +276,11 @@ def build_domain_chains(
 
     if native_head_motion and rest_world:
         support_forks(chains, by_bone, weighted_bones_in_domain, rest_world, fixed_dt, domain_label == "helmet")
+        settle_pendants(chains, by_bone, rest_world, fixed_dt)
     if warnings is not None:
+        if stuck := motionless_chains(chains, by_bone, rest_world):
+            warnings.append(f"IAS {domain_label} {len(stuck)} 条物理链原本可以摆动，转换后几乎不能动"
+                            f"（{'、'.join(stuck)}），进游戏会显得僵硬。")
         for reason, roots in approximations.items():
             warnings.append(f"Source {domain_label} {len(roots)} 条链（{'、'.join(roots)}）{reason}。")
     return chains
@@ -454,6 +492,12 @@ def prune_physics_for_missing_bones(project, available_by_unit, dependencies, *,
                                     f"已跳过碰撞体 {collider['name']}。")
 
     retained_names = {chain["name"] for chain in retained_chains}
+    pose = project.get("clothing_pose")
+    if pose:
+        # A rule that turned a chain has nothing left to drive once it is gone.
+        dropped = {bone for bone, consumers in simulated_consumers.items() if not consumers}
+        project = {**project, "clothing_pose": {
+            **pose, "rules": [rule for rule in pose["rules"] if rule["target"] not in dropped]}}
     return {
         **project,
         "chains": retained_chains,
@@ -708,12 +752,68 @@ def build_domain_package(
                     warnings.append(f"Source JiggleBone：{stems} 条稀疏悬挂链在原角限内分配挂点摆动，保留原有蒙皮和接触。")
             if pmx_physics and source_chains:
                 phys_authoring["colliders"] = phys_authoring["colliders"] + pmx_body_colliders(
-                    pmx_physics, source_chains, rest_world)
+                    pmx_physics, source_chains, rest_world, bool(pmx_physics.get("light")))
                 phys_authoring["chain_links"] = phys_authoring["chain_links"] + pmx_strip_links(pmx_physics, source_chains)
+                phys_authoring["chain_links"] = phys_authoring["chain_links"] + cloth_links(pmx_physics, source_chains)
+                phys_authoring["colliders"] = phys_authoring["colliders"] + ground_plane(source_chains, rest_world)
+            free_strands(source_chains, phys_authoring["shared_bones"], rest_world, fixed_dt)
+            steady_rules = []
+            if domain_kind == "BODY" and any(chain.get("cloth") for chain in source_chains):
+                if hasattr(clothing_pose, "CAPABILITY_V2"):
+                    steady_rules, skipped = steady_cloth(
+                        source_chains, phys_authoring["shared_bones"], rest_world,
+                        {bone["name"] for bone in avatar_source_bones},
+                        [{node["name"] for node in row["nodes"]} for row in unit_snapshots])
+                    if skipped:
+                        warnings.append(f"IAS 有 {len(skipped)} 条布料缺少躯干或根骨参照，走动时仍会跟着胯部摆动。")
+                    if pmx_physics and pmx_physics.get("light"):
+                        linked = {row[key] for row in phys_authoring["chain_links"] for key in ("chain_a", "chain_b")}
+                        columns = sum(bool(chain.get("cloth")) and chain["name"] in linked for chain in source_chains)
+                        authored_rules = len(domain_meta.get("autoPoseRules") or ())
+                        if columns and authored_rules + len(steady_rules) + columns > 64:
+                            warnings.append("IAS 姿态规则超过 64 条，轻量物理的裙子不会跟随大腿，抬腿时可能穿模。")
+                        elif columns:
+                            steady_rules, loose = follow_thighs(
+                                source_chains, linked, phys_authoring["shared_bones"], rest_world, steady_rules,
+                                [{node["name"] for node in row["nodes"]} for row in unit_snapshots])
+                            if loose:
+                                warnings.append(f"轻量物理有 {len(loose)} 条裙骨无法跟随大腿，抬腿时可能穿模。")
+                else:
+                    warnings.append("AQ SDK 不支持驱动模拟骨的姿态规则，布料走动时仍会跟着胯部摆动。")
+            if domain_kind == "BODY" and any(chain.get("draped") for chain in source_chains):
+                sleeve_rules, loose = [], []
+                if hasattr(clothing_pose, "CAPABILITY_V2"):
+                    sleeve_rules, loose = steady_sleeves(
+                        source_chains, phys_authoring["shared_bones"], rest_world,
+                        {bone["name"] for bone in avatar_source_bones},
+                        [{node["name"] for node in row["nodes"]} for row in unit_snapshots])
+                    if len(domain_meta.get("autoPoseRules") or ()) + len(steady_rules) + len(sleeve_rules) > 64:
+                        sleeve_rules, loose = [], [rule["target"] for rule in sleeve_rules]
+                    steady_rules = steady_rules + sleeve_rules
+                if loose or not hasattr(clothing_pose, "CAPABILITY_V2"):
+                    warnings.append("长袖无法使用姿态规则，摆臂时会甩得较高。")
+            facts = {row["bone"]: row for row in jiggle_rows}
+            for chain in source_chains:
+                apply_firmness(chain, facts)
+                chain.pop("sheet_column", None)
+                chain.pop("cloth", None)
+                chain.pop("hanging", None)
+                chain.pop("draped", None)
+                chain.pop("heavy", None)
+                chain.pop("drops", None)
+                chain.pop("rooms", None)
 
             if domain_meta.get("autoPoseRules"):
                 pose = phys_authoring.setdefault("clothing_pose", {"schema": clothing_pose.CAPABILITY, "rules": []})
                 pose["rules"].extend(domain_meta["autoPoseRules"][:max(0, 64 - len(pose["rules"]))])
+            if steady_rules:
+                pose = phys_authoring.setdefault("clothing_pose", {"rules": []})
+                if len(pose["rules"]) + len(steady_rules) > 64:
+                    # A partly steadied skirt would tear between its columns.
+                    warnings.append("IAS 姿态规则超过 64 条，布料走动时仍会跟着胯部摆动。")
+                else:
+                    pose["schema"] = clothing_pose.CAPABILITY_V2
+                    pose["rules"].extend(steady_rules)
 
             solver_scope = "shared_body_v2" if domain_kind == "BODY" else "single_unit"
             weights = {k: sorted(v) for k, v in weighted_by_part.items()}
@@ -758,21 +858,32 @@ def build_domain_package(
                 uid: sorted(set(required_rigonly_by_unit.get(uid, ())) | set(req_phys_by_unit.get(uid, ())))
                 for uid in weighted_by_unit
             }
+            known = {bone["name"] for bone in avatar_source_bones}
+            facing = {rule["reference"] for rule in steady_rules} - known
             phys_rig_doc = urig.build_rig_document(
                 phys_authoring,
                 unit_snapshots,
                 required_bones_by_unit=merged_req,
-                runtime_source_bones=avatar_source_bones,
+                runtime_source_bones=avatar_source_bones + [
+                    {"name": name, "parent": -1, "flags": [], "rest_local": rest_world[name]}
+                    for name in sorted(facing)],
                 weighted_bones_by_unit=weighted_by_unit,
                 rig_gender=rig_gender,
             )
+            # The entity root carries the heading of the character. IAS places it
+            # itself every frame, so it is only named here and never animated.
+            for profile in phys_rig_doc["profiles"]:
+                for bone in profile["target_bones"]:
+                    if bone["name"] in facing:
+                        bone["flags"] = ["scene_graph_index"]
             if helmet_jobs is not None:
                 compiled_phys = compile_helmet_jobs(plan, helmet_jobs, phys_rig_doc)
             elif domain_kind == "BODY":
                 try:
                     compiled_phys = shared_physics.compile_shared_physics_pack(
                         plan, phys_authoring, weights, weights, phys_rig_doc, physbone_build,
-                        runtime_capabilities=(shared_physics.CAPABILITY_RUNTIME, clothing_pose.CAPABILITY),
+                        runtime_capabilities=(shared_physics.CAPABILITY_RUNTIME, clothing_pose.CAPABILITY)
+                        + ((clothing_pose.CAPABILITY_V2,) if steady_rules else ()),
                         weighted_bones_by_unit=weighted_by_unit,
                     )
                 except shared_physics.SharedPhysicsError as error:
@@ -786,6 +897,8 @@ def build_domain_package(
                         )
                     except ValueError as independent_error:
                         raise ValueError(f"{error}。PMX 分部位物理也不可用：{independent_error}") from independent_error
+                    if steady_rules:
+                        warnings.append("IAS 分部位物理不带姿态规则，布料走动时仍会跟着胯部摆动。")
             else:
                 compiled_phys = physics_compiler.compile_physics_pack(
                     plan,
@@ -844,7 +957,7 @@ def build_domain_package(
 
 
 def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_name: str, rig_gender: str, with_physics: bool,
-         capacity: dict | None = None) -> list[str]:
+         capacity: dict | None = None, full_physics: bool = False) -> list[str]:
     started = perf_counter()
     project_id = model_id.hex
     authored_manifest = json.loads((raw_dir / "authored_manifest.json").read_text(encoding="utf-8"))
@@ -853,6 +966,15 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
     jiggle_rows = json.loads(jiggle_path.read_text(encoding="utf-8")) if with_physics and jiggle_path.is_file() else []
     pmx_path = raw_dir / "pmx_physics.json"
     pmx_physics = json.loads(pmx_path.read_text(encoding="utf-8")) if jiggle_rows and pmx_path.is_file() else None
+    if pmx_physics:
+        # The contact trials exist to test every authored collision.
+        pmx_physics["light"] = not full_physics and bool(pmx_physics.get("nativeHeadMotion")) \
+            and hasattr(clothing_pose, "CAPABILITY_V2")
+        rows = {row["bone"]: row for row in jiggle_rows}
+        for a, b in pmx_physics.get("laterals", ()):
+            for name, other in ((a, b), (b, a)):
+                if name in rows:
+                    rows[name].setdefault("laterals", []).append(other)
     avatar_source_bones = urig.load_avatar_source()
 
     stock_body = load_stock_lookup([raw_dir / "stock_body"]) if (raw_dir / "stock_body").exists() else {}

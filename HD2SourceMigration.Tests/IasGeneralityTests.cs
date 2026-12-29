@@ -29,6 +29,25 @@ public class IasGeneralityTests(Xunit.Abstractions.ITestOutputHelper log)
     }
 
     [Fact]
+    public void ThePelvisSinksWithTheAvatarWhileLimbsKeepTheirLength()
+    {
+        string[] names = ["root", "boss", "hips", "l_thigh"];
+        double[] heights = [0, .9, .95, .8];
+        var info = TestRig.TransformInfo([.. heights.Select(z => TestRig.RowVectorAt(0, 0, z))], [.. names.Select(Hd2NameHash.Of)]) with
+        {
+            Entries = [.. names.Select((_, i) => new UnitTransformEntry(1, (ushort)Math.Max(0, i - 1)))],
+        };
+        // The avatar sinks 6 cm, and its own thigh sits 3 cm further out than the bone length allows.
+        var pose = names.ToDictionary(Hd2NameHash.Of, name => TestRig.TranslationAt(0, 0, name == "root" ? 0 : name == "l_thigh" ? -.09 : -.06));
+        var rig = new IasFitRig(info, null);
+        var palette = rig.Palette(pose, preserveLengths: true);
+        double Z(string name) => palette[rig.Slot(name)].TransformPoint(rig.Bind(rig.Slot(name)).Origin).Z;
+        Assert.Equal(.84, Z("boss"), 6);
+        Assert.Equal(.89, Z("hips"), 6);
+        Assert.Equal(.74, Z("l_thigh"), 6);
+    }
+
+    [Fact]
     public void GeometryLinksIgnoreLocalOrderingButNeverCrossFamilies()
     {
         IasFitMesh Piece(string id) => new([new(0,0,1),new(1,0,0),new(0,1,0)], [0,1,2]) { UnitId=id, Faces=[3] };

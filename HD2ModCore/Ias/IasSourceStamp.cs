@@ -9,6 +9,8 @@ public sealed class IasSourceStamp
 	private readonly string _description;
 	private readonly SortedDictionary<string, string?> _entries;
 
+	public string SourcePath => _path;
+
 	private IasSourceStamp(string path, string description, SortedDictionary<string, string?> entries)
 	{
 		_path = path;

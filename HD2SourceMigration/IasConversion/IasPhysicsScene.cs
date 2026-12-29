@@ -117,6 +117,19 @@ public sealed partial class IasStandardConverter
 		return [m.M14,m.M24,m.M34,q.X,q.Y,q.Z,q.W];
 	}
 
+	private static double[][][] WalkPoses(IasFitMotion walk, IasFitRig rig, Mat4[] bind, CancellationToken ct)
+	{
+		var poses = new double[241][][];
+		for (int t = 0; t < poses.Length; t++)
+		{
+			ct.ThrowIfCancellationRequested();
+			var phase = t / (60 * walk.Duration(IasFitMotion.Action.Walk)) % 1;
+			var palette = rig.Palette(walk.Sample(IasFitMotion.Action.Walk, phase), preserveLengths: true);
+			poses[t] = bind.Select((b, s) => PreviewPose(palette[s] * b)).ToArray();
+		}
+		return poses;
+	}
+
 	public static Task<IasPhysicsScene> TestPhysicsAsync(IasPreviewPart part, int motion, string game,
 		CancellationToken ct, bool optimize = false, bool fill = false, string? gameData = null,
 		IProgress<string>? progress = null, IasPhysicsScene? compare = null)
@@ -171,15 +184,7 @@ public sealed partial class IasStandardConverter
 			double[][][]? poses = null;
 			if (walk != null)
 			{
-				var rig = surfaces[0].SkinData!.Rig;
-				poses = new double[241][][];
-				for (int t = 0; t < poses.Length; t++)
-				{
-					ct.ThrowIfCancellationRequested();
-					var phase = t / (60 * walk.Duration(IasFitMotion.Action.Walk)) % 1;
-					var palette = rig.Palette(walk.Sample(IasFitMotion.Action.Walk, phase), preserveLengths: true);
-					poses[t] = bind.Select((b, s) => PreviewPose(palette[s] * b)).ToArray();
-				}
+				poses = WalkPoses(walk, surfaces[0].SkinData!.Rig, bind, ct);
 			}
 			// Keep the same pre-solver input, including per-layer bind lengths.
 			// Re-sampling a generic rig would introduce pose differences of its own.

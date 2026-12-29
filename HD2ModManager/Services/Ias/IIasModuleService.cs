@@ -1,5 +1,6 @@
 using HD2ModCore.Ias;
 using HD2SourceMigration.IasConversion;
+using HD2SourceMigration.IasPackaging;
 using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
@@ -26,6 +27,13 @@ public interface IIasPhysicsPreviewService
         IProgress<IasPageProgress> progress, CancellationToken ct) => throw new NotSupportedException();
     Task ExportPhysicsAsync(string id, IasPhysicsScene scene, string path, CancellationToken ct) =>
         throw new NotSupportedException();
+    Task<IasRegionState> ReadRegionsAsync(string id, CancellationToken ct) => Task.FromResult(new IasRegionState([], false, null));
+    Task<(IasOperationResult Result, IasPhysicsCandidate? Candidate)> GeneratePhysicsAsync(IasPreviewPart part,
+        IReadOnlyList<IasPhysicsRegion> regions, IReadOnlyList<string>? inputs, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
+    Task<IasOperationResult> ApplyCandidateAsync(IasPhysicsCandidate candidate, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
+    Task ExportCandidateAsync(IasPhysicsCandidate candidate, string path, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public interface IIasModelFitService
@@ -41,6 +49,7 @@ public interface IIasModuleService
 {
     bool AutoFitEquipment { get => false; set { } }
     bool AnimeRendering { get => false; set { } }
+    bool HighQualityPhysics { get => false; set { } }
     /// <summary>转换前官方要求用户选外观时的回调（页面设置）；默认实现忽略。</summary>
     IasOptionChooser? OptionChooser { get => null; set { } }
     bool IsGameRunning();

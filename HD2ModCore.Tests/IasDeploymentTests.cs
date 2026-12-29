@@ -230,7 +230,7 @@ public sealed class IasDeploymentTests
 	public async Task IasPageReportsWhichHalfIsMissingWithoutAddingARole(int part, string hint)
 	{
 		using var fixture = await Fixture.CreateAsync();
-		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http);
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http, isGameRunning: () => false);
 		var result = await module.AddAsync([fixture.Pair[part]], new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default);
 
 		Assert.False(result.Success);
@@ -301,7 +301,7 @@ public sealed class IasDeploymentTests
 			File.Copy(fixture.Pair[0], path);
 		else
 			ZipFile.ExtractToDirectory(fixture.Pair[0], path);
-		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http);
+		var module = new HD2ModManager.Services.Ias.IasModuleService(() => fixture.Paths, () => fixture.Game, fixture.Http, isGameRunning: () => false);
 		var result = await module.AddAsync([path], new Progress<HD2ModManager.Services.Ias.IasPageProgress>(), default);
 
 		Assert.False(result.Success);

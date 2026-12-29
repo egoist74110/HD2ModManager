@@ -74,6 +74,16 @@ internal static class PmxPhysicsAuthoring
 		var joints = (mode == IasPmxPhysicsTrial.Strips ? physics?.Joints : null)
 			?.Where(j => bones.ContainsKey(j.A) && bones.ContainsKey(j.B))
 			.Select(j => new[] { bones[j.A], bones[j.B] }) ?? [];
+		// Cloth neighbours, whichever solver features are enabled.
+		var laterals = physics?.Joints
+			.Where(j => bones.ContainsKey(j.A) && bones.ContainsKey(j.B) && HoldsTogether(physics, j)
+				&& !Connected(physics.Bodies[j.A].Bone, physics.Bodies[j.B].Bone))
+			.Select(j => new[] { bones[j.A], bones[j.B] }).ToArray() ?? [];
+		var cloth = retarget.ExtraBones.ToDictionary(extra => extra.SourceIndex, extra => extra.Name);
+		laterals = [.. laterals, .. (physics?.ClothSeams ?? [])
+			.Where(seam => cloth.ContainsKey(seam.A) && cloth.ContainsKey(seam.B))
+			.Select(seam => new[] { cloth[seam.A], cloth[seam.B] })];
+		bool Connected(int a, int b) => model.Bones[a].ParentIndex == b || model.Bones[b].ParentIndex == a;
 
 		var colliders = new List<object>();
 		for (var index = 0; index < (physics?.Bodies.Count ?? 0); index++)
@@ -123,7 +133,25 @@ internal static class PmxPhysicsAuthoring
 				radius = scaledRadius, sourceShape = body.Shape, body.Group, body.Mask,
 			});
 		}
-		return new { colliders, filters, joints, nativeHeadMotion = mode == IasPmxPhysicsTrial.Automatic };
+		return new { colliders, filters, joints, laterals, nativeHeadMotion = mode == IasPmxPhysicsTrial.Automatic };
+	}
+
+	// Cloth joints often slide freely along the strip. Only the play across the
+	// gap lets two columns part, so compare that component with the gap itself.
+	internal static bool HoldsTogether(PmxPhysicsData physics, PmxRigidJoint joint)
+	{
+		var range = joint.TranslationRange;
+		if (range.X < 0 || range.Y < 0 || range.Z < 0)
+			return false;
+		var gap = physics.Bodies[joint.B].Center - physics.Bodies[joint.A].Center;
+		var rotation = JointRotation(joint.Rotation);
+		double Along(Vec3 axis)
+		{
+			var raw = rotation.Transform(axis);
+			return Math.Abs(raw.X * gap.X + raw.Z * gap.Y + raw.Y * gap.Z);
+		}
+		var play = .5 * (range.X * Along(new(1, 0, 0)) + range.Y * Along(new(0, 1, 0)) + range.Z * Along(new(0, 0, 1)));
+		return play <= gap.Length * gap.Length;
 	}
 
 	private static (Vec3 Axis, double HalfLength, double Radius) Capsule(PmxRigidBody body)

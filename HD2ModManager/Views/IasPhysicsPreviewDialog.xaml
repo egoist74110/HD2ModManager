@@ -3,10 +3,24 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:l="clr-namespace:HD2ModManager.Localization"
         xmlns:views="clr-namespace:HD2ModManager.Views"
-        Title="{l:T 物理预览与优化}" Width="1100" Height="820" MinWidth="875" MinHeight="670"
+        Title="{l:T 物理调整}" Width="1100" Height="820" MinWidth="940" MinHeight="740"
         Background="{StaticResource SurfaceCard}" WindowStartupLocation="CenterOwner"
         Loaded="LoadParts" Closed="OnClosed">
-    <Grid Margin="22,18" Background="{StaticResource SurfaceCard}">
+    <Window.Resources>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="BorderBrush" Value="{StaticResource StrokeSubtle}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="12,9"/>
+        </Style>
+        <Style x:Key="Lead" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,0"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="22,14" Background="{StaticResource SurfaceCard}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/>
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
@@ -17,30 +31,95 @@
                        MaxWidth="500" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextSecondary}"/>
             <TextBlock x:Name="Role" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}"/>
         </DockPanel>
-        <Grid Grid.Row="1" Margin="0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="158"/><ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-            <TextBlock Text="{l:T 分件}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-            <DockPanel Grid.Column="1">
-                <views:IasChoiceSearch x:Name="PartSearch" DockPanel.Dock="Right"/>
-                <ComboBox x:Name="Parts" Style="{StaticResource AppComboBox}" ToolTip="{Binding SelectedItem.Id, RelativeSource={RelativeSource Self}}" SelectionChanged="ChangeTest" IsEnabled="False">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate><TextBlock Text="{Binding Label, Converter={x:Static l:MessageConverter.Instance}}" TextTrimming="CharacterEllipsis"/></DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-            </DockPanel>
-            <TextBlock Grid.Column="2" Text="{l:T 测试动作}" VerticalAlignment="Center" Margin="18,0,10,0"/>
-            <ComboBox Grid.Column="3" x:Name="Motion" Style="{StaticResource AppComboBox}" SelectionChanged="ChangeTest">
-                <ComboBoxItem Content="{l:T 静止下垂}"/>
-                <ComboBoxItem Content="{l:T 平移急停}"/>
-                <ComboBoxItem Content="{l:T 转身急停}"/>
-                <ComboBoxItem Content="{l:T 潜兵步行}"/>
-            </ComboBox>
-            <Button Grid.Column="4" x:Name="Run" Content="{l:T 重新测试}" Margin="12,0,0,0" IsEnabled="False"
-                    Style="{StaticResource AppPrimaryButton}" Click="Retest"/>
-        </Grid>
+        <Border Grid.Row="1" Margin="0,10" Style="{StaticResource Panel}">
+            <StackPanel>
+                <DockPanel>
+                    <TextBlock Text="{l:T 浏览}" Style="{StaticResource Lead}"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="158"/><ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{l:T 分件}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <DockPanel Grid.Column="1">
+                            <views:IasChoiceSearch x:Name="PartSearch" DockPanel.Dock="Right"/>
+                            <ComboBox x:Name="Parts" Style="{StaticResource AppComboBox}" ToolTip="{Binding SelectedItem.Id, RelativeSource={RelativeSource Self}}" SelectionChanged="ChangeTest" IsEnabled="False">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate><TextBlock Text="{Binding Label, Converter={x:Static l:MessageConverter.Instance}}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </DockPanel>
+                        <TextBlock Grid.Column="2" Text="{l:T 测试动作}" VerticalAlignment="Center" Margin="18,0,10,0"/>
+                        <ComboBox Grid.Column="3" x:Name="Motion" Style="{StaticResource AppComboBox}" SelectionChanged="ChangeTest">
+                            <ComboBoxItem Content="{l:T 静止下垂}"/>
+                            <ComboBoxItem Content="{l:T 平移急停}"/>
+                            <ComboBoxItem Content="{l:T 转身急停}"/>
+                            <ComboBoxItem Content="{l:T 潜兵步行}"/>
+                        </ComboBox>
+                        <Button Grid.Column="4" x:Name="Run" Content="{l:T 重新测试}" Margin="12,0,0,0" IsEnabled="False"
+                                Style="{StaticResource AppPrimaryButton}" Click="Retest"/>
+                    </Grid>
+                </DockPanel>
+                <DockPanel Margin="0,8,0,0">
+                    <ToggleButton x:Name="More" DockPanel.Dock="Right" Tag="Section" Content="{l:T 更多}" MinWidth="72" Margin="4,0,0,0" Click="ToggleMore"/>
+                    <WrapPanel x:Name="DisplayOptions" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <CheckBox x:Name="ShowTextures" Content="{l:T 底色贴图}" IsChecked="True" Margin="0,0,14,0" Click="ToggleOverlay"/>
+                        <CheckBox x:Name="ShowBones" Content="{l:T 骨链}" Margin="0,0,14,0" Click="ToggleOverlay"/>
+                        <CheckBox x:Name="ShowColliders" Content="{l:T 碰撞体}" Margin="0,0,14,0" ToolTip="{l:T 显示普通球体和胶囊的投影，包含背面。}" Click="ToggleOverlay"/>
+                        <CheckBox x:Name="ShowWeights" Content="{l:T 会动的部位}" Margin="0,0,10,0" ToolTip="{l:T 按动态骨合计权重着色，从深蓝到青色再到黄色。}" Click="ToggleOverlay"/>
+                    </WrapPanel>
+                    <DockPanel x:Name="Transport" IsEnabled="False">
+                        <Button x:Name="Play" Content="{l:T 播放}" Width="76" Style="{StaticResource AppSecondaryButton}" Click="Toggle"/>
+                        <Button Content="‹" ToolTip="{l:T 上一帧}" Width="34" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="PreviousFrame"/>
+                        <Button Content="›" ToolTip="{l:T 下一帧}" Width="34" Margin="4,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="NextFrame"/>
+                        <Button x:Name="Rate" Content="1×" Width="60" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
+                                ToolTip="{l:T 切换正常、半速和四分之一速播放}" Click="CycleRate"/>
+                        <ToggleButton x:Name="Loop" Content="{l:T 循环}" MinWidth="52" Margin="6,0,0,0"
+                                ToolTip="{l:T 播完自动从头再播，直到暂停}"/>
+                        <TextBlock x:Name="TimeLabel" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="100" Margin="0,0,14,0" TextAlignment="Right"/>
+                        <Slider x:Name="Timeline" Margin="12,0,4,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1"
+                                IsMoveToPointEnabled="True" ValueChanged="Seek" PreviewMouseLeftButtonDown="Pause"/>
+                    </DockPanel>
+                </DockPanel>
+                <StackPanel x:Name="MorePanel" Visibility="Collapsed" Margin="0,8,0,0">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="CrossingPeak" Style="{StaticResource AppSecondaryButton}"
+                                    Click="FocusCrossing" Content="{l:T 交线峰值}" ToolTipService.ShowOnDisabled="True"/>
+                            <Button x:Name="StretchPeak" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
+                                    Click="FocusStretch" Content="{l:T 形变峰值}" ToolTipService.ShowOnDisabled="True"/>
+                            <Button x:Name="JumpPeak" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
+                                    Click="FocusJump" Content="{l:T 关节跳变}" ToolTipService.ShowOnDisabled="True"/>
+                            <Button x:Name="SkinPeak" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
+                                    Click="FocusSkin" Content="{l:T 蒙皮跳变}" ToolTipService.ShowOnDisabled="True"/>
+                        </StackPanel>
+                        <WrapPanel x:Name="MoreOptions" VerticalAlignment="Center">
+                            <CheckBox x:Name="ShowContacts" Content="{l:T 新增交线}" Margin="0,0,14,0" ToolTip="{l:T 红色为该帧新增三角形交线，包含背面及透明区域。长度不代表穿入深度。}" Click="ToggleOverlay"/>
+                            <CheckBox x:Name="ShowSeams" Content="{l:T 绑定接缝}" Margin="0,0,14,0" ToolTip="{l:T 橙色为绑定姿势就有交线的三角形对。}" Click="ToggleOverlay"/>
+                            <CheckBox x:Name="ShowStretch" Content="{l:T 形变边}" Margin="0,0,14,0" Click="ToggleOverlay"
+                                      ToolTip="{l:T 白线标出两侧动态区域中长度变化最大的边。左右对照同一条边，正数为拉长，负数为缩短。}"/>
+                            <CheckBox x:Name="ShowLevers" Content="{l:T 控制杆}" Margin="0,0,14,0" ToolTip="{l:T 紫色虚线是无直接蒙皮的末端关节，用于控制父骨旋转。}" Click="ToggleOverlay"/>
+                        </WrapPanel>
+                    </DockPanel>
+                    <DockPanel Margin="0,8,0,0">
+                        <Button x:Name="ShowReview" DockPanel.Dock="Right" Content="{l:T 各动作对照}" Visibility="Collapsed"
+                                Margin="10,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="ToggleReview"/>
+                        <Button x:Name="ExtraPeak" DockPanel.Dock="Right" Content="{l:T 额外拉伸}" Visibility="Collapsed"
+                                Margin="10,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="FocusExtra"/>
+                        <TextBlock x:Name="Metrics" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <ScrollViewer x:Name="DetailScroll" MaxHeight="56" VerticalScrollBarVisibility="Auto">
+                        <StackPanel>
+                        <TextBlock x:Name="Details" Margin="0,4,0,0" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"
+                                   ToolTip="{l:T '蒙皮跳变按每条链驱动顶点在相隔两帧时的均方根位移取峰值。对照时显示两侧各自的峰值，定位到较大一侧的时段。末秒残余相对末帧计算。残余超过 5 mm 或边长变化达到 20 mm 时提示复看。'}"/>
+                        <TextBlock x:Name="Scope" Margin="0,4,0,0" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
+                <TextBlock x:Name="Legend" Margin="0,6,0,0" Foreground="{StaticResource TextSecondary}" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
         <Border Grid.Row="2" CornerRadius="10" Background="#142132" ClipToBounds="True">
             <Grid x:Name="Stage" Background="Transparent" MouseLeftButtonDown="BeginDrag" MouseMove="Rotate"
                   MouseLeftButtonUp="EndDrag" MouseWheel="Zoom">
@@ -54,7 +133,9 @@
                 <TextBlock x:Name="RightLabel" Grid.Column="1" Text="{l:T 物理回放}" Foreground="#74E3D0" Margin="16,12" VerticalAlignment="Top"/>
                 <TextBlock x:Name="LeftContact" Foreground="#FFABB2" HorizontalAlignment="Right" Margin="14,12" VerticalAlignment="Top"/>
                 <TextBlock x:Name="RightContact" Grid.Column="1" Foreground="#FFABB2" HorizontalAlignment="Right" Margin="14,12" VerticalAlignment="Top"/>
-                <TextBlock Grid.ColumnSpan="2" Text="{l:T '拖动旋转    ·    Shift 拖动平移    ·    滚轮缩放    ·    双击复位'}"
+                <Rectangle x:Name="Band" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
+                           Stroke="#5CE6A1" StrokeThickness="1.5" StrokeDashArray="4 3" Fill="#225CE6A1"/>
+                <TextBlock x:Name="Gesture" Grid.ColumnSpan="2" Text="{l:T '拖动旋转    ·    Shift 拖动平移    ·    滚轮缩放    ·    双击复位'}"
                            VerticalAlignment="Bottom" HorizontalAlignment="Center" Foreground="#AABBD2" Margin="0,10"/>
                 <Border Grid.ColumnSpan="2" x:Name="MessageBox" Background="#142132" Margin="4">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
@@ -65,63 +146,46 @@
                 </Border>
             </Grid>
         </Border>
-        <DockPanel x:Name="Transport" Grid.Row="3" Margin="0,10" IsEnabled="False">
-            <Button x:Name="Play" Content="{l:T 播放}" Width="76" Style="{StaticResource AppSecondaryButton}" Click="Toggle"/>
-            <Button Content="‹" ToolTip="{l:T 上一帧}" Width="34" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="PreviousFrame"/>
-            <Button Content="›" ToolTip="{l:T 下一帧}" Width="34" Margin="4,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="NextFrame"/>
-            <Button x:Name="Rate" Content="1×" Width="66" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
-                    ToolTip="{l:T 切换正常、半速和四分之一速播放}" Click="CycleRate"/>
-            <Button x:Name="SkinPeak" DockPanel.Dock="Right" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
-                    Click="FocusSkin" Content="{l:T 蒙皮跳变}" ToolTipService.ShowOnDisabled="True"/>
-            <Button x:Name="JumpPeak" DockPanel.Dock="Right" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
-                    Click="FocusJump" Content="{l:T 关节跳变}" ToolTipService.ShowOnDisabled="True"/>
-            <Button x:Name="StretchPeak" DockPanel.Dock="Right" Margin="6,0,0,0" Style="{StaticResource AppSecondaryButton}"
-                    Click="FocusStretch" Content="{l:T 形变峰值}" ToolTipService.ShowOnDisabled="True"/>
-            <Button x:Name="CrossingPeak" DockPanel.Dock="Right" Margin="10,0,0,0" Style="{StaticResource AppSecondaryButton}"
-                    Click="FocusCrossing" Content="{l:T 交线峰值}" ToolTipService.ShowOnDisabled="True"/>
-            <TextBlock x:Name="TimeLabel" DockPanel.Dock="Right" VerticalAlignment="Center" MinWidth="110" TextAlignment="Right"/>
-            <Slider x:Name="Timeline" Margin="16,0" VerticalAlignment="Center" IsSnapToTickEnabled="True" TickFrequency="1"
-                    IsMoveToPointEnabled="True" ValueChanged="Seek" PreviewMouseLeftButtonDown="Pause"/>
+        <Border Grid.Row="3" Margin="0,10" Style="{StaticResource Panel}">
+            <StackPanel>
+                <DockPanel x:Name="PickRow">
+                    <TextBlock Text="{l:T 修改}" Style="{StaticResource Lead}"/>
+                    <ToggleButton x:Name="TurnMode" Content="{l:T 转动视角}" IsChecked="True" Click="ChangeMode"/>
+                    <ToggleButton x:Name="PickMode" Content="{l:T 点选布料}" Margin="6,0,0,0" Click="ChangeMode"/>
+                    <ToggleButton x:Name="BoxMode" Content="{l:T 框选}" Margin="6,0,0,0" Click="ChangeMode"/>
+                    <Button x:Name="ClearPick" Content="{l:T 清空选择}" Margin="10,0,0,0" IsEnabled="False" Style="{StaticResource AppQuietButton}" Click="ClearSelection"/>
+                    <ComboBox x:Name="Firmness" DockPanel.Dock="Right" Width="112" SelectedIndex="0" Style="{StaticResource AppComboBox}">
+                        <ComboBoxItem Content="{l:T 标准}"/>
+                        <ComboBoxItem Content="{l:T 更软}"/>
+                        <ComboBoxItem Content="{l:T 更硬}"/>
+                    </ComboBox>
+                    <TextBlock DockPanel.Dock="Right" Text="{l:T 软硬}" VerticalAlignment="Center" Margin="14,0,10,0"/>
+                    <TextBlock x:Name="PickCount" Text="{l:T 还没选区域}" VerticalAlignment="Center" Margin="12,0,0,0"
+                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextSecondary}"/>
+                </DockPanel>
+                <DockPanel Margin="0,8,0,0">
+                    <TextBlock Text="{l:T 生成}" Style="{StaticResource Lead}"/>
+                    <Button x:Name="Generate" DockPanel.Dock="Right" Content="{l:T 生成物理}" IsEnabled="False"
+                            Style="{StaticResource AppPrimaryButton}" Click="GenerateRegion"/>
+                    <WrapPanel x:Name="Kinds"/>
+                </DockPanel>
+                <TextBlock x:Name="Hint" Margin="0,8,0,0" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" MaxHeight="54" TextTrimming="CharacterEllipsis"/>
+                <ScrollViewer x:Name="MadeScroll" MaxHeight="62" Margin="0,6,0,0" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <WrapPanel x:Name="Made"/>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+        <DockPanel Grid.Row="4">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CancelJob" Content="{l:T 取消}" Visibility="Collapsed" Margin="0,0,6,0" Style="{StaticResource AppSecondaryButton}" Click="CancelTest"/>
+                <Button x:Name="Undo" Content="{l:T 撤销}" IsEnabled="False" Click="UndoTest" Style="{StaticResource AppSecondaryButton}"/>
+                <Button x:Name="Restore" Content="{l:T 恢复原始物理}" IsEnabled="False" Click="RestoreTest" Margin="6,0" Style="{StaticResource AppSecondaryButton}"/>
+                <Button x:Name="Export" Content="{l:T 另存为新包}" IsEnabled="False" Click="ExportTest" Style="{StaticResource AppSecondaryButton}"/>
+                <Button x:Name="Apply" Content="{l:T 应用到角色}" IsEnabled="False" Click="ApplyTest" Margin="6,0,0,0" Style="{StaticResource AppPrimaryButton}"
+                        ToolTipService.ShowOnDisabled="True" ToolTip="{l:T 先选区域生成物理，或用“自动识别并补齐”得到通过检查的结果。}"/>
+            </StackPanel>
+            <Button x:Name="Optimize" Content="{l:T 自动识别并补齐}" HorizontalAlignment="Left" IsEnabled="False" Click="OptimizeTest" Style="{StaticResource AppSecondaryButton}"
+                    ToolTipService.ShowOnDisabled="True" ToolTip="{l:T 自动检查整个角色，给没有物理的部位补上骨链并调整参数。无法确认的部件保留原状。}"/>
         </DockPanel>
-        <StackPanel Grid.Row="4">
-            <WrapPanel x:Name="DisplayOptions" Margin="0,0,0,8">
-                <CheckBox x:Name="ShowTextures" Content="{l:T 底色贴图}" IsChecked="True" Margin="0,0,16,4" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowContacts" Content="{l:T 新增交线}" Margin="0,0,16,4" ToolTip="{l:T 红色为该帧新增三角形交线，包含背面及透明区域。长度不代表穿入深度。}" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowSeams" Content="{l:T 绑定接缝}" Margin="0,0,16,4" ToolTip="{l:T 橙色为绑定姿势就有交线的三角形对。}" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowStretch" Content="{l:T 形变边}" Margin="0,0,16,4" Click="ToggleOverlay"
-                          ToolTip="{l:T 白线标出两侧动态区域中长度变化最大的边。左右对照同一条边，正数为拉长，负数为缩短。}"/>
-                <CheckBox x:Name="ShowBones" Content="{l:T 骨链}" Margin="0,0,16,4" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowLevers" Content="{l:T 控制杆}" Margin="0,0,16,4" ToolTip="{l:T 紫色虚线是无直接蒙皮的末端关节，用于控制父骨旋转。}" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowColliders" Content="{l:T 碰撞体}" Margin="0,0,16,4" ToolTip="{l:T 显示普通球体和胶囊的投影，包含背面。}" Click="ToggleOverlay"/>
-                <CheckBox x:Name="ShowWeights" Content="{l:T 物理权重}" Margin="0,0,16,4" ToolTip="{l:T 按动态骨合计权重着色，从深蓝到青色再到黄色。}" Click="ToggleOverlay"/>
-                <TextBlock x:Name="Legend" Margin="18,0,0,0" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
-            </WrapPanel>
-            <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <Button x:Name="CancelJob" Content="{l:T 取消}" Visibility="Collapsed" Style="{StaticResource AppSecondaryButton}" Click="CancelTest"/>
-                    <Button x:Name="Undo" Content="{l:T 撤销应用}" IsEnabled="False" Click="UndoTest" Style="{StaticResource AppSecondaryButton}"/>
-                    <Button x:Name="Restore" Content="{l:T 恢复原始物理}" IsEnabled="False" Click="RestoreTest" Margin="6,0" Style="{StaticResource AppSecondaryButton}"/>
-                    <Button x:Name="Export" Content="{l:T 另存候选包}" IsEnabled="False" Click="ExportTest" Style="{StaticResource AppSecondaryButton}"/>
-                    <Button x:Name="Optimize" Content="{l:T 自动优化}" IsEnabled="False" Click="OptimizeTest" Style="{StaticResource AppSecondaryButton}" Margin="6,0"/>
-                    <Button x:Name="Apply" Content="{l:T 应用候选}" IsEnabled="False" Click="ApplyTest" Style="{StaticResource AppPrimaryButton}"
-                            ToolTipService.ShowOnDisabled="True" ToolTip="{l:T 仅完整角色通过四种动作的对照检查后可应用。}"/>
-                </StackPanel>
-                <CheckBox x:Name="Fill" Content="{l:T 优先补齐缺失骨链}" VerticalAlignment="Center"
-                          ToolTip="{l:T 仅检查已有物理表中未驱动、有连续蒙皮、含末端骨的独立附件。无法确认的部件保留原状。}"/>
-            </DockPanel>
-            <DockPanel Margin="0,8,0,0">
-                <Button x:Name="ShowReview" DockPanel.Dock="Right" Content="{l:T 各动作对照}" Visibility="Collapsed"
-                        Margin="10,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="ToggleReview"/>
-                <Button x:Name="ExtraPeak" DockPanel.Dock="Right" Content="{l:T 额外拉伸}" Visibility="Collapsed"
-                        Margin="10,0,0,0" Style="{StaticResource AppSecondaryButton}" Click="FocusExtra"/>
-                <TextBlock x:Name="Metrics" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"
-                           VerticalAlignment="Center" TextWrapping="Wrap"/>
-            </DockPanel>
-            <ScrollViewer x:Name="DetailScroll" MaxHeight="96" VerticalScrollBarVisibility="Auto">
-                <TextBlock x:Name="Details" Margin="0,4,0,0" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"
-                           ToolTip="{l:T '蒙皮跳变按每条链驱动顶点在相隔两帧时的均方根位移取峰值。对照时显示两侧各自的峰值，定位到较大一侧的时段。末秒残余相对末帧计算。残余超过 5 mm 或边长变化达到 20 mm 时提示复看。'}"/>
-            </ScrollViewer>
-            <TextBlock x:Name="Scope" Margin="0,5,0,0" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap"/>
-        </StackPanel>
     </Grid>
 </Window>

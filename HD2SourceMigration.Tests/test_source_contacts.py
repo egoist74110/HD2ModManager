@@ -56,6 +56,18 @@ class SourceContacts(unittest.TestCase):
         self.assertTrue(tip["group_mask"] & shape["collision_mask"])
         self.assertTrue(tip["collision_mask"] & shape["group_mask"])
 
+    def test_patch_segments_survive_the_profile_format(self):
+        bones = [dict(name=n, parent_slot=i-1, palette_slot=i, rest_head=[0,0,.1*i]) for i, n in enumerate("abc")]
+        joints = [dict(bone=n) for n in "abc"]
+        def compiled(**extra):
+            return parse(build(dict(unit_id="0000000000000001", palette_slots=3, bones=bones, colliders=[], chain_links=[],
+                                    chains=[dict(name="c", joints=joints, **extra)]))[0])["chains"][0]
+        self.assertEqual([1, 2], compiled(patch_segments=[1, 2])["patch_segments"])
+        self.assertNotIn("patch_segments", compiled())
+        for wrong in ([0, 1], [1, 3], [1, 2, 3], [True]):
+            with self.assertRaises(Exception):
+                compiled(patch_segments=wrong)
+
     def test_variant_intersection_and_existing_filters(self):
         variant = copy.deepcopy(self.units[0])
         variant["sourceBody"][0]["Radius"] = .03

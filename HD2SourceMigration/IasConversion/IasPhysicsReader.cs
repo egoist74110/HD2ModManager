@@ -53,6 +53,7 @@ internal static class IasPhysicsReader
 	private const int HeaderSize = 80;
 	private const int ChainSize = 120;
 	private const int JointSize = 164;
+	private const uint PatchSegments = 1 << 13;
 	private static readonly UTF8Encoding Utf8 = new(false, true);
 
 	internal static IasPhysicsSource Read(ReadOnlySpan<byte> bytes)
@@ -73,7 +74,7 @@ internal static class IasPhysicsReader
 		var features = U32(bytes, 72);
 		if (unit == 0 || palette is < 1 or > 4096 || bones is < 1 or > 256 ||
 			chainCount is < 1 or > 1024 || jointCount is < 2 or > 8192 ||
-			colliders > 1024 || links > 1024 || contacts > 8192 || (features & ~2047u) != 0 || U32(bytes, 76) != 0)
+			colliders > 1024 || links > 1024 || contacts > 8192 || (features & ~(2047u | PatchSegments)) != 0 || U32(bytes, 76) != 0)
 			throw new InvalidDataException("Invalid HD2PHY1 table counts or flags.");
 		var jointOffset = HeaderSize + (int)chainCount * ChainSize;
 		var expected = jointOffset + jointCount * JointSize + colliders * 188 + links * 32 + contacts * 32
@@ -93,8 +94,13 @@ internal static class IasPhysicsReader
 			var name = Name(record);
 			var count = U32(record, 68);
 			if (!names.Add(name) || U32(record, 64) != cursor || count is < 2 or > 64 ||
-				cursor + count > jointCount || U32(record, 116) != 0)
+				cursor + count > jointCount)
 				throw new InvalidDataException($"Invalid HD2PHY1 chain {name}.");
+			var segments = U32(record, 116);
+			var firstSegment = segments & 0xff;
+			if (segments != 0 && ((features & PatchSegments) == 0 || firstSegment == 0 || segments >> 8 == 0 ||
+				firstSegment + (segments >> 8) > count))
+				throw new InvalidDataException($"Invalid HD2PHY1 segment range on chain {name}.");
 			var joints = new List<IasPhysicsJoint>((int)count);
 			var flags = U32(record, 112);
 			if ((flags & ~15u) != 0 || (flags & 3) == 2)
@@ -130,7 +136,7 @@ internal static class IasPhysicsReader
 			chains.Add(new(name, Real(record, 72, 0, 1000), Real(record, 76, 0, 1),
 				new(Real(record, 80), Real(record, 84), Real(record, 88)), joints)
 			{
-				SegmentContacts = (flags & 1) != 0, SelfContacts = (flags & 2) != 0,
+				SegmentContacts = (flags & 1) != 0 || segments != 0, SelfContacts = (flags & 2) != 0,
 				RootSwing = (flags & 4) != 0, LocalBend = (flags & 8) != 0, Wind = Vector(record, 92),
 				GroupMask = U32(record, 104),
 				CollisionMask = U32(record, 108),

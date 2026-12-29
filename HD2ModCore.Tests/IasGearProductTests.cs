@@ -36,6 +36,69 @@ public class IasGearProductTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task PhysicsRunsFirstAndItsFailureKeepsTheProduct()
+    {
+        var work=Directory.CreateTempSubdirectory("ias-physics-order-");
+        try
+        {
+            string archive=Path.Combine(work.FullName,"role.zip");
+            using (var zip=System.IO.Compression.ZipFile.Open(archive,System.IO.Compression.ZipArchiveMode.Create))
+                zip.CreateEntry("info.txt");
+            var order=new List<string>();
+            IasPhysicsWriter Step(string name,bool fail=false) => (_,_,_) =>
+            {
+                order.Add(name);
+                return fail ? throw new InvalidDataException("no solver")
+                    : Task.FromResult<IReadOnlyDictionary<string,string>>(new Dictionary<string,string>());
+            };
+            var result=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,Step("gear"),default,
+                Step("anime"),Step("physics",fail:true));
+            Assert.Equal(["physics","anime","gear"],order);
+            Assert.Contains("物理自动校准",result.Warning);
+            Assert.Contains("no solver",result.Warning);
+            Assert.Equal(archive,result.Input);
+        }
+        finally { work.Delete(true); }
+    }
+
+    // HD2_CALIBRATE_ARCHIVES lists fresh official products. The calibrated copies go to HD2_CALIBRATE_OUTPUT.
+    [Fact]
+    public async Task CalibrationRoundTripOnFreshProduct()
+    {
+        if (Environment.GetEnvironmentVariable("HD2_CALIBRATE_ARCHIVES") is not { } archives) return;
+        var game=Environment.GetEnvironmentVariable("HD2_IAS_GAME_DATA")!;
+        var solver=IasOfficialClient.GamePackage(Environment.GetEnvironmentVariable("HD2_IAS_CLIENT")!);
+        var work=Directory.CreateTempSubdirectory("ias-calibrate-");
+        try
+        {
+            foreach (var archive in archives.Split(';'))
+            {
+                IasPhysicsCalibration? report=null;
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                var result=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,null,default,null,
+                    async (files,stage,ct)=>
+                    {
+                        var (changed,done)=await IasStandardConverter.CalibratePhysicsAsync(files,solver,game,stage,ct);
+                        report=done;
+                        return changed;
+                    });
+                Assert.Null(result.Warning);
+                Assert.NotNull(report);
+                log.WriteLine($"{Path.GetFileName(archive)} · {report.Chains} 条链 · 试跑 {report.Trials} · 调整 {report.Adjusted} · 未达标 {report.Unsolved.Count} · {watch.Elapsed.TotalSeconds:0.0} 秒");
+                foreach (var c in report.Changes) log.WriteLine($"  {c.Bone} {c.Kind} 第 {c.Step} 档 达标={c.Solved} {c.Before} -> {c.After}");
+                Assert.Equal(report.Adjusted==0,result.Input==archive);
+                if (Environment.GetEnvironmentVariable("HD2_CALIBRATE_OUTPUT") is { } output)
+                {
+                    var target=Path.Combine(output,Path.GetFileName(archive));
+                    if (Directory.Exists(result.Input)) System.IO.Compression.ZipFile.CreateFromDirectory(result.Input,target);
+                    else File.Copy(result.Input,target);
+                }
+            }
+        }
+        finally { work.Delete(true); }
+    }
+
+    [Fact]
     public async Task AnimeRoundTripOnFreshProduct()
     {
         if (Environment.GetEnvironmentVariable("HD2_ANIME_ARCHIVES") is not { } archives) return;

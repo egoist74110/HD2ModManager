@@ -600,7 +600,7 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		if (armorBootDocument is null && physicsBootDocument is null && iasOnlyBoot is null)
 		{
 			// 外置 / 真映射：管理器自己不占 boot，只把别人的争用情况说清楚。
-			ReportBootEntryContention(bootProviders, issues, ownerIsManager: false);
+			ReportBootEntryContention(bootProviders, snapshot, issues, ownerIsManager: false);
 			var addonGroups = new List<GeneratedPatchGroup>();
 			if (armorAddon is not null) addonGroups.Add(armorAddon);
 			if (physicsAddon is not null)
@@ -665,7 +665,15 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 		{
 			// 运行时独占 boot，但别的 mod 也要它：引擎只执行一个 Lua 启动脚本，
 			// 两者不可能同时生效，必须让用户二选一。
-			ReportBootEntryContention(bootProviders, issues, ownerIsManager: true);
+			// 解决办法按实际占着 boot 的那一项给：光改映射模式解决不了物理模式占用的冲突。
+			// IAS 的启动脚本跟着独占档走，映射是独占时即使没有映射规则也要改它。
+			var mappingHoldsBoot = EffectiveMappingMode.OccupiesBoot() && (armorBootDocument is not null || iasBlock is not null);
+			var physicsHoldsBoot = EffectivePhysicsMode.OccupiesBoot();
+			var fix = probeOnlyBoot is not null ? "删掉 ArmorRegistry/identity-probe.on"
+				: mappingHoldsBoot && physicsHoldsBoot ? "把设置里的「映射模式」和「物理模式」都改成“外置加载器兼容”"
+				: physicsHoldsBoot ? "把设置里的「物理模式」改成“外置加载器兼容”"
+				: "把设置里的「映射模式」改成“外置加载器兼容”";
+			ReportBootEntryContention(bootProviders, snapshot, issues, ownerIsManager: true, fix);
 			return new LuaBuildResult(patchIndex, Array.Empty<GeneratedPatchGroup>(), externalMappings, issues, false, null, 0);
 		}
 
@@ -814,19 +822,23 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 	/// </summary>
 	private static void ReportBootEntryContention(
 		IReadOnlyList<LuaBootProvider> providers,
+		LibrarySnapshot snapshot,
 		ICollection<CoreIssue> issues,
-		bool ownerIsManager)
+		bool ownerIsManager,
+		string managerFix = "")
 	{
 		if (providers.Count == 0) return;
-		var names = string.Join("、", providers.Select(provider => Path.GetFileName(provider.BaseFile.FilePath)));
+		// 给用户看 Mod 名：补丁文件名对所有提供 boot 的 Mod 都一样，认不出是哪一个。
+		var names = string.Join("、", providers
+			.Select(provider => $"「{DescribeMod(provider.NodeId, snapshot)}」")
+			.Distinct());
 		if (ownerIsManager)
 		{
 			issues.Add(new CoreIssue(
 				CoreIssueSeverity.Error,
 				"LuaBootEntryConflict",
 				$"独占模式下管理器要独占 Lua 启动入口 boot，但这些已启用的 mod 也提供了它：{names}。"
-				+ "引擎只会执行一个 Lua 启动脚本，两者无法同时生效。请二选一："
-				+ "把护甲映射模式改成“外置 lua 入口兼容”（由加载器统一派发），或禁用上面这些 mod。"));
+				+ $"引擎只会执行一个 Lua 启动脚本，两者无法同时生效。请二选一：{managerFix}，或禁用上面这些 mod。"));
 			return;
 		}
 
@@ -835,7 +847,21 @@ public sealed class LuaDeploymentService : ILuaDeploymentService
 			CoreIssueSeverity.Warning,
 			"LuaBootEntryOverlap",
 			$"以下已启用的 mod 都替换了 Lua 启动入口 boot：{names}。引擎只会执行补丁序号最大的那一份，其余不会生效。"
-			+ "如需它们同时工作，请安装 Lua 加载器（MDL / boot-mod-loader 等）并把护甲映射模式设为“外置 lua 入口兼容”。"));
+			+ "如需它们同时工作，请安装 Lua 加载器（MDL / boot-mod-loader 等）并把设置里的「映射模式」设为“外置加载器兼容”。"));
+	}
+
+	/// <summary>Mod 的显示名；子选项带上各级父名（「整包 / 选项」），单看"默认"之类认不出来。</summary>
+	private static string DescribeMod(ModNodeId nodeId, LibrarySnapshot snapshot)
+	{
+		var parts = new List<string>();
+		var visited = new HashSet<ModNodeId>();
+		ModNodeId? current = nodeId;
+		while (current is { } id && visited.Add(id) && snapshot.Nodes.TryGetValue(id, out var node))
+		{
+			parts.Insert(0, string.IsNullOrWhiteSpace(node.Metadata.Name) ? node.RelativePath : node.Metadata.Name);
+			current = snapshot.Nodes.Values.FirstOrDefault(parent => parent.Children.Contains(id))?.Id;
+		}
+		return parts.Count == 0 ? nodeId.ToString()! : string.Join(" / ", parts);
 	}
 
 	private static bool IsLuaBootArchive(string archiveHex16)

@@ -140,6 +140,108 @@ def _solver_matches(data):
     return matches
 
 
+def _turn(a, b):
+    x,y,z,w = a
+    i,j,k,s = b
+    return [w*i+x*s+y*k-z*j, w*j-x*k+y*s+z*i, w*k+x*j-y*i+z*s, w*s-x*i-y*j-z*k]
+
+
+def _back(q):
+    return [-q[0], -q[1], -q[2], q[3]]
+
+
+def _spin(q, v):
+    return _turn(_turn(q, [*v, 0.]), _back(q))[:3]
+
+
+def _pose_angles(q):
+    """The driver angles of the installed IAS runtime, in degrees."""
+    x,y,z,w = q
+    r11, r21, r31 = 1-2*(y*y+z*z), 2*(x*y+w*z), 2*(x*z-w*y)
+    level = math.hypot(r11, r21)
+    if level < 2e-6:
+        return [math.degrees(v) for v in (math.atan2(-2*(y*z-w*x), 1-2*(x*x+z*z)), math.atan2(-r31, level), 0.)]
+    a, b, c = math.atan2(2*(y*z+w*x), 1-2*(x*x+y*y)), math.atan2(-r31, level), math.atan2(r21, r11)
+    other = (a+(-math.pi if a > 0 else math.pi), (math.pi if b >= 0 else -math.pi)-b,
+             c+(-math.pi if c > 0 else math.pi))
+    if sum(map(abs, other)) < abs(a)+abs(b)+abs(c):
+        a, b, c = other
+    return [math.degrees(v) for v in (a, b, c)]
+
+
+def _pose_curve(points, x, kind=0, tangents=None):
+    points = list(points.values())
+    if x <= points[0][1] or x >= points[-1][1]:
+        end = points[0] if x <= points[0][1] else points[-1]
+        return [end[2], end[3], end[4]]
+    n = next(i for i,p in enumerate(points) if x < p[1])
+    a, b = points[n-1], points[n]
+    h = b[1]-a[1]
+    t = (x-a[1])/h
+    ease = t if not kind else t*t*t*(10+t*(6*t-15)) if kind == 4 else t*t*(3-2*t)
+    out = [a[i]+ease*(b[i]-a[i]) for i in (2,3,4)]
+    if kind in (2,3):
+        m, k = tangents[n], tangents[n+1]
+        out = [v+h*t*(1-t)**2*m[i]+h*t*t*(t-1)*k[i] for i,v in enumerate(out, 1)]
+    return out
+
+
+def _pose_rotation(rule, rows):
+    inputs = []
+    for source, reference, neutral in (list(r.values()) for r in rule["inputs"].values()):
+        relative = _turn(_back(rows[reference-1][3:]), rows[source-1][3:])
+        inputs.append(_pose_angles(_turn(_back(list(neutral.values())), relative)))
+    total = [0., 0., 0.]
+    for i, axis in enumerate(rule["axes"].values()):
+        shape = axis[4], axis.get(5) or 0, axis.get(6)
+        value = _pose_curve(shape[0], inputs[0][i]*axis[1], *shape[1:])
+        if len(inputs) > 1:
+            second = _pose_curve(shape[0], inputs[1][int(axis[3])-1]*axis[2], *shape[1:])
+            merge = {1: max, 3: lambda u,v: max(-180, min(180, u+v))}.get(rule["mode"], min)
+            value = [merge(u, v) for u,v in zip(value, second)]
+        total = [u+v for u,v in zip(total, value)]
+    x,y,z = ([math.sin(math.radians(v)/2) if i == n else 0. for i in range(3)]+[math.cos(math.radians(v)/2)]
+             for n,v in enumerate(total))
+    q = _turn(z, _turn(y, x))
+    share = rule.get("influence", 1)
+    if share < 1:
+        half = math.acos(min(1, abs(q[3])))
+        if half < 1e-8:
+            return [0., 0., 0., 1.]
+        scale = math.copysign(math.sin(share*half)/math.sin(half), q[3])
+        q = [scale*q[0], scale*q[1], scale*q[2], math.cos(share*half)]
+    return q
+
+
+def driven_poses(definition, poses):
+    """Animated poses after the pose rules, as the runtime hands them to the solver.
+
+    A rule that reads a simulated bone sees its animated target here, not the
+    solved transform of the same tick.
+    """
+    rules = definition.get("rules")
+    if not rules or not poses:
+        return poses
+    order = [(n[1]-1, n[2]-1, rules[n[5]] if n.get(5) else None) for n in definition["localBones"].values()]
+    result = []
+    for rows in poses:
+        out = list(rows)
+        moved = set()
+        for bone, parent, rule in order:
+            if rule is None and parent not in moved:
+                continue
+            old, base = rows[parent], out[parent]
+            back = _back(old[3:])
+            place = _spin(back, [a-b for a,b in zip(rows[bone][:3], old[:3])])
+            local = _turn(back, rows[bone][3:])
+            if rule is not None:
+                local = _turn(local, _pose_rotation(rule, out))
+            out[bone] = [a+b for a,b in zip(base[:3], _spin(base[3:], place))]+_turn(base[3:], local)
+            moved.add(bone)
+        result.append(out)
+    return result
+
+
 def replay(request, d, motion, lua, solver):
     rest = request["rest"]
     slots = sorted({j[1][1] for chain in d["chains"].values() for j in chain["j"].values()})
@@ -838,6 +940,8 @@ def analyze(request, progress=None):
     profile = literal(request["profile"])
     if profile["unit"].lower() != request["unit"] or profile["definition"]["count"] != len(request["rest"]):
         raise ValueError("物理定义与成品骨架不匹配")
+    if request.get("poses"):
+        request = {**request, "poses": driven_poses(profile["definition"], request["poses"])}
     motion = request["motion"]
     weighted = set(request["weighted"]) if "weighted" in request else None
     touching = set()
@@ -1087,6 +1191,11 @@ if __name__ == "__main__":
             sys.path.insert(0, str(Path(__file__).resolve().parent))
             from ias_equipment_edit import process
             result = process(request, literal, encode)
+        elif "calibrate" in request:
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from physics_calibration import process
+            result = process(request, progress)
         elif "owner" in request:
             result = default_units(request["owner"], request.get("variants", False))
         elif "profiles" in request:

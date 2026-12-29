@@ -93,6 +93,8 @@ public sealed class IasPackagingService
 				throw new ArgumentException("独立眼饰和光翼实验仅支持 VPK。");
 			if (options.PmxAccessories.Count > 0 && (!embedded || options.AutoIasPhysics))
 				throw new ArgumentException("PMX 配件需要同包的 PMX 角色，不能与自动补 IAS 物理同时使用。");
+			if (options.PhysicsRegions.Count > 0 && (!embedded || !options.WithIasPhys || options.PmxPhysicsTrial != IasPmxPhysicsTrial.Automatic))
+				throw new ArgumentException("按选区生成物理需要 PMX 来源并启用 IAS 物理。");
 			if (embedded && (options.L4d2Directory is not null || options.MaterialVpkPaths.Count != 0))
 				warnings.Add($"「{Path.GetFileName(input)}」是自包含的角色来源，已忽略 Left 4 Dead 2 目录与材质 VPK 参数。");
 			var gameData = NormalizePath(options.GameDataDirectory, "游戏 data 目录");
@@ -206,7 +208,7 @@ public sealed class IasPackagingService
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
 						timing, ct, pmxPhysics, budgetPass, options.PmxAccessories,
-						options.IncludedVisibilityChoices, availableChoices, options.AutoFitEquipment);
+						options.IncludedVisibilityChoices, availableChoices, options.AutoFitEquipment, options.PhysicsRegions);
 				};
 			}
 			else
@@ -388,6 +390,8 @@ public sealed class IasPackagingService
 		foreach (var argument in new[] { "--raw", raw, "--out", output, $"--name={name}", "--id", id.ToString("D"),
 			"--rig-gender", options.RigGender.ToString().ToUpperInvariant(), "--warnings", warningsPath })
 			start.ArgumentList.Add(argument);
+		if (options.FullPhysics)
+			start.ArgumentList.Add("--full-physics");
 		var (code, logs) = await RunPythonAsync(start, ct).ConfigureAwait(false);
 		var report = Path.Combine(staging, "preview-capacity.json");
 		if (File.Exists(report))

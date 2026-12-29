@@ -14,6 +14,7 @@
     <Compile Include="..\HD2ModManager\Services\Ias\IasEquipmentCatalog.cs" Link="Ias\IasEquipmentCatalog.cs" />
     <Compile Include="..\HD2ModManager\Services\Ias\IasLibraryCandidateReader.cs" Link="Ias\IasLibraryCandidateReader.cs" />
     <Compile Include="..\HD2ModManager\Services\Ias\IasModuleService.cs" Link="Ias\IasModuleService.cs" />
+    <Compile Include="..\HD2ModManager\Services\Ias\IasPhysicsRegions.cs" Link="Ias\IasPhysicsRegions.cs" />
     <Compile Include="..\HD2ModManager\Services\GameProcessProbe.cs" Link="Ias\GameProcessProbe.cs" />
     <Compile Include="..\HD2ModManager\Services\VpkImportService.cs" Link="Regression\VpkImportService.cs" />
     <Compile Include="..\HD2ModManager\Services\LogService.cs" Link="Regression\LogService.cs" />

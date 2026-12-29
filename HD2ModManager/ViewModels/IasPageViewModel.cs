@@ -231,8 +231,24 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ToggleVersionsCommand { get; }
     public RelayCommand ToggleFeaturesCommand { get; }
     public bool FeaturesOpen { get; private set; }
-    public bool ShowFeatures => UsesOfficialBootstrap || ShowFirstPerson || ShowStock || ShowSquad;
+    public bool ShowFeatures => ShowIasToggle || UsesOfficialBootstrap || ShowIasFeatures;
+    public bool ShowIasFeatures => ShowFirstPerson || ShowStock || ShowSquad;
     public string FeaturesLabel => FeaturesOpen ? L.T("收起功能设置 ▴") : L.T("功能设置 ▾");
+    public bool CanSetHighQualityPhysics => ShowFeatures && CanWrite;
+    public bool HighQualityPhysics
+    {
+        get => _service.HighQualityPhysics;
+        set
+        {
+            if (!CanSetHighQualityPhysics) return;
+            _service.HighQualityPhysics = value;
+            OnPropertyChanged(nameof(HighQualityPhysics));
+            OnPropertyChanged(nameof(PhysicsQualityHint));
+        }
+    }
+    public string PhysicsQualityHint => HighQualityPhysics
+        ? L.T("裙子逐节碰撞身体，几乎不穿模，长裙角色掉帧明显。对新转换和用原文件重构的 MMD 模型生效。")
+        : L.T("已关闭，使用轻量物理。裙子跟随大腿摆动，掉帧少，偶尔会轻微穿模。");
     public bool CanSetAnimeRendering => UsesOfficialBootstrap && CanWrite;
     public bool AnimeRendering
     {
@@ -987,6 +1003,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         var choice = _dialogs.Confirm(new(L.F($"重构『{row.Name}』？"),
             (raw ? L.F($"选择原始 {IasDeploymentService.OriginText(format!)} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。") :
                 L.F($"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。")) +
+            (HighQualityPhysics && format == "PMX" ? L.T("选择原文件时使用高质量物理。") : "") +
             (AnimeRendering ? L.T("本次将为支持的材质应用动漫渲染。") : "") +
             (AutoFitEquipment ? L.T("将自动适配支持的装备挂点。") : "") +
             L.T("自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。"),

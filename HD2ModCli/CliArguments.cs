@@ -412,11 +412,15 @@ public static class CliArgumentParser
 				case "--jiggle-chains":
 				case "--mesh-switches":
 				case "--two-sided-materials":
+				case "--physics-regions":
 				case "--pmx-accessory":
 				case "--body-archive":
 				case "--helmet-archive":
 				case "--pmx-physics-trial":
 					iasPack = (iasPack ?? new()).WithValue(argument, ReadValue(args, ref index, argument));
+					break;
+				case "--full-physics":
+					iasPack = (iasPack ?? new()) with { FullPhysics = true };
 					break;
 				case "--no-ias-phys":
 					iasPack = (iasPack ?? new()) with { WithPhysics = false };

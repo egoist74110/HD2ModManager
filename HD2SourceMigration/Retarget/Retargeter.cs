@@ -220,26 +220,28 @@ public sealed partial class Retargeter
 		_sole = soleCount > 0 ? soleSum / soleCount : Vec3.Zero;
 		var meshContact = _sole;
 		var legBounds = new List<(double Knee, double Hip)>(2);
-		if (_options.Skeleton == RetargetSkeleton.Native)
+		var native = _options.Skeleton == RetargetSkeleton.Native;
+		var contacts = new List<Vec3>(2);
+		foreach (string side in new[] { "L_", "R_" })
 		{
-			var contacts = new List<Vec3>(2);
-			foreach (string side in new[] { "L_", "R_" })
+			if (!_shortByName.TryGetValue(side + "Thigh", out var thigh) ||
+				!_shortByName.TryGetValue(side + "Calf", out var calf) ||
+				!_shortByName.TryGetValue(side + "Foot", out var foot)) continue;
+			if (SourceFootSupport.Measure(_model.Bones, _geometry, thigh, calf, foot) is not { } support)
 			{
-				if (!_shortByName.TryGetValue(side + "Thigh", out var thigh) ||
-					!_shortByName.TryGetValue(side + "Calf", out var calf) ||
-					!_shortByName.TryGetValue(side + "Foot", out var foot)) continue;
-				var support = SourceFootSupport.Measure(_model.Bones, _geometry, thigh, calf, foot)
-					?? throw new InvalidDataException($"{side}Foot 没有与髋、膝和踝位置相符的足部蒙皮。");
-				contacts.Add(support.Contact * RetargetConstants.InchesToMetres);
-				legBounds.Add((_alignment.Transform(_sourceWorldMetres[calf].Origin).Z,
-					_alignment.Transform(_sourceWorldMetres[thigh].Origin).Z));
+				if (native) throw new InvalidDataException($"{side}Foot 没有与髋、膝和踝位置相符的足部蒙皮。");
+				continue;
 			}
-			if (contacts.Count == 2)
-			{
-				var ground = contacts.MinBy(p => _alignment.Transform(p).Z);
-				// Keep the existing contact-band average when a foot actually touches that band.
-				if (Math.Abs(_alignment.Transform(ground - _sole).Z) > 0.01) _sole = ground;
-			}
+			contacts.Add(support.Contact * RetargetConstants.InchesToMetres);
+			// 独立骨架保留作者比例，全身只用一个缩放；分段缩放只服务于原版骨架的装配。
+			if (native) legBounds.Add((_alignment.Transform(_sourceWorldMetres[calf].Origin).Z,
+				_alignment.Transform(_sourceWorldMetres[thigh].Origin).Z));
+		}
+		if (contacts.Count == 2)
+		{
+			var ground = contacts.MinBy(p => _alignment.Transform(p).Z);
+			// Keep the existing contact-band average when a foot actually touches that band.
+			if (Math.Abs(_alignment.Transform(ground - _sole).Z) > 0.01) _sole = ground;
 		}
 		_sourceHeadJoint = _shortByName.TryGetValue("Head1", out var headIndex)
 			? _sourceWorldMetres[headIndex].Origin

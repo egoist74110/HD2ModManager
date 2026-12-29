@@ -19,7 +19,7 @@ using HD2ModCore.Localization;
 
 namespace HD2ModManager.Services.Ias;
 
-public sealed class IasModuleService(
+public sealed partial class IasModuleService(
     Func<StoragePaths> getPaths, Func<string?> getGameRoot, HttpClient http,
     Func<Task>? refreshLibrary = null, Func<PhysicsMode>? getPhysicsMode = null,
     Func<ArmorMappingMode>? getMappingMode = null, Func<bool>? getBuiltInLuaEnabled = null,
@@ -27,7 +27,8 @@ public sealed class IasModuleService(
     OptionActivationStore? optionActivations = null,
     Func<IReadOnlyList<RuntimeArmorCatalogEntry>, CancellationToken, Task<IReadOnlyDictionary<string, string?>>>? readArmorIcons = null,
     Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null,
-    Func<string?>? getTextureEncodingDevice = null, bool animeRendering = false, Action<bool>? saveAnimeRendering = null)
+    Func<string?>? getTextureEncodingDevice = null, bool animeRendering = false, Action<bool>? saveAnimeRendering = null,
+    bool highQualityPhysics = false, Action<bool>? saveHighQualityPhysics = null, Func<bool>? isGameRunning = null)
     : IIasModuleService, IIasModelFitService, IIasPhysicsPreviewService, IIasRebuildService
 {
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
@@ -38,7 +39,7 @@ public sealed class IasModuleService(
     private Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct, bool variants) => Task.Run(async () =>
     {
         if (!TryOfficialId(id, out var source))
-            throw new InvalidOperationException(L.T("物理预览目前支持 IAS 2.0 成品。"));
+            throw new InvalidOperationException(L.T("物理调整目前支持 IAS 2.0 成品。"));
         var input = await Open(getPaths(), requireGame: false).ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false);
         IReadOnlyList<IasPreviewPart> parts;
         try
@@ -93,7 +94,8 @@ public sealed class IasModuleService(
     public string? PreviewGameData => getGameRoot() is { Length: > 0 } root ? Path.Combine(root, "data") : null;
 
     public (bool CanUndo, bool CanRestore) PhysicsHistory(IasPreviewPart part) =>
-        physicsSources.TryGetValue(part, out var input) ? (input.CanUndo, input.CanRestore) : default;
+        physicsSources.TryGetValue(part, out var input) && Open(getPaths(), requireGame: false).RebuiltHistory(input.Source) is var rebuilt
+            ? (input.CanUndo || rebuilt.CanUndo, input.CanRestore || rebuilt.CanRestore) : default;
 
     public Task<IasOperationResult> ChangePhysicsAsync(string id, IasPhysicsScene scene, IasPhysicsEdit edit,
         IProgress<IasPageProgress> progress, CancellationToken ct) =>
@@ -104,6 +106,12 @@ public sealed class IasModuleService(
                 throw new InvalidOperationException(L.T("预览来源发生变化，请重新打开角色。"));
             if (edit == IasPhysicsEdit.Apply && !scene.CanApply)
                 throw new InvalidOperationException(L.T("应用前需要通过完整角色的四个动作复检。"));
+            // Fine tuning sits on top of a generated product, so it is undone first. Restoring goes all the way back.
+            var rebuilt = service.RebuiltHistory(source);
+            if (edit == IasPhysicsEdit.Undo && !input.CanUndo && rebuilt.CanUndo || edit == IasPhysicsEdit.Restore && rebuilt.CanRestore)
+                await service.RestoreRebuiltAsync(input, edit == IasPhysicsEdit.Restore,
+                    await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            else
             await service.ChangePhysicsAsync(input, edit, edit == IasPhysicsEdit.Apply
                 ? (_, stage, token) => scene.WritePatchesAsync(stage, token) : null, ct).ConfigureAwait(false);
             return new(true, edit switch
@@ -135,7 +143,7 @@ public sealed class IasModuleService(
         finally { stage.Delete(recursive: true); }
     }, ct);
 
-    public bool IsGameRunning() => GameProcessProbe.IsGameRunning();
+    public bool IsGameRunning() => isGameRunning?.Invoke() ?? GameProcessProbe.IsGameRunning();
 
     public Task<IasFitSettings> ReadFitAsync(string characterId, string? armor, string? helmet, CancellationToken ct) => Task.Run(async () =>
     {
@@ -242,6 +250,16 @@ public sealed class IasModuleService(
             if (value == animeRendering) return;
             saveAnimeRendering?.Invoke(value);
             animeRendering = value;
+        }
+    }
+    public bool HighQualityPhysics
+    {
+        get => highQualityPhysics;
+        set
+        {
+            if (value == highQualityPhysics) return;
+            saveHighQualityPhysics?.Invoke(value);
+            highQualityPhysics = value;
         }
     }
 
@@ -769,6 +787,7 @@ public sealed class IasModuleService(
             try
             {
                 IasRebuiltPackage? replacement = null;
+                IasSourceRecipe? recipe = null;
                 if (inputs is not null)
                 {
                     using var workspace = new IasDropWorkspace();
@@ -794,14 +813,14 @@ public sealed class IasModuleService(
                     var plan = await SelectSourceModelAsync(candidates[index], OptionChooser, ct, true).ConfigureAwait(false);
                     if (plan is null) return new(false, L.T("已取消重构，保留原件。"), []);
                     var sdk = await IasAqSdk.GetAsync(storage, stage, ct, http).ConfigureAwait(false);
-                    var targets = await IasPackagingService.GetVpkTargetsAsync(sdk, service.GameData, ct).ConfigureAwait(false);
-                    var archives = service.RebuildArchives(snapshot, source, ct);
-                    string Match(IEnumerable<string> available) =>
-                        available.Intersect(archives, StringComparer.OrdinalIgnoreCase).ToArray() is [var match] ? match :
-                            throw new InvalidDataException(L.T("无法唯一确认当前护甲或头盔，已保留原件。"));
-                    var current = new IasVpkTargets(Match(targets.BodyArchives), Match(targets.HelmetArchives));
+                    var current = await CurrentTargetsAsync(service, snapshot, source, sdk, ct).ConfigureAwait(false);
+                    var selection = new PreviewSelection();
+                    // What the user picked by hand has to survive a rebuild of the same model.
+                    var saved = service.ReadSourceRecipe(source);
+                    var regions = format == "PMX" && saved?.ModelStem == plan.ModelStem ? Regions(saved) : [];
                     var package = await PackageAsync(service, storage, stage, directory, plan.Path, plan.Kind, progress, ct,
-                        name, sdk, current, plan.MaterialVpks, false, false, plan.ModelStem, plan.PmxAccessories).ConfigureAwait(false);
+                        name, sdk, current, plan.MaterialVpks, false, false, plan.ModelStem, plan.PmxAccessories, selection, regions).ConfigureAwait(false);
+                    if (format == "PMX") recipe = Recipe(plan, selection.Included, regions);
                     if (!package.IsSuccess) throw new InvalidDataException(string.Join(L.T("；"), package.Errors));
                     foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
                     warnings.AddRange(package.Warnings);
@@ -823,13 +842,15 @@ public sealed class IasModuleService(
                     var scene = await IasStandardConverter.TestPhysicsAsync(outfit, 1, game, token, optimize: true,
                         gameData: service.GameData, progress: new Progress<string>(Report)).ConfigureAwait(false);
                     physicsNote = L.F($"物理试算 {scene.Trials} 组，") + (scene.CanApply
-                        ? L.T("已应用通过全身复检的方案，可在物理预览中恢复。") : L.T("没有通过复检的改善，保留转换结果。"));
+                        ? L.T("已应用通过全身复检的方案，可在“物理调整”里恢复。") : L.T("没有通过复检的改善，保留转换结果。"));
                     if (!scene.CanApply) return new Dictionary<string,string>();
                     return await scene.WritePatchesAsync(output, token).ConfigureAwait(false);
                 }
                 var (message, warning) = await service.SetOfficialRoleEnabledWithDiagnosticAsync(source, true,
                     directory, ct, rebuildProduct: product, replacement: replacement, rebuildPhysics: OptimizeRebuilt).ConfigureAwait(false);
                 if (warning is not null) warnings.Add(warning);
+                service.ForgetRebuilt(source);
+                if (recipe is not null) service.WriteSourceRecipe(source, recipe);
                 return new(true, message + physicsNote, warnings) { FlashRoleId = characterId };
             }
             finally { IasFileTree.Delete(stage); }
@@ -1180,7 +1201,8 @@ public sealed class IasModuleService(
 
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
                 PackageRegisterAndEnableAsync(service, storage, officialDirectory, conversion.Path, conversion.Kind, name, targets,
-                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories, selection);
+                    sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories, selection,
+                    DescribeOrigin(conversion.Path, conversion.Kind) == "PMX" ? included => Recipe(conversion, included, []) : null);
         }, ct, OptionChooser, selectPmxAccessories: true).ConfigureAwait(false);
         if (pairFailed) result = result with { HasAddFailure = true };
         return ApplyHalfDropHint(result, halfDropHint);
@@ -1403,7 +1425,8 @@ public sealed class IasModuleService(
         string officialDirectory, string input, IasDropItemKind kind, string name, IasVpkTargets? targets, string? sdk,
         IReadOnlyList<string> materialVpks, bool rootPatchesOnly, IProgress<IasPageProgress> progress,
         Func<LibrarySnapshot, CancellationToken, Task> verify, CancellationToken ct, string? modelStem = null,
-        IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null)
+        IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null,
+        Func<IReadOnlySet<int>?, IasSourceRecipe>? recipe = null)
     {
         var stage = ConversionStage(storage);
         try
@@ -1425,8 +1448,15 @@ public sealed class IasModuleService(
             IasTiming.Diagnostic($"打包完成 {name} SDK={sdk} 材质={string.Join("、", materialVpks.Select(Path.GetFileName))} " +
                 $"选项={modelStem} 配件={System.Text.Json.JsonSerializer.Serialize(pmxAccessories)}");
             progress.Report(new(L.F($"正在用官方转换器转换「{name}」…"), null, null, true));
-            var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, () => service.RegisterOfficialLibraryRoleAsync(
-                [converted.MainModZip!, converted.CompanionZip!], name, ct, verify), ct, DescribeOrigin(input, kind)).ConfigureAwait(false);
+            var registered = Guid.Empty;
+            var warning = await RegisterAndEnableOfficialAsync(service, officialDirectory, async () =>
+            {
+                var role = await service.RegisterOfficialLibraryRoleAsync(
+                    [converted.MainModZip!, converted.CompanionZip!], name, ct, verify).ConfigureAwait(false);
+                registered = role.ModId;
+                return role;
+            }, ct, DescribeOrigin(input, kind)).ConfigureAwait(false);
+            if (recipe is not null) service.WriteSourceRecipe(registered, recipe(selection?.Included));
             return warning is null ? converted.Warnings : [.. converted.Warnings, warning];
         }
         catch (Exception error)
@@ -2150,7 +2180,8 @@ public sealed class IasModuleService(
     private async Task<IasPackagingResult> PackageAsync(IasDeploymentService service, StoragePaths paths, string stage,
         string generator, string input, IasDropItemKind kind, IProgress<IasPageProgress> progress, CancellationToken ct,
         string? name, string? sdk, IasVpkTargets? vpkTargets, IReadOnlyList<string>? materialVpks, bool rootPatchesOnly,
-        bool preflight, string? modelStem, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null)
+        bool preflight, string? modelStem, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null, PreviewSelection? selection = null,
+        IReadOnlyList<IasPhysicsRegion>? physicsRegions = null)
     {
         var packaging = new IasPackagingService();
         var vpk = UsesVpkTargets(kind);
@@ -2158,6 +2189,7 @@ public sealed class IasModuleService(
         var options = new IasPackagingOptions(output, Probe?.GameData ?? service.GameData)
         {
             AutoFitEquipment = service.FitConvertedEquipment is not null,
+            FullPhysics = HighQualityPhysics,
             GeneratorDirectory = generator,
             AqSdkDirectory = sdk ?? await IasAqSdk.GetAsync(paths, stage, ct, http).ConfigureAwait(false),
             BodyArchive = vpk ? vpkTargets?.Body : null,
@@ -2169,6 +2201,7 @@ public sealed class IasModuleService(
             MaterialVpkPaths = materialVpks ?? [],
             ModelStem = modelStem,
             PmxAccessories = pmxAccessories ?? [],
+            PhysicsRegions = physicsRegions ?? [],
             Name = name ?? (Directory.Exists(input)
                 ? Path.GetFileName(Path.TrimEndingDirectorySeparator(input)) : Path.GetFileNameWithoutExtension(input))
         };
@@ -2447,25 +2480,40 @@ public sealed class IasModuleService(
     }
 
     private Task<IasOperationResult> ExecuteAsync(string title, IProgress<IasPageProgress> progress, CancellationToken ct,
-        Func<IasDeploymentService, StoragePaths, Task<IasOperationResult>> operation, bool keepErrorMessage = false) => Task.Run(async () =>
+        Func<IasDeploymentService, StoragePaths, Task<IasOperationResult>> operation, bool keepErrorMessage = false, bool readOnly = false) => Task.Run(async () =>
     {
         progress.Report(new(title, null, null, true));
         using var timing = IasTiming.Begin(title);
         IasOperationResult result;
         var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var capture = IasTiming.Observe(diagnostics.Enqueue);
+        var calibrationNotes = new List<string>();
         StoragePaths? paths = null;
         try
         {
-            EnsureGameStopped();
+            // Trying something out in a temporary folder is fine while the game runs.
+            if (!readOnly) EnsureGameStopped();
             paths = getPaths();
             var service = Open(paths);
-            await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
+            if (!readOnly) await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
             if (AnimeRendering)
                 service.ApplyAnimeRendering = (files,stage,token) =>
                 {
                     progress.Report(new(L.T("应用动漫渲染"),null,L.T("正在检查材质和底图"),true));
                     return IasStandardConverter.ApplyAnimeRenderingAsync(files,service.GameData,stage,token);
+                };
+            if (getOfficialDirectory?.Invoke() is { } solver)
+                service.CalibratePhysics = async (files,stage,token) =>
+                {
+                    void Report(string? text) => progress.Report(new(L.T("自动校准头发和布料"),null,text,true));
+                    Report(L.T("正在试跑急转、急停和走路"));
+                    var (changed,report) = await IasStandardConverter.CalibratePhysicsAsync(files,IasOfficialClient.GamePackage(solver),
+                        service.GameData,stage,token,new GearProgress(Report)).ConfigureAwait(false);
+                    IasTiming.Diagnostic($"物理校准 · {report.Chains} 条链，试跑 {report.Trials} 次，调整 {report.Adjusted} 条 · "+string.Join("；",
+                        report.Changes.Select(c=>$"{c.Bone} {c.Kind} 第 {c.Step} 档 摆幅 {c.Before.Swing:0.00}→{c.After.Swing:0.00} 速度 {c.Before.Speed:0.0}→{c.After.Speed:0.0}")));
+                    if (report.Unsolved is { Count: > 0 } left)
+                        calibrationNotes.Add(L.F($"物理校准后仍有 {left.Count} 条头发或布料没达标，进游戏可能偏硬或甩动过大：{string.Join("、",left.Take(5).Select(c=>c.Bone))}。"));
+                    return changed;
                 };
             if (AutoFitEquipment && getOfficialDirectory?.Invoke() is { } client &&
                 service.SupportsEquipmentSockets(await service.LoadModsAsync(ct).ConfigureAwait(false), IasOfficialClient.GamePackage(client)))
@@ -2473,6 +2521,7 @@ public sealed class IasModuleService(
                     s=>progress.Report(new(L.T("自动适配装备挂点"),null,s,true)),
                     batch=>progress.Report(new(L.T("装备适配完成"),null,batch.ToString(),true)));
             result = await operation(service, paths).ConfigureAwait(false);
+            if (calibrationNotes.Count > 0) result = result with { Warnings = [.. result.Warnings, .. calibrationNotes] };
         }
         catch (IasGameRunningException error) { return new(false, error.Message, []); }
         catch (Exception error) when (error is not OperationCanceledException)

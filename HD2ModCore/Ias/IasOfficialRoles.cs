@@ -11,7 +11,12 @@ public sealed record IasOfficialRole(Guid SourceId, ModNode Mod, bool Converted,
 /// <summary>登记进库的 IAS 角色（主包 + 配套包）。<paramref name="Created"/> 为 false 表示覆盖了库里已有的同一个 Mod。</summary>
 public sealed record IasRegisteredRole(Guid ModId, bool Created);
 
-public sealed record IasRebuiltPackage(string MainZip, string CompanionZip, string Origin);
+public sealed record IasRebuiltPackage(string MainZip, string CompanionZip, string Origin)
+{
+	/// <summary>已经转换并处理好的成品。有它就直接导入，不再转换。</summary>
+	public string? Product { get; init; }
+	public string[]? Branches { get; init; }
+}
 
 /// <summary>Generator 与 ArmorAssets 目录及其版本。<paramref name="Assets"/> 为 null 表示没取到材质资源。</summary>
 public sealed record IasPackagingTools(string Version, string Generator, string? Assets);
@@ -21,12 +26,14 @@ public sealed partial class IasDeploymentService
 	// Runs only on freshly converted products, before the import transaction sees them.
 	public IasPhysicsWriter? FitConvertedEquipment { get; set; }
 	public IasPhysicsWriter? ApplyAnimeRendering { get; set; }
+	/// <summary>试跑并校准头发和布料。只用于管理器从 PMX 转来的角色，别人做好的物理不动。</summary>
+	public IasPhysicsWriter? CalibratePhysics { get; set; }
 
 	internal static bool ShouldApplyAnime(bool reconverted, Guid? rebuildProduct) =>
 		!reconverted || rebuildProduct.HasValue;
 
 	internal static async Task<(string Input,string? Warning)> PrepareConvertedProductAsync(string archive,string work,
-		IasPhysicsWriter? writer,CancellationToken ct, IasPhysicsWriter? anime = null)
+		IasPhysicsWriter? writer,CancellationToken ct, IasPhysicsWriter? anime = null, IasPhysicsWriter? physics = null)
 	{
 		var warnings = new List<string>();
 		var root = Path.Combine(work,Guid.NewGuid().ToString("N"));
@@ -37,7 +44,7 @@ public sealed partial class IasDeploymentService
 			IasFileTree.Extract(archive,input,ct);
 			var files = IasLibraryScan.ReadFiles(input,ct);
 			var patches = files.Where(IasPackageDetector.IsPatchPayload).ToArray();
-			foreach (var (operation,label) in new[] { (anime,L.T("动漫渲染")), (writer,L.T("装备自动适配")) })
+			foreach (var (operation,label) in new[] { (physics,L.T("物理自动校准")), (anime,L.T("动漫渲染")), (writer,L.T("装备自动适配")) })
 			{
 				if (operation == null) continue;
 				var stage = Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
@@ -281,6 +288,8 @@ public sealed partial class IasDeploymentService
 		// 换护甲留下的原两件套和护甲记录跟着角色走，否则同一个包重新导入会误用旧的原件。
 		IasFileTree.Delete(OriginalPackagePath(source));
 		WriteRoleArmor(source, null);
+		ForgetRebuilt(source);
+		WriteSourceRecipe(source, null);
 	}
 
 	private Task RemoveOfficialRoleCoreAsync(Guid source, CancellationToken token) =>
@@ -407,7 +416,12 @@ public sealed partial class IasDeploymentService
 				}
 				var output = Path.Combine(tx.Export, "official-role.zip");
 				var exporter = new ModExporter(_paths);
-				if (replacement is not null)
+				if (replacement?.Product is { } ready)
+				{
+					output = ready;
+					chosen = replacement.Branches;
+				}
+				else if (replacement is not null)
 				{
 					(chosen, conversionWarning) = await ConvertWithChoiceAsync(source, original.Metadata.Name, officialDirectory,
 						tx.Backup, output, replacement.MainZip, replacement.CompanionZip, token).ConfigureAwait(false);
@@ -432,9 +446,10 @@ public sealed partial class IasDeploymentService
 				}
 				var fit = companion != null ? FitConvertedEquipment : null;
 				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? ApplyAnimeRendering : null;
-				if (fit != null || anime != null)
+				var physics = companion != null && (replacement?.Origin ?? origin ?? ReadRoleOrigin(source)) == "PMX" ? CalibratePhysics : null;
+				if (replacement?.Product is null && (fit != null || anime != null || physics != null))
 				{
-					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime).ConfigureAwait(false);
+					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime,physics).ConfigureAwait(false);
 					output = prepared.Input;
 					if (prepared.Warning != null)
 						conversionWarning = conversionWarning == null ? prepared.Warning : conversionWarning+"；"+prepared.Warning;
