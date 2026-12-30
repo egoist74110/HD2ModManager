@@ -52,6 +52,9 @@ public static class WheelScroll
 
     public static bool GetIsEnabled(DependencyObject element) => (bool)element.GetValue(IsEnabledProperty);
 
+    /// <summary>这块区域自己用滚轮（例如模型缩放），外层页面不滚动。</summary>
+    public static void Claim(DependencyObject element) => element.SetValue(ClaimsWheelProperty, true);
+
     // SmoothScrollBehavior 用这个判断"要不要让位"。
     public static bool IsClaimedByAncestor(DependencyObject? source)
     {

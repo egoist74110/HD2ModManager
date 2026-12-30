@@ -208,7 +208,8 @@ public sealed class IasPackagingService
 					var attempt = new Dictionary<string, string>(extraction) { ["--out"] = target };
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
 						timing, ct, pmxPhysics, budgetPass, options.PmxAccessories,
-						options.IncludedVisibilityChoices, availableChoices, options.AutoFitEquipment, options.PhysicsRegions);
+						options.IncludedVisibilityChoices, availableChoices, options.AutoFitEquipment, options.PhysicsRegions,
+						options.PartMenu);
 				};
 			}
 			else

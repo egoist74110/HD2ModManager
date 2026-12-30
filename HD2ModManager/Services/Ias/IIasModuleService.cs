@@ -8,10 +8,24 @@ namespace HD2ModManager.Services.Ias;
 public sealed record IasFitSettings(IasModelFit Models, double? ScaleOverride, double? HeadScale, double GlobalHeadScale,
     string LibraryPath, IReadOnlySet<ulong> TargetSlots);
 
+/// <param name="Previous">角色上次记下的预设，用来预填。</param>
+/// <param name="Problem">上次的预设打包放不下时的原因。</param>
+public sealed record IasPartMenuPrompt(string RoleName, IasPartMenuRequest Request,
+    IReadOnlyList<IasPartPreset>? Previous, string? Problem)
+{
+    public IasPartPreview? Preview { get; init; }
+}
+
+/// <summary>返回用户配好的预设；跳过时返回空列表。</summary>
+public delegate Task<IReadOnlyList<IasPartPreset>> IasPartMenuAsk(IasPartMenuPrompt prompt, CancellationToken token);
+
 public interface IIasRebuildService
 {
     Task<IasOperationResult> RebuildAsync(string characterId, Guid product, IProgress<IasPageProgress> progress, CancellationToken ct,
         IReadOnlyList<string>? inputs = null);
+    /// <summary>用记下的原始模型重新配部位菜单并应用。</summary>
+    Task<IasOperationResult> ReselectPartsAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        throw new NotSupportedException();
 }
 
 public interface IIasPhysicsPreviewService
@@ -54,6 +68,8 @@ public interface IIasModuleService
     bool HighQualityPhysics { get => false; set { } }
     /// <summary>转换前官方要求用户选外观时的回调（页面设置）；默认实现忽略。</summary>
     IasOptionChooser? OptionChooser { get => null; set { } }
+    /// <summary>自带开关的角色模型打包时配部位菜单（页面设置）。</summary>
+    IasPartMenuAsk? PartChooser { get => null; set { } }
     bool IsGameRunning();
     Task<bool> RecoverPendingAsync(CancellationToken ct);
     Task<IasOperationResult> SetStockAsync(bool enabled, IProgress<IasPageProgress> progress, CancellationToken ct) =>

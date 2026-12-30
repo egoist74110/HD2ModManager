@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows.Threading;
 using HD2ModCore.Ias;
+using HD2SourceMigration.IasPackaging;
 using HD2ModManager.Services;
 using HD2ModManager.Services.Ias;
 using HD2SourceMigration.IasConversion;
@@ -49,6 +50,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     private bool _active;
     private bool _disposed;
     private IasOptionPromptViewModel? _optionPrompt;
+    private IasPartMenuViewModel? _partMenu;
     private readonly SemaphoreSlim _optionGate = new(1, 1);
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private bool _refreshPending;
@@ -113,6 +115,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         });
         Title = L.T("IAS 综合护甲系统");
         _service.OptionChooser = ChooseOptionsAsync;
+        _service.PartChooser = ChoosePartsAsync;
 
         PrimaryCommand = new(_ => ExecutePrimaryAsync(), _ => CanWrite && PrimaryActionText is not null);
         UninstallCommand = new(_ => UninstallAsync(), _ => CanWrite && ShowUninstallIas);
@@ -122,6 +125,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         ConvertCharacterCommand = new(character => ConvertAsync(character as IasCharacterRow), CanQueueConversion);
         CloseConversionCommand = new(_ => CloseConversion());
         StartConversionCommand = new(character => StartConversionAsync(character as IasCharacterRow), CanQueueConversion);
+        ReselectPartsCommand = new(value => ReselectPartsAsync(value as IasCharacterRow),
+            value => _service is IIasRebuildService && value is IasCharacterRow { CanChooseParts: true } && CanQueueConversion(value));
         RebuildCharacterCommand = new(value => RebuildAsync(value as IasCharacterRow),
             value => _service is IIasRebuildService && value is IasCharacterRow { CanRebuild: true } && CanQueueConversion(value));
         PhysicsPreviewCommand = new(value =>
@@ -214,6 +219,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand ConvertCharacterCommand { get; }
     public RelayCommand CloseConversionCommand { get; }
     public AsyncRelayCommand StartConversionCommand { get; }
+    public AsyncRelayCommand ReselectPartsCommand { get; }
     public AsyncRelayCommand RebuildCharacterCommand { get; }
     public RelayCommand EditModelCommand { get; }
     public AsyncRelayCommand FillSocketsCommand { get; }
@@ -847,6 +853,32 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
     }
 
+    /// <summary>打包途中要配部位菜单时显示的卡片。</summary>
+    public IasPartMenuViewModel? PartMenu
+    {
+        get => _partMenu;
+        private set { if (SetField(ref _partMenu, value)) OnPropertyChanged(nameof(HasPartMenu)); }
+    }
+
+    public bool HasPartMenu => _partMenu is not null;
+
+    private async Task<IReadOnlyList<IasPartPreset>> ChoosePartsAsync(IasPartMenuPrompt prompt, CancellationToken token)
+    {
+        await _optionGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            var card = new IasPartMenuViewModel(prompt);
+            PostToUi(() => PartMenu = card);
+            using var cancel = token.Register(card.Cancel);
+            return await card.Result.ConfigureAwait(false);
+        }
+        finally
+        {
+            PostToUi(() => PartMenu = null);
+            _optionGate.Release();
+        }
+    }
+
     private void PostToUi(Action action)
     {
         if (_ui is null) action();
@@ -1039,6 +1071,17 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         CloseArmor();
         CloseConversion();
         return _queue.Enqueue(L.T("重构"), row.Name, keys, (progress, ct) => rebuild.RebuildAsync(row.Id, product, progress, ct, files));
+    }
+
+    private Task ReselectPartsAsync(IasCharacterRow? row)
+    {
+        if (row is not { CanChooseParts: true } || !CanQueueConversion(row) || _service is not IIasRebuildService rebuild)
+            return Task.CompletedTask;
+        string[] keys = ["role:" + row.Id];
+        if (_queue.Contains(keys)) return Task.CompletedTask;
+        CloseArmor();
+        CloseConversion();
+        return _queue.Enqueue(L.T("重新选差分"), row.Name, keys, (progress, ct) => rebuild.ReselectPartsAsync(row.Id, progress, ct));
     }
 
     private async Task ConvertAsync(IasCharacterRow? character)
@@ -1676,6 +1719,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         PhysicsPreviewCommand.RaiseCanExecuteChanged();
         EditModelCommand.RaiseCanExecuteChanged();
         FillSocketsCommand.RaiseCanExecuteChanged();
+        ReselectPartsCommand.RaiseCanExecuteChanged();
         RebuildCharacterCommand.RaiseCanExecuteChanged();
         RemoveCharacterCommand.RaiseCanExecuteChanged();
         CancelCommand.RaiseCanExecuteChanged();
@@ -1794,6 +1838,7 @@ public sealed class IasCharacterRow(IasCharacterInfo character, Func<IasCharacte
         }
     }
     public bool IsArmorOpen => ArmorPanel is not null;
+    public bool CanChooseParts => IsRegistered && IasDeploymentService.TunesPhysics(character.SourceBadge);
     public bool CanRebuild => IsRegistered && character.RebuildSource != null && Guid.TryParseExact(character.RegisteredModId, "N", out _);
     public string RebuildHint => !CanRebuild ? L.T("没有独立的来源和成品，无法重构。请先导入原包并完成转换。") :
         character.SourceBadge is "求生 VPK" or "PMX" ? L.F($"选择原始 {IasDeploymentService.OriginText(character.SourceBadge)} 包重建骨链与蒙皮，回放后自动调参") :

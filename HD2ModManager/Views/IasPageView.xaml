@@ -159,6 +159,8 @@
                     </Border>
                 </StackPanel>
             </Border>
+            <local:IasPartMenuCard DataContext="{Binding PartMenu}" Margin="0,0,0,12" IsVisibleChanged="OptionPromptVisibilityChanged"
+                                   Visibility="{Binding DataContext.HasPartMenu, RelativeSource={RelativeSource AncestorType=local:IasPageView}, Converter={StaticResource BoolToVis}}"/>
             <TextBlock Text="{Binding GameRunningNotice}" Style="{StaticResource AppSupportingText}"
                        Foreground="{StaticResource StatusWarning}" TextWrapping="Wrap" Margin="0,0,0,12"
                        Visibility="{Binding GameRunning, Converter={StaticResource BoolToVis}}"/>
@@ -675,6 +677,10 @@
                                             <Button Content="{l:T 物理调整}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="{l:T 测试成品的摆动和回弹，不修改角色}"
                                                     Command="{Binding DataContext.PhysicsPreviewCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
+                                            <Button Content="{l:T 重新选差分}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
+                                                    Visibility="{Binding CanChooseParts, Converter={StaticResource BoolToVis}}"
+                                                    ToolTip="{l:T 用原始模型重新配部位菜单并应用}"
+                                                    Command="{Binding DataContext.ReselectPartsCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>
                                             <Button Content="{l:T 重构}" Style="{StaticResource AppQuietButton}" Margin="0,0,6,0"
                                                     ToolTip="{Binding RebuildHint}" ToolTipService.ShowOnDisabled="True" IsEnabled="{Binding CanRebuild}"
                                                     Command="{Binding DataContext.RebuildCharacterCommand, RelativeSource={RelativeSource AncestorType=local:IasPageView}}" CommandParameter="{Binding}"/>

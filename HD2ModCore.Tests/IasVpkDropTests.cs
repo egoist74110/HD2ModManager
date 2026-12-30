@@ -36,6 +36,103 @@ public sealed class IasVpkDropTests : IDisposable
     }
 
     [Fact]
+    public async Task PartMenuAsksAgainOnlyWhenTheSelectionDoesNotFit()
+    {
+        var request = new IasPartMenuRequest([new("Hips", "腰胯", 10, [0, 1], [], [new(1, "挂件", false, [1])])], 10, 1024);
+        var over = new IasPackagingResult(null, null, null, null, [], ["放不下"])
+        {
+            PreviewCapacity = System.Text.Json.JsonSerializer.SerializeToElement(new { domains = new[] { new { status = "exceeded" } } })
+        };
+        var selection = new IasModuleService.PreviewSelection();
+        var prompts = new List<IasPartMenuPrompt>();
+        var result = await IasModuleService.PackageWithPartMenuAsync("测试", (prompt, _) =>
+        {
+            prompts.Add(prompt);
+            return Task.FromResult<IReadOnlyList<IasPartPreset>>(prompts.Count == 1
+                ? [new("Hips", "一", [1]), new("Hips", "二", [1])] : [new("Hips", "一", [1])]);
+        }, selection, async (menu, _) =>
+        {
+            var picks = await menu(request, default);
+            return picks!.Count > 1 ? over : new("main", "companion", null, null, [], []);
+        }, default);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, prompts.Count);
+        Assert.Null(prompts[0].Problem);
+        Assert.Equal("放不下", prompts[1].Problem);
+        Assert.Equal(2, prompts[1].Previous!.Count);
+        Assert.Single(selection.Parts!);
+    }
+
+    [Fact]
+    public void PartMenuPreviewFollowsTheSetShownForEachPart()
+    {
+        var menu = new IasPartMenuViewModel(new("测试", new([new("Hips", "腰胯", 1, [0, 1], [], [new(5, "挂件", false, [1])])], 1, 1024), null, null));
+        var redraws = 0;
+        menu.PreviewChanged += (_, _) => redraws++;
+        Assert.True(menu.Shows(("Hips", 0)));
+        Assert.False(menu.Shows(("Hips", 1)));
+
+        menu.AddCommand.Execute(null);
+        menu.ToggleCommand.Execute(menu.Current.Presets[0].Chips[0]);
+        Assert.True(menu.Shows(("Hips", 1)));
+        Assert.True(menu.Current.Presets[0].IsShown);
+        Assert.True(redraws >= 2);
+
+        menu.ShowCommand.Execute(null);
+        Assert.False(menu.Shows(("Hips", 1)));
+        menu.ShowCommand.Execute(menu.Current.Presets[0]);
+        menu.DeleteCommand.Execute(menu.Current.Presets[0]);
+        Assert.True(menu.Current.ShowsDefault);
+    }
+
+    [Fact]
+    public async Task PartMenuWithTwoOutfitsKeepsBothInEachPartAndRestoresThem()
+    {
+        var hips = new HD2SourceMigration.IasPackaging.IasPart("Hips", "腰胯", 1, [0, 1, 2], [2], [new(5, "挂件", true, [1])])
+            { OutfitHidden = new Dictionary<int, int[]> { [7] = [0] } };
+        var head = new HD2SourceMigration.IasPackaging.IasPart("Head", "头部", 0, [3], [], []);
+        var request = new HD2SourceMigration.IasPackaging.IasPartMenuRequest([hips, head], 2, 1024)
+            { Outfits = [new(null, "红"), new(7, "蓝")] };
+        var menu = new IasPartMenuViewModel(new("测试", request, null, null));
+        Assert.True(menu.Mixed);
+        // 头部两套一样，只留默认那套。
+        Assert.Single(menu.Parts[1].Groups, group => group.IsVisible);
+        var blue = menu.Current.Groups[1];
+        menu.AddCommand.Execute(blue);
+        menu.ToggleCommand.Execute(blue.Presets[0].Chips[0]);
+        Assert.Equal(["红·默认", "蓝·默认", "蓝·不穿戴"], menu.MenuRows.Select(row => row.Label));
+        Assert.Equal(2 + 2 + 1, menu.Used);
+        Assert.True(menu.Shows(("Hips", 2)));
+        Assert.False(menu.Shows(("Hips", 0)));
+
+        menu.MainCommand.Execute(menu.Outfits[1]);
+        menu.ConfirmCommand.Execute(null);
+        var saved = await menu.Result;
+        Assert.Contains(saved, preset => preset is { Region: "Hips", Default: true, Outfit: 7 });
+        var again = new IasPartMenuViewModel(new("测试", request, saved, null));
+        Assert.True(again.Outfits[1].IsMain);
+        Assert.True(again.Outfits.All(outfit => outfit.IsIncluded));
+        Assert.Single(again.Current.Presets);
+
+        again.ToggleOutfitCommand.Execute(again.Outfits[0]);
+        again.ToggleOutfitCommand.Execute(again.Outfits[1]);
+        Assert.Equal([false, true], again.Outfits.Select(outfit => outfit.IsIncluded));
+    }
+
+    [Fact]
+    public async Task SavedPartMenuIsReusedWithoutAsking()
+    {
+        var selection = new IasModuleService.PreviewSelection { Parts = [new("Hips", null, [1])], KeepParts = true };
+        await IasModuleService.PackageWithPartMenuAsync("测试", (_, _) => throw new InvalidOperationException("不该弹窗"),
+            selection, async (menu, _) =>
+            {
+                Assert.Same(selection.Parts, await menu(new([], 0, 1024), default));
+                return new("main", "companion", null, null, [], []);
+            }, default);
+    }
+
+    [Fact]
     public async Task BoneCapacityRetryDoesNotRequireGeometryCounts()
     {
         var over = new IasPackagingResult(null, null, null, null, [], ["骨架容量不足"])

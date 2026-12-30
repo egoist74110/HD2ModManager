@@ -1,3 +1,4 @@
+using HD2SourceMigration.IasPackaging;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -29,7 +30,7 @@ internal static class IasScenario
     private static readonly string[] WindowNames = ["editor", "gear", "fit", "physics", "skins", "settings", "nosettings", "picker", "files", "python", "loader", "confirm"];
 
     public static IEnumerable<string> Names =>
-        new[] { "ias-new", "ias-page", "ias-features", "ias-armor", "ias-update", "ias-old", "ias-options", "ias-capacity" }
+        new[] { "ias-new", "ias-page", "ias-features", "ias-armor", "ias-update", "ias-old", "ias-options", "ias-capacity", "ias-parts" }
             .Concat(WindowNames.SelectMany(name => new[] { Windows + name, Windows + name + "-min" }));
 
     public static Scenario Build(string name)
@@ -39,7 +40,9 @@ internal static class IasScenario
         // Windows can't be taller than the screen, so the long page is laid out at half size. Render it with --scale 2.
         var view = new IasPageView { Margin = new Thickness(16), LayoutTransform = new ScaleTransform(.5, .5) };
         IasPageViewModel? page = null;
-        if (name is "ias-options" or "ias-capacity")
+        if (name == "ias-parts")
+            view.DataContext = new { HasOptionPrompt = false, HasPartMenu = true, PartMenu = PartMenu() };
+        else if (name is "ias-options" or "ias-capacity")
             view.DataContext = new { HasOptionPrompt = true, OptionPrompt = Prompt(name == "ias-capacity") };
         else
             view.DataContext = page = Page(name);
@@ -88,6 +91,22 @@ internal static class IasScenario
         object body = url.EndsWith("/latest", StringComparison.Ordinal) ? Release("2.2.2")
             : new[] { Release("2.2.2"), Release("2.1.0"), Release("2.0.0") };
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body)) });
+    }
+
+    private static IasPartMenuViewModel PartMenu()
+    {
+        IasPart Part(string region, string label, int copies, params string[] names) => new(region, label, copies,
+            Enumerable.Range(0, names.Length + 6).ToArray(), [],
+            names.Select((name, i) => new IasPartItem(i, name, i == names.Length - 1 && region != "Hips", [i])).ToArray());
+        var menu = new IasPartMenuViewModel(new("达妮娅", new([
+            Part("Head", "头部", 0, "垂耳头饰", "骨头发夹"),
+            Part("Chest", "上身", 10, "繩子1+", "乳貼+", "项链"),
+            Part("Hips", "腰胯", 10, "繩子1+", "繩子4+", "肛鉤+", "胖次1+", "胖次2+", "振動器1+", "長襪+"),
+            Part("LeftArm", "左臂", 10), Part("RightArm", "右臂", 10),
+            Part("LeftLeg", "左腿", 6, "腿環+", "蝴蝶结袜套"), Part("RightLeg", "右腿", 6, "腿環+", "蝴蝶结袜套")
+        ], 360, 1024), [new("Hips", null, [2]), new("Hips", "绳缚", [0, 1])], null));
+        menu.SelectCommand.Execute(menu.Parts.Single(part => part.Label == "腰胯"));
+        return menu;
     }
 
     private static IasOptionPromptViewModel Prompt(bool capacity) => capacity

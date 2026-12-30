@@ -38,6 +38,8 @@ public sealed record IasPackagingOptions(string OutputDirectory, string GameData
 	public IReadOnlyList<string> MaterialVpkPaths { get; init; } = [];
 	/// <summary>保留的 F4 差分编号，null 全选，空集合只输出默认外观。</summary>
 	public IReadOnlySet<int>? IncludedVisibilityChoices { get; init; }
+	/// <summary>自带开关的角色模型按部位配菜单；null 时按部位合并成开关。</summary>
+	public IasPartMenuChooser? PartMenu { get; init; }
 	// Diagnostic control only. Keep attachment assembly and the first look identical.
 	internal int? PatchLooksPerSlot { get; init; }
 	public string? ModelStem { get; init; }

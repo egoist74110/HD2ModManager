@@ -11,6 +11,8 @@ public sealed record IasSourceRecipe(string[] Inputs, string? ModelStem)
 	public Dictionary<string, string> Accessories { get; init; } = [];
 	public int[]? Included { get; init; }
 	public string? Regions { get; init; }
+	/// <summary>部位菜单的预设，null 表示没配过。</summary>
+	public string? Parts { get; init; }
 }
 
 public sealed partial class IasDeploymentService

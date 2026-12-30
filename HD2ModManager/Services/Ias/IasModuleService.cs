@@ -828,9 +828,10 @@ public sealed partial class IasModuleService(
                     // What the user picked by hand has to survive a rebuild of the same model.
                     var saved = service.ReadSourceRecipe(source);
                     var regions = format == "PMX" && saved?.ModelStem == plan.ModelStem ? Regions(saved) : [];
+                    if (saved?.ModelStem == plan.ModelStem) selection.Parts = PartPresets(saved?.Parts);
                     var package = await PackageAsync(service, storage, stage, directory, plan.Path, plan.Kind, progress, ct,
                         name, sdk, current, plan.MaterialVpks, false, false, plan.ModelStem, plan.PmxAccessories, selection, regions).ConfigureAwait(false);
-                    if (format == "PMX") recipe = Recipe(plan, selection.Included, regions);
+                    if (format == "PMX") recipe = Recipe(plan, selection.Included, regions) with { Parts = SavedParts(selection.Parts) };
                     if (!package.IsSuccess) throw new InvalidDataException(string.Join(L.T("；"), package.Errors));
                     foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
                     warnings.AddRange(package.Warnings);
@@ -1466,7 +1467,8 @@ public sealed partial class IasModuleService(
                 registered = role.ModId;
                 return role;
             }, ct, DescribeOrigin(input, kind)).ConfigureAwait(false);
-            if (recipe is not null) service.WriteSourceRecipe(registered, recipe(selection?.Included));
+            if (recipe is not null)
+                service.WriteSourceRecipe(registered, recipe(selection?.Included) with { Parts = SavedParts(selection?.Parts) });
             return warning is null ? converted.Warnings : [.. converted.Warnings, warning];
         }
         catch (Exception error)
@@ -2228,9 +2230,13 @@ public sealed partial class IasModuleService(
         };
         var conversionProgress = new ConversionProgress(progress);
         if (vpk)
-            return await PackageWithPreviewRetryAsync(options.Name, OptionChooser, included =>
-                packaging.ConvertSourceAsync(input, SourceOptions(options, kind, input, included), conversionProgress, ct), ct, selection)
-                .ConfigureAwait(false);
+        {
+            var picks = selection ?? new PreviewSelection();
+            return await PackageWithPartMenuAsync(options.Name, PartChooser, picks, (menu, handled) =>
+                PackageWithPreviewRetryAsync(options.Name, OptionChooser, included =>
+                    packaging.ConvertSourceAsync(input, SourceOptions(options, kind, input, included) with { PartMenu = menu },
+                        conversionProgress, ct), ct, picks, handled), ct).ConfigureAwait(false);
+        }
         if (!rootPatchesOnly && IasPatchManifest.Read(input, ct) is { } manifest)
         {
             Task<IasPackagingResult> PackageOptions() => packaging.ConvertPatchModAsync(input, options, conversionProgress, ct);
@@ -2265,10 +2271,16 @@ public sealed partial class IasModuleService(
     internal sealed class PreviewSelection
     {
         public IReadOnlySet<int>? Included { get; set; }
+        public IReadOnlyList<IasPartPreset>? Parts { get; set; }
+        /// <summary>只沿用已记下的部位菜单，不弹窗（物理调整窗口盖住了页面）。</summary>
+        public bool KeepParts { get; init; }
+        /// <summary>弹窗里预填的上次预设。</summary>
+        public IReadOnlyList<IasPartPreset>? Previous { get; init; }
     }
 
     internal static async Task<IasPackagingResult> PackageWithPreviewRetryAsync(string name, IasOptionChooser? choose,
-        Func<IReadOnlySet<int>?, Task<IasPackagingResult>> package, CancellationToken ct, PreviewSelection? selection = null)
+        Func<IReadOnlySet<int>?, Task<IasPackagingResult>> package, CancellationToken ct, PreviewSelection? selection = null,
+        Func<bool>? handledElsewhere = null)
     {
         const string baseline = "base";
         var included = selection?.Included;
@@ -2278,7 +2290,7 @@ public sealed partial class IasModuleService(
             ct.ThrowIfCancellationRequested();
             var result = await package(included).ConfigureAwait(false);
             if (result.IsSuccess || choose is null || result.AdjustableVisibilityChoices is not { Count: > 0 } choices ||
-                included is { Count: 0 }) return result;
+                included is { Count: 0 } || handledElsewhere?.Invoke() == true) return result;
 
             var keys = choices.Keys.ToDictionary(id => id.ToString(CultureInfo.InvariantCulture));
             var previous = keys.Where(pair => included is null || included.Contains(pair.Value)).Select(pair => pair.Key).ToArray();

@@ -5,7 +5,7 @@ using HD2SourceModel;
 namespace HD2SourceMigration.IasPackaging;
 
 internal sealed record IasMaterialChoice(int Id, string Name, IReadOnlySet<int> Hidden, bool Exclusive,
-	string? State = null, int? Priority = null, string? BaseStyle = null);
+	string? State = null, int? Priority = null, string? BaseStyle = null, bool Preset = false);
 
 internal sealed class IasMaterialVisibility(IReadOnlyList<SourceVisibilityOption> options)
 {
@@ -28,19 +28,82 @@ internal sealed class IasMaterialVisibility(IReadOnlyList<SourceVisibilityOption
 			{
 				var state = members.All(i => options[i].DefaultEnabled) ? "关"
 					: members.All(i => !options[i].DefaultEnabled) ? "开" : "切换";
-				var label = region switch
-				{
-					BodyRegion.LeftArm => "左臂", BodyRegion.RightArm => "右臂",
-					BodyRegion.LeftLeg => "左腿", BodyRegion.RightLeg => "右腿",
-					BodyRegion.Chest => "上身", BodyRegion.Hips => "腰胯",
-					BodyRegion.Head => "头部", _ => region.ToString()
-				};
+				var label = Label(region);
 				var id = options.Count + (int)region + batch.Key * Enum.GetValues<BodyRegion>().Length;
 				if (batch.Key != 0) label = members.Count == 1 ? options[members.Single()].Name : $"{label}饰品";
 				yield return new(id, $"{label}（{state}）", hidden, false, state);
 			}
 		}
 		foreach (var outfit in Choices(exclusiveOnly: true)) yield return outfit;
+	}
+
+	internal static string Label(BodyRegion region) => region switch
+	{
+		BodyRegion.LeftArm => "左臂", BodyRegion.RightArm => "右臂",
+		BodyRegion.LeftLeg => "左腿", BodyRegion.RightLeg => "右腿",
+		BodyRegion.Chest => "上身", BodyRegion.TorsoArmor => "胸甲", BodyRegion.Hips => "腰胯",
+		BodyRegion.Head => "头部", _ => region.ToString()
+	};
+
+	internal IasPartItem[] PartItems(IReadOnlySet<int> materials) => Enumerable.Range(0, options.Count)
+		.Where(i => options[i].ExclusiveGroup is null && options[i].Materials.Any(materials.Contains))
+		.Select(i => new IasPartItem(i, options[i].Name, options[i].DefaultEnabled,
+			options[i].Materials.Where(materials.Contains).Distinct().ToArray()))
+		.ToArray();
+
+	/// <summary>跨部位的整套外观。挑过外观后它们并进各部位菜单，不再单独做整套切换。</summary>
+	public IReadOnlySet<int> WholeLooks { get; set; } = new HashSet<int>();
+
+	internal string BaseLookName(int look) => options.FirstOrDefault(option =>
+		option.ExclusiveGroup == options[look].ExclusiveGroup && option.DefaultEnabled)?.Name ?? "默认";
+
+	internal IReadOnlySet<int> LookHidden(int? outfit) => Hidden(outfit ?? -1, new HashSet<int>());
+
+	private IReadOnlySet<int> PresetHidden(IasPartItem[] items, IasPartPreset preset) => Hidden(preset.Outfit ?? -1,
+		items.Where(item => preset.Items.Contains(item.Id) != item.DefaultOn).Select(item => item.Id).ToHashSet());
+
+	/// <summary>这个部位进游戏时的默认外观。</summary>
+	internal IReadOnlySet<int> DefaultHiddenFor(BodyRegion region, IReadOnlySet<int> materials,
+		IReadOnlyList<IasPartPreset>? presets) =>
+		presets?.FirstOrDefault(preset => preset.Default && preset.Region == region.ToString()) is { } chosen
+			? PresetHidden(PartItems(materials), chosen) : DefaultHidden;
+
+	private string LookName(int? outfit) => outfit is { } id ? options[id].Name
+		: WholeLooks.Count > 0 ? BaseLookName(WholeLooks.Min()) : "默认";
+
+	private static bool Mixed(IReadOnlyList<IasPartPreset> presets) => presets.Select(preset => preset.Outfit).Distinct().Count() > 1;
+
+	/// <summary>默认项的菜单名；只做一套外观时沿用“默认”。</summary>
+	internal string? DefaultLabel(BodyRegion region, IReadOnlyList<IasPartPreset>? presets) =>
+		presets is not null && Mixed(presets)
+			&& presets.FirstOrDefault(preset => preset.Default && preset.Region == region.ToString()) is { } chosen
+			? $"{LookName(chosen.Outfit)}·默认" : null;
+
+	/// <summary>用户配的部位菜单；只影响单个部位的互斥选项照旧保留。</summary>
+	internal IEnumerable<IasMaterialChoice> PresetChoices(BodyRegion region, IReadOnlySet<int> materials,
+		IReadOnlyList<IasPartPreset> presets)
+	{
+		var items = PartItems(materials);
+		var fallback = DefaultHiddenFor(region, materials, presets);
+		// 旧记录和“跳过”没有默认项，整套外观照旧单独切换。
+		bool looksChosen = presets.Any(preset => preset.Default);
+		bool mixed = Mixed(presets);
+		int index = 0;
+		foreach (var preset in presets.Where(preset => !preset.Default && preset.Region == region.ToString()))
+		{
+			var hidden = PresetHidden(items, preset);
+			if (materials.All(material => hidden.Contains(material) == fallback.Contains(material))) continue;
+			var worn = items.Where(item => preset.Items.Contains(item.Id)).ToArray();
+			var name = !string.IsNullOrWhiteSpace(preset.Name) ? preset.Name.Trim()
+				: mixed && items.All(item => preset.Items.Contains(item.Id) == item.DefaultOn) ? "默认"
+				: worn.Length == 0 ? "不穿戴" : string.Join("＋", worn.Select(item => item.Name));
+			if (mixed) name = $"{LookName(preset.Outfit)}·{name}";
+			// 编号排在按部位合并的三批开关之后。
+			var id = options.Count + (int)region + (3 + index++) * Enum.GetValues<BodyRegion>().Length;
+			yield return new(id, name, hidden, false, Preset: true);
+		}
+		foreach (var outfit in Choices(exclusiveOnly: true))
+			if (!looksChosen || !WholeLooks.Contains(outfit.Id)) yield return outfit;
 	}
 
 	internal static IEnumerable<SourceVisibilityOption> FromSwitches(

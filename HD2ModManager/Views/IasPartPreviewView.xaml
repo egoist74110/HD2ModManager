@@ -1,0 +1,57 @@
+<UserControl x:Class="HD2ModManager.Views.IasPartPreviewView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:l="clr-namespace:HD2ModManager.Localization">
+    <StackPanel>
+        <WrapPanel Margin="0,0,0,2" Visibility="{Binding Mixed, Converter={StaticResource BoolToVis}}">
+            <TextBlock Text="{l:T 整套看}" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" Margin="0,0,8,6"/>
+            <ItemsControl ItemsSource="{Binding IncludedOutfits}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Content="{Binding Name}" Style="{StaticResource AppSecondaryButton}" Margin="0,0,6,6" CommandParameter="{Binding}"
+                                Command="{Binding DataContext.WholeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </WrapPanel>
+        <Border Background="#172434" CornerRadius="8" Height="400">
+            <Grid x:Name="Stage" Background="Transparent" SizeChanged="OnStageSize" MouseDown="BeginDrag"
+                  MouseMove="Drag" MouseUp="EndDrag" LostMouseCapture="CancelDrag" MouseWheel="ZoomView">
+                <Viewport3D x:Name="View" ClipToBounds="True" IsHitTestVisible="False"/>
+            </Grid>
+        </Border>
+        <TextBlock Text="{l:T '左键旋转 · 右键或中键平移 · 滚轮缩放'}" Style="{StaticResource AppSupportingText}" Margin="0,6,0,0"/>
+        <WrapPanel Margin="0,8,0,0">
+            <Button Content="{l:T 正面}" Tag="0" Click="Face" Style="{StaticResource AppSecondaryButton}" Margin="0,0,6,6"/>
+            <Button Content="{l:T 侧面}" Tag="1" Click="Face" Style="{StaticResource AppSecondaryButton}" Margin="0,0,6,6"/>
+            <Button Content="{l:T 背面}" Tag="2" Click="Face" Style="{StaticResource AppSecondaryButton}" Margin="0,0,12,6"/>
+            <CheckBox x:Name="ShowTextures" Content="{l:T 底色贴图}" VerticalAlignment="Center" Margin="0,0,0,6" Click="ToggleTextures"/>
+        </WrapPanel>
+        <TextBlock Text="{Binding ViewingText}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
+        <Border BorderBrush="{StaticResource StrokeSubtle}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,8,0,0">
+            <StackPanel>
+                <TextBlock Text="{Binding MenuTitle}" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                <ItemsControl ItemsSource="{Binding MenuRows}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border CornerRadius="4" Padding="6,2" Cursor="Hand" MouseLeftButtonDown="ShowRow">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsShown}" Value="True">
+                                                <Setter Property="Background" Value="{StaticResource SurfaceSelected}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding Label}" Style="{StaticResource AppSupportingText}" TextWrapping="Wrap"/>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

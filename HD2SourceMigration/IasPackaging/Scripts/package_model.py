@@ -407,7 +407,7 @@ def authored_objects(domain_meta, domain_kind):
                 elif row.get("accessoryEnabled"):
                     order, identity, label = len(choices) + 1, "accessory", f"{accessory}（开）"
                 else:
-                    order, identity, label = 0, "default", "默认"
+                    order, identity, label = 0, "default", _difference_name(row.get("defaultName"), "默认")
                 if row.get("patchGroup"):
                     side = {"LeftArm": "左臂", "RightArm": "右臂", "LeftLeg": "左腿", "RightLeg": "右腿"}.get(slot)
                     title = f'{side} · {row["patchGroup"]}' if side else row["patchGroup"]
@@ -420,11 +420,14 @@ def authored_objects(domain_meta, domain_kind):
                         label = next(iter(bases))
                     label = group_name((slot, identity), label, patch_labels.setdefault(slot, set()))
                 elif (len(choices) == 1 and not first["exclusive"] and not first.get("bodygroupPriority")
+                        and not first.get("preset")
                         and slot not in accessory_slots):
                     state = first.get("state") or "切换"
                     label = state if choice else {"开": "关", "关": "开", "切换": "默认"}[state]
                 elif order:
-                    label = group_name((slot, identity), label)
+                    # A part menu name only has to be unique inside its own list.
+                    label = group_name((slot, identity), label,
+                                       patch_labels.setdefault(slot, set()) if first.get("preset") else used_labels)
                 properties.update(HD2BT_VariantKind="FREE_PART", HD2BT_DifferenceGroup=name,
                                   HD2BT_DifferenceName=label, HD2BT_DifferenceId=f"{slot}_{identity}",
                                   HD2BT_DifferenceOrder=order)

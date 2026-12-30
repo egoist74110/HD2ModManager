@@ -31,6 +31,78 @@ public sealed class IasMaterialVisibilityTests
 	}
 
 	[Fact]
+	public void PartPresetsWearExactlyTheChosenItemsAndKeepOutfitOptions()
+	{
+		var plan = new IasMaterialVisibility([
+			new("发带", [0], null, true), new("耳饰", [1], null, false), new("别处", [9], null, false),
+			new("白帽", [3], "帽子", true), new("黑帽", [4], "帽子", false)
+		]);
+		var materials = new HashSet<int> { 0, 1, 3, 4, 5 };
+		Assert.Equal(["发带", "耳饰"], plan.PartItems(materials).Select(item => item.Name));
+
+		var choices = plan.PresetChoices(BodyRegion.Head, materials,
+		[
+			new("Head", null, [1]), new("Head", "全戴上", [0, 1]), new("Head", null, []),
+			new("Head", "和默认一样", [0]), new("Hips", "别的部位", [1])
+		]).ToArray();
+
+		Assert.Equal(["耳饰", "全戴上", "不穿戴", "黑帽"], choices.Select(choice => choice.Name));
+		Assert.True(choices[0].Hidden.SetEquals([0, 4, 9]));
+		Assert.True(choices[1].Hidden.SetEquals([4, 9]));
+		Assert.True(choices[2].Hidden.SetEquals([0, 1, 4, 9]));
+		Assert.Equal(3, choices.Count(choice => choice.Preset));
+		Assert.Equal(choices.Length, choices.Select(choice => choice.Id).Distinct().Count());
+	}
+
+	[Fact]
+	public void ChosenOutfitsBecomeOptionsInsideEachPartMenu()
+	{
+		var visibility = new IasMaterialVisibility([
+			new("红", [0], "outfit", true), new("蓝", [2], "outfit", false), new("挂件", [1], null, true),
+		]) { WholeLooks = new HashSet<int> { 1 } };
+		var materials = new HashSet<int> { 0, 1, 2 };
+		IasPartPreset[] presets =
+		[
+			new("Hips", null, [2], 1, Default: true),
+			new("Hips", null, [2], null),
+			new("Hips", null, [], 1),
+		];
+		var fallback = visibility.DefaultHiddenFor(BodyRegion.Hips, materials, presets);
+		Assert.Equal([0], fallback.Order());
+		Assert.Equal("蓝·默认", visibility.DefaultLabel(BodyRegion.Hips, presets));
+		var choices = visibility.PresetChoices(BodyRegion.Hips, materials, presets).ToArray();
+		Assert.Equal(["红·默认", "蓝·不穿戴"], choices.Select(choice => choice.Name));
+		Assert.All(choices, choice => Assert.False(choice.Exclusive));
+
+		// 旧记录没有默认项，整套外观照旧单独切换。
+		var legacy = visibility.PresetChoices(BodyRegion.Hips, materials, [new("Hips", null, [])]).ToArray();
+		Assert.Equal(["不穿戴", "蓝"], legacy.Select(choice => choice.Name));
+		Assert.True(legacy[1].Exclusive);
+	}
+
+	[Fact]
+	public void PartPreviewKeepsOnePiecePerPartAndSourceMaterial()
+	{
+		var vertex = new RetargetedVertex(new(1, 2, 3), new(0, 0, 1), .25f, .5f, []);
+		var mesh = new RetargetedMesh([vertex, vertex with { Position = new(4, 5, 6) }, vertex],
+			[new(3, [(0, 1, 2)]), new(8, [(2, 1, 0)]), new(3, [(1, 2, 0)])]);
+		var preview = IasPartPreview.Build([("Hips", mesh)], new Dictionary<int, ulong> { [3] = 30 });
+		Assert.Equal([("Hips", 3), ("Hips", 8)], preview.Pieces);
+		Assert.Equal(6, preview.Model.Meshes[0].Indices.Length);
+		Assert.Equal(30ul, preview.Model.Meshes[0].MaterialId);
+		Assert.Equal((.25f, .5f), preview.Model.Meshes[0].TextureCoordinates[0]);
+		Assert.Equal(6, preview.Model.Max.Z);
+	}
+
+	[Fact]
+	public void PartRecordsCountVisibleMaterialsOnEveryMeshCopy()
+	{
+		var part = new IasPart("Hips", "腰胯", 10, [0, 1, 2], [2], [new(7, "挂件", false, [1])]);
+		Assert.Equal(10, part.Records(part.DefaultWorn));
+		Assert.Equal(20, part.Records([7]));
+	}
+
+	[Fact]
 	public void InferredHiddenAndVisibleAccessoriesDoNotInvertEachOther()
 	{
 		var plan = new IasMaterialVisibility([

@@ -71,70 +71,108 @@ public sealed partial class IasModuleService
                 throw new InvalidOperationException(L.T("预览来源发生变化，请重新打开角色。"));
             var origin = service.ReadRoleOrigin(current.Source);
             if (!IasDeploymentService.TunesPhysics(origin)) throw new InvalidOperationException(L.T("这个角色的来源格式不支持选区生成。"));
-            var directory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
-            var saved = service.ReadSourceRecipe(current.Source);
-            var files = inputs ?? saved?.Inputs ?? throw new InvalidOperationException(L.T("请选择这个角色的原始模型。"));
-            var stage = ConversionStage(storage);
-            try
-            {
-                var warnings = new List<string>();
-                using var workspace = new IasDropWorkspace();
-                var (items, origins) = await ReadDropInputsAsync(workspace, files, progress, ct).ConfigureAwait(false);
-                var (plans, hint) = PlanDropConversions(items, origins, null, warnings, progress, ct);
-                var plan = plans.FirstOrDefault(p => UsesVpkTargets(p.Kind) && DescribeOrigin(p.Path, p.Kind) == origin)
-                    ?? throw new InvalidDataException(hint ?? L.T("请选择这个角色的原始模型。"));
-                var models = SourceAssetArchive.ListPmxModels(plan.Path);
-                if (models.Count == 0) models = SourceAssetArchive.ListAvatarModels(plan.Path);
-                if (saved is not null && (saved.ModelStem is null ? models.Count <= 1 : models.Contains(saved.ModelStem)))
-                    plan = plan with
-                    {
-                        ModelStem = saved.ModelStem,
-                        PmxAccessories = saved.Accessories.Where(a => models.Contains(a.Key))
-                            .Select(a => new IasPmxAccessory(a.Key, Enum.Parse<IasAccessoryMount>(a.Value))).ToArray()
-                    };
-                else
-                    plan = await SelectSourceModelAsync(plan, OptionChooser, ct, true).ConfigureAwait(false)
-                        ?? throw new OperationCanceledException(ct);
-                var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
-                var sdk = await IasAqSdk.GetAsync(storage, stage, ct, http).ConfigureAwait(false);
-                var targets = await CurrentTargetsAsync(service, snapshot, current.Source, sdk, ct).ConfigureAwait(false);
-                var selection = new PreviewSelection { Included = saved?.Included?.ToHashSet() };
-                var package = await PackageAsync(service, storage, stage, directory, plan.Path, plan.Kind, progress, ct,
-                    snapshot.Nodes[new(current.Source)].Metadata.Name, sdk, targets, plan.MaterialVpks, false, false, plan.ModelStem,
-                    plan.PmxAccessories, selection, regions).ConfigureAwait(false);
-                if (!package.IsSuccess) throw new InvalidDataException(string.Join(L.T("；"), package.Errors));
-                foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
-                progress.Report(new(L.T("正在用官方转换器生成候选…"), null, null, true));
-                var (rebuilt, warning) = await service.ConvertRebuiltAsync(current.Source,
-                    new(package.MainModZip!, package.CompanionZip!, origin!), directory, stage, ct).ConfigureAwait(false);
-                warnings.AddRange(package.Warnings);
-                if (warning is not null) warnings.Add(warning);
-
-                progress.Report(new(L.T("回读成品"), null, null, true));
-                var folder = rebuilt.Product!;
-                if (!Directory.Exists(folder))
-                {
-                    folder = Path.Combine(stage, "read");
-                    IasFileTree.Extract(rebuilt.Product!, folder, ct);
-                }
-                var patches = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
-                    .Where(IasPackageDetector.IsPatchPayload).ToArray();
-                var parts = await IasStandardConverter.ReadOutfitAsync(patches, ct).ConfigureAwait(false);
-                var outfit = parts.FirstOrDefault(p => p.IsOutfit)
-                    ?? throw new InvalidDataException(L.T("候选没有可以预览的完整角色。"));
-                outfit.ToneGameData = PreviewGameData;
-                candidate = new(stage)
-                {
-                    Package = rebuilt, Base = current, Outfit = outfit, Warnings = warnings,
-                    Recipe = Recipe(plan, selection.Included, regions)
-                };
-                return new(true, L.T("物理已生成。"), warnings) { SkipLibraryReload = true };
-            }
-            finally { if (candidate is null) IasFileTree.Delete(stage); }
+            var (built, warnings) = await BuildCandidateAsync(service, storage, current, regions, inputs, askParts: false, progress, ct)
+                .ConfigureAwait(false);
+            candidate = built;
+            return new(true, L.T("物理已生成。"), warnings) { SkipLibraryReload = true };
         }, readOnly: true).ConfigureAwait(false);
         if (!result.Success) { candidate?.Dispose(); candidate = null; }
         return (result, candidate);
     }
+
+    private async Task<(IasPhysicsCandidate, List<string>)> BuildCandidateAsync(IasDeploymentService service, StoragePaths storage,
+        IasPhysicsRevision current, IReadOnlyList<IasPhysicsRegion> regions, IReadOnlyList<string>? inputs, bool askParts,
+        IProgress<IasPageProgress> progress, CancellationToken ct)
+    {
+        var origin = service.ReadRoleOrigin(current.Source);
+        if (!IasDeploymentService.TunesPhysics(origin)) throw new InvalidOperationException(L.T("这个角色的来源格式不支持选区生成。"));
+        var directory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
+        var saved = service.ReadSourceRecipe(current.Source);
+        var files = inputs ?? saved?.Inputs ?? throw new InvalidOperationException(L.T("请选择这个角色的原始模型。"));
+        var stage = ConversionStage(storage);
+        IasPhysicsCandidate? candidate = null;
+        try
+        {
+            var warnings = new List<string>();
+            using var workspace = new IasDropWorkspace();
+            var (items, origins) = await ReadDropInputsAsync(workspace, files, progress, ct).ConfigureAwait(false);
+            var (plans, hint) = PlanDropConversions(items, origins, null, warnings, progress, ct);
+            var plan = plans.FirstOrDefault(p => UsesVpkTargets(p.Kind) && DescribeOrigin(p.Path, p.Kind) == origin)
+                ?? throw new InvalidDataException(hint ?? L.T("请选择这个角色的原始模型。"));
+            var models = SourceAssetArchive.ListPmxModels(plan.Path);
+            if (models.Count == 0) models = SourceAssetArchive.ListAvatarModels(plan.Path);
+            if (saved is not null && (saved.ModelStem is null ? models.Count <= 1 : models.Contains(saved.ModelStem)))
+                plan = plan with
+                {
+                    ModelStem = saved.ModelStem,
+                    PmxAccessories = saved.Accessories.Where(a => models.Contains(a.Key))
+                        .Select(a => new IasPmxAccessory(a.Key, Enum.Parse<IasAccessoryMount>(a.Value))).ToArray()
+                };
+            else
+                plan = await SelectSourceModelAsync(plan, OptionChooser, ct, true).ConfigureAwait(false)
+                    ?? throw new OperationCanceledException(ct);
+            var snapshot = await service.LoadModsAsync(ct).ConfigureAwait(false);
+            var sdk = await IasAqSdk.GetAsync(storage, stage, ct, http).ConfigureAwait(false);
+            var targets = await CurrentTargetsAsync(service, snapshot, current.Source, sdk, ct).ConfigureAwait(false);
+            var selection = new PreviewSelection
+            {
+                Included = saved?.Included?.ToHashSet(),
+                // 重新选差分时用上次的预设预填窗口。
+                Parts = askParts ? null : PartPresets(saved?.Parts),
+                KeepParts = !askParts,
+                Previous = PartPresets(saved?.Parts)
+            };
+            var package = await PackageAsync(service, storage, stage, directory, plan.Path, plan.Kind, progress, ct,
+                snapshot.Nodes[new(current.Source)].Metadata.Name, sdk, targets, plan.MaterialVpks, false, false, plan.ModelStem,
+                plan.PmxAccessories, selection, regions).ConfigureAwait(false);
+            if (!package.IsSuccess) throw new InvalidDataException(string.Join(L.T("；"), package.Errors));
+            foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
+            progress.Report(new(L.T("正在用官方转换器生成候选…"), null, null, true));
+            var (rebuilt, warning) = await service.ConvertRebuiltAsync(current.Source,
+                new(package.MainModZip!, package.CompanionZip!, origin!), directory, stage, ct).ConfigureAwait(false);
+            warnings.AddRange(package.Warnings);
+            if (warning is not null) warnings.Add(warning);
+
+            progress.Report(new(L.T("回读成品"), null, null, true));
+            var folder = rebuilt.Product!;
+            if (!Directory.Exists(folder))
+            {
+                folder = Path.Combine(stage, "read");
+                IasFileTree.Extract(rebuilt.Product!, folder, ct);
+            }
+            var patches = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+                .Where(IasPackageDetector.IsPatchPayload).ToArray();
+            var parts = await IasStandardConverter.ReadOutfitAsync(patches, ct).ConfigureAwait(false);
+            var outfit = parts.FirstOrDefault(p => p.IsOutfit)
+                ?? throw new InvalidDataException(L.T("候选没有可以预览的完整角色。"));
+            outfit.ToneGameData = PreviewGameData;
+            candidate = new(stage)
+            {
+                Package = rebuilt, Base = current, Outfit = outfit, Warnings = warnings,
+                Recipe = Recipe(plan, selection.Included, regions) with { Parts = SavedParts(selection.Parts) }
+            };
+            return (candidate, warnings);
+        }
+        finally { if (candidate is null) IasFileTree.Delete(stage); }
+    }
+
+    public Task<IasOperationResult> ReselectPartsAsync(string characterId, IProgress<IasPageProgress> progress, CancellationToken ct) =>
+        ExecuteAsync(L.T("重新选差分"), progress, ct, async (service, storage) =>
+        {
+            if (!TryOfficialId(characterId, out var source)) throw new InvalidOperationException(L.T("请先选择有来源的 IAS 2.0 角色。"));
+            var saved = service.ReadSourceRecipe(source);
+            if (saved is null || !saved.Inputs.All(Path.Exists))
+                throw new InvalidOperationException(L.T("找不到这个角色的原始模型，请重新导入原包。"));
+            var current = await service.ReadPhysicsSourceAsync(source, ct).ConfigureAwait(false);
+            var (candidate, warnings) = await BuildCandidateAsync(service, storage, current, Regions(saved), null, askParts: true, progress, ct)
+                .ConfigureAwait(false);
+            using (candidate)
+            {
+                var directory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
+                await service.ApplyRebuiltAsync(candidate.Base, candidate.Package, candidate.Recipe, directory, ct).ConfigureAwait(false);
+            }
+            return new(true, L.T("差分已更新。"), warnings) { FlashRoleId = characterId };
+        });
 
     private static async Task<IasVpkTargets> CurrentTargetsAsync(IasDeploymentService service, HD2ModCore.Domain.LibrarySnapshot snapshot,
         Guid source, string sdk, CancellationToken ct)
