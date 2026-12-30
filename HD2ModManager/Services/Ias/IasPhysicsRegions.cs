@@ -40,8 +40,8 @@ public sealed partial class IasModuleService
     {
         if (!TryOfficialId(id, out var source)) return new IasRegionState([], false, L.T("只支持 IAS 2.0 角色。"));
         var service = Open(getPaths(), requireGame: false);
-        if (service.ReadRoleOrigin(source) != "PMX")
-            return new([], false, L.T("这个角色不是管理器从 PMX 转来的，没有原始模型，不能选区生成。可以用“自动识别并补齐”。"));
+        if (!IasDeploymentService.TunesPhysics(service.ReadRoleOrigin(source)))
+            return new([], false, L.T("这个角色的来源格式不支持选区生成。可以用“自动识别并补齐”。"));
         var recipe = service.ReadSourceRecipe(source);
         return new(Regions(recipe), recipe is null || !recipe.Inputs.All(Path.Exists), null);
     }, ct);
@@ -69,10 +69,11 @@ public sealed partial class IasModuleService
         {
             if (!physicsSources.TryGetValue(part, out var current))
                 throw new InvalidOperationException(L.T("预览来源发生变化，请重新打开角色。"));
-            if (service.ReadRoleOrigin(current.Source) != "PMX") throw new InvalidOperationException(L.T("选区生成只支持从 PMX 转来的角色。"));
+            var origin = service.ReadRoleOrigin(current.Source);
+            if (!IasDeploymentService.TunesPhysics(origin)) throw new InvalidOperationException(L.T("这个角色的来源格式不支持选区生成。"));
             var directory = await RequireOfficialReadyAsync(service, ct).ConfigureAwait(false);
             var saved = service.ReadSourceRecipe(current.Source);
-            var files = inputs ?? saved?.Inputs ?? throw new InvalidOperationException(L.T("请选择原始 PMX 模型。"));
+            var files = inputs ?? saved?.Inputs ?? throw new InvalidOperationException(L.T("请选择这个角色的原始模型。"));
             var stage = ConversionStage(storage);
             try
             {
@@ -80,10 +81,11 @@ public sealed partial class IasModuleService
                 using var workspace = new IasDropWorkspace();
                 var (items, origins) = await ReadDropInputsAsync(workspace, files, progress, ct).ConfigureAwait(false);
                 var (plans, hint) = PlanDropConversions(items, origins, null, warnings, progress, ct);
-                var plan = plans.FirstOrDefault(p => UsesVpkTargets(p.Kind) && DescribeOrigin(p.Path, p.Kind) == "PMX")
-                    ?? throw new InvalidDataException(hint ?? L.T("请选择原始 PMX 模型。"));
+                var plan = plans.FirstOrDefault(p => UsesVpkTargets(p.Kind) && DescribeOrigin(p.Path, p.Kind) == origin)
+                    ?? throw new InvalidDataException(hint ?? L.T("请选择这个角色的原始模型。"));
                 var models = SourceAssetArchive.ListPmxModels(plan.Path);
-                if (saved is not null && (saved.ModelStem is null ? models.Count == 1 : models.Contains(saved.ModelStem)))
+                if (models.Count == 0) models = SourceAssetArchive.ListAvatarModels(plan.Path);
+                if (saved is not null && (saved.ModelStem is null ? models.Count <= 1 : models.Contains(saved.ModelStem)))
                     plan = plan with
                     {
                         ModelStem = saved.ModelStem,
@@ -104,7 +106,7 @@ public sealed partial class IasModuleService
                 foreach (var stamp in plan.Origins) await stamp.VerifyAsync(ct).ConfigureAwait(false);
                 progress.Report(new(L.T("正在用官方转换器生成候选…"), null, null, true));
                 var (rebuilt, warning) = await service.ConvertRebuiltAsync(current.Source,
-                    new(package.MainModZip!, package.CompanionZip!, "PMX"), directory, stage, ct).ConfigureAwait(false);
+                    new(package.MainModZip!, package.CompanionZip!, origin!), directory, stage, ct).ConfigureAwait(false);
                 warnings.AddRange(package.Warnings);
                 if (warning is not null) warnings.Add(warning);
 

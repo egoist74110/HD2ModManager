@@ -82,8 +82,19 @@ internal static class VpkExtractor
 			? SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record)
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
 
-		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive;
 		var jiggleChains = withIasPhysics ? opts.GetValueOrDefault("--jiggle-chains") : null;
+		// Avatar, VRM and GLB sources carry no physics this converter reads. They go through the same
+		// identification and region generation as PMX, starting from an empty physics set.
+		var inferred = withIasPhysics && jiggleChains is null && embedded is AvatarAssetArchive or GlbAssetArchive
+			&& !inputs.Model.JiggleBones.Any();
+		if (inferred)
+			inputs = inputs with { Model = inputs.Model with
+			{
+				Bones = [.. inputs.Model.Bones.Select(bone => bone with
+					{ IsPmxHumanoid = bone.Name?.StartsWith("ValveBiped.", StringComparison.Ordinal) == true })],
+				PmxPhysics = new([], []),
+			} };
+		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive || inferred;
 		if (jiggleChains is not null)
 			inputs = inputs with { Model = IasJiggleChains.Apply(inputs.Model, jiggleChains) };
 		if (opts.GetValueOrDefault("--two-sided-materials") is { } twoSided)
@@ -115,7 +126,7 @@ internal static class VpkExtractor
 				timing.Record($"补齐物理：骨链 {garments.Chains}，下摆 {garments.Columns} 列，身体碰撞 {garments.Colliders}", TimeSpan.Zero);
 		}
 		var sourceInputs = inputs;
-		var skirtGeometry = embedded is PmxAssetArchive
+		var skirtGeometry = embedded is PmxAssetArchive || inferred
 			? PmxSkirtAnalysis.Analyze(sourceInputs.Model, sourceInputs.Geometry)
 			: PmxSkirtAnalysis.Empty;
 		inputs = PreparePmx(inputs);

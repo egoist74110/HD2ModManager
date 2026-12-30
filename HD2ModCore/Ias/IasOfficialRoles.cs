@@ -333,7 +333,7 @@ public sealed partial class IasDeploymentService
 		string? selectedPatchDirectory = null, Func<LibrarySnapshot, CancellationToken, Task>? verifySelection = null,
 		Guid? rebuildProduct = null, IasRebuiltPackage? replacement = null, IasPhysicsWriter? rebuildPhysics = null)
 	{
-		if (replacement is not null && (rebuildProduct is null || replacement.Origin is not ("求生 VPK" or "PMX")
+		if (replacement is not null && (rebuildProduct is null || replacement.Origin != "求生 VPK" && !TunesPhysics(replacement.Origin)
 			|| replacement.Origin != ReadRoleOrigin(source)))
 			throw new InvalidOperationException("重构来源格式不匹配。");
 		var clientVersion = enabled ? ReadClientVersion(officialDirectory) : null;
@@ -453,7 +453,7 @@ public sealed partial class IasDeploymentService
 				var fit = companion != null ? FitConvertedEquipment : null;
 				var from = replacement?.Origin ?? origin ?? ReadRoleOrigin(source);
 				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? RenderingFor(from) : null;
-				var physics = companion != null && from == "PMX" ? CalibratePhysics : null;
+				var physics = companion != null && TunesPhysics(from) ? CalibratePhysics : null;
 				if (replacement?.Product is null && (fit != null || anime != null || physics != null))
 				{
 					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime,physics).ConfigureAwait(false);

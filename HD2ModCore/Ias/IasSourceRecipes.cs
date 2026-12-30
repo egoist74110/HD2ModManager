@@ -21,6 +21,9 @@ public sealed partial class IasDeploymentService
 	private string RecipePath(Guid source) => IasFileTree.Under(_root, $"library/role-sources/{source:N}.json");
 	private string SourceBackupPath(Guid source) => IasFileTree.Under(_root, $"physics-sources/{source:N}");
 
+	/// <summary>Sources whose physics the manager identifies itself, so it can be tuned from the original file.</summary>
+	public static bool TunesPhysics(string? origin) => origin is "PMX" or "VRChat" or "Unity 包" or "VRM" or "FBX" or "GLB";
+
 	public IasSourceRecipe? ReadSourceRecipe(Guid source) => ReadJson<IasSourceRecipe>(RecipePath(source));
 
 	/// <summary>只是方便下次直接用，写不进去不影响转换结果。</summary>
@@ -67,7 +70,7 @@ public sealed partial class IasDeploymentService
 		var (branches, warning) = await ConvertWithChoiceAsync(source, name, officialDirectory, backup, output,
 			package.MainZip, package.CompanionZip, token).ConfigureAwait(false);
 		var prepared = await PrepareConvertedProductAsync(output, work, FitConvertedEquipment, token, RenderingFor(package.Origin),
-			package.Origin == "PMX" ? CalibratePhysics : null).ConfigureAwait(false);
+			TunesPhysics(package.Origin) ? CalibratePhysics : null).ConfigureAwait(false);
 		return (package with { Product = prepared.Input, Branches = branches },
 			warning is null ? prepared.Warning : prepared.Warning is null ? warning : warning + "；" + prepared.Warning);
 	}

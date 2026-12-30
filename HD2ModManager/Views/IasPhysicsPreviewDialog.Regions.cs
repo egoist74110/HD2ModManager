@@ -316,7 +316,7 @@ public partial class IasPhysicsPreviewDialog
         }
         if (regionState.NeedsSource && sourceFiles == null)
         {
-            var picker = new IasFilePicker(this, L.T("选择这个角色的原始 PMX 包"), [".zip"]);
+            var picker = new IasFilePicker(this, L.T("选择这个角色的原始模型包"), [".zip", ".unitypackage", ".fbx", ".vrm", ".glb"]);
             if (picker.ShowDialog() != true) return;
             sourceFiles = picker.FileNames;
         }

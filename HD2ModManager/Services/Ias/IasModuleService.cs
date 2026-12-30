@@ -1212,7 +1212,7 @@ public sealed partial class IasModuleService(
             Task<IReadOnlyList<string>> Convert(IasVpkTargets? targets) =>
                 PackageRegisterAndEnableAsync(service, storage, officialDirectory, conversion.Path, conversion.Kind, name, targets,
                     sdk, conversion.MaterialVpks, false, progress, Verify, token, conversion.ModelStem, conversion.PmxAccessories, selection,
-                    DescribeOrigin(conversion.Path, conversion.Kind) == "PMX" ? included => Recipe(conversion, included, []) : null);
+                    IasDeploymentService.TunesPhysics(DescribeOrigin(conversion.Path, conversion.Kind)) ? included => Recipe(conversion, included, []) : null);
         }, ct, OptionChooser, selectPmxAccessories: true).ConfigureAwait(false);
         if (pairFailed) result = result with { HasAddFailure = true };
         return ApplyHalfDropHint(result, halfDropHint);
