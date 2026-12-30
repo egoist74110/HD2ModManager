@@ -113,6 +113,14 @@ public sealed partial class Retargeter
 			}
 
 			var point = AlignedSourceJoint(index);
+			// 上臂、前臂上的扭转和辅助骨跟着所在的那一段走。按最近关节分，原点靠近肘的
+			// 上臂辅助骨会把整段上臂交给肘，手臂一弯肩头就支出去。
+			if (ancestor >= 0 && _sourceToHd2.TryGetValue(ancestor, out var segment) && OnArmSegment(segment, ancestor, point))
+			{
+				resolved[index] = segment;
+				continue;
+			}
+
 			var best = -1;
 			var bestDistance = double.MaxValue;
 			foreach (var (hd2, joint) in pool)
@@ -156,6 +164,24 @@ public sealed partial class Retargeter
 		}
 
 		return new BoneMapResult(resolved, hops, byDistance);
+
+		bool OnArmSegment(int hd2, int ancestor, Vec3 point)
+		{
+			var next = _nameByIndex[hd2] switch
+			{
+				"l_shoulder" => "l_elbow", "r_shoulder" => "r_elbow", "l_elbow" => "l_hand", "r_elbow" => "r_hand", _ => null,
+			};
+			if (next is null) return false;
+			var end = candidates.FindIndex(c => _nameByIndex[c.Hd2] == next);
+			if (end < 0) return false;
+			var start = AlignedSourceJoint(ancestor);
+			var axis = candidates[end].Joint - start;
+			var length = axis.Length;
+			if (length < 1e-6) return false;
+			var along = Vec3.Dot(point - start, axis) / (length * length);
+			// 偏离轴线的是挂件（飘带、臂章的链子），仍按原来的最近关节处理。
+			return along is >= -0.02 and <= 1.02 && (point - start - axis * along).Length <= length * 0.25;
+		}
 
 		HashSet<int> Subtree(int root)
 		{
