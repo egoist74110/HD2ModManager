@@ -11,6 +11,19 @@ public sealed record IasOrdinaryAppearance(string Model, string? Variants, IRead
 
 internal static partial class PatchExtractor
 {
+	/// <summary>
+	/// 部件能在游戏里单独切换：各选项除模型外只带骨架资源，且内容一致（作者常把它和模型一起打进每个选项）。
+	/// </summary>
+	internal static bool OnlyUnitsDiffer(IReadOnlySet<AssetKey> keys,
+		Func<IReadOnlyList<Dictionary<AssetKey, RawPatchEntry>>> choices)
+	{
+		var others = keys.Where(key => key.TypeId != UnitTypeId).ToArray();
+		if (others.Length == 0) return true;
+		if (others.Any(key => key.TypeId != PatchUnitMeshReader.BoneTypeId)) return false;
+		var read = choices();
+		return others.All(key => read.All(choice => SamePayload(choice[key], read[0][key])));
+	}
+
 	internal static async Task<IasOrdinaryAppearance> PrepareOrdinaryAsync(IasPatchManifest plan, string sdk,
 		string gameData, string stage, string name, Func<IReadOnlyList<IasStaticChoice>, Task<int[]>> choose, CancellationToken ct)
 	{
@@ -43,8 +56,8 @@ internal static partial class PatchExtractor
 			families.Add(family);
 			foreach (var id in allIds) lastWriter[id] = index;
 			if (family.Choices.Length < 2) continue;
-			if (ids.Count > 0 && targets.Any(target => ids.IsSubsetOf(target.OwnedUnits)) &&
-				keys[0].All(k => k.TypeId == UnitTypeId) && keys.All(k => k.SetEquals(keys[0])))
+			if (ids.Count > 0 && targets.Any(target => ids.IsSubsetOf(target.OwnedUnits)) && keys.All(k => k.SetEquals(keys[0]))
+				&& OnlyUnitsDiffer(keys[0], () => family.Choices.Select(choice => ReadModPatchEntries(choice.Files, scanner, ct)).ToArray()))
 				candidates[index] = ids;
 		}
 		for (var index = 0; index < families.Count; index++)
@@ -82,7 +95,7 @@ internal static partial class PatchExtractor
 		{
 			var family = families[index];
 			var basis = ReadModPatchEntries(family.Choices[0].Files, scanner, ct);
-			if (basis.Any(p => !SamePayload(entries[p.Key], p.Value)))
+			if (basis.Any(p => p.Key.TypeId == UnitTypeId && !SamePayload(entries[p.Key], p.Value)))
 				throw new InvalidDataException($"「{family.Name}」默认部件被其他分组覆盖，不能安全添加差分。");
 			var options = new List<object>();
 			for (int i = 1; i < family.Choices.Length; i++)
@@ -90,7 +103,7 @@ internal static partial class PatchExtractor
 				var choice = family.Choices[i];
 				var units = ReadModPatchEntries(choice.Files, scanner, ct);
 				var payloads = new Dictionary<string, string>();
-				foreach (var (key, unit) in units)
+				foreach (var (key, unit) in units.Where(p => p.Key.TypeId == UnitTypeId))
 				{
 					Collect(unit);
 					if (SamePayload(unit, basis[key])) continue;
@@ -104,7 +117,7 @@ internal static partial class PatchExtractor
 				if (payloads.Count != 0) options.Add(new { label = choice.Name, payloads });
 			}
 			if (options.Count > 0) groups.Add(new { label = family.Name, first = family.Choices[0].Name,
-				keys = basis.Keys.Select(k => k.FileId.ToString("x16")).Order().ToArray(), options });
+				keys = basis.Keys.Where(k => k.TypeId == UnitTypeId).Select(k => k.FileId.ToString("x16")).Order().ToArray(), options });
 		}
 		await CheckPatchTexturesAsync(materials, used, new GameDataPackageResolver(gameData), warnings, ct).ConfigureAwait(false);
 		var edits = materials.Where(e => !ReferenceEquals(entries[new(e.TypeId, e.FileId)], e))

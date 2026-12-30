@@ -25,6 +25,23 @@ public sealed class IasPatchManifestTests : IDisposable
 	}
 
 	[Fact]
+	public void IdenticalSkeletonResourcesDoNotPinAPartChoice()
+	{
+		ulong unit = HD2ModAdaptation.PatchReconstruction.UnitMesh.PatchUnitMeshReader.UnitTypeId,
+			bone = HD2ModAdaptation.PatchReconstruction.UnitMesh.PatchUnitMeshReader.BoneTypeId;
+		var keys = new HashSet<HD2ModAdaptation.PatchReconstruction.AssetKey> { new(unit, 1), new(bone, 1) };
+		Dictionary<HD2ModAdaptation.PatchReconstruction.AssetKey, PatchExtractor.RawPatchEntry> Choice(byte mesh, byte skeleton) => new()
+		{
+			[new(unit, 1)] = new(unit, 1, "a", [mesh], [], []),
+			[new(bone, 1)] = new(bone, 1, "a", [skeleton], [], []),
+		};
+		Assert.True(PatchExtractor.OnlyUnitsDiffer(keys, () => [Choice(1, 9), Choice(2, 9)]));
+		Assert.False(PatchExtractor.OnlyUnitsDiffer(keys, () => [Choice(1, 9), Choice(2, 8)]));
+		Assert.False(PatchExtractor.OnlyUnitsDiffer(
+			new HashSet<HD2ModAdaptation.PatchReconstruction.AssetKey> { new(unit, 1), new(2, 1) }, () => []));
+	}
+
+	[Fact]
 	public void UpdatesInOneDirectoryStayTogetherEvenWithBrokenManifest()
 	{
 		var first = Patch("A", 1);
