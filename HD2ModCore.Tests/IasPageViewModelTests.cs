@@ -20,6 +20,15 @@ namespace HD2ModCore.Tests;
 [Collection("WpfApplication")]
 public sealed class IasPageViewModelTests
 {
+    [Theory]
+    [InlineData("{}",true)]
+    [InlineData("{\"IasAnimeRendering\":false}",true)]
+    [InlineData("{\"IasAnimeRenderingEnabled\":null}",true)]
+    [InlineData("{\"IasAnimeRenderingEnabled\":true}",true)]
+    [InlineData("{\"IasAnimeRenderingEnabled\":false}",false)]
+    public void AnimeRenderingIsOnUnlessTurnedOff(string settings, bool expected) =>
+        Assert.Equal(expected,HD2ModManager.Services.SettingsService.ReadIasAnimeRendering(settings));
+
     [Fact]
     public async Task FeaturePanelKeepsAnimeAndEquipmentIndependent()
     {
