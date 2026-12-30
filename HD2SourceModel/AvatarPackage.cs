@@ -15,7 +15,10 @@ internal sealed class AvatarPackage
 	internal static bool IsModel(string path) => Path.GetExtension(path).ToLowerInvariant() is ".fbx" or ".vrm";
 	internal static bool IsContainer(string path) => path.EndsWith(".unitypackage", StringComparison.OrdinalIgnoreCase);
 	private static bool Candidate(string path) => IsModel(path) || IsContainer(path);
+	// Unity assets reference each other by GUID, never by path.
+	private readonly Dictionary<string, string> guids = new(StringComparer.OrdinalIgnoreCase);
 	internal IEnumerable<string> Paths => files.Keys;
+	internal string? PathOfGuid(string guid) => guids.GetValueOrDefault(guid);
 	internal byte[] Read(string path) => files[path].Read();
 
 	internal static bool Contains(string path)
@@ -112,7 +115,7 @@ internal sealed class AvatarPackage
 
 	private static bool IsUnityResource(string path) => IsModel(path) || SourceAssetArchive.IsGlbPath(path) ||
 		Path.GetExtension(path).ToLowerInvariant() is
-			".meta" or ".png" or ".jpg" or ".jpeg" or ".jpe" or ".tga" or ".bmp" or ".gif" or ".tif" or ".tiff" or
+			".meta" or ".mat" or ".png" or ".jpg" or ".jpeg" or ".jpe" or ".tga" or ".bmp" or ".gif" or ".tif" or ".tiff" or
 			".webp" or ".ico" or ".wbmp" or ".dds" or ".avif" or ".heic" or ".heif";
 
 	internal static AvatarPackage ReadUnity(Func<Stream> open)
@@ -145,6 +148,7 @@ internal sealed class AvatarPackage
 			total += entry.Length;
 			var bytesForEntry = ReadBytes(stream, entry.Length);
 			package.Add(key.Kind == "asset.meta" ? path + ".meta" : path, () => bytesForEntry);
+			if (key.Kind == "asset") package.guids[key.Guid] = path.Replace('\\', '/');
 		}
 		return package;
 	}

@@ -131,6 +131,54 @@ public sealed class AvatarAssetArchiveTests
 		finally { File.Delete(path); }
 	}
 
+	[Fact]
+	public void UnityMaterialAssignmentSuppliesTheBaseTextureAndTint()
+	{
+		string model = Guid.NewGuid().ToString("N"), material = Guid.NewGuid().ToString("N"), texture = Guid.NewGuid().ToString("N");
+		using var bitmap = new SkiaSharp.SKBitmap(2, 2);
+		bitmap.Erase(new SkiaSharp.SKColor(200, 100, 40));
+		using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+		var fbx = Encoding.UTF8.GetString(Fbx("Hips", 0))
+			.Replace("PolygonVertexIndex:", "LayerElementMaterial: 0 {\n MappingInformationType: \"AllSame\"\n ReferenceInformationType: \"IndexToDirect\"\n Materials: *1 { a: 0 }\n }\n Layer: 0 {\n LayerElement: {\n Type: \"LayerElementMaterial\"\n TypedIndex: 0\n }\n }\n PolygonVertexIndex:")
+			.Replace("Deformer: 4,","Material: 6, \"Material::Skin_body\", \"\" {\n Version: 102\n }\n Deformer: 4,")
+			.Replace("C: \"OO\",2,0", "C: \"OO\",2,0\n C: \"OO\",6,2");
+		using var buffer = new MemoryStream();
+		using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+		using (var tar = new TarWriter(gzip))
+		{
+			Add(model, "Assets/Model.fbx", Encoding.UTF8.GetBytes(fbx),
+				$"externalObjects:\n  - first:\n      type: UnityEngine:Material\n      assembly: UnityEngine.CoreModule\n      name: Skin_body\n    second: {{fileID: 2100000, guid: {material}, type: 2}}\n");
+			Add(material, "Assets/Skin.mat", Encoding.UTF8.GetBytes(
+				$"    - _MainTex:\n        m_Texture: {{fileID: 2800000, guid: {texture}, type: 3}}\n    - _Color: {{r: 0.5, g: 1, b: 1, a: 1}}\n"), "");
+			Add(texture, "Assets/Unrelated name.png", png.ToArray(), "");
+
+			void Add(string guid, string name, byte[] data, string meta)
+			{
+				foreach (var (kind, bytes) in new[] { ("pathname", Encoding.UTF8.GetBytes(name)), ("asset", data),
+					("asset.meta", Encoding.UTF8.GetBytes(meta)) })
+				{
+					using var stream = new MemoryStream(bytes);
+					tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, $"{guid}/{kind}") { DataStream = stream });
+				}
+			}
+		}
+
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".unitypackage");
+		try
+		{
+			File.WriteAllBytes(path, buffer.ToArray());
+			using var archive = Assert.IsType<AvatarAssetArchive>(SourceAssetArchive.OpenEmbeddedCharacter(path));
+			var entry = Assert.Single(archive.WithExtension("vtf"));
+			var image = Assert.IsType<SourceBaseImage>(archive.ReadOriginalBaseImage(entry.FileName));
+			Assert.Equal("Assets/Unrelated name.png", image.Name);
+			Assert.Equal(new byte[] { 200, 100, 40, 255 }, image.Rgba.Take(4));
+			// The tint is applied to the converted texture, not to the untouched original.
+			var vtf = archive.Read(entry);
+			Assert.Equal(new byte[] { 100, 100, 40, 255 }, vtf.Skip(64).Take(4));
+		}
+		finally { File.Delete(path); }
+	}
+
 	[Theory]
 	[InlineData("""{"nodes":[]}""", "extensions")]
 	[InlineData("""{"extensions":{} }""", "nodes")]
