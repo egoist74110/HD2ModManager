@@ -2038,6 +2038,17 @@ public sealed partial class IasModuleService(
             }
             return conversion with { ModelStem = picked, PmxAccessories = accessories };
         }
+        var avatars = await Task.Run(() => SourceAssetArchive.ListAvatarModels(path), ct).ConfigureAwait(false);
+        if (avatars.Count > 1)
+        {
+            if (choose is null) throw new InvalidDataException(L.T("此角色包包含多个角色模型，请在 IAS 页选择一个模型后转换。"));
+            var repeated = avatars.GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var model = await PickAsync(L.T("选择要转换的角色模型。"), avatars.Select(item => new IasConversionOption(item,
+                repeated.Contains(Path.GetFileNameWithoutExtension(item)) ? item : Path.GetFileNameWithoutExtension(item))).ToArray())
+                .ConfigureAwait(false);
+            return model is null ? null : conversion with { ModelStem = model };
+        }
         if (!path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path)) return conversion;
         var models = SourceAssetArchive.GetGmodPlayerModels(path);
         if (models.Count == 0) return conversion;

@@ -2232,6 +2232,8 @@
   "配件默认关闭，可在游戏 F4 的「差分选择」中打开。": "Accessories are off by default. Turn them on in game under F4, in the variant list.",
   "此 GMod 包包含多个玩家模型，请在 IAS 页选择一个模型后转换。": "This GMod pack has several player models. Choose one on the IAS page to convert it.",
   "选择要转换的 GMod 玩家模型。": "Choose the GMod player model to convert.",
+  "此角色包包含多个角色模型，请在 IAS 页选择一个模型后转换。": "This package has several character models. Choose one on the IAS page to convert it.",
+  "选择要转换的角色模型。": "Choose the character model to convert.",
   "请选择一个有效的来源模型。": "Choose a valid source model.",
   "从 Mod 库添加 IAS 角色": "Add IAS characters from the library",
   "请先在当前配置打开 IAS。": "Turn on IAS in the current profile first.",

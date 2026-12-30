@@ -76,6 +76,62 @@ public sealed class AvatarAssetArchiveTests
 	}
 
 	[Theory]
+	[InlineData("-0.000000000002", true)]
+	[InlineData("-0.01", false)]
+	public void RoundingNoiseWeightsAreIgnoredAndRealNegativesAreRejected(string weight, bool accepted)
+	{
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".fbx");
+		try
+		{
+			File.WriteAllBytes(path, Fbx("Hips", 0, weight));
+			if (!accepted)
+			{
+				Assert.Throws<InvalidDataException>(() => SourceAssetArchive.OpenEmbeddedCharacter(path));
+				return;
+			}
+			using var archive = SourceAssetArchive.OpenEmbeddedCharacter(path);
+			Assert.Equal(24, archive.Character.Geometry.Vertices.Count);
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Fact]
+	public void UnityPackageSkipsPropsAndOpensTheChosenCharacter()
+	{
+		using var buffer = new MemoryStream();
+		using (var gzip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+		using (var tar = new TarWriter(gzip))
+		{
+			Add("Assets/Body.fbx", Fbx("Hips", 0), "- boneName: Hips\n  humanName: Hips\n");
+			Add("Assets/Dressed.fbx", Fbx("Hips", 0), "- boneName: Hips\n  humanName: Hips\n");
+			Add("Assets/Sofa.fbx", Fbx("Seat", 0), "humanDescription:\n");
+
+			void Add(string name, byte[] model, string meta)
+			{
+				var guid = Guid.NewGuid().ToString("N");
+				foreach (var (kind, data) in new[] { ("pathname", Encoding.UTF8.GetBytes(name)), ("asset", model),
+					("asset.meta", Encoding.UTF8.GetBytes(meta)) })
+				{
+					using var stream = new MemoryStream(data);
+					tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, $"{guid}/{kind}") { DataStream = stream });
+				}
+			}
+		}
+
+		string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".unitypackage");
+		try
+		{
+			File.WriteAllBytes(path, buffer.ToArray());
+			Assert.Equal(new[] { "Assets/Body.fbx", "Assets/Dressed.fbx" }, SourceAssetArchive.ListAvatarModels(path));
+			var error = Assert.Throws<InvalidDataException>(() => SourceAssetArchive.OpenEmbeddedCharacter(path));
+			Assert.Contains("2 个", error.Message);
+			using var archive = Assert.IsType<AvatarAssetArchive>(SourceAssetArchive.OpenEmbeddedCharacter(path, "Assets/Dressed.fbx"));
+			Assert.Equal("Assets/Dressed.fbx", archive.ModelPath);
+		}
+		finally { File.Delete(path); }
+	}
+
+	[Theory]
 	[InlineData("""{"nodes":[]}""", "extensions")]
 	[InlineData("""{"extensions":{} }""", "nodes")]
 	[InlineData("""{"nodes":[],"extensions":{"VRMC_vrm":{}}}""", "VRMC_vrm.humanoid")]
@@ -91,7 +147,7 @@ public sealed class AvatarAssetArchiveTests
 		Assert.Contains(field, error.Message);
 	}
 
-	private static byte[] Fbx(string joint, int unweighted)
+	private static byte[] Fbx(string joint, int unweighted, string firstWeight = "1")
 	{
 		const int vertices = 24;
 		const string identity = "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1";
@@ -99,7 +155,7 @@ public sealed class AvatarAssetArchiveTests
 			.Select(i => $"{i / 3 * 2 + (i % 3 == 1 ? 1 : 0)},{(i % 3 == 2 ? 1 : 0)},0"));
 		var polygons = string.Join(",", Enumerable.Range(0, vertices).Select(i => i % 3 == 2 ? -i - 1 : i));
 		var indexes = string.Join(",", Enumerable.Range(0, vertices - unweighted));
-		var weights = string.Join(",", Enumerable.Repeat(1, vertices - unweighted));
+		var weights = string.Join(",", Enumerable.Repeat("1", vertices - unweighted - 1).Prepend(firstWeight));
 		return Encoding.UTF8.GetBytes($$"""
 			; FBX 7.4.0 project file
 			FBXHeaderExtension:  {

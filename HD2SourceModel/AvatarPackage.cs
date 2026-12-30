@@ -31,7 +31,14 @@ internal sealed class AvatarPackage
 		catch (InvalidDataException) { return false; }
 	}
 
-	internal static AvatarAssetArchive Open(string path)
+	internal static AvatarAssetArchive Open(string path, string? modelStem = null) =>
+		Visit(path, (package, unity) => package.Import(modelStem, unity));
+
+	/// <summary>Character models the user can pick from. Props are not listed.</summary>
+	internal static IReadOnlyList<string> ListModels(string path) =>
+		Visit(path, (package, unity) => package.Models(unity));
+
+	private static T Visit<T>(string path, Func<AvatarPackage, bool, T> read)
 	{
 		if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
 		{
@@ -46,25 +53,47 @@ internal sealed class AvatarPackage
 					return ReadBytes(stream, entry.Length);
 				}, IsContainer(entry.FullName) ? entry.Open : null);
 			}
-			return package.Import();
+			return read(package, false);
 		}
-		if (IsContainer(path)) return ReadUnity(() => File.OpenRead(path)).Import(unity: true);
-		using var input = File.OpenRead(path);
-		var bytes = ReadBytes(input, input.Length);
-		return AvatarAssetArchive.Import(Path.GetFileName(path), bytes, new AvatarPackage());
+		if (IsContainer(path)) return read(ReadUnity(() => File.OpenRead(path)), true);
+		var loose = new AvatarPackage();
+		loose.Add(Path.GetFileName(path), () =>
+		{
+			using var input = File.OpenRead(path);
+			return ReadBytes(input, input.Length);
+		});
+		return read(loose, false);
 	}
 
-	private AvatarAssetArchive Import(bool unity = false)
+	private string[] Models(bool unity)
 	{
 		var models = Paths.Where(p => IsModel(p) || unity && SourceAssetArchive.IsGlbPath(p)).ToArray();
 		// Some avatar packages contain both the authoring project and a self-contained VRM export.
 		var vrms = models.Where(p => p.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase)).ToArray();
 		var candidates = vrms.Length > 0 ? vrms : models.Length > 0 ? models : Paths.Where(IsContainer).ToArray();
-		if (candidates.Length != 1)
-			throw new InvalidDataException($"VRChat 包需包含一个可选定的人形模型，找到 {candidates.Length} 个：{string.Join("、", candidates)}");
-		var model = candidates[0];
-		return files[model].OpenContainer is { } open ? ReadUnity(open).Import(unity: true)
-			: AvatarAssetArchive.Import(model, Read(model), this);
+		if (candidates.Length == 1 && files[candidates[0]].OpenContainer is { } open) return ReadUnity(open).Models(unity: true);
+		if (candidates.Length < 2) return candidates;
+		// Avatar packages also ship furniture and held items as FBX. Keep them only if nothing looks like a character.
+		var characters = candidates.Where(IsCharacter).ToArray();
+		return (characters.Length > 0 ? characters : candidates).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+	}
+
+	private bool IsCharacter(string path) => !path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase) && !IsContainer(path)
+		|| !IsContainer(path) && AvatarAssetArchive.LooksLikeCharacter(path, Read(path), this);
+
+	private AvatarAssetArchive Import(string? modelStem, bool unity)
+	{
+		// A zip holding one Unity package: choose among the models inside it.
+		if (!unity && !Paths.Any(IsModel) && Paths.Where(IsContainer).ToArray() is [var only] && files[only].OpenContainer is { } open)
+			return ReadUnity(open).Import(modelStem, unity: true);
+		var candidates = Models(unity);
+		var chosen = candidates.Length > 1 && !string.IsNullOrWhiteSpace(modelStem)
+			? candidates.Where(p => p.Equals(modelStem, StringComparison.OrdinalIgnoreCase) ||
+				Path.GetFileNameWithoutExtension(p).Equals(modelStem, StringComparison.OrdinalIgnoreCase)).ToArray()
+			: candidates;
+		if (chosen.Length != 1)
+			throw new InvalidDataException($"VRChat 包需包含一个可选定的人形模型，找到 {chosen.Length} 个：{string.Join("、", candidates)}");
+		return AvatarAssetArchive.Import(chosen[0], Read(chosen[0]), this);
 	}
 
 	private void Add(string name, Func<byte[]> read, Func<Stream>? openContainer = null)

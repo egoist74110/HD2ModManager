@@ -39,6 +39,34 @@ public sealed class IasSourceModelDropTests : IDisposable
     }
 
     [Theory]
+    [InlineData("b.vrm", false)]
+    [InlineData(null, true)]
+    public async Task AvatarPackageWithTwoCharactersAsksOnceAndPassesTheChoiceOn(string? pick, bool skipped)
+    {
+        var path = Zip("avatar.zip", "model/a.vrm", "model/b.vrm");
+        var prompts = new List<IasOptionPrompt>();
+        string? stem = null;
+
+        await IasModuleService.AddDropConversionsAsync(
+            [new IasModuleService.DropConversion(path, IasDropItemKind.SourceModel, "avatar", [], [])], 0, [], null,
+            (conversion, _) =>
+            {
+                stem = conversion.ModelStem;
+                return Task.FromResult<IReadOnlyList<string>>([]);
+            },
+            CancellationToken.None, (prompt, _) =>
+            {
+                prompts.Add(prompt);
+                return Task.FromResult<string[]?>(pick is null ? null : ["model/" + pick]);
+            }).ContinueWith(task => Assert.Equal(skipped, task.IsCanceled), TaskScheduler.Default);
+
+        var shown = Assert.Single(prompts);
+        Assert.True(shown.SingleChoice);
+        Assert.Equal(["a", "b"], shown.Options.Select(option => option.Name));
+        Assert.Equal(pick is null ? null : "model/" + pick, stem);
+    }
+
+    [Theory]
     [InlineData("a.gma")]
     [InlineData("a.glb")]
     [InlineData("a.fbx")]

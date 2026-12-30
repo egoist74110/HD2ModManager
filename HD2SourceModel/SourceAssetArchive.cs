@@ -69,10 +69,14 @@ public static class SourceAssetArchive
 
 	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null, bool iasVariants = false) =>
 		IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
-			? AvatarPackage.Open(path) : PmxAssetArchive.Open(path, modelStem, iasVariants);
+			? AvatarPackage.Open(path, modelStem) : PmxAssetArchive.Open(path, modelStem, iasVariants);
 
 	public static IReadOnlyList<string> ListPmxModels(string path) =>
 		AvatarPackage.Contains(path) ? [] : PmxAssetArchive.ListModels(path);
+
+	/// <summary>Character models inside a Unity package or VRChat ZIP; empty for other sources.</summary>
+	public static IReadOnlyList<string> ListAvatarModels(string path) =>
+		AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path) ? AvatarPackage.ListModels(path) : [];
 
 	public static ISourceAssetArchive Open(string path)
 	{
