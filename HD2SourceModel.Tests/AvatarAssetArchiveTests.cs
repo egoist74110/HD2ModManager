@@ -180,6 +180,54 @@ public sealed class AvatarAssetArchiveTests
 	}
 
 	[Theory]
+	[InlineData("m_IsActive", "GameObject->", "")]
+	[InlineData("m_Enabled", "SkinnedMeshRenderer->", "/SkinnedMeshRenderer")]
+	public void MeshSwitchedOffByThePrefabBecomesAnOffSwitch(string property, string type, string component)
+	{
+		Assert.Equal(unchecked((long)0xEF46DB3751D8E999), AvatarAssetArchive.UnityFileId(""));
+		string model = Guid.NewGuid().ToString("N"), prefab = Guid.NewGuid().ToString("N");
+		var fbx = Fbx("Hips", 0);
+		var plain = Read(null);
+		var mesh = Assert.Single(plain.Geometry.Parts).BodyPart;
+		Assert.Empty(plain.Model.VisibilityOptions);
+		long id = AvatarAssetArchive.UnityFileId($"Type:{type}//RootNode/root/{mesh}{component}0");
+		var character = Read(
+			$"  m_Modification:\n    m_Modifications:\n    - target: {{fileID: {id}, guid: {model}, type: 3}}\n" +
+			$"      propertyPath: {property}\n      value: 0\n  m_SourcePrefab: {{fileID: 100100000, guid: {model}, type: 3}}\n");
+		var option = Assert.Single(character.Model.VisibilityOptions);
+		Assert.Equal(mesh, option.Name);
+		Assert.False(option.DefaultEnabled);
+		Assert.Equal(character.Geometry.Triangles.Select(t => t.MaterialIndex).Distinct(), option.Materials);
+
+		SourceCharacter Read(string? prefabText)
+		{
+			var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".unitypackage");
+			using (var file = File.Create(path))
+			using (var gzip = new GZipStream(file, CompressionLevel.Fastest))
+			using (var tar = new TarWriter(gzip))
+			{
+				Add(tar, model, "Assets/Model.fbx", fbx);
+				if (prefabText is not null) Add(tar, prefab, "Assets/Model.prefab", Encoding.UTF8.GetBytes(prefabText));
+			}
+			try
+			{
+				using var archive = SourceAssetArchive.Open(path);
+				return SourceAssetArchive.ReadCharacter(archive, path).Item1;
+			}
+			finally { File.Delete(path); }
+
+			static void Add(TarWriter tar, string guid, string name, byte[] data)
+			{
+				foreach (var (kind, bytes) in new[] { ("pathname", Encoding.UTF8.GetBytes(name)), ("asset", data) })
+				{
+					using var stream = new MemoryStream(bytes);
+					tar.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, $"{guid}/{kind}") { DataStream = stream });
+				}
+			}
+		}
+	}
+
+	[Theory]
 	[InlineData("""{"nodes":[]}""", "extensions")]
 	[InlineData("""{"extensions":{} }""", "nodes")]
 	[InlineData("""{"nodes":[],"extensions":{"VRMC_vrm":{}}}""", "VRMC_vrm.humanoid")]

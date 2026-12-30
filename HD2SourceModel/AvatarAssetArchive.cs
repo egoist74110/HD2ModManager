@@ -48,10 +48,12 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		var entries = new Dictionary<string, MaterialEntry>(StringComparer.OrdinalIgnoreCase);
 		var images = new Dictionary<string, SourceBaseImage>(StringComparer.OrdinalIgnoreCase);
 		var materials = ReadMaterials(scene, path, package, geometry, prefix, entries, images, diagnostics);
+		(geometry, var switches) = PrefabSwitches(scene, path, package, geometry, materials, diagnostics);
 		var parts = geometry.Parts.Select(p => new SourceBodyPart(p.BodyPart, [new(p.Model, p.VertexCount, p.VertexStart, [])])).ToArray();
 		var model = new SourceModelDocument(1, Path.GetFileNameWithoutExtension(path), 0, bones, parts, materials, diagnostics)
 		{
-			MaterialRefs = materials.Select(m => new SourceMaterialRef(m, "", 0)).ToArray()
+			MaterialRefs = materials.Select(m => new SourceMaterialRef(m, "", 0)).ToArray(),
+			VisibilityOptions = switches
 		};
 		if (hasSprings) diagnostics.Add(new("AVATAR_SPRINGS_UNMAPPED", "VRM 声明了弹簧骨，当前只转换人形蒙皮。"));
 		return new(path, new SourceCharacter(model, geometry, geometry.Vertices.Count, false) { HasAuthoredPhysics = hasSprings }, entries, images);

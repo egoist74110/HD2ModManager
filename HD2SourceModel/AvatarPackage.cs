@@ -20,6 +20,8 @@ internal sealed class AvatarPackage
 	internal IEnumerable<string> Paths => files.Keys;
 	internal string? PathOfGuid(string guid) => guids.GetValueOrDefault(guid);
 	internal byte[] Read(string path) => files[path].Read();
+	internal string? GuidOfPath(string path) =>
+		guids.FirstOrDefault(pair => pair.Value.Equals(path, StringComparison.OrdinalIgnoreCase)).Key;
 
 	internal static bool Contains(string path)
 	{
@@ -115,7 +117,7 @@ internal sealed class AvatarPackage
 
 	private static bool IsUnityResource(string path) => IsModel(path) || SourceAssetArchive.IsGlbPath(path) ||
 		Path.GetExtension(path).ToLowerInvariant() is
-			".meta" or ".mat" or ".png" or ".jpg" or ".jpeg" or ".jpe" or ".tga" or ".bmp" or ".gif" or ".tif" or ".tiff" or
+			".meta" or ".mat" or ".prefab" or ".png" or ".jpg" or ".jpeg" or ".jpe" or ".tga" or ".bmp" or ".gif" or ".tif" or ".tiff" or
 			".webp" or ".ico" or ".wbmp" or ".dds" or ".avif" or ".heic" or ".heif";
 
 	internal static AvatarPackage ReadUnity(Func<Stream> open)
