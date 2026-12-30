@@ -26,6 +26,9 @@ public sealed partial class IasDeploymentService
 	// Runs only on freshly converted products, before the import transaction sees them.
 	public IasPhysicsWriter? FitConvertedEquipment { get; set; }
 	public IasPhysicsWriter? ApplyAnimeRendering { get; set; }
+	/// <summary>按来源决定是否应用渲染。不设置时全部应用。</summary>
+	public Func<string?, bool>? RendersOrigin { get; set; }
+	private IasPhysicsWriter? RenderingFor(string? origin) => RendersOrigin?.Invoke(origin) == false ? null : ApplyAnimeRendering;
 	/// <summary>试跑并校准头发和布料。只用于管理器从 PMX 转来的角色，别人做好的物理不动。</summary>
 	public IasPhysicsWriter? CalibratePhysics { get; set; }
 
@@ -44,7 +47,7 @@ public sealed partial class IasDeploymentService
 			IasFileTree.Extract(archive,input,ct);
 			var files = IasLibraryScan.ReadFiles(input,ct);
 			var patches = files.Where(IasPackageDetector.IsPatchPayload).ToArray();
-			foreach (var (operation,label) in new[] { (physics,L.T("物理自动校准")), (anime,L.T("动漫渲染")), (writer,L.T("装备自动适配")) })
+			foreach (var (operation,label) in new[] { (physics,L.T("物理自动校准")), (anime,L.T("lilToon 渲染")), (writer,L.T("装备自动适配")) })
 			{
 				if (operation == null) continue;
 				var stage = Directory.CreateDirectory(Path.Combine(root,Guid.NewGuid().ToString("N"))).FullName;
@@ -448,8 +451,9 @@ public sealed partial class IasDeploymentService
 						companion, token).ConfigureAwait(false);
 				}
 				var fit = companion != null ? FitConvertedEquipment : null;
-				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? ApplyAnimeRendering : null;
-				var physics = companion != null && (replacement?.Origin ?? origin ?? ReadRoleOrigin(source)) == "PMX" ? CalibratePhysics : null;
+				var from = replacement?.Origin ?? origin ?? ReadRoleOrigin(source);
+				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? RenderingFor(from) : null;
+				var physics = companion != null && from == "PMX" ? CalibratePhysics : null;
 				if (replacement?.Product is null && (fit != null || anime != null || physics != null))
 				{
 					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime,physics).ConfigureAwait(false);
@@ -476,8 +480,8 @@ public sealed partial class IasDeploymentService
 				foreach (var saved in previousProfiles.Where(p => p.Entries.Any(e => e.NodeId == previous)))
 					next = SetEntries(next, saved, saved.Entries.Select(e => e.NodeId == previous ? existing.Id : e.NodeId));
 				var active = previousProfiles.Single(p => p.Id == profile.Id).Entries.Any(e => e.NodeId == previous);
-				var from = replacement is null ? L.T("库中来源") : L.F($"原始 {OriginText(replacement.Origin)} 包");
-				return (next, active, L.F($"已从{from}重构『{existing.Metadata.Name}』，保留原启停状态。"));
+				var used = replacement is null ? L.T("库中来源") : L.F($"原始 {OriginText(replacement.Origin)} 包");
+				return (next, active, L.F($"已从{used}重构『{existing.Metadata.Name}』，保留原启停状态。"));
 			}
 			var entries = profile.Entries.Select(entry => entry.NodeId).Where(id => id != existing.Id && (!enabled || id.Value != source));
 			next = SetEntries(next, RequireActive(next), enabled ? entries.Append(existing.Id) : entries);

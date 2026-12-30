@@ -700,9 +700,35 @@ public sealed class IasDeploymentTests
 		var after = await Role();
 		Assert.Equal(before.SourceId, after.SourceId);
 		Assert.True(after.Enabled);
+		// 来源没有勾选时只跳过渲染，其他处理照常。
+		var asked = new List<string?>();
+		fixture.Service.RendersOrigin = origin => { asked.Add(origin); return false; };
+		applied.Clear();
+		await fixture.Service.SetOfficialRoleEnabledWithDiagnosticAsync(after.SourceId, true, client, default,
+			rebuildProduct: after.Mod.Id.Value);
+		Assert.Equal(new[]{"gear"},applied);
+		Assert.Equal(new[]{"PMX"},asked);
+		after = await Role();
 		var stage = Path.Combine(fixture.Root, "verify-raw");
 		await fixture.Service.StageOfficialSourceAsync(after.SourceId, stage, default);
 		Assert.Contains("fresh", File.ReadAllText(Path.Combine(stage, "companion", "mod_group.json")));
+	}
+
+	[Fact]
+	public void RenderSourcesCoverEveryFormatAndKeepDefaults()
+	{
+		var none = new Dictionary<string,bool>();
+		foreach (var file in new[]{"a.pmx.zip","a.glb","a.fbx","a.vrm","a.unitypackage","a.rar"})
+			Assert.True(IasRenderSources.Applies(none,IasPackageDetector.DescribeSourceFormat(file)),file);
+		foreach (var file in new[]{"a.vpk","a.gma"})
+			Assert.False(IasRenderSources.Applies(none,IasPackageDetector.DescribeSourceFormat(file)),file);
+		foreach (var origin in new[]{"VRChat","源模型目录",IasDeploymentService.OrdinaryOrigin,"普通 Mod"}) Assert.True(IasRenderSources.Applies(none,origin),origin);
+		foreach (var origin in new[]{"GMod 散装","IAS 原包",IasDeploymentService.ReadyOrigin,null}) Assert.False(IasRenderSources.Applies(none,origin),origin);
+		var changes = new Dictionary<string,bool>{["l4d2"]=true,["pmx"]=false};
+		Assert.True(IasRenderSources.Applies(changes,"求生 VPK"));
+		Assert.False(IasRenderSources.Applies(changes,"PMX"));
+		Assert.True(IasRenderSources.Applies(changes,"VRM"));
+		Assert.Equal(IasRenderSources.All.Count,IasRenderSources.All.Select(s=>s.Key).Distinct().Count());
 	}
 
 	private static Task<IReadOnlyDictionary<string,string>> RecordSetting(List<string> calls,string name)

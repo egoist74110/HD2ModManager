@@ -66,7 +66,7 @@ public sealed partial class IasDeploymentService
 		var output = Path.Combine(Directory.CreateDirectory(Path.Combine(work, "product")).FullName, "official-role.zip");
 		var (branches, warning) = await ConvertWithChoiceAsync(source, name, officialDirectory, backup, output,
 			package.MainZip, package.CompanionZip, token).ConfigureAwait(false);
-		var prepared = await PrepareConvertedProductAsync(output, work, FitConvertedEquipment, token, ApplyAnimeRendering,
+		var prepared = await PrepareConvertedProductAsync(output, work, FitConvertedEquipment, token, RenderingFor(package.Origin),
 			package.Origin == "PMX" ? CalibratePhysics : null).ConfigureAwait(false);
 		return (package with { Product = prepared.Input, Branches = branches },
 			warning is null ? prepared.Warning : prepared.Warning is null ? warning : warning + "；" + prepared.Warning);

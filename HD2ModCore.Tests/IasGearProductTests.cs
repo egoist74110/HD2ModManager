@@ -26,7 +26,7 @@ public class IasGearProductTests(ITestOutputHelper log)
             }
             var result=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,Gear,default,
                 (_,_,_)=>throw new InvalidDataException("unsupported"));
-            Assert.Contains("动漫渲染",result.Warning);
+            Assert.Contains("lilToon 渲染",result.Warning);
             Assert.Equal(archive,result.Input);
             Assert.True(called);
             await Assert.ThrowsAsync<OperationCanceledException>(()=>IasDeploymentService.PrepareConvertedProductAsync(

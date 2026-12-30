@@ -287,7 +287,43 @@
                                TextWrapping="Wrap" Margin="20,4,0,0"
                                Visibility="{Binding ShowBootstrapWarning, Converter={StaticResource BoolToVis}}"/>
                     <StackPanel Grid.IsSharedSizeScope="True" Visibility="{Binding FeaturesOpen, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="{l:T 管理器转换}" FontWeight="SemiBold" Margin="20,12,0,0"/>
+                        <TextBlock Text="{l:T 推荐开启}" FontWeight="SemiBold" Margin="20,12,0,0"
+                                   Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}"/>
+                        <Grid Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox HorizontalAlignment="Left" Content="{l:T 'lilToon 渲染'}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
+                                      IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
+                            <TextBlock Grid.Column="1" Text="{l:T 新转换和手动重构时，为勾选的来源套用二次元风格的光影和描边。已有角色重构后生效，可在模型编辑中调色。}"
+                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </Grid>
+                        <Grid Margin="20,4,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="1" Margin="12,0,0,0" Visibility="{Binding AnimeRendering, Converter={StaticResource BoolToVis}}">
+                                <Button Content="{Binding RenderSourcesLabel}" Command="{Binding ToggleRenderSourcesCommand}" HorizontalAlignment="Left"
+                                        Style="{StaticResource AppQuietButton}" Foreground="{StaticResource StatusInfo}" Margin="-8,0,0,0"/>
+                                <StackPanel Visibility="{Binding RenderSourcesOpen, Converter={StaticResource BoolToVis}}">
+                                    <ItemsControl ItemsSource="{Binding RenderSources}" IsEnabled="{Binding CanSetAnimeRendering}" Focusable="False">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <CheckBox Content="{Binding Label}" IsChecked="{Binding Enabled, Mode=TwoWay}" MinWidth="150"
+                                                          Margin="0,4,16,4" Style="{StaticResource AppCheckBox}"/>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock Text="{Binding RenderSourcesHint}" Style="{StaticResource AppSupportingText}" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{l:T 实验功能}" FontWeight="SemiBold" Margin="20,18,0,0"/>
                         <Grid Margin="20,10,0,0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
@@ -305,17 +341,7 @@
                             </Grid.ColumnDefinitions>
                             <CheckBox HorizontalAlignment="Left" Content="{l:T 自动适配挂点}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
                                       IsEnabled="{Binding CanAutoFitEquipment}" IsChecked="{Binding AutoFitEquipment, Mode=TwoWay}"/>
-                            <TextBlock Grid.Column="1" Text="{l:T 新转换和重构时逐件适配装备，耗时会增加。重启管理器后关闭。}"
-                                       Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                        </Grid>
-                        <Grid Margin="20,10,0,0" Visibility="{Binding UsesOfficialBootstrap, Converter={StaticResource BoolToVis}}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" SharedSizeGroup="IasFeatureSwitch"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <CheckBox HorizontalAlignment="Left" Content="{l:T 动漫渲染}" Style="{StaticResource AppToggleSwitch}" VerticalAlignment="Center"
-                                      IsEnabled="{Binding CanSetAnimeRendering}" IsChecked="{Binding AnimeRendering, Mode=TwoWay}"/>
-                            <TextBlock Grid.Column="1" Text="{l:T 新转换和手动重构时，为支持的角色应用动漫材质。已有角色保持不变，可在模型编辑中调色。}"
+                            <TextBlock Grid.Column="1" Text="{l:T 不推荐开启，效果一般，而且耗时很长。新转换和重构时逐件适配装备，重启管理器后自动关闭。}"
                                        Margin="12,0,0,0" Style="{StaticResource AppSupportingText}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </Grid>
                         <TextBlock Text="{l:T 'IAS 游戏内功能'}" FontWeight="SemiBold" Margin="20,18,0,0"

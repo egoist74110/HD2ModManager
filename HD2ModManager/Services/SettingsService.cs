@@ -52,9 +52,11 @@ namespace HD2ModManager.Services
         // 物理骨骼模式（PhysicsMode 的整数值）。null 表示尚未设置 ⇒ 默认关闭。
         public int? PhysicsMode { get; set; }
             public Ias.IasVpkTargets? IasVpkTargets { get; set; }
-            // 动漫渲染默认开启，null 表示没有手动设过。
+            // lilToon 渲染默认开启，null 表示没有手动设过。
             // 旧字段 IasAnimeRendering 默认关，且每次保存都会写入 false，分不清是不是用户关的，所以不再读取。
             public bool? IasAnimeRenderingEnabled { get; set; }
+            // 用户改过的渲染来源（IasRenderSources 的键 → 是否启用），没改过的按默认值。
+            public Dictionary<string, bool>? IasRenderSources { get; set; }
             // PMX 转换用高质量物理。默认关，走轻量。
             public bool IasHighQualityPhysics { get; set; }
             public string? DefaultExportPath { get; set; }
@@ -79,6 +81,9 @@ namespace HD2ModManager.Services
         internal static bool ReadIasAnimeRendering(string json) => AnimeRenderingOn(JsonSerializer.Deserialize<SettingsModel>(json));
         private static bool AnimeRenderingOn(SettingsModel? model) => model?.IasAnimeRenderingEnabled ?? true;
         internal static void SetIasAnimeRendering(bool value) => Update(model => model.IasAnimeRenderingEnabled = value);
+        internal static IReadOnlyDictionary<string, bool>? GetIasRenderSources() => LoadAll()?.IasRenderSources;
+        internal static void SetIasRenderSources(IReadOnlyDictionary<string, bool> value) =>
+            Update(model => model.IasRenderSources = new(value));
         internal static bool GetIasHighQualityPhysics() => LoadAll()?.IasHighQualityPhysics == true;
         internal static void SetIasHighQualityPhysics(bool value) => Update(model => model.IasHighQualityPhysics = value);
 

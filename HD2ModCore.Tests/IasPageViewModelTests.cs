@@ -260,16 +260,29 @@ public sealed class IasPageViewModelTests
             componentPage.EnterAsync().GetAwaiter().GetResult();
             Save("official-features-closed", "功能设置 ▾", componentPage, interact: canvas =>
             {
-                Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"动漫渲染"));
+                Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"lilToon 渲染"));
                 Assert.Single(VisibleElements(canvas).OfType<Button>(), b=>b.Command==componentPage.ToggleFeaturesCommand);
             });
             componentPage.ToggleFeaturesCommand.Execute(null);
-            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化","动漫渲染","队友幻化","离线更新","F4 皮肤与设置"], interact: canvas =>
+            Save("official-components", "手动第一人称", componentPage, additional: ["老 Mod 免转换幻化","lilToon 渲染","队友幻化","离线更新","F4 皮肤与设置"], interact: canvas =>
             {
-                var anime = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"动漫渲染"));
+                var anime = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"lilToon 渲染"));
                 Assert.False(anime.IsChecked);
                 anime.SetCurrentValue(CheckBox.IsCheckedProperty,true);
                 Assert.True(componentPage.AnimeRendering);
+                canvas.UpdateLayout();
+                Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"PMX (MMD)"));
+                Assert.Single(VisibleElements(canvas).OfType<Button>(), b => Equals(b.Content,"适用来源 · 已选 6 / 9 ▾")).Command.Execute(null);
+                canvas.UpdateLayout();
+                var sources = VisibleElements(canvas).OfType<CheckBox>().Where(c => c.DataContext is HD2ModManager.ViewModels.IasRenderSourceRow).ToArray();
+                Assert.Equal(9,sources.Length);
+                Assert.All(sources, c => Assert.Same(app.Resources["AppCheckBox"],c.Style));
+                Assert.Equal(new object[]{"求生之路 2 VPK","GMod","IAS 原包"},sources.Where(c=>c.IsChecked==false).Select(c=>c.Content));
+                var gmod = sources.Single(c=>Equals(c.Content,"GMod"));
+                gmod.SetCurrentValue(CheckBox.IsCheckedProperty,true);
+                Assert.Contains("7 / 9",componentPage.RenderSourcesLabel);
+                gmod.SetCurrentValue(CheckBox.IsCheckedProperty,false);
+                Assert.Contains("6 / 9",componentPage.RenderSourcesLabel);
                 var quality = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "高质量物理"));
                 Assert.False(quality.IsChecked);
                 Assert.Same(app.Resources["AppToggleSwitch"], quality.Style);
@@ -278,7 +291,7 @@ public sealed class IasPageViewModelTests
                 double Top(string text) => VisibleElements(canvas).OfType<FrameworkElement>()
                     .First(e => e is TextBlock block && block.Text == text || e is CheckBox box && Equals(box.Content, text))
                     .TranslatePoint(new(), canvas).Y;
-                var order = new[] { "管理器转换", "高质量物理", "自动适配挂点", "动漫渲染", "IAS 游戏内功能", "手动第一人称", "队友幻化", "老 Mod 免转换幻化" };
+                var order = new[] { "推荐开启", "lilToon 渲染", "实验功能", "高质量物理", "自动适配挂点", "IAS 游戏内功能", "手动第一人称", "队友幻化", "老 Mod 免转换幻化" };
                 Assert.Equal(order, order.OrderBy(Top));
                 var toggle = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "自动适配挂点"));
                 Assert.False(toggle.IsChecked);
@@ -2515,6 +2528,7 @@ public sealed class IasPageViewModelTests
         public bool UsesOfficialBootstrap { get; init; }
         public bool AutoFitEquipment { get; set; }
         public bool AnimeRendering { get; set; }
+        public IReadOnlyDictionary<string,bool> RenderSources { get; set; } = new Dictionary<string,bool>();
         public bool HighQualityPhysics { get; set; }
         public IasOfficialGraphicsStatus? OfficialGraphics { get; init; }
         public bool Mdl3Enabled { get; init; }

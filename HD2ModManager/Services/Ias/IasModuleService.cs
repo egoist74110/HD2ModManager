@@ -28,7 +28,8 @@ public sealed partial class IasModuleService(
     Func<IReadOnlyList<RuntimeArmorCatalogEntry>, CancellationToken, Task<IReadOnlyDictionary<string, string?>>>? readArmorIcons = null,
     Func<double>? getHeadScale = null, Func<string?>? getOfficialDirectory = null,
     Func<string?>? getTextureEncodingDevice = null, bool animeRendering = false, Action<bool>? saveAnimeRendering = null,
-    bool highQualityPhysics = false, Action<bool>? saveHighQualityPhysics = null, Func<bool>? isGameRunning = null)
+    bool highQualityPhysics = false, Action<bool>? saveHighQualityPhysics = null, Func<bool>? isGameRunning = null,
+    IReadOnlyDictionary<string, bool>? renderSources = null, Action<IReadOnlyDictionary<string, bool>>? saveRenderSources = null)
     : IIasModuleService, IIasModelFitService, IIasPhysicsPreviewService, IIasRebuildService
 {
     public const string OfficialReleaseUrl = "https://github.com/Estecsky/HD2-Integrated-Armor-System/releases";
@@ -250,6 +251,15 @@ public sealed partial class IasModuleService(
             if (value == animeRendering) return;
             saveAnimeRendering?.Invoke(value);
             animeRendering = value;
+        }
+    }
+    public IReadOnlyDictionary<string, bool> RenderSources
+    {
+        get => renderSources ?? new Dictionary<string, bool>();
+        set
+        {
+            saveRenderSources?.Invoke(value);
+            renderSources = value;
         }
     }
     public bool HighQualityPhysics
@@ -2496,10 +2506,13 @@ public sealed partial class IasModuleService(
             paths = getPaths();
             var service = Open(paths);
             if (!readOnly) await IasTiming.MeasureAsync("恢复检查", () => RecoverAndRefreshAsync(service, ct)).ConfigureAwait(false);
+            // 排队的任务用开始执行时的设置，中途改动不影响同一次转换。
+            var sources = RenderSources;
+            service.RendersOrigin = origin => IasRenderSources.Applies(sources, origin);
             if (AnimeRendering)
                 service.ApplyAnimeRendering = (files,stage,token) =>
                 {
-                    progress.Report(new(L.T("应用动漫渲染"),null,L.T("正在检查材质和底图"),true));
+                    progress.Report(new(L.T("应用 lilToon 渲染"),null,L.T("正在检查材质和底图"),true));
                     return IasStandardConverter.ApplyAnimeRenderingAsync(files,service.GameData,stage,token);
                 };
             if (getOfficialDirectory?.Invoke() is { } solver)

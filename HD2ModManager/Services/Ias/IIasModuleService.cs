@@ -49,6 +49,8 @@ public interface IIasModuleService
 {
     bool AutoFitEquipment { get => false; set { } }
     bool AnimeRendering { get => false; set { } }
+    /// <summary>用户改过的渲染来源，键见 IasRenderSources。</summary>
+    IReadOnlyDictionary<string, bool> RenderSources { get => new Dictionary<string, bool>(); set { } }
     bool HighQualityPhysics { get => false; set { } }
     /// <summary>转换前官方要求用户选外观时的回调（页面设置）；默认实现忽略。</summary>
     IasOptionChooser? OptionChooser { get => null; set { } }

@@ -154,6 +154,12 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         DownloadInstallerCommand = new(_ => DownloadInstallerAsync(), _ => CanDownloadInstaller);
         UpdateInstallerCommand = new(_ => UpdateInstalledAsync(), _ => CanDownloadInstaller);
         ToggleVersionsCommand = new(_ => ToggleVersionsAsync(), _ => CanChooseVersion && !_loadingVersions);
+        ToggleRenderSourcesCommand = new(_ =>
+        {
+            RenderSourcesOpen = !RenderSourcesOpen;
+            OnPropertyChanged(nameof(RenderSourcesOpen));
+            OnPropertyChanged(nameof(RenderSourcesLabel));
+        });
         ToggleFeaturesCommand = new(_ =>
         {
             FeaturesOpen = !FeaturesOpen;
@@ -230,6 +236,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
     public AsyncRelayCommand UpdateInstallerCommand { get; }
     public AsyncRelayCommand ToggleVersionsCommand { get; }
     public RelayCommand ToggleFeaturesCommand { get; }
+    public RelayCommand ToggleRenderSourcesCommand { get; }
     public bool FeaturesOpen { get; private set; }
     public bool ShowFeatures => ShowIasToggle || UsesOfficialBootstrap || ShowIasFeatures;
     public bool ShowIasFeatures => ShowFirstPerson || ShowStock || ShowSquad;
@@ -247,8 +254,8 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
         }
     }
     public string PhysicsQualityHint => HighQualityPhysics
-        ? L.T("裙子逐节碰撞身体，几乎不穿模，长裙角色掉帧明显。对新转换和用原文件重构的 MMD 模型生效。")
-        : L.T("已关闭，使用轻量物理。裙子跟随大腿摆动，掉帧少，偶尔会轻微穿模。");
+        ? L.T("已开启，容易大幅掉帧，不推荐。裙子逐节碰撞身体，几乎不穿模。对新转换和用原文件重构的 MMD 模型生效。")
+        : L.T("不推荐开启，容易大幅掉帧。关闭时使用轻量物理，裙子跟随大腿摆动，偶尔会轻微穿模。");
     public bool CanSetAnimeRendering => UsesOfficialBootstrap && CanWrite;
     public bool AnimeRendering
     {
@@ -260,6 +267,20 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             OnPropertyChanged(nameof(AnimeRendering));
         }
     }
+    public IReadOnlyList<IasRenderSourceRow> RenderSources => _renderSources ??=
+        [.. IasRenderSources.All.Select(source => new IasRenderSourceRow(source.Key, _service, () =>
+        {
+            OnPropertyChanged(nameof(RenderSourcesLabel));
+            OnPropertyChanged(nameof(RenderSourcesHint));
+        }))];
+    private IReadOnlyList<IasRenderSourceRow>? _renderSources;
+    public bool RenderSourcesOpen { get; private set; }
+    public string RenderSourcesLabel => RenderSourcesOpen
+        ? L.F($"适用来源 · 已选 {RenderSources.Count(s => s.Enabled)} / {RenderSources.Count} ▴")
+        : L.F($"适用来源 · 已选 {RenderSources.Count(s => s.Enabled)} / {RenderSources.Count} ▾");
+    public string RenderSourcesHint => RenderSources.Any(s => s.Enabled)
+        ? L.T("没有勾选的来源保留原来的渲染。求生之路 2、GMod 和 IAS 原包的作者可能自带渲染，默认不勾选。")
+        : L.T("一个来源都没勾选，lilToon 渲染不会生效。");
     public AsyncRelayCommand SwitchVersionCommand { get; }
     public AsyncRelayCommand CheckInstallerUpdateCommand { get; }
     public AsyncRelayCommand OpenOfficialPageCommand { get; }
@@ -1004,7 +1025,7 @@ public sealed class IasPageViewModel : FullWorkspacePageViewModel
             (raw ? L.F($"选择原始 {IasDeploymentService.OriginText(format!)} 和配套材质，重新计算骨链与物理。成功后替换库中的源模型和成品。") :
                 L.F($"使用{row.Info.RebuildSource}重新生成 IAS 成品。成功后替换当前成品。")) +
             (HighQualityPhysics && format == "PMX" ? L.T("选择原文件时使用高质量物理。") : "") +
-            (AnimeRendering ? L.T("本次将为支持的材质应用动漫渲染。") : "") +
+            (AnimeRendering && IasRenderSources.Applies(_service.RenderSources, format) ? L.T("本次将为支持的材质应用 lilToon 渲染。") : "") +
             (AutoFitEquipment ? L.T("将自动适配支持的装备挂点。") : "") +
             L.T("自动对照四种动作，只应用通过全身复检的物理参数。保留启停状态，已启用的角色会重新部署。失败或取消会保留原件。"),
             raw ? L.T("继续") : L.T("重构"), raw ? L.T("使用库中的 IAS 包重新转换和调参，保留原骨链与蒙皮") : null));
