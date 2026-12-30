@@ -112,7 +112,7 @@ internal static partial class IasMaterialResolver
         return color == 0 ? null : (color, mask == 0 || mask == color ? null : mask);
     }
 
-    private sealed record PreviewPixels(int Width,int Height,byte[] Rgba,bool Editable);
+    private sealed record PreviewPixels(int Width,int Height,byte[] Rgba,uint Format,int Mips);
 
     internal static async Task<Dictionary<ulong,IasPreviewTexture>> ReadPreviewAsync(
         IReadOnlyList<PatchTocEntry> entries, HashSet<ulong> wanted, GameAssetLookup? game, CancellationToken ct,
@@ -180,7 +180,7 @@ internal static partial class IasMaterialResolver
             output[id]=new(map.Width,map.Height,bgra,mask==null && !cutout)
             {
                 ColorId=slots.Color, Direct=LilToon.Color(material)!=null,
-                Editable=map.Editable && EditorSlots(material)?.Color==slots.Color &&
+                Editable=map.Mips==1 && (map.Format==99 || map.Format==98 && LilToon.Color(material)!=null) && EditorSlots(material)?.Color==slots.Color &&
                     local.GetValueOrDefault(new(MaterialDependencyResolver.MaterialTypeId,id)) is { } mat &&
                     local.GetValueOrDefault(new(MaterialDependencyResolver.TextureTypeId,slots.Color)) is { } tex &&
                     mat.SourceFilePath==tex.SourceFilePath
@@ -280,6 +280,6 @@ internal static partial class IasMaterialResolver
             rgba[dst+2]=source[src+(format==61 ? 0 : 2-red)];
             rgba[dst+3]=format==98 ? source[src+3] : (byte)255;
         }
-        return new(w,h,rgba,asset.DxgiFormat==99 && asset.MipCount==1);
+        return new(w,h,rgba,asset.DxgiFormat,asset.MipCount);
     }
 }

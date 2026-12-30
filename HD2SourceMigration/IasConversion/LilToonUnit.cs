@@ -25,8 +25,9 @@ internal static class LilToonUnit
     internal static (byte[] Toc, byte[] Gpu)? Rewrite(byte[] source, byte[] gpu, IReadOnlyDictionary<ulong,ulong[]> layers)
     {
         var model = new UnitMeshReader().Read(source,gpu,options: UnitMeshReadOptions.StructureOnly);
-        var bindings = model.Materials.ToDictionary(m=>m.SectionId,m=>m.MaterialId);
+        var bindings = Bindings(model.Materials,out bool ambiguous);
         if (!bindings.Values.Any(layers.ContainsKey)) return null;
+        if (ambiguous) throw Unsupported("材质表");
         if (model.StreamInfoOffset == 0 || model.CompositeRef != 0) throw Unsupported("共享网格");
         var toc = source.ToArray();
         bool Uses(UnitMeshSectionInfo s) => bindings.TryGetValue(s.MaterialSlotId,out var id) && layers.ContainsKey(id);
@@ -64,6 +65,16 @@ internal static class LilToonUnit
             output.Write(data);
         }
         return (Sections(model,toc,bindings,layers),output.ToArray());
+    }
+
+    /// <summary>有些模型把同一槽位登记两次。指向同一材质时没有歧义，指向不同时无法确认哪份生效。</summary>
+    internal static Dictionary<uint,ulong> Bindings(IEnumerable<UnitMaterialBinding> materials, out bool ambiguous)
+    {
+        var result = new Dictionary<uint,ulong>();
+        ambiguous = false;
+        foreach (var m in materials)
+            if (!result.TryAdd(m.SectionId,m.MaterialId)) ambiguous |= result[m.SectionId] != m.MaterialId;
+        return result;
     }
 
     private sealed record Field(uint Type, uint Format, uint Index, ulong Unknown, int Size);

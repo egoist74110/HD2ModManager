@@ -65,6 +65,24 @@ internal sealed class LilToon
 
     internal static ulong CutoutTexture(ulong color, ulong mask) => Hd2AssetId.Texture($"liltoon_cutout_{color:x16}_{mask:x16}");
 
+    /// <summary>
+    /// 着色器自己把底图从 sRGB 换算成线性。实机证明这里的 sRGB 贴图标记不会让显卡换算，
+    /// 底图统一写成不带标记的格式，避免两边都不换算或重复换算。像素不变。
+    /// </summary>
+    internal static uint EncodedFormat(uint format) => format switch
+    {
+        29 => 28, 72 => 71, 75 => 74, 78 => 77, 91 => 87, 93 => 88, 99 => 98, _ => format
+    };
+
+    internal static byte[] EncodedTexture(byte[] toc)
+    {
+        var texture = Hd2TextureAsset.Read(toc);
+        BinaryPrimitives.WriteUInt32LittleEndian(texture.DdsHeader.AsSpan(128),EncodedFormat(texture.DxgiFormat));
+        return texture.WriteToc();
+    }
+
+    internal static ulong SeparateTexture(ulong color) => Hd2AssetId.Texture($"liltoon_base_{color:x16}");
+
     internal (byte[] Toc, byte[] Gpu) Material(LilToonPart part, int layer, ulong id, ulong color, ulong root, bool cutout = false)
     {
         var source = resources[$"{part.ToString().ToLowerInvariant()}_{(cutout ? "cutout_" : "")}{Layers[layer]}"];

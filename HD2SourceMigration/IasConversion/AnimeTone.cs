@@ -5,6 +5,26 @@ using HD2ModAdaptation.PatchReconstruction;
 
 namespace HD2SourceMigration.IasConversion;
 
+/// <summary>
+/// 调色滑块显示的数值和保存数值之间的换算。lilToon 的默认值就是原图，显示成 1。
+/// 旧版动漫材质的数值直接写进着色器，照原样显示。
+/// </summary>
+public sealed record ToneScale(double Brightness, double Saturation)
+{
+    private const double MinBrightness = .05, MaxBrightness = 1, MaxSaturation = 2;
+    public static ToneScale Raw { get; } = new(1,1);
+    public static ToneScale Relative { get; } = new(new AnimeTone().Brightness,new AnimeTone().Saturation);
+
+    // 范围向外取整到两位小数，滑块按 0.01 吸附时能准确停在 1.00。
+    public (double Min,double Max) BrightnessRange =>
+        (Math.Floor(100*MinBrightness/Brightness+1e-9)/100,Math.Ceiling(100*MaxBrightness/Brightness-1e-9)/100);
+    public double SaturationMax => Math.Ceiling(100*MaxSaturation/Saturation-1e-9)/100;
+    public double ShowBrightness(float value) => value/Brightness;
+    public double ShowSaturation(float value) => value/Saturation;
+    public float ReadBrightness(double shown) => (float)Math.Clamp(shown*Brightness,MinBrightness,MaxBrightness);
+    public float ReadSaturation(double shown) => (float)Math.Clamp(shown*Saturation,0,MaxSaturation);
+}
+
 public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f, bool AutoExposure = true)
 {
     // The cel variant declares t1 and two extra interpolants before the exposure
@@ -86,10 +106,10 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
                 input.ReadExactly(record);
             }
             if (LilToon.ReadTone(record) is not { Valid: true } tone) continue;
-            if (found != null && found != tone) throw new InvalidDataException("动漫材质参数不一致。");
+            if (found != null && found != tone) throw new InvalidDataException("渲染材质参数不一致。");
             found = tone;
             if (change == null) continue;
-            if (!change.Valid) throw new InvalidDataException("动漫材质参数超出范围。");
+            if (!change.Valid) throw new InvalidDataException("渲染材质参数超出范围。");
             if (tone != new AnimeTone() && !outfit.OriginalGpu.ContainsKey(gpu))
                 throw new InvalidDataException("找不到调色前的底图备份，已停止以避免重复调色。");
             if (!outputs!.TryGetValue(gpu, out var dest))
@@ -119,7 +139,7 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
             input.ReadExactly(bytes);
             var tone = Adjust(bytes, change, out bool baked);
             if (tone == null) continue;
-            if (found != null && found != tone) throw new InvalidDataException("动漫材质参数不一致。");
+            if (found != null && found != tone) throw new InvalidDataException("渲染材质参数不一致。");
             found = tone;
             if (change == null) continue;
             if (baked && !outfit.OriginalGpu.ContainsKey(gpu))
@@ -136,7 +156,7 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
             output.Write(bytes);
             output.Position = offset;
             output.ReadExactly(bytes);
-            if (Adjust(bytes,null) != change) throw new InvalidDataException("动漫材质回读失败。");
+            if (Adjust(bytes,null) != change) throw new InvalidDataException("渲染材质回读失败。");
         }
         return found;
     }
@@ -148,7 +168,7 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
     private static AnimeTone? Adjust(Span<byte> data, AnimeTone? change,out bool baked)
     {
         baked = false;
-        if (change is { Valid: false }) throw new InvalidDataException("动漫材质参数超出范围。");
+        if (change is { Valid: false }) throw new InvalidDataException("渲染材质参数超出范围。");
         AnimeTone? found = null;
         int count = 0;
         while (data.Length >= Size)

@@ -31,6 +31,92 @@ public class IasToolThemeTests
         Assert.Null(failure);
     }
 
+    // lilToon 的默认值就是原图，显示成 1。旧版动漫材质照原数值显示。
+    [Theory]
+    [InlineData(true, 1d, 1d, 1.5, .57f)]
+    [InlineData(false, .38, 1.15, .5, .5f)]
+    public void EditorSlidersStartAtTheRendererDefault(bool toon, double brightness, double saturation, double moved, float saved)
+    {
+        Exception? failure = null;
+        var file = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".patch_0");
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+                File.WriteAllBytes(file + ".gpu_resources", LilToon.WriteTone(new AnimeTone()));
+                HD2ModAdaptation.PatchReconstruction.PatchTocEntry Entry(ulong type, uint toc, uint gpu) =>
+                    new(new(type, 1), file, Path.GetFileName(file), TocDataSize: toc, GpuResourceSize: gpu);
+                var texture = Entry(HD2ModAdaptation.PatchReconstruction.MaterialDependencyResolver.TextureTypeId, 0, LilToon.ToneSize);
+                var material = Entry(HD2ModAdaptation.PatchReconstruction.MaterialDependencyResolver.MaterialTypeId, LilToon.MaterialSize, 0);
+                var service = new ToneService(new IasPreviewPart(new("", texture, []))
+                    { MaterialOnly = true, Ensemble = [], ToneEntries = toon ? [texture, material] : [texture] });
+                var editor = new IasEditorWindow(service, "", "编辑");
+                editor.ApplyTemplate();
+                var root = (FrameworkElement)VisualTreeHelper.GetChild(editor, 0);
+                editor.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                var button = Find<Button>(editor).First(b => Equals(b.Content, "保存并应用"));
+                Pump(() => button.IsEnabled);
+                var size = new Size(editor.Width, editor.Height);
+                foreach (var area in new[] { new Size(editor.MinWidth, editor.MinHeight), size })
+                {
+                    root.Measure(area);
+                    root.Arrange(new Rect(area));
+                    root.UpdateLayout();
+                    Snapshot(root, $"IasEditorTone{(toon ? "" : "Legacy")}{area.Width}");
+                }
+                Slider After(string label) => Find<StackPanel>(editor).Select(p => (p, at: p.Children.OfType<TextBlock>()
+                    .FirstOrDefault(t => t.Text.StartsWith(label + "   ", StringComparison.Ordinal)))).Where(x => x.at != null)
+                    .Select(x => (Slider)x.p.Children[x.p.Children.IndexOf(x.at) + 1]).First();
+                Assert.Equal(brightness, After("亮度").Value, 6);
+                Assert.Equal(brightness, After("刘海亮度").Value, 6);
+                Assert.Equal(brightness, After("后发亮度").Value, 6);
+                Assert.Equal(saturation, After("饱和度").Value, 6);
+                // 没有改动时不写入，改动后换算回保存数值。
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(() => true);
+                Assert.Null(service.Saved);
+                After("亮度").Value = moved;
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump(() => service.Saved != null);
+                Assert.Equal(new AnimeTone(saved, 1.15f), service.Saved);
+            }
+            catch (Exception e) { failure = e; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); File.Delete(file + ".gpu_resources"); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)));
+        Assert.Null(failure);
+
+        static void Pump(Func<bool> done)
+        {
+            var limit = DateTime.UtcNow.AddSeconds(10);
+            do
+            {
+                Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Thread.Sleep(5);
+                Assert.True(DateTime.UtcNow < limit);
+            } while (!done());
+        }
+
+        static IEnumerable<T> Find<T>(DependencyObject parent) => LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>()
+            .SelectMany(c => (c is T match ? new[] { match } : []).Concat(Find<T>(c)));
+    }
+
+    private sealed class ToneService(IasPreviewPart outfit) : HD2ModManager.Services.Ias.IIasPhysicsPreviewService
+    {
+        public AnimeTone? Saved { get; private set; }
+        public Task<IReadOnlyList<IasPreviewPart>> ReadPartsAsync(string id, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<IasPreviewPart>>([outfit]);
+        public Task<HD2ModManager.Services.Ias.IasOperationResult> ChangeModelAsync(IasPreviewPart part, IasModelEdit? edit, string? copyName,
+            IProgress<HD2ModManager.Services.Ias.IasPageProgress> progress, CancellationToken ct)
+        {
+            Saved = edit?.Tone;
+            throw new InvalidOperationException("测试到此为止。");
+        }
+    }
+
     private static void Verify()
     {
         var mesh = new IasFitMesh([new(0,0,0), new(1,0,0), new(0,0,1)], [0,1,2]);

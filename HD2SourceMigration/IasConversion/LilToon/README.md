@@ -25,8 +25,11 @@
 3. `python comp.py req.json out` 编译。
 4. `python final.py` 完成材质并用工坊自带的检查逐份校验，结果写到 `final/`。
 5. `python -I pre.py 原版配置 gen` 由游戏原版渲染配置生成前置，结果与内置的逐字节一致。原版配置是游戏包 `ee6b1ba7e22d71ed` 里的同名渲染配置。
-6. `python pack.py 中性图目录 gen/ee6b1ba7e22d71ed.patch_0 pack.bin` 打包，再用 Brotli（质量 11，窗口 24）压缩为 `LilToon.br`。
+6. `python pack.py 中性图目录 gen/ee6b1ba7e22d71ed.patch_0 pack.bin` 打包，再用 Brotli（质量 9，窗口 24）压缩为 `LilToon.br`。
 
 底图按 `row_origin='top'` 编译，着色器直接使用原 UV，不翻转 UV 或图片。
+
+底图按 `view='encoded_UNORM'` 编译，由着色器把 sRGB 换算成线性。转换时底图统一写成不带 sRGB 标记的格式（如 99 改 98），像素不变。
+实机中这套着色器读 sRGB 标记的底图时显卡不会换算，用 `source_sRGB_view` 编译会让浅色过曝。
 
 游戏更新渲染配置后，需要换用工坊新的前置，并同步更新 `LilToon.cs` 里的 `Baseline`。

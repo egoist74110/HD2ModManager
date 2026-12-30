@@ -79,9 +79,11 @@ internal sealed partial class IasEditorWindow : Window
         top.Children.Add(showColor);
         top.Children.Add(colorStatus);
         AnimeTone? initialTone = null;
+        var scale = ToneScale.Raw;
         var tones = new StackPanel { Visibility = Visibility.Collapsed };
         top.Children.Add(tones);
-        tones.Children.Add(new TextBlock { Text = L.T("动漫材质"), Margin = new Thickness(0,8,0,6) });
+        var toneTitle = new TextBlock { Text = L.T("lilToon 渲染"), Margin = new Thickness(0,8,0,6) };
+        tones.Children.Add(toneTitle);
         Slider Parameter(string label, double min, double max, StackPanel? parent=null)
         {
             var caption = new TextBlock();
@@ -110,7 +112,7 @@ internal sealed partial class IasEditorWindow : Window
         hairPanel.Children.Add(clearHair);
         var palette = new MaterialPalette(Parameter);
         tones.Children.Add(palette.Section);
-        HairTone Hair() => new((float)front.Value,(float)back.Value,frontIds.ToHashSet(),backIds.ToHashSet())
+        HairTone Hair() => new(scale.ReadBrightness(front.Value),scale.ReadBrightness(back.Value),frontIds.ToHashSet(),backIds.ToHashSet())
             { Colors=palette.Snapshot() };
         void UpdateHair()
         {
@@ -133,15 +135,15 @@ internal sealed partial class IasEditorWindow : Window
         tones.Children.Add(exposure);
         void SetTone(AnimeTone tone)
         {
-            gain.Value = tone.Brightness;
-            chroma.Value = tone.Saturation;
+            gain.Value = scale.ShowBrightness(tone.Brightness);
+            chroma.Value = scale.ShowSaturation(tone.Saturation);
             exposure.IsChecked = tone.AutoExposure;
         }
-        var defaults = new Button { Content=L.T("恢复动漫材质默认值"), Margin=new Thickness(0,6,0,0) };
+        var defaults = new Button { Content=L.T("恢复 lilToon 默认值"), Margin=new Thickness(0,6,0,0) };
         defaults.Click += (_,_) => { palette.ResetAll(); SetTone(new AnimeTone()); ClearHair(); };
         tones.Children.Add(defaults);
         void Recolor() => RefreshTexturesAsync(showColor.IsChecked == true,
-            initialTone == null ? null : new AnimeTone((float)gain.Value,(float)chroma.Value), colorStatus, Hair());
+            initialTone == null ? null : new AnimeTone(scale.ReadBrightness(gain.Value),scale.ReadSaturation(chroma.Value)), colorStatus, Hair());
         front.ValueChanged += (_,_) => Recolor();
         back.ValueChanged += (_,_) => Recolor();
         gain.ValueChanged += (_,_) => Recolor();
@@ -301,7 +303,7 @@ internal sealed partial class IasEditorWindow : Window
                 token.ThrowIfCancellationRequested();
                 if (pending) RenderPreview();
                 equipment.PreviewEdits(previewed with { Hidden=hidden.ToArray() });
-                var tone = initialTone == null ? null : new AnimeTone((float)gain.Value,(float)chroma.Value);
+                var tone = initialTone == null ? null : new AnimeTone(scale.ReadBrightness(gain.Value),scale.ReadSaturation(chroma.Value));
                 var hair = Hair();
                 if (loadingMaps != null) await loadingMaps;
                 var textures = painted.Count > 0 && repaint == null
@@ -332,7 +334,7 @@ internal sealed partial class IasEditorWindow : Window
             // last drag event that may still be queued at Render priority.
             if (!revert && pending) RenderPreview();
             var edit = previewed with { Hidden = hidden.Order().ToArray(), Sockets=equipment?.Changes };
-            var tone = new AnimeTone((float)gain.Value,(float)chroma.Value,exposure.IsChecked == true);
+            var tone = new AnimeTone(scale.ReadBrightness(gain.Value),scale.ReadSaturation(chroma.Value),exposure.IsChecked == true);
             var hair=Hair();
             bool changed=selected.Hair is { } old
                 ? !frontIds.SetEquals(old.FrontTextures) || !backIds.SetEquals(old.BackTextures) ||
@@ -380,10 +382,22 @@ internal sealed partial class IasEditorWindow : Window
                 initialTone = await Task.Run(() => AnimeTone.Read(outfit, token), token);
                 if (initialTone != null)
                 {
+                    if (!AnimeTone.HasExposure(outfit))
+                    {
+                        scale = ToneScale.Relative;
+                        foreach (var slider in new[]{gain,front,back}) (slider.Minimum,slider.Maximum) = scale.BrightnessRange;
+                        chroma.Maximum = scale.SaturationMax;
+                    }
                     SetTone(initialTone);
                     if (!AnimeTone.HasExposure(outfit)) exposure.Visibility = Visibility.Collapsed;
-                    front.Value=outfit.Hair?.Front ?? initialTone.Brightness;
-                    back.Value=outfit.Hair?.Back ?? initialTone.Brightness;
+                    else
+                    {
+                        // 换成 lilToon 之前转换、还没重构的角色。
+                        toneTitle.Text = L.T("旧版动漫材质");
+                        defaults.Content = L.T("恢复旧版动漫材质默认值");
+                    }
+                    front.Value=scale.ShowBrightness(outfit.Hair?.Front ?? initialTone.Brightness);
+                    back.Value=scale.ShowBrightness(outfit.Hair?.Back ?? initialTone.Brightness);
                     if (outfit.Hair is { } hair)
                     {
                         palette.Restore(hair.Colors);
@@ -396,7 +410,7 @@ internal sealed partial class IasEditorWindow : Window
                 restore.IsEnabled = service.CanRestoreModel(outfit);
                 if (outfit.MaterialOnly)
                 {
-                    status.Text = L.T("无法读取完整外观，仅可调整动漫材质。");
+                    status.Text = L.T("无法读取完整外观，仅可调整渲染材质。");
                     apply.IsEnabled = true;
                     foreach (UIElement element in top.Children)
                         if (element != tones && element != status) element.Visibility = Visibility.Collapsed;

@@ -25,8 +25,10 @@ internal static partial class IasMaterialResolver
         ct.ThrowIfCancellationRequested();
         var scanner = new PatchTocScanner();
         var reader = new PatchEntryPayloadReader();
+        var dependencies = new StingrayMaterialReferenceReader();
         var scanned = new Dictionary<string,IReadOnlyList<PatchTocEntry>>(StringComparer.OrdinalIgnoreCase);
         var targets = new List<ToonFile>();
+        var references = new Dictionary<ulong,HashSet<ulong>>(); // 材质 → 用到的贴图
         bool existing = false;
         foreach (var file in files)
         {
@@ -34,6 +36,11 @@ internal static partial class IasMaterialResolver
             var materials = new Dictionary<ulong,PatchEntryPayload>();
             foreach (var entry in entries.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.MaterialTypeId))
                 materials.Add(entry.AssetKey.FileId,await reader.ReadPayloadAsync(entry,ct).ConfigureAwait(false));
+            foreach (var (id,payload) in materials)
+            {
+                if (!references.TryGetValue(id,out var used)) references.Add(id,used = []);
+                used.UnionWith(dependencies.ReadTextureIds(payload.TocData));
+            }
             existing |= materials.Values.Any(m=>LilToon.Color(m.TocData)!=null ||
                 m.TocData.Length==2372 && m.GpuResourceData.Length>0 && AnimeTone.Adjust(m.GpuResourceData,null)!=null);
             if (!materials.Values.Any(m=>m.TocData.Length==1408)) continue;
@@ -104,10 +111,10 @@ internal static partial class IasMaterialResolver
                 for (int x=0;x<a.Width;x++)
                     a.Rgba[4*(y*a.Width+x)+3] = b.Rgba[4*((int)((long)y*b.Height/a.Height)*b.Width+(int)((long)x*b.Width/a.Width))];
                 codec ??= new Bc7Encoder(Bc7Encoder.Locate() ?? throw new FileNotFoundException("缺少 texconv。"));
-                // 保持已编码的 sRGB 数值，只在贴图头里标记 sRGB。
+                // 保持已编码的 sRGB 数值，由着色器换算。
                 var dds = codec.EncodeToBc7(Hd2TextureAsset.BuildDds(a.Width,a.Height,28,[a.Rgba]),false);
                 var texture = new Hd2TextureAsset();
-                texture.FromDds(Hd2TextureAsset.BuildDds(a.Width,a.Height,99,[dds[Hd2TextureAsset.DdsHeaderSize..]]));
+                texture.FromDds(Hd2TextureAsset.BuildDds(a.Width,a.Height,98,[dds[Hd2TextureAsset.DdsHeaderSize..]]));
                 return new(new(MaterialDependencyResolver.TextureTypeId,own),texture.WriteToc(),[],texture.Pixels);
             }
 
@@ -125,6 +132,12 @@ internal static partial class IasMaterialResolver
                 return rgba.Length == w*h*4 ? new(w,h,rgba) : null;
             }
         }
+        // 底图要改成不带 sRGB 标记的格式。还有原生材质在用的底图不能动，另存一份。
+        var native = references.Where(r=>!colors.ContainsKey(r.Key)).SelectMany(r=>r.Value)
+            .Concat(cutouts.Values.Select(c=>c.Mask)).ToHashSet();
+        var separate = new Dictionary<ulong,ulong>();
+        foreach (var id in colors.Keys.Where(id=>!cutouts.ContainsKey(id) && native.Contains(colors[id])).ToArray())
+            colors[id] = separate[colors[id]] = LilToon.SeparateTexture(colors[id]);
         var parts = LilToonParts.Classify(surfaces.Where(s=>colors.ContainsKey(s.Material)).ToList(),images);
         var toon = LilToon.Load();
         var game = CreateLookup(resolver);
@@ -181,6 +194,21 @@ internal static partial class IasMaterialResolver
                 {
                     if (!provided.Add(texture.AssetKey.FileId)) throw new InvalidDataException("lilToon 贴图编号冲突。");
                     additions.Add(texture);
+                }
+                var bases = converted.Where(id=>!cutouts.ContainsKey(id)).Select(id=>colors[id]).ToHashSet();
+                foreach (var entry in source.Entries.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.TextureTypeId))
+                {
+                    var id = entry.AssetKey.FileId;
+                    bool copy = separate.TryGetValue(id,out var own) && bases.Contains(own);
+                    if (!copy && !bases.Contains(id)) continue;
+                    var payload = await reader.ReadPayloadAsync(entry,ct).ConfigureAwait(false);
+                    var toc = LilToon.EncodedTexture(payload.TocData);
+                    if (copy)
+                    {
+                        if (!provided.Add(own)) throw new InvalidDataException("lilToon 贴图编号冲突。");
+                        additions.Add(new(new(MaterialDependencyResolver.TextureTypeId,own),toc,payload.StreamData,payload.GpuResourceData));
+                    }
+                    else edits.Add(new(entry,payload,toc,payload.GpuResourceData));
                 }
                 foreach (var id in converted)
                 {

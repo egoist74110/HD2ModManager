@@ -43,6 +43,29 @@ public sealed class LilToonTests(Xunit.Abstractions.ITestOutputHelper log)
     }
 
     [Fact]
+    public void BaseMapsLoseOnlyTheSrgbFlag()
+    {
+        var texture = new Hd2TextureAsset();
+        texture.FromDds(Hd2TextureAsset.BuildDds(4,4,99,[new byte[16]]));
+        var before = texture.WriteToc();
+        var after = LilToon.EncodedTexture(before);
+        Assert.Equal(98u,Hd2TextureAsset.Read(after).DxgiFormat);
+        Assert.Single(before.Zip(after),p=>p.First!=p.Second);
+        Assert.Equal(after,LilToon.EncodedTexture(after));
+        Assert.Equal(71u,LilToon.EncodedFormat(72));
+    }
+
+    [Fact]
+    public void RepeatedSlotsAreAllowedOnlyWhenTheyAgree()
+    {
+        var same = LilToonUnit.Bindings([new(1,10),new(2,20),new(1,10)],out bool ambiguous);
+        Assert.False(ambiguous);
+        Assert.Equal(2,same.Count);
+        LilToonUnit.Bindings([new(1,10),new(1,11)],out ambiguous);
+        Assert.True(ambiguous);
+    }
+
+    [Fact]
     public void ToneRecordRoundTripsAndRejectsOrdinaryPixels()
     {
         var tone = new AnimeTone(.2f,1.4f);
@@ -51,6 +74,28 @@ public sealed class LilToonTests(Xunit.Abstractions.ITestOutputHelper log)
         var texture = new IasPreviewTexture(1,1,[90,105,120,77],true) { Direct = true };
         // 默认滑块显示原图，不再额外压暗。
         Assert.All(texture.Render(new AnimeTone()).Zip(texture.Bgra),p=>Assert.InRange(p.First-p.Second,-1,1));
+    }
+
+    [Fact]
+    public void SlidersShowTheOriginalImageAsOne()
+    {
+        var scale = ToneScale.Relative;
+        var neutral = new AnimeTone();
+        Assert.Equal((1d,1d),(scale.ShowBrightness(neutral.Brightness),scale.ShowSaturation(neutral.Saturation)));
+        var (min,max) = scale.BrightnessRange;
+        foreach (var view in new[]{scale,ToneScale.Raw})
+        foreach (float value in new[]{.05f,.38f,.5f,.77f,1f})
+        {
+            // 只打开不改动时，保存值必须原样返回。
+            Assert.Equal(value,view.ReadBrightness(view.ShowBrightness(value)));
+            Assert.Equal(value*2,view.ReadSaturation(view.ShowSaturation(value*2)));
+            Assert.InRange(view.ShowBrightness(value),view.BrightnessRange.Min,view.BrightnessRange.Max);
+            Assert.InRange(view.ShowSaturation(value*2),0,view.SaturationMax);
+        }
+        // 滑块从最小值起每 0.01 一格，吸附到 1.00 时等于默认值。
+        Assert.Equal(neutral.Brightness,scale.ReadBrightness(min+Math.Round((1-min)/.01)*.01));
+        Assert.Equal((.05f,1f),(scale.ReadBrightness(min),scale.ReadBrightness(max)));
+        Assert.Equal((.05,1d,2d),(ToneScale.Raw.BrightnessRange.Min,ToneScale.Raw.BrightnessRange.Max,ToneScale.Raw.SaturationMax));
     }
 
     private static LilToonParts.Surface Patch(ulong id, double x, double y, double z, double size, float head) =>
@@ -119,6 +164,18 @@ public sealed class LilToonTests(Xunit.Abstractions.ITestOutputHelper log)
                 var changes = await IasStandardConverter.ApplyAnimeRenderingAsync(files,game,Path.Combine(work.FullName,"stage"),default);
                 foreach (var (target,path) in changes) File.Copy(path,target,true);
                 Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(files[0])!,LilToon.PrerequisiteName)));
+                foreach (var file in files)
+                {
+                    var entries = (await new PatchTocScanner().ScanEntriesAsync(file,default)).ToDictionary(e=>e.AssetKey);
+                    foreach (var entry in entries.Values.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.MaterialTypeId))
+                    {
+                        var material = await new PatchEntryPayloadReader().ReadPayloadAsync(entry,default);
+                        if (LilToon.Color(material.TocData) is not { } color) continue;
+                        var map = await new PatchEntryPayloadReader().ReadPayloadAsync(entries[new(MaterialDependencyResolver.TextureTypeId,color)],default);
+                        var format = Hd2TextureAsset.Read(map.TocData).DxgiFormat;
+                        Assert.Equal(LilToon.EncodedFormat(format),format);
+                    }
+                }
                 files.Add(changes.Keys.Single(f=>Path.GetFileName(f)==LilToon.PrerequisiteName));
                 Assert.Empty(await IasStandardConverter.ApplyAnimeRenderingAsync(files,game,Path.Combine(work.FullName,"again"),default));
 

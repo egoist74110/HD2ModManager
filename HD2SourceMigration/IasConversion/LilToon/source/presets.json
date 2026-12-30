@@ -1,209 +1,339 @@
 {
  "skin": {
   "floats": {
-   "_ShadowBorder": 0.5,
-   "_ShadowBlur": 0.12,
-   "_Shadow2ndBorder": 0.22,
-   "_Shadow2ndBlur": 0.2,
-   "_ShadowMainStrength": 0,
-   "_UseRim": 1,
-   "_RimBorder": 0.62,
-   "_RimBlur": 0.5,
-   "_RimFresnelPower": 3.5,
-   "_RimShadowMask": 1,
-   "_RimMainStrength": 0.6,
-   "_OutlineWidth": 0.045,
-   "_OutlineFixWidth": 0.5
+   "_AlphaMaskMode": 2.0,
+   "_Cull": 0.0,
+   "_FlipNormal": 1.0,
+   "_GlitterVRParallaxStrength": 1.0,
+   "_MatCap2ndBlendMode": 3.0,
+   "_MatCap2ndEnableLighting": 0.0,
+   "_MatCapBlendMode": 3.0,
+   "_MatCapEnableLighting": 0.0,
+   "_MatCapMainStrength": 1.0,
+   "_OutlineFixWidth": 0.0,
+   "_OutlineWidth": 0.05,
+   "_RimBackfaceMask": 0.0,
+   "_RimBlur": 0.4,
+   "_RimBorder": 0.7,
+   "_RimFresnelPower": 3.0,
+   "_RimShadowMask": 0.0,
+   "_Shadow2ndBorder": 0.4,
+   "_ShadowBlur": 0.3,
+   "_ShadowBorderRange": 0.023,
+   "_ShadowReceive": 0.4,
+   "_ShadowStrength": 0.76,
+   "_UseBumpMap": 0,
+   "_UseMatCap": 1.0,
+   "_UseRim": 1.0,
+   "_UseShadow": 1.0
   },
   "colors": {
-   "_ShadowColor": [
-    0.93,
-    0.76,
-    0.72,
-    1
+   "_EmissionColor": [
+    0.6320754,
+    0.6320754,
+    0.6320754,
+    1.0
    ],
-   "_Shadow2ndColor": [
-    0.8,
-    0.62,
-    0.62,
-    1
+   "_LightDirectionOverride": [
+    0.0,
+    0.001,
+    0.0,
+    0.0
    ],
-   "_Shadow3rdColor": [
-    0,
-    0,
-    0,
-    0
+   "_MatCap2ndColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.2
    ],
-   "_ShadowBorderColor": [
-    1,
-    0.55,
-    0.45,
-    1
-   ],
-   "_RimColor": [
-    0.28,
-    0.25,
-    0.24,
-    1
+   "_MatCapColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.1
    ],
    "_OutlineColor": [
-    0.62,
-    0.42,
-    0.4,
-    1
+    0.72300005,
+    0.5136824,
+    0.47139603,
+    1.0
+   ],
+   "_RimColor": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "_Shadow2ndColor": [
+    0.949,
+    0.855998,
+    0.855998,
+    1.0
+   ],
+   "_ShadowBorderColor": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "_ShadowColor": [
+    0.8584906,
+    0.7018909,
+    0.6600659,
+    1.0
    ]
   }
  },
  "face": {
   "floats": {
-   "_ShadowBorder": 0.42,
-   "_ShadowBlur": 0.25,
-   "_Shadow2ndBorder": 0.12,
-   "_Shadow2ndBlur": 0.2,
-   "_ShadowStrength": 0.75,
-   "_OutlineWidth": 0.03,
-   "_OutlineFixWidth": 0.5
+   "_AlphaMaskMode": 2.0,
+   "_Cull": 0.0,
+   "_FlipNormal": 1.0,
+   "_GlitterVRParallaxStrength": 1.0,
+   "_MatCap2ndBlendMode": 3.0,
+   "_MatCap2ndEnableLighting": 0.0,
+   "_MatCapBlendMode": 3.0,
+   "_MatCapEnableLighting": 0.0,
+   "_MatCapMainStrength": 1.0,
+   "_OutlineFixWidth": 0.0,
+   "_OutlineWidth": 0.05,
+   "_RimBackfaceMask": 0.0,
+   "_RimBlur": 0.4,
+   "_RimBorder": 0.7,
+   "_RimFresnelPower": 3.0,
+   "_RimShadowMask": 0.0,
+   "_Shadow2ndBorder": 0.4,
+   "_ShadowBlur": 0.3,
+   "_ShadowBorderRange": 0.023,
+   "_ShadowReceive": 0.4,
+   "_ShadowStrength": 0.76,
+   "_UseEmission": 0,
+   "_UseMatCap": 1.0,
+   "_UseRim": 0,
+   "_UseShadow": 1.0
   },
   "colors": {
-   "_ShadowColor": [
-    0.95,
-    0.82,
-    0.79,
-    1
+   "_EmissionColor": [
+    0.9337661,
+    0.8726415,
+    1.0,
+    0.8
    ],
-   "_Shadow2ndColor": [
-    0.88,
-    0.74,
-    0.73,
-    1
+   "_LightDirectionOverride": [
+    0.0,
+    0.001,
+    0.0,
+    0.0
    ],
-   "_Shadow3rdColor": [
-    0,
-    0,
-    0,
-    0
+   "_MatCap2ndColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.2
    ],
-   "_ShadowBorderColor": [
-    1,
-    0.6,
-    0.5,
-    1
+   "_MatCapColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.1
    ],
    "_OutlineColor": [
-    0.62,
-    0.42,
-    0.4,
-    1
+    0.72300005,
+    0.5136824,
+    0.47139603,
+    1.0
+   ],
+   "_RimColor": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "_Shadow2ndColor": [
+    0.949,
+    0.855998,
+    0.855998,
+    1.0
+   ],
+   "_ShadowBorderColor": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "_ShadowColor": [
+    0.8584906,
+    0.7018909,
+    0.6600659,
+    1.0
    ]
   }
  },
  "hair": {
   "floats": {
-   "_ShadowBorder": 0.52,
-   "_ShadowBlur": 0.08,
-   "_Shadow2ndBorder": 0.25,
-   "_Shadow2ndBlur": 0.12,
-   "_ShadowMainStrength": 0.15,
-   "_UseRim": 1,
-   "_RimBorder": 0.6,
-   "_RimBlur": 0.4,
-   "_RimFresnelPower": 3.5,
-   "_RimShadowMask": 1,
-   "_RimMainStrength": 0.8,
-   "_OutlineWidth": 0.045,
-   "_OutlineFixWidth": 0.5
+   "_AlphaMaskMode": 2.0,
+   "_Cull": 0.0,
+   "_Cutoff": 0.001,
+   "_FlipNormal": 1.0,
+   "_GlitterVRParallaxStrength": 1.0,
+   "_Main2ndTexBlendMode": 3.0,
+   "_MatCap2ndBlendMode": 3.0,
+   "_MatCap2ndEnableLighting": 0.0,
+   "_MatCapBlend": 0.4,
+   "_MatCapBlendMode": 3.0,
+   "_MatCapEnableLighting": 0.0,
+   "_OutlineFixWidth": 0.0,
+   "_OutlineWidth": 0.06,
+   "_RimBackfaceMask": 0.0,
+   "_RimBlur": 0.1,
+   "_RimBorder": 0.39999998,
+   "_RimFresnelPower": 3.0,
+   "_RimShadowMask": 0.0,
+   "_Shadow2ndBorder": 0.4,
+   "_Shadow2ndReceive": 0.4,
+   "_ShadowBorderRange": 0.023,
+   "_ShadowReceive": 0.4,
+   "_ShadowStrength": 0.76,
+   "_UseRim": 1.0,
+   "_UseShadow": 1.0,
+   "_RimMainStrength": 1.0
   },
   "colors": {
-   "_ShadowColor": [
-    0.8,
-    0.78,
-    0.86,
-    1
+   "_EmissionColor": [
+    0.6320754,
+    0.6320754,
+    0.6320754,
+    1.0
    ],
-   "_Shadow2ndColor": [
-    0.64,
-    0.61,
-    0.74,
-    1
-   ],
-   "_Shadow3rdColor": [
-    0,
-    0,
-    0,
-    0
-   ],
-   "_ShadowBorderColor": [
-    1,
-    0.8,
-    0.75,
-    1
-   ],
-   "_RimColor": [
-    0.4,
-    0.4,
-    0.42,
-    1
+   "_LightDirectionOverride": [
+    0.0,
+    0.001,
+    0.0,
+    0.0
    ],
    "_OutlineColor": [
-    0.45,
-    0.42,
-    0.48,
-    1
+    0.49434853,
+    0.50962603,
+    0.6509434,
+    1.0
+   ],
+   "_RimColor": [
+    0.57075465,
+    0.70307714,
+    1.0,
+    1.0
+   ],
+   "_Shadow2ndColor": [
+    0.7254902,
+    0.7700747,
+    0.9019608,
+    1.0
+   ],
+   "_ShadowBorderColor": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "_ShadowColor": [
+    0.57583404,
+    0.6178894,
+    0.70199996,
+    1.0
    ]
   }
  },
  "cloth": {
   "floats": {
-   "_ShadowBorder": 0.5,
-   "_ShadowBlur": 0.1,
-   "_Shadow2ndBorder": 0.22,
-   "_Shadow2ndBlur": 0.15,
-   "_ShadowMainStrength": 0,
-   "_UseRim": 1,
-   "_RimBorder": 0.62,
-   "_RimBlur": 0.45,
-   "_RimFresnelPower": 3.5,
-   "_RimShadowMask": 1,
-   "_RimMainStrength": 0.7,
-   "_OutlineWidth": 0.05,
-   "_OutlineFixWidth": 0.5
+   "_Bump2ndScale": 0.9,
+   "_Cull": 0.0,
+   "_Cutoff": 0.001,
+   "_FlipNormal": 1.0,
+   "_GlitterVRParallaxStrength": 1.0,
+   "_Main2ndTexBlendMode": 3.0,
+   "_MatCap2ndEnableLighting": 0.6,
+   "_MatCap2ndShadowMask": 0.8,
+   "_MatCapBlendMode": 2.0,
+   "_MatCapEnableLighting": 0.6,
+   "_MatCapShadowMask": 0.8,
+   "_Metallic": 0.5,
+   "_OutlineFixWidth": 0.0,
+   "_OutlineWidth": 0.03,
+   "_RimBackfaceMask": 0.0,
+   "_RimBlur": 1.0,
+   "_RimBorder": 0.7,
+   "_RimDirStrength": 0.08,
+   "_RimEnableLighting": 0.5,
+   "_RimFresnelPower": 3.0,
+   "_RimShadowMask": 0.8,
+   "_Shadow2ndBorder": 0.4,
+   "_Shadow2ndReceive": 0.4,
+   "_ShadowBorderRange": 0.023,
+   "_ShadowReceive": 0.416,
+   "_ShadowStrength": 0.76,
+   "_Smoothness": 0.2,
+   "_UseBumpMap": 0,
+   "_UseEmission": 0,
+   "_UseMatCap": 0,
+   "_UseMatCap2nd": 0,
+   "_UseRim": 1.0,
+   "_UseShadow": 1.0,
+   "_VertexLightStrength": 1.0
   },
   "colors": {
-   "_ShadowColor": [
-    0.8,
-    0.79,
-    0.85,
-    1
+   "_LightDirectionOverride": [
+    0.0,
+    0.001,
+    0.0,
+    0.0
    ],
-   "_Shadow2ndColor": [
-    0.66,
-    0.65,
-    0.74,
-    1
+   "_MatCap2ndColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.8
    ],
-   "_Shadow3rdColor": [
-    0,
-    0,
-    0,
-    0
-   ],
-   "_ShadowBorderColor": [
-    1,
-    0.85,
-    0.8,
-    1
-   ],
-   "_RimColor": [
-    0.25,
-    0.25,
-    0.27,
-    1
+   "_MatCapColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.3
    ],
    "_OutlineColor": [
-    0.42,
-    0.4,
-    0.45,
-    1
+    0.3018868,
+    0.3018868,
+    0.3018868,
+    1.0
+   ],
+   "_ReflectionColor": [
+    1.0,
+    1.0,
+    1.0,
+    0.2
+   ],
+   "_RimColor": [
+    0.82547176,
+    0.82547176,
+    1.0,
+    0.05
+   ],
+   "_Shadow2ndColor": [
+    0.7254902,
+    0.77904284,
+    0.9019608,
+    1.0
+   ],
+   "_ShadowBorderColor": [
+    1.0,
+    0.0,
+    0.0,
+    1.0
+   ],
+   "_ShadowColor": [
+    0.5764706,
+    0.6471247,
+    0.7019608,
+    1.0
    ]
   }
  }

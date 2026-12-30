@@ -20,7 +20,7 @@ def mat(f,c,name):
     m['textures']['_MainTex']=dict(guid=tex,scale=[1.0,1.0],offset=[0.0,0.0])
     m['textures']['_OutlineTex']=dict(guid=tex,scale=[1.0,1.0],offset=[0.0,0.0])
     return m
-COMMON=dict(_UseShadow=1,_ShadowStrength=1,_LightMinLimit=0.05,_LightMaxLimit=1,_MonochromeLighting=0.5)
+COMMON={}
 SETS=json.load(open('presets.json',encoding='utf8'))
 opt=normalize(dict(enable_native_outline=True,defer_unsupported_properties=True))
 rows=[];NS='hd2-mod-manager-liltoon'
@@ -30,7 +30,7 @@ for n,s in [*SETS.items(),*((k+'_cutout',v) for k,v in SETS.items())]:
     if only and n not in only: continue
     cut=n.endswith('_cutout')
     f={k:v for k,v in s['floats'].items() if not cut or 'Outline' not in k}
-    if cut: f['_Cutoff']=.5
+    if cut: f.update(_Cutoff=.5,_AlphaMaskMode=0)
     m=mat({**COMMON,**f},s['colors'],shader('hidden/liltooncutout' if cut else 'hidden/liltoonoutline')); g=digest(('hd2mm/'+n).encode())[:32]
     h=request_content_hash(m,'AUTO',opt)
     roles={r:resource_id(NS,g,h,r,'') for r in requested_roles(m,opt)}
@@ -41,7 +41,7 @@ for n,s in [*SETS.items(),*((k+'_cutout',v) for k,v in SETS.items())]:
 import pathlib
 PR=pathlib.Path('src/liltoon_hd2_next/resources/reference_pack').resolve()
 ab=lambda v:str(PR/v['asset']) if isinstance(v,dict) and set(v)=={'asset'} else v
-rec={k:ab(v) for k,v in P['textures'][tex].items()}; rec.update(row_origin='top',view='source_sRGB_view')
+rec={k:ab(v) for k,v in P['textures'][tex].items()}; rec.update(row_origin='top',view='encoded_UNORM')
 json.dump(dict(schema='lhd2-source-texture-library/1',files=[],data=dict(textures={tex:rec},entries=[],default_main_sampler={k:P['textures'][tex]['meta'][k] for k in('filter','wrapU','wrapV','anisotropy','mipBias')})),open('lib.json','w'))
 import os
 json.dump(dict(source_texture_library=os.path.abspath('lib.json'),schema='lhd2-native-build-requests/1',backend=BACKEND,namespace=NS,materials=rows,source_defaults_preserved=True,per_frame_CPU_callbacks=0,missing_texture_policy='lhd2-missing-texture-defaults/1'),open('req.json','w',encoding='utf8'),ensure_ascii=False)
