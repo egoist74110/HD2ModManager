@@ -46,6 +46,7 @@ public static class SourceRetargetPipeline
 		var recognition = character.RecognizeRig();
 		recognition.ThrowIfLowConfidence(modelPath);
 		model = SourceRigRecognition.ApplySelection(model, recognition);
+		geometry = WristSeam.Apply(model, geometry, out _);
 		recordTiming?.Invoke("解析源模型", Stopwatch.GetElapsedTime(start));
 		return new RetargetInputs(vpkPath, modelPath[..^4], modelPath, model, geometry, Hd2Rig.Empty);
 	}
