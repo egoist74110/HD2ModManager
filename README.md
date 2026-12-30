@@ -93,4 +93,6 @@ Warnings are treated as errors. `publish.ps1` creates the regular packages and `
 
 [GNU GPL v3](LICENSE.txt). Bundled third-party components keep their own licenses.
 
+The bundled lilToon shaders are built with [LHD2 Material Workshop](https://github.com/MCBlackWhite/hd2-material-workshop) (AGPL-3.0) from [lilToon](https://github.com/lilxyzw/lilToon) (MIT). See [sources and licenses](HD2SourceMigration/IasConversion/LilToon/README.md).
+
 This is an unofficial fan project. It is not affiliated with or endorsed by Arrowhead Game Studios or Sony Interactive Entertainment.

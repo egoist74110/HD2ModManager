@@ -55,7 +55,10 @@ public sealed partial class IasDeploymentService
 					ct.ThrowIfCancellationRequested();
 					foreach (var (target,path) in changes)
 					{
-						if (!files.Contains(target,StringComparer.OrdinalIgnoreCase) || !IasPackageDetector.IsPatch(target))
+						// 渲染步骤可以在角色补丁旁边新增自己的前置，不能写到别处。
+						bool added = !File.Exists(target) && patches.Any(p=>string.Equals(Path.GetDirectoryName(p),Path.GetDirectoryName(target),
+							StringComparison.OrdinalIgnoreCase));
+						if (!files.Contains(target,StringComparer.OrdinalIgnoreCase) && !added || !IasPackageDetector.IsPatch(target))
 							throw new InvalidDataException("输出不属于本次转换。");
 						var staged = IasFileTree.Under(stage,Path.GetRelativePath(stage,path));
 						if (!File.Exists(staged)) throw new InvalidDataException("找不到临时输出。");

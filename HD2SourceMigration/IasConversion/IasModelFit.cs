@@ -163,7 +163,7 @@ public sealed partial class IasStandardConverter
             gameData == null ? null : IasMaterialResolver.CreateLookup(new GameDataPackageResolver(gameData)), ct).ConfigureAwait(false);
 	}
 
-	private static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
+	internal static void AddSurface(UnitMeshModel model, List<IasFitMesh> surfaces, CancellationToken ct,
 		IasRigProfile? profile = null, bool includeSkin = true, bool splitSections = false, bool equipment = false,
         bool previewMaterials = true)
 	{
@@ -185,7 +185,8 @@ public sealed partial class IasStandardConverter
             ulong MaterialId(uint slot) => model.Materials.FirstOrDefault(m => m.SectionId == slot)?.MaterialId ?? 0;
 			var hasWeights = includeSkin && mesh.Vertices.FirstOrDefault()?.Components.Any(c => c.Type == 7) == true;
 			var rigid = new[] { ((int)info.TransformIndex, 1f) };
-			foreach (var group in mesh.Sections.Zip(info.Sections).Select((s,i) => (s.First,s.Second,Section: splitSections ? i : 0)).GroupBy(s => (s.Second.GroupIndex,s.Section)))
+			foreach (var group in mesh.Sections.Zip(info.Sections).Select((s,i) => (s.First,s.Second,Section: splitSections ? i : 0,Layer: LilToonUnit.IsOverlay(info.Sections,i)))
+                .Where(s => !s.Layer).GroupBy(s => (s.Second.GroupIndex,s.Section)))
 			{
                 int start = indices.Count;
                 var triangles = group.SelectMany(s => s.First.Triangles).ToArray();

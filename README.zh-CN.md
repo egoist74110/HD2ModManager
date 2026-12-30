@@ -91,4 +91,6 @@ dotnet test WpfApp1.sln -c Debug
 
 [GNU GPL v3](LICENSE.txt)。随包的第三方组件沿用各自的许可证。
 
+内置的 lilToon 着色器由 [LHD2 材质工坊](https://github.com/MCBlackWhite/hd2-material-workshop)（AGPL-3.0）编译，算法来自 [lilToon](https://github.com/lilxyzw/lilToon)（MIT）。见[来源和许可](HD2SourceMigration/IasConversion/LilToon/README.md)。
+
 本项目是爱好者作品，与 Arrowhead Game Studios 和 Sony Interactive Entertainment 无关，也未获其认可。

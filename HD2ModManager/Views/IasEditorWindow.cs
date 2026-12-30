@@ -381,6 +381,7 @@ internal sealed partial class IasEditorWindow : Window
                 if (initialTone != null)
                 {
                     SetTone(initialTone);
+                    if (!AnimeTone.HasExposure(outfit)) exposure.Visibility = Visibility.Collapsed;
                     front.Value=outfit.Hair?.Front ?? initialTone.Brightness;
                     back.Value=outfit.Hair?.Back ?? initialTone.Brightness;
                     if (outfit.Hair is { } hair)

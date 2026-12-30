@@ -268,8 +268,11 @@ public sealed class UnitMeshWriter
 			var indexStride = stream.IndexBufferType == 1 ? 4 : 2;
 			foreach (var mesh in indexOrderedMeshes)
 			{
-				foreach (var section in mesh.Sections)
+				var info = FindMeshInfo(model, mesh.MeshInfoIndex);
+				for (var i = 0; i < mesh.Sections.Count; i++)
 				{
+					if (FindSharedSection(info, mesh, i) >= 0) continue;
+					var section = mesh.Sections[i];
 					foreach (var triangle in section.Triangles)
 					{
 						ValidateTriangleReferences(mesh, triangle);
@@ -362,15 +365,32 @@ public sealed class UnitMeshWriter
 			var meshInfo = FindMeshInfo(model, rawMesh.MeshInfoIndex);
 			if (meshInfo is null) continue;
 			if (rawMesh.Sections.Count > meshInfo.Sections.Count) throw new InvalidDataException("RawMeshData contains more sections than the target Unit MeshInfo can describe.");
+			var offsets = new uint[meshInfo.Sections.Count];
 			for (var i = 0; i < meshInfo.Sections.Count; i++)
 			{
 				var rawSection = i < rawMesh.Sections.Count ? rawMesh.Sections[i] : null;
+				var shared = FindSharedSection(meshInfo, rawMesh, i);
+				offsets[i] = shared >= 0 ? offsets[shared] : indexOffset;
 				var numIndices = checked((uint)((rawSection?.Triangles.Count ?? 0) * 3));
-				WriteUInt32(tocData, meshInfo.Sections[i].Offset + 12, indexOffset);
+				WriteUInt32(tocData, meshInfo.Sections[i].Offset + 12, offsets[i]);
 				WriteUInt32(tocData, meshInfo.Sections[i].Offset + 16, numIndices);
-				indexOffset = checked(indexOffset + numIndices);
+				if (shared < 0) indexOffset = checked(indexOffset + numIndices);
 			}
 		}
+	}
+
+	// 叠加材质层与原段引用同一段索引。三角形没有分别改动时保留共用，不展开成多份。
+	private static int FindSharedSection(UnitMeshInfo? info, UnitRawMeshData mesh, int section)
+	{
+		if (info is null || section >= info.Sections.Count || section >= mesh.Sections.Count || info.Sections[section].NumIndices == 0) return -1;
+		var own = info.Sections[section];
+		for (var i = 0; i < section; i++)
+		{
+			var other = info.Sections[i];
+			if (other.IndexOffset == own.IndexOffset && other.NumIndices == own.NumIndices && other.VertexOffset == own.VertexOffset &&
+				other.GroupIndex == own.GroupIndex && mesh.Sections[i].Triangles.SequenceEqual(mesh.Sections[section].Triangles)) return i;
+		}
+		return -1;
 	}
 
 	private static void WriteMeshMaterialSlots(byte[] tocData, IReadOnlyList<UnitMeshInfo> meshes)

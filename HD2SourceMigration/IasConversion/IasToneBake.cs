@@ -37,14 +37,16 @@ internal static partial class IasMaterialResolver
             byte[] Data(PatchTocEntry e)=>toc.AsSpan(checked((int)e.TocDataOffset),checked((int)e.TocDataSize)).ToArray();
             var textures=group.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.TextureTypeId)
                 .ToDictionary(e=>e.AssetKey.FileId);
-            var materials=group.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.MaterialTypeId && e.TocDataSize is 2372 or 448)
+            var materials=group.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.MaterialTypeId && e.TocDataSize is 2372 or 448 or LilToon.MaterialSize)
                 .ToDictionary(e=>e.AssetKey.FileId,Data);
             var roots=group.Where(e=>e.AssetKey.TypeId==MaterialDependencyResolver.MaterialTypeId &&
                 e.GpuResourceSize>0 && e.TocDataSize==2372 && materials.ContainsKey(e.AssetKey.FileId)).ToArray();
-            if (roots.Length!=1) throw new InvalidDataException("无法确认唯一动漫材质，未修改底图。");
-            var root=roots[0].AssetKey.FileId;
+            bool toon=materials.Values.Any(m=>LilToon.Color(m)!=null);
+            if (!toon && roots.Length!=1) throw new InvalidDataException("无法确认唯一动漫材质，未修改底图。");
+            var root=toon ? 0 : roots[0].AssetKey.FileId;
             var verified=await ResolveAsync(materials,textures.Keys.ToHashSet(),game,ct).ConfigureAwait(false);
-            var slots=verified.Where(p=>p.Key==root || IasMaterialDefaults.ReadParent(p.Value)==root || p.Value.Length==448)
+            var slots=verified.Where(p=>toon ? LilToon.Color(p.Value)!=null || p.Value.Length==448
+                    : p.Key==root || IasMaterialDefaults.ReadParent(p.Value)==root || p.Value.Length==448)
                 .Select(p=>EditorSlots(p.Value) ?? throw new InvalidDataException("不能确认底色与遮罩槽位。")).ToArray();
             var colors=slots.Select(s=>s.Color).Distinct().ToArray();
             if (slots.Any(s=>s.Mask is { } mask && colors.Contains(mask)))

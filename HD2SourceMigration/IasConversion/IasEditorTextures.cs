@@ -7,6 +7,8 @@ public sealed record IasPreviewTexture(int Width, int Height, byte[] Bgra, bool 
 {
     public ulong ColorId { get; init; }
     public bool Editable { get; init; }
+    /// <summary>lilToon 直接显示底图，默认滑块数值对应原图。旧动漫材质在着色器里再乘一次亮度。</summary>
+    internal bool Direct { get; init; }
     private static readonly double[] Linear = Enumerable.Range(0,256).Select(i =>
         i <= 10 ? i/3294.6 : Math.Pow((i/255d+.055)/1.055,2.4)).ToArray();
     private static readonly byte[] Srgb = Enumerable.Range(0,65536).Select(i =>
@@ -17,13 +19,16 @@ public sealed record IasPreviewTexture(int Width, int Height, byte[] Bgra, bool 
     {
         if (tone == null) return Bgra;
         var pixels = (byte[])Bgra.Clone();
+        var neutral = new AnimeTone();
+        double brightness = Direct ? tone.Brightness/neutral.Brightness : tone.Brightness,
+            saturation = Direct ? tone.Saturation/neutral.Saturation : tone.Saturation;
         if (adjustment != null)
             IasMaterialResolver.ApplyLocalColor(pixels,adjustment,bgra:true);
         for (int i=0;i<pixels.Length;i+=4)
         {
             double b=Linear[pixels[i]], g=Linear[pixels[i+1]], r=Linear[pixels[i+2]];
             double l=.2126*r+.7152*g+.0722*b;
-            byte Channel(double c) => Srgb[(int)Math.Round(65535*tone.Brightness*Math.Clamp(l+(c-l)*tone.Saturation,0,1))];
+            byte Channel(double c) => Srgb[(int)Math.Round(65535*Math.Min(1,brightness*Math.Clamp(l+(c-l)*saturation,0,1)))];
             pixels[i]=Channel(b);
             pixels[i+1]=Channel(g);
             pixels[i+2]=Channel(r);
@@ -77,6 +82,7 @@ internal static partial class IasMaterialResolver
     // Baking modifies GPU data. Only allow the original verified shader layouts.
     internal static (ulong Color,ulong? Mask)? EditorSlots(byte[] material)
     {
+        if (LilToon.Color(material) is { } toon) return (toon,null);
         var slots=IasMaterialDefaults.ReadSlots(material);
         if (material.Length==2372 && slots.TryGetValue(AlbedoEmissive,out var flat))
             return (flat,null);
@@ -88,6 +94,7 @@ internal static partial class IasMaterialResolver
 
     internal static (ulong Color,ulong? Mask)? PreviewSlots(byte[] material)
     {
+        if (LilToon.Color(material) is { } toon) return (toon,null);
         var slots = IasMaterialDefaults.ReadSlots(material);
         // Layered materials can repeat the main albedo in a second input
         // alongside a separate iridescence layer. Do not guess between unrelated maps.
@@ -157,6 +164,8 @@ internal static partial class IasMaterialResolver
             var map = await Decode(slots.Color).ConfigureAwait(false);
             if (map == null) continue;
             var mask = slots.Mask is { } maskId ? await Decode(maskId).ConfigureAwait(false) : null;
+            // 只有本管理器写出的镂空材质，底图透明通道才表示不透明度。
+            bool cutout = LilToon.IsCutout(material);
             var bgra = new byte[map.Rgba.Length];
             for (int y=0;y<map.Height;y++)
             for (int x=0;x<map.Width;x++)
@@ -166,11 +175,11 @@ internal static partial class IasMaterialResolver
                 bgra[i+1]=map.Rgba[i+1];
                 bgra[i+2]=map.Rgba[i];
                 // Albedo alpha can encode metalness or emission, never assume opacity.
-                bgra[i+3]=mask is { } a ? a.Rgba[4*((y*a.Height/map.Height)*a.Width+x*a.Width/map.Width)] : (byte)255;
+                bgra[i+3]=cutout ? map.Rgba[i+3] : mask is { } a ? a.Rgba[4*((y*a.Height/map.Height)*a.Width+x*a.Width/map.Width)] : (byte)255;
             }
-            output[id]=new(map.Width,map.Height,bgra,mask==null)
+            output[id]=new(map.Width,map.Height,bgra,mask==null && !cutout)
             {
-                ColorId=slots.Color,
+                ColorId=slots.Color, Direct=LilToon.Color(material)!=null,
                 Editable=map.Editable && EditorSlots(material)?.Color==slots.Color &&
                     local.GetValueOrDefault(new(MaterialDependencyResolver.MaterialTypeId,id)) is { } mat &&
                     local.GetValueOrDefault(new(MaterialDependencyResolver.TextureTypeId,slots.Color)) is { } tex &&
@@ -269,7 +278,7 @@ internal static partial class IasMaterialResolver
             rgba[dst]=source[src+red];
             rgba[dst+1]=source[src+(format==61 ? 0 : 1)];
             rgba[dst+2]=source[src+(format==61 ? 0 : 2-red)];
-            rgba[dst+3]=255;
+            rgba[dst+3]=format==98 ? source[src+3] : (byte)255;
         }
         return new(w,h,rgba,asset.DxgiFormat==99 && asset.MipCount==1);
     }

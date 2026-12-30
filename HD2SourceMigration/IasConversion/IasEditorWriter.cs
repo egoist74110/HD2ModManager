@@ -221,6 +221,7 @@ public sealed partial class IasStandardConverter
             var size = stream.IndexBufferType == 1 ? 4 : 2;
             for (int i=0;hide.Count>0 && i<info.Sections.Count;i++)
             {
+                if (LilToonUnit.IsOverlay(info.Sections,i)) continue; // 与原段共用索引，随原段一起隐藏。
                 var s = info.Sections[i];
                 var offset = checked((int)(stream.IndexBufferOffset+s.IndexOffset*size));
                 bool target = targets.TryGetValue((info.Index, i), out var subset);

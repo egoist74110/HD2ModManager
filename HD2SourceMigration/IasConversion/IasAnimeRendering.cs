@@ -10,10 +10,7 @@ public sealed record AnimeCelSettings(IReadOnlySet<ulong> LuminousMaterials);
 
 public sealed partial class IasStandardConverter
 {
-    public static Task<IReadOnlyDictionary<string,string>> ApplyAnimeRenderingAsync(
-        IReadOnlyList<string> files,string gameData,string stage,CancellationToken ct) =>
-        ApplyAnimeRenderingAsync(files,gameData,stage,ct,null);
-
+    // 角色转换已改用 lilToon。这份旧着色器只供小伙伴的独立机体使用。
     public static Task<IReadOnlyDictionary<string,string>> ApplyAnimeRenderingAsync(
         IReadOnlyList<string> files,string gameData,string stage,CancellationToken ct,AnimeCelSettings? cel) =>
         IasMaterialResolver.ApplyAnimeAsync(files,IasMaterialResolver.CreateLookup(

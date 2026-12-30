@@ -99,6 +99,36 @@ public class IasGearProductTests(ITestOutputHelper log)
     }
 
     [Fact]
+    public async Task RenderingMayAddItsPrerequisiteOnlyBesideTheRole()
+    {
+        var work=Directory.CreateTempSubdirectory("ias-prerequisite-");
+        try
+        {
+            string archive=Path.Combine(work.FullName,"role.zip");
+            using (var zip=System.IO.Compression.ZipFile.Open(archive,System.IO.Compression.ZipArchiveMode.Create))
+                zip.CreateEntry("Addon/9ba626afa44a3aa3.patch_0");
+            IasPhysicsWriter Add(Func<string,string> target) => (files,stage,_) =>
+            {
+                var extra=Path.Combine(stage,"extra");
+                File.WriteAllText(extra,"x");
+                return Task.FromResult<IReadOnlyDictionary<string,string>>(new Dictionary<string,string>{[target(Path.GetDirectoryName(files[0])!)]=extra});
+            };
+            var beside=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,null,default,
+                Add(folder=>Path.Combine(folder,"ee6b1ba7e22d71ed.patch_0")));
+            Assert.Null(beside.Warning);
+            Assert.True(File.Exists(Path.Combine(beside.Input,"Addon","ee6b1ba7e22d71ed.patch_0")));
+            foreach (var bad in new[]{"../ee6b1ba7e22d71ed.patch_0","notes.txt"})
+            {
+                var outside=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,null,default,
+                    Add(folder=>Path.GetFullPath(Path.Combine(folder,bad))));
+                Assert.NotNull(outside.Warning);
+                Assert.Equal(archive,outside.Input);
+            }
+        }
+        finally { work.Delete(true); }
+    }
+
+    [Fact]
     public async Task AnimeRoundTripOnFreshProduct()
     {
         if (Environment.GetEnvironmentVariable("HD2_ANIME_ARCHIVES") is not { } archives) return;
@@ -108,15 +138,28 @@ public class IasGearProductTests(ITestOutputHelper log)
         {
             foreach (var archive in archives.Split(';'))
             {
-                var result=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,null,default,
+                // 渲染之后还要适配装备，两步都改同一份模型。每个挂点取一件就够覆盖写入。
+                GearBatchResult? gear=null;
+                var result=await IasDeploymentService.PrepareConvertedProductAsync(archive,work.FullName,
+                    async (files,stage,ct)=>
+                    {
+                        var outfit=(await IasStandardConverter.ReadOutfitAsync(files,ct,true)).First(o=>o.IsOutfit);
+                        var editor=await IasStandardConverter.OpenEquipmentAsync(outfit,await IasStandardConverter.ReadEditorModelAsync(outfit,ct),game,ct);
+                        gear=await editor.FitCatalogAsync(null,ct,editor.Items.GroupBy(i=>i.Slot).Select(g=>g.First()).ToArray());
+                        return await IasStandardConverter.WriteEditorAsync(outfit,new(0,0,0,[]){Sockets=editor.Changes},stage,ct);
+                    },default,
                     (files,stage,ct)=>IasStandardConverter.ApplyAnimeRenderingAsync(files,game,stage,ct));
                 Assert.Null(result.Warning);
+                Assert.True(gear?.Adjusted>0);
                 var files=IasLibraryScan.ReadFiles(result.Input,default).Where(IasPackageDetector.IsPatchPayload).ToArray();
                 var part=await AnimeTone.BindAsync(files,default);
                 Assert.NotNull(part);
                 Assert.Equal(new AnimeTone(),AnimeTone.Read(part,default));
                 Assert.Empty(await IasStandardConverter.ApplyAnimeRenderingAsync(files,game,work.FullName,default));
-                log.WriteLine($"Verified anime material in {archive}");
+                Assert.Single(files,f=>Path.GetFileName(f)=="ee6b1ba7e22d71ed.patch_0");
+                log.WriteLine($"Verified anime material in {archive} · {gear}");
+                if (Environment.GetEnvironmentVariable("HD2_ANIME_OUTPUT") is { } output)
+                    System.IO.Compression.ZipFile.CreateFromDirectory(result.Input,Path.Combine(output,Path.GetFileName(archive)));
             }
         }
         finally { work.Delete(true); }

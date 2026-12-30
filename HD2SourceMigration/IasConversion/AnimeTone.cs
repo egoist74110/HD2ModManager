@@ -66,10 +66,44 @@ public sealed record AnimeTone(float Brightness = .38f, float Saturation = 1.15f
     public static AnimeTone? Read(IasPreviewPart outfit, CancellationToken ct) =>
         Process(outfit, null, null, null, ct);
 
+    /// <summary>lilToon 按场景光照着色，没有自动曝光开关。</summary>
+    public static bool HasExposure(IasPreviewPart outfit) => !outfit.ToneEntries.Any(e =>
+        e.AssetKey.TypeId == MaterialDependencyResolver.MaterialTypeId && e.TocDataSize == LilToon.MaterialSize);
+
     internal static AnimeTone? Process(IasPreviewPart outfit, AnimeTone? change,
         Dictionary<string,string>? outputs, string? stage, CancellationToken ct)
     {
         AnimeTone? found = null;
+        foreach (var entry in outfit.ToneEntries.Where(e => e.AssetKey.TypeId == MaterialDependencyResolver.TextureTypeId &&
+            e.GpuResourceSize == LilToon.ToneSize).DistinctBy(e => (e.SourceFilePath, e.GpuResourceOffset)))
+        {
+            ct.ThrowIfCancellationRequested();
+            var gpu = entry.SourceFilePath + ".gpu_resources";
+            var record = new byte[LilToon.ToneSize];
+            using (var input = File.OpenRead(gpu))
+            {
+                input.Position = checked((long)entry.GpuResourceOffset);
+                input.ReadExactly(record);
+            }
+            if (LilToon.ReadTone(record) is not { Valid: true } tone) continue;
+            if (found != null && found != tone) throw new InvalidDataException("动漫材质参数不一致。");
+            found = tone;
+            if (change == null) continue;
+            if (!change.Valid) throw new InvalidDataException("动漫材质参数超出范围。");
+            if (tone != new AnimeTone() && !outfit.OriginalGpu.ContainsKey(gpu))
+                throw new InvalidDataException("找不到调色前的底图备份，已停止以避免重复调色。");
+            if (!outputs!.TryGetValue(gpu, out var dest))
+            {
+                dest = Path.Combine(stage!, Guid.NewGuid().ToString("N")+".gpu_resources");
+                File.Copy(gpu, dest);
+                File.SetAttributes(dest, FileAttributes.Normal);
+                outputs.Add(gpu, dest);
+            }
+            using var output = File.OpenWrite(dest);
+            output.Position = checked((long)entry.GpuResourceOffset);
+            output.Write(LilToon.WriteTone(change));
+        }
+        if (found != null) return found;
         var materials = outfit.ToneEntries
             .Where(e => e.AssetKey.TypeId == MaterialDependencyResolver.MaterialTypeId && e.GpuResourceSize >= Size)
             .DistinctBy(e => (e.SourceFilePath, e.GpuResourceOffset));
