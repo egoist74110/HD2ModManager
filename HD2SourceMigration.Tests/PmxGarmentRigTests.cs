@@ -254,6 +254,37 @@ public sealed class PmxGarmentRigTests
 		}
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void NarrowTrimOutsideACoatIsCarriedByItAndHangsWholeOverTheSlit(bool slit)
+	{
+		var input = Person();
+		var coat = AddSkirt(input, "coat", 7, 0, 1);
+		if (slit) // The coat is open below the trim over its lower half.
+			input.Triangles.RemoveAll(t => new[] { t.A, t.B, t.C }.Any(v => v >= input.Vertices.Count - 24 * 41 && input.Vertices[v].Position is { X: > -1, Y: > 0 } p && p.X < 5 && p.Z < 30));
+		int first = input.Vertices.Count;
+		var trim = AddSkirt(input, "trim", 7.4, 0, .1);
+		// Only the skin of the trim itself is there.
+		input.Triangles.RemoveAll(t => new[] { t.A, t.B, t.C }.Any(v => v >= first && input.Vertices[v].Weight0.BoneIndex < trim[0]));
+		var result = PmxClothLayers.Apply(input.Inputs, out int layered, default);
+		Assert.Equal(1, layered);
+		Assert.Null(result.Model.Bones[trim[0]].PmxMotion);
+		Assert.All(coat, b => Assert.NotNull(result.Model.Bones[b].PmxMotion));
+		for (int v = 0; v < input.Vertices.Count; v++)
+		{
+			var after = result.Geometry.Vertices[v];
+			if (input.Vertices[v].Weight0.BoneIndex < trim[0]) { Assert.Equal(input.Vertices[v], after); continue; }
+			Assert.Equal(1, after.Influences().Sum(w => w.Weight), 3);
+			Assert.All(after.Influences(), w => Assert.InRange(w.BoneIndex, coat[0], trim[0] - 1));
+		}
+		if (!slit) return;
+		// Over the slit both edges at one height move alike.
+		foreach (var row in Enumerable.Range(first, input.Vertices.Count - first).Where(v => input.Vertices[v].Weight0.BoneIndex >= trim[0] && input.Vertices[v].Position.Z < 27)
+			.GroupBy(v => Math.Round(input.Vertices[v].Position.Z, 3)))
+			Assert.Single(row.Select(v => string.Join(",", result.Geometry.Vertices[v].Influences().OrderBy(w => w.BoneIndex).Select(w => $"{w.BoneIndex}:{w.Weight:0.000}"))).Distinct());
+	}
+
 	[Fact]
 	public void OneSkirtStaysAsItIs()
 	{
