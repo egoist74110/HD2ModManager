@@ -20,13 +20,14 @@ public sealed partial class IasStandardConverter
 {
 	private sealed record CalibrationOutput(int Chains, IasCalibratedChain[] Changes, int Trials, string?[] Payloads);
 
+	/// <param name="loosen">动态骨参数是作者给别的引擎配的：下垂长链只要摆不起来就放宽，不看自身限位。</param>
 	/// <summary>
 	/// 用已安装的 IAS 求解器试跑成品的每条头发和布料，太硬或乱飞的调到合格。只改物理定义。
 	/// 同一条链可能分在多个部件里，所以所有部件放在一次请求里，各处改得一样。
 	/// </summary>
 	public static async Task<(IReadOnlyDictionary<string, string> Files, IasPhysicsCalibration Report)> CalibratePhysicsAsync(
 		IReadOnlyList<string> files, string game, string gameData, string stage, CancellationToken ct,
-		IProgress<string>? progress = null)
+		IProgress<string>? progress = null, bool loosen = false)
 	{
 		var none = new Dictionary<string, string>();
 		var parts = (await ReadOutfitAsync(files, ct).ConfigureAwait(false))
@@ -54,7 +55,7 @@ public sealed partial class IasStandardConverter
 			});
 		}
 		if (units.Count == 0) return (none, new(0, [], 0));
-		var output = await RunPhysicsWorkerAsync<CalibrationOutput>(new { game, calibrate = units }, ct, progress, physics: true)
+		var output = await RunPhysicsWorkerAsync<CalibrationOutput>(new { game, calibrate = units, loosen }, ct, progress, physics: true)
 			.ConfigureAwait(false);
 		if (output.Payloads.Length != members.Count) throw new InvalidDataException("物理校准结果不完整。");
 		var changes = members.Zip(output.Payloads).Where(p => p.Second != null).Select(p => (p.First, p.Second!)).ToArray();

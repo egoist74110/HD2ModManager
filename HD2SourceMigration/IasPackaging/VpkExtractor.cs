@@ -351,6 +351,8 @@ internal static class VpkExtractor
 		}
 
 		var warnings = new List<string>();
+		if (garments.Authored > 0)
+			timing.Record($"作者动态骨：{garments.Authored} 条链", TimeSpan.Zero);
 		if (garments.Missed.Count > 0)
 			warnings.Add($"有 {garments.Missed.Count}{IasPhysicsRegion.MissedNote}");
 		if (garments.Chains > 0)
@@ -1495,6 +1497,7 @@ internal static class VpkExtractor
 				clothDrop = (pmxBone?.PmxMotion?.ClothDrop ?? 0) * RetargetConstants.InchesToMetres * retarget.Metrics.Scale,
 				clothRoom = pmxBone?.PmxMotion?.ClothRoom * RetargetConstants.InchesToMetres * retarget.Metrics.Scale,
 				firmness = pmxBone?.PmxMotion?.Firmness ?? 1,
+				gravity = pmxBone?.PmxMotion?.Gravity ?? 1,
 				isSkirt = pmxBone is not null && skirtBones.Contains(pmxBone.Index),
 				panelNeighbours = neighbours.GetValueOrDefault(extra.SourceIndex),
 				flags = fact?.FlagNames ?? [],

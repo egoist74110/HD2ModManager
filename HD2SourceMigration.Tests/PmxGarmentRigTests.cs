@@ -47,6 +47,29 @@ public sealed class PmxGarmentRigTests
 		Assert.Same(input.Inputs, PmxGarmentRig.Apply(input.Inputs, out _, default));
 	}
 
+	// VRChat style dynamic bones: a root the chain starts at and no rigid bodies of their own.
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void DynamicBonesOfTheAuthorBecomeThePhysics(bool excludeTail)
+	{
+		var input = Person();
+		var tail = AddChain(input, "tail", Pelvis, new(0, -4, 40), 4);
+		int[] excluded = excludeTail ? [tail[3]] : [];
+		var model = input.Inputs.Model with
+		{
+			SpringChains = [new(tail[0], excluded, true, .2, .1, .5, .5, 1, null, Math.PI / 3)],
+			SpringColliders = [new(Pelvis, new(0, 0, 40), new(0, 0, 44), 4)]
+		};
+		var result = PmxGarmentRig.Apply(input.Inputs with { Model = model }, out var report, default);
+		Assert.Equal((1, 0), (report.Authored, report.Chains));
+		int links = excludeTail ? 3 : 4;
+		Assert.All(tail.Take(links), i => Assert.InRange(result.Model.Bones[i].PmxMotion!.Gravity, .1, .2));
+		Assert.All(tail.Skip(links), i => Assert.Null(result.Model.Bones[i].PmxMotion));
+		// The author's collider is there and the chain collides with it.
+		Assert.Contains(result.Model.PmxPhysics!.Bodies, c => c is { Mode: 0, Mask: not 0 } && c.Dimensions.X == 4);
+	}
+
 	[Fact]
 	public void WeldedSkirtGetsColumnsThatCarryTheHem()
 	{

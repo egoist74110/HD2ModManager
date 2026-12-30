@@ -31,6 +31,10 @@ public sealed partial class IasDeploymentService
 	private IasPhysicsWriter? RenderingFor(string? origin) => RendersOrigin?.Invoke(origin) == false ? null : ApplyAnimeRendering;
 	/// <summary>试跑并校准头发和布料。只用于管理器从 PMX 转来的角色，别人做好的物理不动。</summary>
 	public IasPhysicsWriter? CalibratePhysics { get; set; }
+	/// <summary>角色包、FBX、VRM、GLB 用的校准：另外放宽摆不起来的下垂长链。PMX 沿用上一个。</summary>
+	public IasPhysicsWriter? CalibrateImportedPhysics { get; set; }
+	private IasPhysicsWriter? CalibrationFor(string? origin) =>
+		!TunesPhysics(origin) ? null : origin == "PMX" ? CalibratePhysics : CalibrateImportedPhysics ?? CalibratePhysics;
 
 	internal static bool ShouldApplyAnime(bool reconverted, Guid? rebuildProduct) =>
 		!reconverted || rebuildProduct.HasValue;
@@ -453,7 +457,7 @@ public sealed partial class IasDeploymentService
 				var fit = companion != null ? FitConvertedEquipment : null;
 				var from = replacement?.Origin ?? origin ?? ReadRoleOrigin(source);
 				var anime = ShouldApplyAnime(reconverted,rebuildProduct) ? RenderingFor(from) : null;
-				var physics = companion != null && TunesPhysics(from) ? CalibratePhysics : null;
+				var physics = companion != null ? CalibrationFor(from) : null;
 				if (replacement?.Product is null && (fit != null || anime != null || physics != null))
 				{
 					var prepared = await PrepareConvertedProductAsync(output,tx.Work,fit,token,anime,physics).ConfigureAwait(false);

@@ -137,7 +137,7 @@ def _point(pose, x, y, z):
     return a+x+w*u+j*t-k*v, b+y+w*v+k*u-i*t, c+z+w*t+i*v-j*u
 
 
-def faults(strand, m, aim=False):
+def faults(strand, m, aim=False, loosen=False):
     """What misses the target, with its size. One means just at the limit."""
     loose = max(m["speed"] / (CALM if aim else WILD), m["restless"] / (SETTLED if aim else RESTLESS))
     if loose > 1:
@@ -145,6 +145,10 @@ def faults(strand, m, aim=False):
     # A trunk that whips throws the strands it carries. Pieces the author bound
     # tightly and hair styled upwards or sideways are meant to keep their shape.
     limit = SUPPLE if aim else STIFF
+    # Sources whose dynamic bones were set by the author for another engine: any long hanging
+    # chain has to show some swing, however tight its own stops are.
+    if loosen and not strand.carrier and strand.drop > .5 and len(strand.slots) > 2 and m["swing"] < limit:
+        return {"stiff": limit / max(1e-3, m["swing"])}
     if (not strand.carrier and strand.free and strand.drop > .5 and strand.bend > MIN_BEND
             and len(strand.slots) > MIN_SEGMENTS and m["swing"] < limit):
         return {"stiff": limit / max(1e-3, m["swing"])}
@@ -157,7 +161,7 @@ DRAGS = (.2, .3, .4, .5, .5)
 ROOMS = (1., .85, .7, .5, .35)
 
 
-def adjusted(chain, kind, step):
+def adjusted(chain, kind, step, loosen=False):
     """The authored chain changed by one step of the ladder. Step zero changes nothing."""
     if not step:
         return
@@ -169,6 +173,12 @@ def adjusted(chain, kind, step):
                 j[2] = -math.expm1(-rate)
             # More would hold the end to the animated pose. Less swings up with the steps.
             j[3] = min(j[3], .15)
+            if loosen and bend_of(j) < math.radians(8. * step):
+                if j.get(12) is not None:
+                    j[12] = max(j[12], math.radians(8. * step))
+                    j[13] = max(j[13], math.radians(8. * step))
+                else:
+                    j[4], j[5] = math.cos(math.radians(8. * step)), math.sin(math.radians(8. * step))
         # What no longer pulls the hair into its shape has to be replaced by its weight.
         full = -9.81 * TICKS * TICKS
         force = chain["force"]
@@ -219,9 +229,9 @@ def groups_of(strands, definitions):
     return list(result.values())
 
 
-def verdict(group, measured, aim=False):
+def verdict(group, measured, aim=False, loosen=False):
     """Faults of a group. One column of a skirt touching a leg does not condemn the sheet."""
-    rows = [faults(s, measured[s.key], aim) for s in group]
+    rows = [faults(s, measured[s.key], aim, loosen) for s in group]
     needed = max(1, math.ceil(len(rows) / 4))
     found = {}
     for kind in ("loose", "stiff"):
@@ -231,7 +241,7 @@ def verdict(group, measured, aim=False):
     return found
 
 
-def calibrate(definitions, rests, walks, weighted, lua, solver, progress=None):
+def calibrate(definitions, rests, walks, weighted, lua, solver, progress=None, loosen=False):
     """Change the definitions in place and report each chain that missed the target."""
     copies, strands = {}, []
     order = sorted(range(len(definitions)), key=lambda i: -len(definitions[i]["chains"]))
@@ -285,18 +295,18 @@ def calibrate(definitions, rests, walks, weighted, lua, solver, progress=None):
         for s in group:
             for unit, index in copies[s.key]:
                 chain = _copy(original[unit][index])
-                adjusted(chain, kind, step)
+                adjusted(chain, kind, step, loosen)
                 definitions[unit]["chains"][index] = chain
 
     before = run(strands)
     open_groups, report = [], []
     for group in groups_of(strands, definitions):
-        found = verdict(group, before)
+        found = verdict(group, before, loosen=loosen)
         if found:
             kind, = found
             open_groups.append(dict(group=group, kind=kind, done=False))
     for g in open_groups:
-        g["size"] = verdict(g["group"], before, aim=True)[g["kind"]]
+        g["size"] = verdict(g["group"], before, aim=True, loosen=loosen)[g["kind"]]
         g["best"] = g["size"], 0
     for step in range(1, STEPS + 1):
         active = [g for g in open_groups if not g["done"]]
@@ -309,10 +319,10 @@ def calibrate(definitions, rests, walks, weighted, lua, solver, progress=None):
         after = run([s for g in active for s in g["group"]])
         for g in active:
             clip = max(after[s.key]["clip"] - max(CLIP, before[s.key]["clip"]) for s in g["group"])
-            if clip > CLIP or set(verdict(g["group"], after)) - {g["kind"]}:
+            if clip > CLIP or set(verdict(g["group"], after, loosen=loosen)) - {g["kind"]}:
                 # This would trade one fault for another. The next step may still do.
                 continue
-            size = verdict(g["group"], after, aim=True).get(g["kind"], 0.)
+            size = verdict(g["group"], after, aim=True, loosen=loosen).get(g["kind"], 0.)
             if size < g["best"][0]:
                 g["best"], g["after"] = (size, step), after
             g["done"] = not size
@@ -331,8 +341,8 @@ def calibrate(definitions, rests, walks, weighted, lua, solver, progress=None):
         final = run(strands)
         for g in open_groups:
             rows = [r for r in report if r["Step"] and any(s.key[0] == r["Bone"] for s in g["group"])]
-            worse = verdict(g["group"], final)
-            if rows and verdict(g["group"], final, aim=True).get(g["kind"], 0.) >= g["size"]:
+            worse = verdict(g["group"], final, loosen=loosen)
+            if rows and verdict(g["group"], final, aim=True, loosen=loosen).get(g["kind"], 0.) >= g["size"]:
                 write(g["group"], g["kind"], 0)
                 for r in rows:
                     r.update(Step=0, Solved=False, After=r["Before"])
@@ -366,7 +376,7 @@ def process(request, progress=None):
     solver = lua.execute(solver_source(request["game"]))
     result = calibrate(definitions, [u["rest"] for u in units],
                        [driven_poses(d, u["poses"]) if u.get("poses") else None for d, u in zip(definitions, units)],
-                       [set(u["weighted"]) for u in units], lua, solver, progress)
+                       [set(u["weighted"]) for u in units], lua, solver, progress, request.get("loosen", False))
     payloads = []
     for before, profile in zip(texts, profiles):
         after = encode(profile)

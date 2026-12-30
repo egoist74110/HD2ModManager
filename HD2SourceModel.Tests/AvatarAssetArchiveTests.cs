@@ -191,13 +191,29 @@ public sealed class AvatarAssetArchiveTests
 		var mesh = Assert.Single(plain.Geometry.Parts).BodyPart;
 		Assert.Empty(plain.Model.VisibilityOptions);
 		long id = AvatarAssetArchive.UnityFileId($"Type:{type}//RootNode/root/{mesh}{component}0");
+		long joint = AvatarAssetArchive.UnityFileId("Type:Transform->//RootNode/root/Hips/Transform0");
 		var character = Read(
+			// A collider and a dynamic bone on the joint, and one that points at a model the package lacks.
+			$"--- !u!4 &11 stripped\nTransform:\n  m_CorrespondingSourceObject: {{fileID: {joint}, guid: {model}, type: 3}}\n" +
+			$"--- !u!4 &12 stripped\nTransform:\n  m_CorrespondingSourceObject: {{fileID: {joint}, guid: {prefab}, type: 3}}\n" +
+			"--- !u!114 &21\nMonoBehaviour:\n  m_Enabled: 1\n  rootTransform: {fileID: 11}\n  shapeType: 1\n  insideBounds: 0\n" +
+			"  radius: 0.05\n  height: 0.3\n  position: {x: 0, y: 0.1, z: 0}\n  rotation: {x: 0, y: 0, z: 0, w: 1}\n" +
+			"--- !u!114 &22\nMonoBehaviour:\n  m_Enabled: 1\n  rootTransform: {fileID: 11}\n  pull: 0.2\n  spring: 0.6\n  gravity: 0.5\n  limitType: 1\n  maxAngleX: 60\n" +
+			"--- !u!114 &23\nMonoBehaviour:\n  m_Enabled: 1\n  rootTransform: {fileID: 12}\n  pull: 0.2\n  spring: 0.6\n" +
+			"--- !u!1001 &31\nPrefabInstance:\n" +
 			$"  m_Modification:\n    m_Modifications:\n    - target: {{fileID: {id}, guid: {model}, type: 3}}\n" +
 			$"      propertyPath: {property}\n      value: 0\n  m_SourcePrefab: {{fileID: 100100000, guid: {model}, type: 3}}\n");
 		var option = Assert.Single(character.Model.VisibilityOptions);
 		Assert.Equal(mesh, option.Name);
 		Assert.False(option.DefaultEnabled);
 		Assert.Equal(character.Geometry.Triangles.Select(t => t.MaterialIndex).Distinct(), option.Materials);
+		var spring = Assert.Single(character.Model.SpringChains);
+		Assert.Equal("Hips", character.Model.Bones[spring.Root].OriginalName);
+		Assert.Equal((.2, .6, .5, Math.PI / 3), (spring.Pull, spring.Spring, spring.Gravity, spring.Limit!.Value));
+		var collider = Assert.Single(character.Model.SpringColliders);
+		Assert.Equal(.05 / 0.0254, collider.Radius, 3);
+		Assert.Equal(.2 / 0.0254, (collider.End - collider.Start).Length, 3);
+		Assert.Contains(character.Model.Diagnostics, d => d.Code == "AVATAR_SPRINGS_READ" && d.Message.Contains("1 项"));
 
 		SourceCharacter Read(string? prefabText)
 		{

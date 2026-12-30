@@ -70,7 +70,7 @@ public sealed partial class IasDeploymentService
 		var (branches, warning) = await ConvertWithChoiceAsync(source, name, officialDirectory, backup, output,
 			package.MainZip, package.CompanionZip, token).ConfigureAwait(false);
 		var prepared = await PrepareConvertedProductAsync(output, work, FitConvertedEquipment, token, RenderingFor(package.Origin),
-			TunesPhysics(package.Origin) ? CalibratePhysics : null).ConfigureAwait(false);
+			CalibrationFor(package.Origin)).ConfigureAwait(false);
 		return (package with { Product = prepared.Input, Branches = branches },
 			warning is null ? prepared.Warning : prepared.Warning is null ? warning : warning + "；" + prepared.Warning);
 	}

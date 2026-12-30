@@ -833,6 +833,8 @@ def apply_motion(chain, names, rows, rest_world, fixed_dt, native_head_motion=Fa
     if drag_at_60hz:
         drag = drag_per_step(drag_at_60hz, fixed_dt)
         damping = [max(rate, drag) for rate in damping]
+    # Authored dynamic bones keep their rest shape with less weight than a PMX rigid body.
+    chain["gravity"][2] *= float(rows[names[0]].get("gravity", 1.))
     chain.update(local_bend=not (hinged_strip or panel or yielding or hanging), stiffness=max(stiffness), damping=max(damping))
     for record, limit, spring, drag in zip(chain["joints"][1:], limits, stiffness, damping):
         record.update(limit, stiffness_scale=spring / chain["stiffness"] if chain["stiffness"] else 0.,

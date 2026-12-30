@@ -2527,18 +2527,22 @@ public sealed partial class IasModuleService(
                     return IasStandardConverter.ApplyAnimeRenderingAsync(files,service.GameData,stage,token);
                 };
             if (getOfficialDirectory?.Invoke() is { } solver)
-                service.CalibratePhysics = async (files,stage,token) =>
+            {
+                IasPhysicsWriter Calibration(bool loosen) => async (files,stage,token) =>
                 {
                     void Report(string? text) => progress.Report(new(L.T("自动校准头发和布料"),null,text,true));
                     Report(L.T("正在试跑急转、急停和走路"));
                     var (changed,report) = await IasStandardConverter.CalibratePhysicsAsync(files,IasOfficialClient.GamePackage(solver),
-                        service.GameData,stage,token,new GearProgress(Report)).ConfigureAwait(false);
+                        service.GameData,stage,token,new GearProgress(Report),loosen).ConfigureAwait(false);
                     IasTiming.Diagnostic($"物理校准 · {report.Chains} 条链，试跑 {report.Trials} 次，调整 {report.Adjusted} 条 · "+string.Join("；",
                         report.Changes.Select(c=>$"{c.Bone} {c.Kind} 第 {c.Step} 档 摆幅 {c.Before.Swing:0.00}→{c.After.Swing:0.00} 速度 {c.Before.Speed:0.0}→{c.After.Speed:0.0}")));
                     if (report.Unsolved is { Count: > 0 } left)
                         calibrationNotes.Add(L.F($"物理校准后仍有 {left.Count} 条头发或布料没达标，进游戏可能偏硬或甩动过大：{string.Join("、",left.Take(5).Select(c=>c.Bone))}。"));
                     return changed;
                 };
+                service.CalibratePhysics = Calibration(false);
+                service.CalibrateImportedPhysics = Calibration(true);
+            }
             if (AutoFitEquipment && getOfficialDirectory?.Invoke() is { } client &&
                 service.SupportsEquipmentSockets(await service.LoadModsAsync(ct).ConfigureAwait(false), IasOfficialClient.GamePackage(client)))
                 service.FitConvertedEquipment = EquipmentWriter(service.GameData,

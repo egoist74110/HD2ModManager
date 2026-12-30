@@ -12,6 +12,7 @@ internal static partial class PmxGarmentRig
 	internal enum Kind { None, Hair, Cloth, Ornament }
 	internal sealed record Report(int Chains, int Columns, int Colliders, bool Unsure = false)
 	{
+		internal int Authored { get; init; }
 		internal int Regions { get; init; }
 		internal IReadOnlyList<IasPhysicsRegion> Missed { get; init; } = [];
 	}
@@ -37,11 +38,12 @@ internal static partial class PmxGarmentRig
 		var state = new State(inputs, physics);
 		var missed = new List<IasPhysicsRegion>();
 		int authored = regions is { Count: > 0 } ? state.Author(regions, missed, ct) : 0;
+		int adopted = state.Adopt();
 		int chains = state.InferChains();
 		ct.ThrowIfCancellationRequested();
 		int columns = state.RigHems(ct);
-		report = report with { Unsure = state.Unsure, Regions = authored, Missed = missed };
-		if (chains + columns + authored == 0) return inputs;
+		report = report with { Unsure = state.Unsure, Regions = authored, Missed = missed, Authored = adopted };
+		if (chains + columns + authored + adopted == 0) return inputs;
 		int colliders = state.FitBody();
 		report = report with { Chains = chains, Columns = columns, Colliders = colliders };
 		return state.Finish();
@@ -128,6 +130,65 @@ internal static partial class PmxGarmentRig
 		internal bool Unsure { get; private set; }
 
 		private SourceBone? Role(string name) => bones.FirstOrDefault(b => b.Name == Rig + name);
+
+		/// <summary>
+		/// The author's own dynamic bones and colliders, written the way PMX physics arrives.
+		/// Bones taken here count as authored, so the inference below leaves them alone.
+		/// </summary>
+		internal int Adopt()
+		{
+			foreach (var collider in inputs.Model.SpringColliders)
+				bodies.Add(Capsule(collider.Bone, collider.Start, Vec3.Distance(collider.Start, collider.End) > 1e-3
+					? collider.End : collider.Start + new Vec3(0, 0, 1e-2), collider.Radius, 0, BodyGroup));
+			var children = bones.ToLookup(b => b.ParentIndex, b => b.Index);
+			var weighted = new bool[bones.Count];
+			for (int i = 0; i < bones.Count; i++)
+				if (carried.GetValueOrDefault(i) > 0)
+					for (int at = i; at >= 0 && !weighted[at]; at = bones[at].ParentIndex) weighted[at] = true;
+			var held = bodies.Where(b => b.Bone >= 0 && b.Mode != 0).Select(b => b.Bone).ToHashSet();
+			int added = 0;
+			foreach (var chain in inputs.Model.SpringChains)
+			{
+				var excluded = chain.Excluded.ToHashSet();
+				bool Free(int i) => weighted[i] && !excluded.Contains(i) && !held.Contains(i)
+					&& !bones[i].IsPmxHumanoid && bones[i].PmxMotion is null;
+				int Depth(int i) => 1 + children[i].Where(Free).Select(Depth).DefaultIfEmpty().Max();
+				if (!Free(chain.Root) && !bones[chain.Root].IsPmxHumanoid) continue;
+				// A humanoid root, or a root that only forks, stays where the body puts it.
+				var starts = bones[chain.Root].IsPmxHumanoid || chain.FixedFork && children[chain.Root].Count(Free) > 1
+					? children[chain.Root].Where(Free).ToArray() : [chain.Root];
+				var pending = new Queue<int>(starts);
+				while (pending.TryDequeue(out int first))
+				{
+					var path = new List<int> { first };
+					while (true)
+					{
+						var next = children[path[^1]].Where(Free).OrderByDescending(Depth).ThenBy(c => c).ToArray();
+						if (next.Length == 0) break;
+						foreach (int branch in next.Skip(1)) pending.Enqueue(branch);
+						path.Add(next[0]);
+					}
+					if (bones[first].ParentIndex < 0) continue;
+					var points = path.Select(i => bones[i].WorldOrigin).ToList();
+					if (chain.Endpoint is { } end) points.Add(points[^1] + end);
+					else
+					{
+						var along = (points.Count > 1 ? points[^1] - points[^2] : points[0] - bones[bones[first].ParentIndex].WorldOrigin).Normalized();
+						double reach = main[path[^1]].Select(p => Vec3.Dot(p - points[^1], along)).DefaultIfEmpty().Max();
+						points.Add(points[^1] + along * Math.Max(reach, points.Count > 1 ? .5 * Vec3.Distance(points[^1], points[^2]) : 1));
+					}
+					if (points.Zip(points.Skip(1), Vec3.Distance).Any(d => d < 1e-4)) continue;
+					// PhysBone numbers are 0..1 per frame; these are the PMX spring and damping they come closest to.
+					double spring = 10 * Math.Clamp(20 * chain.Pull + 10 * chain.Stiffness, 0, 28);
+					double damping = 1 - Math.Pow(10, -3 + 2.5 * Math.Clamp(chain.Spring, 0, 1));
+					double gravity = Math.Clamp(chain.Gravity, 0, 1) * (1 - .7 * Math.Clamp(chain.GravityFalloff, 0, 1));
+					Bind(path, points, false, Math.Min(chain.Limit ?? Math.PI / 2, Math.PI / 2), tuned: (spring, damping, gravity));
+					held.UnionWith(path);
+					added++;
+				}
+			}
+			return added;
+		}
 
 		internal int InferChains()
 		{
@@ -238,7 +299,8 @@ internal static partial class PmxGarmentRig
 		/// Hair and ornaments get locked joints, which the existing rules turn into a supported swing.
 		/// Cloth ends get marked as strips and hang under real gravity.
 		/// </summary>
-		private void Bind(IReadOnlyList<int> path, IReadOnlyList<Vec3> points, bool cloth, double stop = 0, double firmness = 1)
+		private void Bind(IReadOnlyList<int> path, IReadOnlyList<Vec3> points, bool cloth, double stop = 0, double firmness = 1,
+			(double Spring, double Damping, double Gravity)? tuned = null)
 		{
 			int above = -1;
 			for (int i = 0; i < path.Count; i++)
@@ -246,15 +308,17 @@ internal static partial class PmxGarmentRig
 				var center = (points[i] + points[i + 1]) * .5;
 				double length = Vec3.Distance(points[i], points[i + 1]);
 				int self = bodies.Count;
-				bodies.Add(Capsule(path[i], points[i], points[i + 1], Math.Min(.5, .25 * length), 1, MovingGroup));
+				var capsule = Capsule(path[i], points[i], points[i + 1], Math.Min(.5, .25 * length), 1, MovingGroup);
+				bodies.Add(tuned is { } body ? capsule with { AngularDamping = (float)body.Damping } : capsule);
 				int parent = above >= 0 ? above : AddAnchor(bones[path[0]].ParentIndex);
 				var joint = PmxRigidJoint.At(points[i], parent, self, stop);
+				if (tuned is { } rate) joint = joint with { AngularSpring = new(rate.Spring, rate.Spring, rate.Spring) };
 				joints.Add(joint);
 				var motion = joint.MotionFor(self, bodies[self] with { Center = center }, length);
 				bones[path[i]] = bones[path[i]] with
 				{
 					ParentIndex = i == 0 ? bones[path[i]].ParentIndex : path[i - 1],
-					PmxMotion = (cloth ? motion with { ClothTip = points[i + 1] } : motion) with { Firmness = firmness },
+					PmxMotion = (cloth ? motion with { ClothTip = points[i + 1] } : motion) with { Firmness = firmness, Gravity = tuned?.Gravity ?? 1 },
 				};
 				above = self;
 			}

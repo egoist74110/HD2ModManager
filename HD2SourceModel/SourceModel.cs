@@ -85,6 +85,8 @@ public sealed record PmxJointMotion(byte BodyMode, Vec3 Rotation, Vec3 Minimum, 
 	Vec3 Spring, float AngularDamping, SourceJiggleBone Jiggle)
 {
 	public int RigidBodyIndex { get; init; } = -1;
+	/// <summary>Share of the default gravity this link gets. Only authored dynamic bones lower it.</summary>
+	public double Gravity { get; init; } = 1;
 	/// <summary>Set on the links of a merged cloth strip: where this link ends in bind pose.</summary>
 	public Vec3? ClothTip { get; init; }
 	/// <summary>How far the vertices of this link reach below its axis once it lies flat on the floor.</summary>
@@ -298,6 +300,16 @@ public sealed record SourceVisibilityOption(string Name, int[] Materials, string
 	public bool InferredPart { get; init; }
 }
 
+/// <summary>
+/// 作者配置的一组动态骨：从 Root 往下，去掉 Excluded 的子树。数值沿用 VRChat PhysBone 的含义（0..1）。
+/// Endpoint 是末端骨之后的虚拟点（相对末端骨，Source 单位世界向量），Limit 是弧度，没有限位时为 null。
+/// </summary>
+public sealed record SourceSpringChain(int Root, IReadOnlyList<int> Excluded, bool FixedFork, double Pull, double Spring,
+	double Stiffness, double Gravity, double GravityFalloff, Vec3? Endpoint, double? Limit);
+
+/// <summary>作者放在骨头上的碰撞胶囊（两端重合即球）。位置是绑定姿态下的 Source 单位世界坐标。</summary>
+public sealed record SourceSpringCollider(int Bone, Vec3 Start, Vec3 End, double Radius);
+
 public sealed record SourceModelDocument(
 	int Version,
 	string Name,
@@ -310,6 +322,8 @@ public sealed record SourceModelDocument(
 	public IEnumerable<SourceBone> JiggleBones => Bones.Where(bone => bone.Jiggle is not null);
 	public PmxPhysicsData? PmxPhysics { get; init; }
 	public IReadOnlyList<SourceVisibilityOption> VisibilityOptions { get; init; } = [];
+	public IReadOnlyList<SourceSpringChain> SpringChains { get; init; } = [];
+	public IReadOnlyList<SourceSpringCollider> SpringColliders { get; init; } = [];
 
 	/// <summary>
 	/// mdl 头部声明的材质目录（<c>cdtextures</c>），**有序**：引擎按这个顺序解析材质名。
