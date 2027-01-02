@@ -1,5 +1,4 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Media3D;
 
@@ -20,14 +19,14 @@ internal static class IasViewportPan
     internal static Vector Delta(Vector travel, double width, double viewportWidth) =>
         viewportWidth < 1 ? default : new Vector(-travel.X, travel.Y) * (width / viewportWidth);
 
-    internal static void Attach(FrameworkElement stage, Viewport3D view, Action<Vector> move)
+    internal static void Attach(FrameworkElement stage, Func<(Camera? Camera, double Width)> viewport, Action<Vector> move)
     {
         Point? last = null;
         stage.PreviewMouseDown += (_, e) =>
         {
             if (last.HasValue) { e.Handled = true; return; }
             if (e.ChangedButton != MouseButton.Middle || Mouse.Captured != null ||
-                view.Camera is not OrthographicCamera || !stage.CaptureMouse()) return;
+                viewport().Camera is not OrthographicCamera || !stage.CaptureMouse()) return;
             last = e.GetPosition(stage);
             e.Handled = true;
         };
@@ -42,8 +41,9 @@ internal static class IasViewportPan
             }
             var point = e.GetPosition(stage);
             last = point;
+            var view = viewport();
             if (view.Camera is OrthographicCamera camera)
-                move(Delta(point - start, camera.Width, view.ActualWidth));
+                move(Delta(point - start, camera.Width, view.Width));
         };
         stage.PreviewMouseUp += (_, e) =>
         {

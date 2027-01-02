@@ -56,7 +56,7 @@ public partial class IasPhysicsPreviewDialog : Window
         Role.Text = name;
         Motion.SelectedIndex = 1;
         Before.Camera = After.Camera = camera;
-        IasViewportPan.Attach(Stage, Before, delta => { pan += delta; UpdateCamera(); });
+        IasViewportPan.Attach(Stage, () => (Before.Camera, Before.ActualWidth), delta => { pan += delta; UpdateCamera(); });
         Before.Children.Add(left);
         After.Children.Add(right);
         Before.Children.Add(marks);

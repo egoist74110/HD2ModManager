@@ -254,7 +254,7 @@ internal sealed partial class IasEditorWindow : Window
         var background = new Border { Background = new SolidColorBrush(Color.FromRgb(34,42,54)), Child = view };
         panel.Children.Add(background);
         view.Camera = camera;
-        IasViewportPan.Attach(background, view, delta => { pan += delta; Aim(); });
+        IasViewportPan.Attach(background, () => (view.Camera, view.ActualWidth), delta => { pan += delta; Aim(); });
         foreach (var light in new Light[] { ambient,keyLight,fillLight })
             view.Children.Add(new ModelVisual3D { Content = light });
         background.MouseRightButtonDown += (_, e) => { last = e.GetPosition(background); background.CaptureMouse(); };

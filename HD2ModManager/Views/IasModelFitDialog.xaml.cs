@@ -49,7 +49,7 @@ public partial class IasModelFitDialog : Window
         this.fullBodyOnHelmet = fullBodyOnHelmet;
         Themes.IasTools.Apply(this);
         InitializeComponent();
-        IasViewportPan.Attach(Stage, LeftView, delta => { pan += delta; UpdateCamera(); });
+        IasViewportPan.Attach(Stage, () => (LeftView.Camera, LeftView.ActualWidth), delta => { pan += delta; UpdateCamera(); });
         if (Application.Current?.MainWindow is { IsLoaded: true } owner) Owner = owner;
         RoleName.Text = name;
         playback.Tick += AdvanceFrame;
