@@ -198,11 +198,13 @@ def main(folder):
         visible = []
         for face in faces:
             # Body and first-person arms can carry the same surface. Collapse
-            # coincident copies only when texture coordinates and skin agree.
-            key = (material, tuple(sorted(
+            # coincident copies only when UVs, skin and winding agree. Cyclic
+            # rotations preserve winding, sorting all three loses cloth backs.
+            a, b, c = (
                 (points[i], uvs[i], tuple((rigs[index][1][slot], weight) for slot, weight in weights[i]))
                 for i in face
-            )))
+            )
+            key = (material, min((a, b, c), (b, c, a), (c, a, b)))
             if key not in seen:
                 seen.add(key)
                 visible.append(face)

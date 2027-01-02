@@ -130,7 +130,7 @@ public static class IasPackageDetector
 	// 只看文件名：目录或压缩包里的 .gma / .glb / .fbx / .vrm / .unitypackage / .pmx.zip。
 	private static bool HasSourceModelExtension(string entry) =>
 		PmxSourcePackage.IsLooseModel(entry) || entry.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
-		Path.GetExtension(entry).ToLowerInvariant() is ".gma" or ".glb" or ".fbx" or ".vrm" or ".unitypackage";
+		Path.GetExtension(entry).ToLowerInvariant() is ".blend" or ".gma" or ".glb" or ".fbx" or ".vrm" or ".unitypackage";
 
 	private static IasInputKind ClassifyNames(IEnumerable<string> entries)
 	{

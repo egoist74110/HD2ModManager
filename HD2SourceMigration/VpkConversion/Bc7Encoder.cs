@@ -40,6 +40,10 @@ public sealed class Bc7Encoder
 
 	private readonly string? temporaryRoot;
 	private readonly Action<TimeSpan>? recordBc7;
+	private static readonly EncodedTextureCache Recent = new(192 * 1024 * 1024);
+	private readonly string? encoderHash;
+	private int cacheHits;
+	internal int CacheHits => cacheHits;
 	private IReadOnlyList<string> deviceArguments = [];
 
 	public Bc7Encoder(string texConvPath) : this(texConvPath, null)
@@ -54,6 +58,11 @@ public sealed class Bc7Encoder
 		TexConvPath = Path.GetFullPath(texConvPath);
 		this.temporaryRoot = temporaryRoot;
 		this.recordBc7 = recordBc7;
+		if (recordBc7 != null)
+		{
+			using var file = File.OpenRead(TexConvPath);
+			encoderHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file));
+		}
 	}
 
 	public string TexConvPath { get; }
@@ -115,11 +124,19 @@ public sealed class Bc7Encoder
 	public byte[] EncodeToBc7(byte[] sourceDds, bool srgb, int mipCount = 1)
 	{
 		var format = srgb ? "BC7_UNORM_SRGB" : "BC7_UNORM";
+		var key = encoderHash == null ? null :
+			$"{encoderHash}:{string.Join(',', deviceArguments)}:{format}:{mipCount}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sourceDds))}";
+		if (key != null && Recent.Read(key) is { } hit)
+		{
+			Interlocked.Increment(ref cacheHits);
+			return hit;
+		}
 		var start = Stopwatch.GetTimestamp();
 		try
 		{
 			var output = Transcode(sourceDds, format, mipCount);
 			ValidateBc7Output(output, srgb);
+			if (key != null) Recent.Store(key, output);
 			return output;
 		}
 		finally { recordBc7?.Invoke(Stopwatch.GetElapsedTime(start)); }

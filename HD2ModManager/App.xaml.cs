@@ -65,6 +65,9 @@ namespace HD2ModManager
             // and startup synchronization are included in the trace.
             // 采集默认关闭（HD2_UI_DIAG=1 打开），打开后写 logs/trace_*.log。
             base.OnStartup(e);
+            HD2SourceModel.BlenderLocator.SteamLibraries = HD2ModCore.Infrastructure.GameDataLocator.DiscoverCandidateLibraries;
+            HD2SourceModel.BlenderLocator.PickExecutable = detected => Dispatcher.Invoke(() =>
+                Views.EnvironmentWindow.ConfigureBlender(MainWindow, detected));
 
             // 外观映射的档位在这一版变了（真映射停用，选项改成 关闭 / 独占 boot / 外置加载器兼容）。
             // 如果存档里是旧口径，告诉用户一声——他们的设置含义变了，但不应丢功能。

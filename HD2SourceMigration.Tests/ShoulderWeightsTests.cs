@@ -21,6 +21,25 @@ public sealed class ShoulderWeightsTests
 			],
 		};
 
+	[Fact]
+	public void IndependentShoulderSmoothsSeamAndLeavesAccessoriesAlone()
+	{
+		var fit = new ShoulderWeights(Rig("l", -.125f), independent: true);
+		var arm = Hd2NameHash.Of("l_shoulder");
+		var point = new Vec3(-.125, 0, 1);
+		foreach (var bone in new[] { arm, Chest })
+		{
+			var weights = new Dictionary<uint, double> { [bone] = 1 };
+			fit.Apply(weights, point, 4);
+			Assert.Equal(.5, weights[arm], 6);
+			Assert.Equal(.5, weights[Chest], 6);
+		}
+		var attachment = new Dictionary<uint, double> { [Hair] = .6, [Chest] = .4 };
+		fit.Apply(attachment, point, 4);
+		Assert.Equal(.6, attachment[Hair]);
+		Assert.Equal(.4, attachment[Chest]);
+	}
+
 	[Theory]
 	[InlineData(-0.15, 0)]
 	[InlineData(0.03, 0.5)]

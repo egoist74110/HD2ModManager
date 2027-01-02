@@ -7,6 +7,28 @@ namespace HD2ModCore.Tests;
 
 public sealed class IasCharacterPackageTests : IDisposable
 {
+	[Theory]
+	[InlineData("角色.blend")]
+	[InlineData("角色.BLEND")]
+	public void BlenderOriginAllowsPhysicsRegionsAndSourceRecipes(string path)
+	{
+		Assert.True(IasDeploymentService.TunesPhysics(IasPackageDetector.DescribeSourceFormat(path)));
+		Assert.False(IasDeploymentService.TunesPhysics("IAS 原包"));
+		Assert.False(IasDeploymentService.TunesPhysics(null));
+	}
+
+	[Fact]
+	public void BlendHoverAndClassificationNeverLaunchBlender()
+	{
+		var path = Path.Combine(_root, "角色.BLEND");
+		File.WriteAllText(path, "not a project");
+		Assert.True(IasPackageDetector.MayAccept(path));
+		Assert.Equal(IasInputKind.SourceModel, IasPackageDetector.Classify(path));
+		Assert.Equal("Blender", IasPackageDetector.DescribeSourceFormat(path));
+		File.Move(path, path + "1");
+		Assert.False(IasPackageDetector.MayAccept(path + "1"));
+	}
+
 	private const string Patch = "a7c4c9d700000000.patch_0";
 	private const string Name = "Milfy 发光外套";
 	private readonly string _root = Directory.CreateTempSubdirectory("w11-").FullName;

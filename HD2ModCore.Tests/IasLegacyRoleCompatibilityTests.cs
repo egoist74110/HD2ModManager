@@ -11,6 +11,89 @@ public sealed class IasLegacyRoleCompatibilityTests : IDisposable
 	private readonly string _root = Directory.CreateTempSubdirectory("ias-anchors-").FullName;
 	private string WorkerPath => Path.Combine(_root, "Assets", "Patch", "Worker.zip");
 
+	[Theory]
+	[InlineData("unrelated", true)]
+	[InlineData("duplicate", false)]
+	[InlineData("layout", false)]
+	[InlineData("compiler", false)]
+	public void BlinkShaderAndPackedNormalMustChangeTogether(string variant, bool expected)
+	{
+		const string sdk = "converter/sdk_morph.py", native = "converter/native_morph_companion.py";
+		const string caller = """
+			                control = dict(zip(sorted(active), names))
+			                    material, _ = native._native_material(original, mid, alias, path, device, cache, names)
+			                result, _ = native._extend_unit(uid, unit, source, bindings, sorted(active), private, len(names))
+			""";
+		const string shader = """
+			def helper_source(slot, offsets):
+			 float4 uv0:TEXCOORD0;float4 uv1:TEXCOORD1;float4 uv2:TEXCOORD2;
+			    return (source.replace('SLOT', str(slot)).replace('DECLS', declarations)
+			def inject(code, offsets, validator):
+			    texcoords = range(3 + payload_vectors(len(offsets)))
+			    helper = compile_hlsl(helper_source(slot, offsets), target='vs_5_0')
+			def _native_material(source, original_id, private_id, namespace, validator, shader_cache, controls=CONTROL_NAMES):
+			            key = sha(stage['code']), tuple(configuration['weight_offsets'])
+			                shader_cache[key] = inject(stage['code'], configuration['weight_offsets'], validator)
+			def _extend_unit(uid, source, target, bindings, channel_ids, material_map, capacity, *, view_slots=None):
+			    normal_offset = capacity * 12
+			                struct.pack_into('<I', local, vertex * payload_size + normal_offset + slot * 4, packed)
+			                merged[dst+28+uv*16:dst+36+uv*16] = payload[p+uv*8:p+8+uv*8]
+			            merged[dst+80:dst + stride] = payload[p+24:p + payload_size]
+			""";
+		var source = variant switch
+		{
+			"duplicate" => shader + "\ndef inject(code, offsets, validator):",
+			"layout" => shader.Replace("capacity * 12", "capacity * 16"),
+			_ => "# unrelated change\n" + shader,
+		};
+		WriteZip(WorkerPath, (sdk, variant == "compiler" ? caller.Replace("private,", "other,") : caller), (native, source));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		StageBlinkInputs(archive, scripts, _ => { });
+		Assert.Equal(expected, scripts.ContainsKey(sdk));
+		Assert.Equal(expected, scripts.ContainsKey(native));
+		if (!expected) return;
+		Assert.Contains("compact = set(active) == {'75ac7d3ba2096ebcf0d0be8be60c2d3a'}", scripts[sdk]);
+		Assert.Equal(2, scripts[sdk].Split("compact_blink=compact)").Length - 1);
+		Assert.Contains("merged[dst+48:dst+52]", scripts[native]);
+		Assert.Contains("delta(i.uv1.w,base)", scripts[native]);
+		Assert.Contains("tuple(configuration['weight_offsets']), compact_blink", scripts[native]);
+	}
+
+	[Theory]
+	[InlineData("unrelated", true)]
+	[InlineData("duplicate", false)]
+	[InlineData("changed", false)]
+	[InlineData("fixed", false)]
+	public void BlinkDefaultsOnlyChangeForRecognizedCompiler(string variant, bool expected)
+	{
+		const string path = "converter/sdk_morph.py";
+		const string declaration = """
+			    declaration = dict(version=3, backend='native_vertex_morph_v1', native_face_preserved=True,
+			                       profiles=profiles, channels=list(channels.values()),
+			                       blink=eyes[0] if len(eyes) == 1 else False,
+			                       automatic_default=False, idle_automatic_default=False)
+			""";
+		var source = variant switch
+		{
+			"duplicate" => declaration + "\n" + declaration,
+			"changed" => declaration.Replace("eyes[0]", "other"),
+			"fixed" => declaration.Replace("default=False", "default=True"),
+			_ => "# new feature\n" + declaration,
+		};
+		WriteZip(WorkerPath, (path, source));
+		using var archive = ZipFile.OpenRead(WorkerPath);
+		var scripts = new Dictionary<string, string>();
+		ApplySharedEdits(archive, scripts, false, _ => { });
+		Assert.Equal(expected, scripts.ContainsKey(path));
+		if (expected)
+		{
+			var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+				"HD2ModManager/KKBP/Eye Closed"u8))[..32].ToLowerInvariant();
+			Assert.Contains($"automatic_default=len(eyes) == 1 and eyes[0] == '{id}'", scripts[path]);
+		}
+	}
+
 	[Fact]
 	public void GaitGuardRequiresUniqueHipRelativeWriteAndFallback()
 	{

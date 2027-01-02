@@ -74,7 +74,7 @@ public sealed class IasBodyRetargetServiceTests
 			if (environment.Select(false) is null)
 			{
 				var error = await Assert.ThrowsAsync<InvalidOperationException>(Analyze);
-				Assert.Contains("Python 环境", error.Message);
+				Assert.Contains("环境管理", error.Message);
 				return;
 			}
 			// A shared interpreter reaches the script even when Generator has no python.exe.

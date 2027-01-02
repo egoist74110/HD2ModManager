@@ -231,6 +231,7 @@ public readonly record struct SourceVertex(
 	SourceVertexWeight Weight1,
 	SourceVertexWeight Weight2)
 {
+	public Vec3 BlinkDelta { get; init; }
 	public const int MaxInfluences = 3;
 
 	/// <summary>依次产出权重为正的骨骼影响。</summary>
@@ -271,7 +272,12 @@ public sealed record SourceGeometryPart(
 public sealed record SourceGeometry(
 	IReadOnlyList<SourceVertex> Vertices,
 	IReadOnlyList<SourceTriangle> Triangles,
-	IReadOnlyList<SourceGeometryPart> Parts);
+	IReadOnlyList<SourceGeometryPart> Parts)
+{
+	// Preserve four-way avatar skinning until target aliases are known. Never apply a stale
+	// entry after a geometry pass replaces weights or reorders the vertices.
+	public IReadOnlyDictionary<int, (SourceVertex Original, SourceVertexWeight Fourth)>? FourthWeights { get; init; }
+}
 
 /// <summary>
 /// 一条"模型需要的材质"：名字 + 它在 mdl 材质目录表里的那个目录。

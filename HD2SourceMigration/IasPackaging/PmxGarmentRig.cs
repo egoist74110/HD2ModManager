@@ -364,9 +364,15 @@ internal static partial class PmxGarmentRig
 					if (at == head.Index || (bones[at].Name ?? "").EndsWith("UpperArm", StringComparison.Ordinal)) { above.Add(bone.Index); break; }
 
 			var legs = new HashSet<int>();
+			var feet = new Dictionary<int,double>();
+			int leftFoot = Role("L_Foot")?.Index ?? -1, rightFoot = Role("R_Foot")?.Index ?? -1;
 			foreach (var bone in bones)
 				for (int at = bone.Index; at >= 0; at = bones[at].ParentIndex)
+				{
+					if (at == leftFoot || at == rightFoot)
+						feet.TryAdd(bone.Index, at == leftFoot ? leftKnee.WorldOrigin.Z : rightKnee.WorldOrigin.Z);
 					if (at == left.Index || at == right.Index) { legs.Add(bone.Index); break; }
+				}
 
 			double Share(int v, HashSet<int> set) => vertices[v].Influences().Where(w => set.Contains(w.BoneIndex)).Sum(w => (double)w.Weight);
 			double Radius(Vec3 p) => Math.Sqrt((p.X - hip.X) * (p.X - hip.X) + (p.Y - hip.Y) * (p.Y - hip.Y));
@@ -380,6 +386,11 @@ internal static partial class PmxGarmentRig
 			{
 				ct.ThrowIfCancellationRequested();
 				if (piece.Count(v => owned[v]) > .5 * piece.Length) continue;
+				// A broad sole can cover enough polar sectors to look like a skirt.
+				// Compare each foot with its own knee. The other leg may be bent.
+				if (feet.Count > 0 && piece.Sum(v => vertices[v].Influences()
+					.Where(w => feet.TryGetValue(w.BoneIndex, out var knee) && vertices[v].Position.Z < knee)
+					.Sum(w => (double)w.Weight)) > .5 * piece.Length) continue;
 				// Hanging arms bring the cuffs of a one-piece dress below the hip.
 				var low = piece.Where(v => vertices[v].Position.Z < line && Share(v, above) < .2).ToArray();
 				if (piece.Length < 60 || low.Length < 24) { rest.Add(piece); continue; }

@@ -1,3 +1,4 @@
+using HD2SourceModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -8,7 +9,7 @@ using HD2ModCore.Localization;
 
 namespace HD2ModManager.Views;
 
-internal sealed class IasPythonGuide : Window
+internal sealed class EnvironmentWindow : Window
 {
     private readonly IasPythonInstaller installer = IasPythonInstaller.Default;
     private readonly TextBlock local = Line(), system = Line(), active = Line(), state = Line(), plan = Line();
@@ -18,19 +19,32 @@ internal sealed class IasPythonGuide : Window
     private static TextBlock Line() => new() { TextWrapping=TextWrapping.Wrap, Margin=new Thickness(0,4,0,6) };
     private static Button Action(string text) => new() { Content=text, Margin=new Thickness(0,4,8,4), Padding=new Thickness(10,5,10,5) };
 
-    public static void Show(Window? owner) => new IasPythonGuide { Owner=owner }.ShowDialog();
+    public static void Show(Window? owner) => new EnvironmentWindow { Owner=owner }.ShowDialog();
 
-    private IasPythonGuide()
+    internal static string? ConfigureBlender(Window owner, string? detected)
+    {
+        var window = new EnvironmentWindow(true, detected) { Owner = owner };
+        return window.ShowDialog() == true ? window.selected : null;
+    }
+
+    private string? selected;
+    internal EnvironmentWindow() : this(false, null) { }
+
+    internal EnvironmentWindow(bool firstUse, string? detected)
     {
         Themes.IasTools.Apply(this);
-        Title=L.T("IAS · Python 环境");
-        Width=610;
-        MaxHeight=Math.Min(720,SystemParameters.WorkArea.Height);
-        SizeToContent=SizeToContent.Height;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Title = firstUse ? L.T("设置 Blender") : L.T("环境管理");
+        Width = 660;
+        MinWidth = 460;
+        MinHeight = firstUse ? 250 : 380;
+        Height = firstUse ? 280 : 660;
+        MaxHeight = SystemParameters.WorkArea.Height;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var panel = new StackPanel { Margin=new Thickness(22) };
         Content=new ScrollViewer { Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
-        panel.Children.Add(new TextBlock { Text=L.T("模型编辑与物理工具"), FontSize=19, FontWeight=FontWeights.SemiBold });
+        AddBlender(panel, firstUse, detected);
+        if (firstUse) return;
+        panel.Children.Add(new TextBlock { Text=L.T("Python · 模型编辑与物理工具"), FontSize=18, FontWeight=FontWeights.SemiBold, Margin=new Thickness(0,20,0,4) });
         var description = Line();
         description.Text=L.T("角色打包优先使用 IAS 自带的 Python，转换前会验证 NumPy 和打包接口。若检查失败，依次尝试内置和系统环境。模型编辑与换护甲优先使用内置环境，物理工具还需要 lupa。");
         panel.Children.Add(description);
@@ -51,7 +65,7 @@ internal sealed class IasPythonGuide : Window
         foreach (var asset in new[]{IasPythonInstaller.Wheel,IasPythonInstaller.Numpy,IasPythonInstaller.Embed})
         {
             var row = new WrapPanel();
-            more.Children.Add(new TextBlock { Text=asset.Name });
+            more.Children.Add(new TextBlock { Text=asset.Name, TextWrapping=TextWrapping.Wrap });
             foreach (var url in IasPythonInstaller.Sources(asset))
             {
                 var link = Action(new Uri(url).Host);
@@ -85,6 +99,76 @@ internal sealed class IasPythonGuide : Window
         };
         cancel.Click += (_,_) => pending?.Cancel();
         Closing += (_,e) => { if (pending != null) { pending.Cancel(); e.Cancel=true; } };
+    }
+
+    private void AddBlender(StackPanel panel, bool firstUse, string? detected)
+    {
+        panel.Children.Add(new TextBlock { Text=L.T("Blender 5.3 · 工程打包"), FontSize=18, FontWeight=FontWeights.SemiBold });
+        var hint = Line();
+        hint.Text = L.T("仅打包 .blend 工程时需要。首次使用请确认路径，之后可在环境管理中更改。");
+        panel.Children.Add(hint);
+        var path = Line();
+        panel.Children.Add(path);
+        var actions = new WrapPanel();
+        panel.Children.Add(actions);
+        var choose = Action(L.T("选择 blender.exe"));
+        var use = Action(firstUse ? L.T("确认并继续") : L.T("使用此路径"));
+        var refresh = Action(L.T("重新检测"));
+        actions.Children.Add(use);
+        actions.Children.Add(choose);
+        if (!firstUse) actions.Children.Add(refresh);
+
+        void Display(string? value, BlenderLocator.Source source)
+        {
+            selected = value;
+            path.Text = (source switch
+            {
+                BlenderLocator.Source.EnvironmentVariable => L.T("由 HD2_BLENDER 指定"),
+                BlenderLocator.Source.Saved => L.T("已设置"),
+                BlenderLocator.Source.Detected => L.T("检测到可用版本"),
+                _ => L.T("尚未设置，请选择 Blender 5.3 的 blender.exe。")
+            }) + (value == null ? "" : "    " + value);
+            use.Visibility = source == BlenderLocator.Source.Detected ? Visibility.Visible : Visibility.Collapsed;
+            choose.IsEnabled = source != BlenderLocator.Source.EnvironmentVariable;
+        }
+        async Task Inspect()
+        {
+            choose.IsEnabled = refresh.IsEnabled = false;
+            use.Visibility = Visibility.Collapsed;
+            path.Text = L.T("正在检测本机环境…");
+            try
+            {
+                var result = await Task.Run(BlenderLocator.Inspect);
+                Display(result.Path, result.Origin);
+            }
+            catch (Exception e) { path.Text = L.Message(e); choose.IsEnabled = true; }
+            finally { refresh.IsEnabled = true; }
+        }
+        void Accept(string value)
+        {
+            try
+            {
+                if (firstUse)
+                {
+                    if (!BlenderLocator.IsCompatible(value)) throw new IOException(L.T("请选择 Blender 5.3 的 blender.exe。"));
+                    selected = value;
+                    DialogResult = true;
+                    return;
+                }
+                BlenderLocator.Save(value);
+                Display(value, BlenderLocator.Source.Saved);
+            }
+            catch (Exception e) { AppDialog.Show(this, L.Message(e), Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
+        }
+        choose.Click += (_, _) =>
+        {
+            var picker = new IasFilePicker(this, L.T("选择 Blender 5.3 的 blender.exe"), [".exe"]);
+            if (picker.ShowDialog() == true) Accept(picker.FileName);
+        };
+        use.Click += (_, _) => { if (selected != null) Accept(selected); };
+        refresh.Click += async (_, _) => await Inspect();
+        Display(detected, detected == null ? BlenderLocator.Source.Missing : BlenderLocator.Source.Detected);
+        if (!firstUse) Loaded += async (_, _) => await Inspect();
     }
 
     private async Task Run(string? operation,string[]? offline=null)

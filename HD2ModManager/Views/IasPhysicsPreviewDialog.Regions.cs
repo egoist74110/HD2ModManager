@@ -95,7 +95,7 @@ public partial class IasPhysicsPreviewDialog
         Generate.IsEnabled = edit && selected.Count > 0 && kind != null;
         PickCount.Text = selection == null || selected.Count == 0 ? L.T("还没选区域")
             : L.F($"已选 {selected.Select(selection.PieceOf).Distinct().Count()} 块布料");
-        Gesture.Text = !edit || TurnMode.IsChecked == true ? L.T("拖动旋转    ·    Shift 拖动平移    ·    滚轮缩放    ·    双击复位")
+        Gesture.Text = !edit || TurnMode.IsChecked == true ? L.T("拖动旋转    ·    中键或 Shift 拖动平移    ·    滚轮缩放    ·    双击复位")
             : PickMode.IsChecked == true ? L.T("点一下选中整块    ·    Shift 点加选    ·    Alt 点去掉    ·    拖动旋转")
             : L.T("拖出方框选中框内布料    ·    Shift 加选    ·    Alt 去掉");
         Stage.Cursor = CanPick ? Cursors.Cross : null;
@@ -316,7 +316,7 @@ public partial class IasPhysicsPreviewDialog
         }
         if (regionState.NeedsSource && sourceFiles == null)
         {
-            var picker = new IasFilePicker(this, L.T("选择这个角色的原始模型包"), [".zip", ".unitypackage", ".fbx", ".vrm", ".glb"]);
+            var picker = new IasFilePicker(this, L.T("选择这个角色的原始模型包"), [".zip", ".unitypackage", ".fbx", ".vrm", ".glb", ".blend"]);
             if (picker.ShowDialog() != true) return;
             sourceFiles = picker.FileNames;
         }

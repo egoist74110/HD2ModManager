@@ -58,6 +58,11 @@
 
 ## 已知易错点（踩过多次，先看这里再动手）
 
+### 启动桌面 GUI（如 Blender）禁止在普通命令里用 `Start-Process` 完就退出
+
+- `run_command` 结束时会清理其进程组 / Job Object。如果在普通（非 daemon）命令里执行 `Start-Process blender.exe`，`run_command` 一返回，`blender.exe` 就会被系统瞬间强杀——用户看到的是「窗口刚弹出 1–2 秒就闪退」，且 `%TEMP%\*.crash.txt` 和 Windows 应用程序事件日志均无崩溃记录。
+- 需要为用户打开 Blender GUI（或类似独立桌面预览程序）时，必须以独立常驻进程方式启动（如 `run_command` 设置 `IsDaemon: true` 直接运行 `blender.exe "<file.blend>"`，或通过脱离当前 Job 的方式拉起），并在启动后确认窗口稳定驻留、无报错退出。
+
 ### 新增角色模型格式时复用潜兵转换规则
 
 各来源的角色模型转为普通潜兵时，共用已有的目标骨架、姿态拟合与写出规则。接入新格式时先将源数据适配到已有流程；需要改进潜兵侧规则时，在共享实现中修改，并回归验证现有来源。

@@ -32,6 +32,7 @@ internal sealed partial class IasEditorWindow : Window
     private double angle = Math.PI;
     private double elevation;
     private Point? last;
+    private Vector pan;
     private bool pending;
     private IasModelEdit previewed = new(0,0,0,[]);
 
@@ -160,7 +161,7 @@ internal sealed partial class IasEditorWindow : Window
         hairSection.Expanded += (_,_) => palette.Section.IsExpanded=false;
         void UpdateChoices() => palette.Load(groups.Select((group,i) =>
             (i+1,rows[group[0]].Mesh.MaterialId,rows[group[0]].Mesh.MaterialSlot)),maps);
-        top.Children.Add(new TextBlock { Text = L.T("左键选区 · 右键旋转 · 滚轮缩放\n同款体型匹配成功时联动隐藏"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,12,0,10) });
+        top.Children.Add(new TextBlock { Text = L.T("左键选区 · 右键旋转 · 中键平移 · 滚轮缩放\n同款体型匹配成功时联动隐藏"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,12,0,10) });
 #if DEBUG || HD2_DEVELOPMENT
         top.Children.Add(new TextBlock { Text = L.T("自动身材调整 · 应用到所有差分"), Margin = new Thickness(0,0,0,8) });
         foreach (var (label, slider) in new[] { (L.T("大腿丰满度"), thigh), (L.T("大腿圆润度"), round), (L.T("胸部大小"), chest) })
@@ -189,8 +190,8 @@ internal sealed partial class IasEditorWindow : Window
         }
 #endif
         top.Children.Add(SculptControls());
-        var help = new Button { Content = L.T("Python 环境"), Margin = new Thickness(0,0,0,8) };
-        help.Click += (_,_) => IasPythonGuide.Show(this);
+        var help = new Button { Content = L.T("环境管理"), Margin = new Thickness(0,0,0,8) };
+        help.Click += (_,_) => EnvironmentWindow.Show(this);
         top.Children.Add(help);
         var reset = new Button { Content = L.T("重置本次调整"), Margin = new Thickness(0,0,0,12) };
         top.Children.Add(reset);
@@ -253,6 +254,7 @@ internal sealed partial class IasEditorWindow : Window
         var background = new Border { Background = new SolidColorBrush(Color.FromRgb(34,42,54)), Child = view };
         panel.Children.Add(background);
         view.Camera = camera;
+        IasViewportPan.Attach(background, view, delta => { pan += delta; Aim(); });
         foreach (var light in new Light[] { ambient,keyLight,fillLight })
             view.Children.Add(new ModelVisual3D { Content = light });
         background.MouseRightButtonDown += (_, e) => { last = e.GetPosition(background); background.CaptureMouse(); };
@@ -422,6 +424,7 @@ internal sealed partial class IasEditorWindow : Window
                 details.IsEnabled = chest.IsEnabled = source.Meshes.Any(m=>m.Region.Depth > 0);
                 if (!chest.IsEnabled) chest.ToolTip = L.T("未识别到左右胸部蒙皮，可使用局部塑形手动选点");
 #endif
+                pan = default;
                 camera.Width = source.Height * 1.25;
                 Aim();
                 appearance.SelectionChanged += (_, _) =>
@@ -469,7 +472,7 @@ internal sealed partial class IasEditorWindow : Window
     {
         if (source is null) return;
         var direction = new Vector3D(-Math.Sin(angle), Math.Cos(angle), Math.Tan(elevation));
-        camera.Position = new Point3D(0,0,(source.Min.Z + source.Max.Z)/2) - direction * 4;
+        camera.Position = new Point3D(0,0,(source.Min.Z + source.Max.Z)/2) - direction * 4 + IasViewportPan.Offset(direction, pan);
         camera.LookDirection = direction;
         camera.UpDirection = new Vector3D(0,0,1);
         QueueDrawOrder();

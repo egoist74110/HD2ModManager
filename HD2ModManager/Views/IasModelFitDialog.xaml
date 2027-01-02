@@ -34,7 +34,7 @@
                     <Button x:Name="Play" Content="{l:T 播放}" Margin="6,0" IsEnabled="False" Click="TogglePlay"/>
                     <Slider x:Name="Phase" Width="100" Minimum="0" Maximum="1" IsEnabled="False" VerticalAlignment="Center"
                             AutomationProperties.Name="{l:T 动作进度}" ValueChanged="OnPhaseChanged"/>
-                    <TextBlock Text="{l:T '拖动旋转 · 滚轮拉近'}" Foreground="#C7D2E0" VerticalAlignment="Center" Margin="8,0"/>
+                    <TextBlock Text="{l:T '左键旋转 · 中键平移 · 滚轮缩放'}" Foreground="#C7D2E0" VerticalAlignment="Center" Margin="8,0"/>
                 </StackPanel>
             </Grid>
         </Border>

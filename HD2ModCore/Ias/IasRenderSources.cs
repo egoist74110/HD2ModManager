@@ -8,7 +8,7 @@ public static class IasRenderSources
 	/// <summary>键写进设置文件，不能改名。求生 VPK、GMod 和 IAS 原包的作者可能自带渲染，默认关闭。</summary>
 	public static IReadOnlyList<(string Key, bool Default)> All { get; } =
 	[
-		("pmx", true), ("vrchat", true), ("vrm", true), ("glb", true), ("fbx", true), ("hd2", true),
+		("pmx", true), ("blender", true), ("vrchat", true), ("vrm", true), ("glb", true), ("fbx", true), ("hd2", true),
 		("l4d2", false), ("gmod", false), ("ias", false)
 	];
 
@@ -16,6 +16,7 @@ public static class IasRenderSources
 	public static string? KeyOf(string? origin) => origin switch
 	{
 		"PMX" => "pmx",
+		"Blender" => "blender",
 		"求生 VPK" => "l4d2",
 		"GMod" or "GMod 散装" => "gmod",
 		// 没有专门名称的模型压缩包和文件夹走同一条 Unity / FBX 读取流程。

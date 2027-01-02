@@ -27,7 +27,8 @@ public partial class IasPhysicsPreviewDialog : Window
     private bool viewingChecks;
     private string actionDetails = "";
     private int displayRevision;
-    private Point drag, pan;
+    private Point drag;
+    private Vector pan;
     private HD2SourceModel.Vec3? detailCenter;
     private int? focusEdge;
     private IasExtraStretch? extraMarker;
@@ -55,6 +56,7 @@ public partial class IasPhysicsPreviewDialog : Window
         Role.Text = name;
         Motion.SelectedIndex = 1;
         Before.Camera = After.Camera = camera;
+        IasViewportPan.Attach(Stage, Before, delta => { pan += delta; UpdateCamera(); });
         Before.Children.Add(left);
         After.Children.Add(right);
         Before.Children.Add(marks);
@@ -62,7 +64,7 @@ public partial class IasPhysicsPreviewDialog : Window
         Before.SizeChanged += (_, _) => UpdateCamera();
     }
 
-    private void ShowPythonGuide(object sender, RoutedEventArgs args) => IasPythonGuide.Show(this);
+    private void ShowEnvironment(object sender, RoutedEventArgs args) => EnvironmentWindow.Show(this);
 
     private async void LoadParts(object sender, RoutedEventArgs args) => await ReloadPartsAsync();
 
@@ -648,7 +650,7 @@ public partial class IasPhysicsPreviewDialog : Window
         var radius = Math.Max(0.01, (model.Max - model.Min).Length);
         var direction = new Vector3D(Math.Cos(pitch) * Math.Sin(yaw), Math.Cos(pitch) * Math.Cos(yaw), -Math.Sin(pitch));
         camera.Position = new Point3D(center.X, center.Y, center.Z) - direction * (radius * 3 + 1);
-        camera.Position += new Vector3D(Math.Cos(yaw)*pan.X, -Math.Sin(yaw)*pan.X, pan.Y);
+        camera.Position += IasViewportPan.Offset(direction, pan);
         bool rotated = camera.LookDirection != direction;
         camera.LookDirection = direction;
         camera.UpDirection = new(0, 0, 1);
@@ -699,8 +701,7 @@ public partial class IasPhysicsPreviewDialog : Window
         }
         if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0)
         {
-            var factor = camera.Width / Before.ActualWidth;
-            pan += new Vector((drag.X - p.X)*factor, (p.Y - drag.Y)*factor);
+            pan += IasViewportPan.Delta(p - drag, camera.Width, Before.ActualWidth);
         }
         else
         {

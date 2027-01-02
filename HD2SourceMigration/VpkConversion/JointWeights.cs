@@ -5,14 +5,15 @@ using static HD2SourceMigration.VpkConversion.ForearmWeightReweight;
 namespace HD2SourceMigration.VpkConversion;
 
 /// <summary>只修改出货权重，保留绑定姿势的网格和骨架。</summary>
-internal sealed class JointWeights(UnitTransformInfo rig, bool shoulderTwist, bool kneeBlend, IReadOnlyList<uint> depthAdjustedKnees)
+internal sealed class JointWeights(UnitTransformInfo rig, bool shoulderTwist, bool kneeBlend, IReadOnlyList<uint> depthAdjustedKnees,
+	bool fitCollapsedKnees = false)
 {
 	private sealed record Shoulder(uint Bone, uint Twist, Vec3 Head, Vec3 ToElbow);
-	private sealed record Knee(uint Thigh, uint Calf, Vec3 Head, Vec3 Axis, Vec3 Forward, bool Asymmetric);
+	private sealed record Knee(uint Thigh, uint Calf, Vec3 Head, Vec3 Axis, Vec3 Forward, bool Asymmetric, double Length);
 
 	private static readonly string[] Sides = ["l", "r"];
 	private readonly Shoulder[] _shoulders = shoulderTwist ? Sides.Select(side => FindShoulder(rig, side)).OfType<Shoulder>().ToArray() : [];
-	private readonly Knee[] _knees = kneeBlend ? Sides.Select(side => FindKnee(rig, side, depthAdjustedKnees)).OfType<Knee>().ToArray() : [];
+	private readonly Knee[] _knees = kneeBlend || fitCollapsedKnees ? Sides.Select(side => FindKnee(rig, side, depthAdjustedKnees)).OfType<Knee>().ToArray() : [];
 
 	private static Shoulder? FindShoulder(UnitTransformInfo rig, string side)
 	{
@@ -38,10 +39,11 @@ internal sealed class JointWeights(UnitTransformInfo rig, bool shoulderTwist, bo
 		var axis = (ankle - hip).Normalized();
 		// HD2 的 +Y 朝前，投影到腿的横截面，左右腿对称使用。
 		var forward = (new Vec3(0, 1, 0) - (axis * axis.Y)).Normalized();
-		return new Knee(thigh, calf, head, axis, forward, depthAdjustedKnees.Contains(calf));
+		return new Knee(thigh, calf, head, axis, forward, depthAdjustedKnees.Contains(calf),
+			Math.Min((head - hip).Length, (ankle - head).Length));
 	}
 
-	internal void Apply(Dictionary<uint, double> weights, Vec3 point, int maxInfluences)
+	internal void Apply(Dictionary<uint, double> weights, Vec3 point, int maxInfluences, bool helperSkin = false)
 	{
 		foreach (var shoulder in _shoulders)
 		{
@@ -64,6 +66,7 @@ internal sealed class JointWeights(UnitTransformInfo rig, bool shoulderTwist, bo
 			weights[shoulder.Twist] = weights.GetValueOrDefault(shoulder.Twist) + moved;
 		}
 
+		if (fitCollapsedKnees && !helperSkin) return;
 		foreach (var knee in _knees)
 		{
 			var thigh = weights.GetValueOrDefault(knee.Thigh);
@@ -75,6 +78,21 @@ internal sealed class JointWeights(UnitTransformInfo rig, bool shoulderTwist, bo
 			var relative = point - knee.Head;
 			var axial = Vec3.Dot(relative, knee.Axis);
 			var radius = (relative - (knee.Axis * axial)).Length;
+			if (fitCollapsedKnees)
+			{
+				// IAS has no source corrective drivers. Use a shared spatial gradient for
+				// the body and fitted layers, without moving the pivot or changing bind positions.
+				if (total < .999 || knee.Length < 1e-6) continue;
+				var t = axial / knee.Length;
+				var influence = (1 - SmoothStep(.20, .32, Math.Abs(t)))
+					* (1 - SmoothStep(.18, .25, radius / knee.Length));
+				if (influence <= 0) continue;
+				var fraction = Math.Clamp(.5 + t / .28, 0, 1);
+				var adjusted = calf + (total * fraction - calf) * influence;
+				SetWeight(weights, knee.Thigh, total - adjusted);
+				SetWeight(weights, knee.Calf, adjusted);
+				continue;
+			}
 			// 带外平滑回到原权重，在腿以外衰减并保留挂在其它骨头上的部件。
 			const double symmetricHalfWidth = 0.11;
 			var blend = (1 - SmoothStep(symmetricHalfWidth, 0.16, Math.Abs(axial))) * (1 - SmoothStep(0.13, 0.18, radius));

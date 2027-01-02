@@ -24,7 +24,7 @@ public sealed partial class IasDeploymentService
 	private string SourceBackupPath(Guid source) => IasFileTree.Under(_root, $"physics-sources/{source:N}");
 
 	/// <summary>Sources whose physics the manager identifies itself, so it can be tuned from the original file.</summary>
-	public static bool TunesPhysics(string? origin) => origin is "PMX" or "VRChat" or "Unity 包" or "VRM" or "FBX" or "GLB";
+	public static bool TunesPhysics(string? origin) => origin is "PMX" or "VRChat" or "Unity 包" or "VRM" or "FBX" or "GLB" or "Blender";
 
 	public IasSourceRecipe? ReadSourceRecipe(Guid source) => ReadJson<IasSourceRecipe>(RecipePath(source));
 

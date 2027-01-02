@@ -25,10 +25,12 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 	private AvatarAssetArchive(string path, SourceCharacter result, Dictionary<string, MaterialEntry> entries,
 		Dictionary<string, SourceBaseImage> images) : base(entries) => (ModelPath, character, originals) = (path, result, images);
 
-	internal static AvatarAssetArchive Import(string path, byte[] bytes, AvatarPackage package)
+	public IReadOnlyList<int> DoubleSidedPanels { get; private init; } = [];
+
+	internal static AvatarAssetArchive Import(string path, byte[] bytes, AvatarPackage package, string[]? panels = null, bool kkbp = false)
 	{
 		var roles = AvatarHumanoid.ReadRoles(path, bytes, package, out var hasSprings);
-		bool gltf = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) || SourceAssetArchive.IsGlbPath(path);
+		bool gltf = path.EndsWith(".vrm", StringComparison.OrdinalIgnoreCase) || SourceAssetArchive.IsGlbPath(path) || SourceAssetArchive.IsBlendPath(path);
 		try { AssimpNative.Load(); }
 		catch (AssimpException ex) { throw new InvalidDataException($"无法加载模型读取组件 assimp：{ex.Message}", ex); }
 		using var context = new AssimpContext();
@@ -44,6 +46,8 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		if (scene.RootNode is null || !scene.Meshes.Any(m => m.HasBones)) throw new InvalidDataException("VRChat 模型缺少已蒙皮网格。");
 		var diagnostics = new List<SourceModelDiagnostic>();
 		var (bones, geometry) = ReadRig(scene, roles, gltf, diagnostics);
+		if (kkbp && !geometry.Vertices.Any(v => v.BlinkDelta.Length > 1e-7))
+			diagnostics.Add(new("KKBP_BLINK_MISSING", "恋活模型没有可用的双眼闭合形态键，已保留静态表情。"));
 		string prefix = "avatar_" + Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0, 8)).ToLowerInvariant();
 		var entries = new Dictionary<string, MaterialEntry>(StringComparer.OrdinalIgnoreCase);
 		var images = new Dictionary<string, SourceBaseImage>(StringComparer.OrdinalIgnoreCase);
@@ -60,7 +64,13 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 			SpringColliders = colliders
 		};
 		if (hasSprings) diagnostics.Add(new("AVATAR_SPRINGS_UNMAPPED", "VRM 声明了弹簧骨，当前只转换人形蒙皮。"));
-		return new(path, new SourceCharacter(model, geometry, geometry.Vertices.Count, false) { HasAuthoredPhysics = hasSprings }, entries, images);
+		return new(path, new SourceCharacter(model, geometry, geometry.Vertices.Count, false) { HasAuthoredPhysics = hasSprings }, entries, images)
+		{
+			DoubleSidedPanels = panels is not { Length: > 0 } ? [] : scene.Materials
+				.Select((m, i) => (m, i)).GroupBy(x => x.m.Name, StringComparer.Ordinal)
+				.Where(g => panels.Contains(g.Key, StringComparer.Ordinal) && g.Count() == 1 && IsDoubleSided(g.First().m))
+				.Select(g => g.First().i).ToArray()
+		};
 	}
 
 	/// <summary>True for a skinned humanoid. Unreadable files stay candidates so their own error is reported.</summary>
@@ -106,6 +116,34 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		}
 		var byName = nodes.Select((n, i) => (n.Node.Name, Index: i)).ToLookup(p => p.Name, p => p.Index, StringComparer.Ordinal);
 		bool rebound = !gltf && SelectWeightedAliases(scene, nodes);
+		// Filter inferred roles before choosing the lateral axis. Keep explicit humanoid
+		// mappings, original bone names, transforms, parent indices and skin weights.
+		if (roles.Count == 0)
+		{
+			var extra = SourceRigRecognition.AccessoryAliases(nodes.Select(n => (n.Parent, n.Role)).ToArray());
+			int count = 0;
+			for (int i = 0; i < nodes.Count; i++)
+			{
+				if (!extra[i]) continue;
+				string original = nodes[i].Node.Name;
+				nodes[i] = nodes[i] with { Role = original.StartsWith(SourceRigRecognition.Prefix, StringComparison.OrdinalIgnoreCase)
+					? $"source_extra_{i}" : original };
+				count++;
+			}
+			if (count > 0) diagnostics.Add(new("AVATAR_ACCESSORY_ALIASES",
+				$"已从人形骨架识别中排除 {count} 个附属骨链上的重复候选，保留原始骨骼和蒙皮。"));
+		}
+		var weightedBones = scene.Meshes.SelectMany(m => m.Bones).Where(b => b.VertexWeights.Any(w => w.Weight > 0))
+			.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+		var redundant = SourceRigRecognition.DuplicateAliases(nodes.Select(n =>
+			(n.Parent, n.Role, weightedBones.Contains(n.Node.Name))).ToArray());
+		if (redundant.Count > 0)
+		{
+			var ignored = string.Join("、", redundant.Order().Select(i => $"{nodes[i].Node.Name}[{i}]"));
+			foreach (var i in redundant)
+				nodes[i] = nodes[i] with { Role = $"source_extra_{i}" };
+			diagnostics.Add(new("AVATAR_DUPLICATE_ALIASES", $"已按蒙皮和骨链排除重复关节候选：{ignored}。"));
+		}
 		var unit = !gltf && scene.Metadata.TryGetValue("UnitScaleFactor", out var u) ? Convert.ToSingle(u.Data) / 100f : 1f;
 		if (!(unit > 0 && float.IsFinite(unit))) throw new InvalidDataException("VRChat 模型长度单位无效。");
 
@@ -131,14 +169,20 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 		var drivers = HumanoidDrivers(nodes);
 		// Separate body and clothing skeletons sometimes put the matching twist
 		// on two parallel branches. Collapse that family before truncating weights.
-		var weightedBones = scene.Meshes.SelectMany(m => m.Bones).Where(b => b.VertexWeights.Any(w => w.Weight > 0))
-			.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
 		bool pairedSkeleton = nodes.Where((n, i) => n.Parent >= 0 && drivers[i] != i && weightedBones.Contains(n.Node.Name) &&
 			n.Node.Name.Contains("twist", StringComparison.OrdinalIgnoreCase)).Any(n =>
 			nodes[n.Parent].Node.Name.StartsWith(nodes[drivers[n.Parent]].Node.Name + "_", StringComparison.Ordinal) &&
 			nodes[drivers[n.Parent]].Node.Children.Any(sibling => weightedBones.Contains(sibling.Name) &&
 				n.Node.Name.StartsWith(sibling.Name + "_", StringComparison.Ordinal)));
 		var vertices = new List<SourceVertex>();
+		var fourthWeights = new Dictionary<int, (SourceVertex, SourceVertexWeight)>();
+		var knees = new List<(Vec3 Center, double Radius)>();
+		foreach (var side in new[] { "L_", "R_" })
+			if (FindSide(side + "Calf") is { } calf && FindSide(side + "Thigh") is { } thigh)
+			{
+				var center = Orient(calf.World.Translation) * scale;
+				knees.Add((center, .35 * Vec3.Distance(center, Orient(thigh.World.Translation) * scale)));
+			}
 		var triangles = new List<SourceTriangle>();
 		var parts = new List<SourceGeometryPart>();
 		int truncated = 0;
@@ -153,6 +197,9 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 			int start = vertices.Count, first = triangles.Count;
 			var influences = new List<SourceVertexWeight>?[mesh.VertexCount];
 			var positions = new Vector3[mesh.VertexCount];
+			var blink = mesh.MeshAnimationAttachments.FirstOrDefault(a =>
+				a.Name == "HD2MM_KK_Blink" && a.Vertices.Count == mesh.VertexCount);
+			var deltas = blink is null ? null : new Vector3[mesh.VertexCount];
 			var normals = new Vector3[mesh.VertexCount];
 			foreach (var bone in mesh.Bones)
 			{
@@ -176,6 +223,8 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 					if (existing < 0) skin.Add(new(driver, weight.Weight));
 					else skin[existing] = new(driver, skin[existing].Weight + weight.Weight);
 					positions[v] += Vector3.Transform(mesh.Vertices[v], bind) * weight.Weight;
+					if (blink is not null)
+						deltas![v] += Vector3.TransformNormal(blink.Vertices[v] - mesh.Vertices[v], bind) * weight.Weight;
 					normals[v] += Vector3.TransformNormal(mesh.Normals[v], normalMatrix) * weight.Weight;
 				}
 			}
@@ -198,11 +247,14 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 				{
 					weights = [new(ownerIndex, 1)];
 					positions[v] = Vector3.Transform(mesh.Vertices[v], owner.World);
+					if (blink is not null)
+						deltas![v] = Vector3.TransformNormal(blink.Vertices[v] - mesh.Vertices[v], owner.World);
 					normals[v] = Vector3.TransformNormal(mesh.Normals[v], ownerNormal);
 				}
 				else
 				{
 					positions[v] /= weights.Sum(w => w.Weight);
+					if (deltas is not null) deltas[v] /= weights.Sum(w => w.Weight);
 					if (skirtPanels.Count != 0) weights = ResolvePanelWeights(weights, positions[v], skirtPanels);
 				}
 				if (!float.IsFinite(positions[v].LengthSquared()) || !float.IsFinite(normals[v].LengthSquared()))
@@ -212,7 +264,18 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 				var total = weights.Take(SourceVertex.MaxInfluences).Sum(w => w.Weight);
 				SourceVertexWeight W(int j) => j < weights.Count ? weights[j] with { Weight = weights[j].Weight / total } : default;
 				var uv = mesh.HasTextureCoords(0) ? mesh.TextureCoordinateChannels[0][v] : Vector3.Zero;
-				vertices.Add(new(Orient(positions[v]) * scale, Orient(normals[v]).Normalized(), uv.X, uv.Y, W(0), W(1), W(2)));
+				vertices.Add(new(Orient(positions[v]) * scale, Orient(normals[v]).Normalized(), uv.X, uv.Y, W(0), W(1), W(2))
+				{
+					BlinkDelta = deltas is null ? default : Orient(deltas[v]) * scale,
+				});
+				if (weights.Count == 4)
+					foreach (var knee in knees)
+						if (Vec3.Distance(vertices[^1].Position, knee.Center) <= knee.Radius)
+						{
+							// Same denominator as the first three. PackWeights normalizes the merged result.
+							fourthWeights[vertices.Count - 1] = (vertices[^1], W(3));
+							break;
+						}
 			}
 			foreach (var face in mesh.Faces)
 			{
@@ -226,7 +289,10 @@ public sealed partial class AvatarAssetArchive : EmbeddedCharacterArchive
 			parts.Add(new(owner.Node.Name, $"{owner.Node.Name}/{mi}", start, mesh.VertexCount, first, mesh.FaceCount)
 				{ BodyPartIndex = parts.Count, ModelIndex = 0 });
 		}
-		var geometry = new SourceGeometry(vertices, triangles, parts);
+		var geometry = new SourceGeometry(vertices, triangles, parts)
+		{
+			FourthWeights = fourthWeights.Count == 0 ? null : fourthWeights,
+		};
 		if (truncated > 0) diagnostics.Add(new("AVATAR_WEIGHTS_REDUCED", $"{truncated} 个顶点按 Source 上限保留三个最大权重并归一化。"));
 		if (rebound)
 		{

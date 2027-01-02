@@ -241,6 +241,75 @@ internal static class IasLegacyRoleCompatibility
 		return start >= 0 && lines.IndexOf(needle, start + 1, StringComparison.Ordinal) < 0;
 	}
 
+	// A single KK blink needs three position lanes and one packed normal.
+	// Keep IAS's v3 stream and control layout, but consume only the two UV
+	// inputs already present in AQ draws. Never mix this shader cache with
+	// regular six/nine-channel shaders, or edit only one side of the ABI.
+	internal static void StageBlinkInputs(ZipArchive archive, Dictionary<string, string> scripts, Action<string> log)
+	{
+		const string compiler = "converter/sdk_morph.py", native = "converter/native_morph_companion.py";
+		const string channel = "75ac7d3ba2096ebcf0d0be8be60c2d3a";
+		const string call = "                    material, _ = native._native_material(original, mid, alias, path, device, cache, names)";
+		const string pack = "            merged[dst+80:dst + stride] = payload[p+24:p + payload_size]";
+		const string hlsl = "    return (source.replace('SLOT', str(slot)).replace('DECLS', declarations)";
+		const string key = "            key = sha(stage['code']), tuple(configuration['weight_offsets'])";
+		const string compile = "                shader_cache[key] = inject(stage['code'], configuration['weight_offsets'], validator)";
+		const string helper = "    helper = compile_hlsl(helper_source(slot, offsets), target='vs_5_0')";
+		const string material = "def _native_material(source, original_id, private_id, namespace, validator, shader_cache, controls=CONTROL_NAMES):";
+		const string extend = "def _extend_unit(uid, source, target, bindings, channel_ids, material_map, capacity, *, view_slots=None):";
+		const string write = "                result, _ = native._extend_unit(uid, unit, source, bindings, sorted(active), private, len(names))";
+		const string control = "                control = dict(zip(sorted(active), names))";
+		var src = ReadScript(archive, native);
+		var sdk = scripts.GetValueOrDefault(compiler) ?? ReadScript(archive, compiler);
+		if (!sdk.Contains("_native_material(", StringComparison.Ordinal)) return;
+		Edit[] edits = [
+			new(compiler, control, control + $"\n                compact = set(active) == {{'{channel}'}}"),
+			new(native, extend, extend.Replace("view_slots=None", "view_slots=None, compact_blink=False")),
+			new(compiler, write, write.Replace("len(names))", "len(names), compact_blink=compact)")),
+			new(compiler, call,
+				call.Replace("cache, names)", "cache, names, compact_blink=compact)")),
+			new(native, material, material.Replace("CONTROL_NAMES):", "CONTROL_NAMES, *, compact_blink=False):")),
+			new(native, key, key + ", compact_blink"),
+			new(native, compile, compile.Replace(", validator)", ", validator, compact_blink=compact_blink)")),
+			new(native, "def inject(code, offsets, validator):", "def inject(code, offsets, validator, *, compact_blink=False):"),
+			new(native, helper, """
+				    if compact_blink:
+				        uv = {(s['index'], s['mask']) for s in original_inputs if s['semantic'] == 'TEXCOORD'}
+				        require({(0, 3), (1, 3)} <= uv, 'Blink needs two float2 UV inputs')
+				        texcoords = range(2)
+				""".ReplaceLineEndings("\n") + "\n" + helper.Replace("slot, offsets)", "slot, offsets, compact_blink=compact_blink)")),
+			new(native, "def helper_source(slot, offsets):", "def helper_source(slot, offsets, *, compact_blink=False):"),
+			new(native, hlsl, """
+				    if compact_blink:
+				        source = source.replace('float4 uv2:TEXCOORD2;', '')
+				        semantics = ''
+				        nonzero = 'w0!=0'
+				        positions = 'o.p.xyz+=w0*float3(i.uv0.zw,i.uv1.z);'
+				        normals = 'w0*delta(i.uv1.w,base)'
+				""".ReplaceLineEndings("\n") + "\n" + hlsl),
+			new(native, pack, pack + "\n            if compact_blink:\n" +
+				"                merged[dst+48:dst+52] = payload[p+normal_offset:p+normal_offset+4]"),
+		];
+		string[] anchors = [
+			" float4 uv0:TEXCOORD0;float4 uv1:TEXCOORD1;float4 uv2:TEXCOORD2;",
+			"    normal_offset = capacity * 12",
+			"                struct.pack_into('<I', local, vertex * payload_size + normal_offset + slot * 4, packed)",
+			"                merged[dst+28+uv*16:dst+36+uv*16] = payload[p+uv*8:p+8+uv*8]",
+			"    texcoords = range(3 + payload_vectors(len(offsets)))",
+		];
+		if (anchors.Any(a => !Unique(src, a)) || edits.Any(e => !Unique(e.Path == native ? src : sdk, e.Marker)))
+		{
+			log("IAS 跳过单通道眨眼输入适配，官方编译或顶点布局已改变。");
+			return;
+		}
+		foreach (var e in edits)
+		{
+			var text = scripts.GetValueOrDefault(e.Path) ?? (e.Path == native ? src : sdk);
+			scripts[e.Path] = ("\n" + text + "\n").Replace("\n" + e.Marker + "\n", "\n" + e.Replacement + "\n", StringComparison.Ordinal)[1..^1];
+		}
+		log("IAS 已启用单通道眨眼输入适配。");
+	}
+
 	// Match the failing branches in the original scripts. Apply each fix atomically
 	// to the staged text so two independent edits can share native_menu_host.py.
 	internal static void ApplySharedEdits(ZipArchive archive, Dictionary<string, string> scripts,
@@ -263,6 +332,23 @@ internal static class IasLegacyRoleCompatibility
 			scripts[path] = text[1..^1];
 			log($"IAS 已启用{name}适配。");
 		}
+
+		const string morphPath = "converter/sdk_morph.py";
+		var morph = Read(morphPath);
+		const string defaults = "                       automatic_default=False, idle_automatic_default=False)";
+		if (morph.Length > 0 && !morph.Contains("automatic_default=True, idle_automatic_default=True)", StringComparison.Ordinal))
+		{
+			const string enable = "len(eyes) == 1 and eyes[0] == '75ac7d3ba2096ebcf0d0be8be60c2d3a'";
+			Apply("恋活原生眨眼", morph, Unique(morph, """
+				    declaration = dict(version=3, backend='native_vertex_morph_v1', native_face_preserved=True,
+				                       profiles=profiles, channels=list(channels.values()),
+				                       blink=eyes[0] if len(eyes) == 1 else False,
+				                       automatic_default=False, idle_automatic_default=False)
+				""".ReplaceLineEndings("\n")), new Edit(morphPath, defaults,
+				$"                       automatic_default={enable}, idle_automatic_default={enable})"));
+		}
+
+		StageBlinkInputs(archive, scripts, log);
 
 		var host = Read(MenuHost);
 		var allocator = Read(Allocate);

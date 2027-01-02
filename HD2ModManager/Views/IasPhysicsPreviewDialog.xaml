@@ -26,7 +26,7 @@
             <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel>
-            <Button DockPanel.Dock="Right" Content="{l:T 'Python 环境'}" Style="{StaticResource AppQuietButton}" Margin="8,0,0,0" Click="ShowPythonGuide"/>
+            <Button DockPanel.Dock="Right" Content="{l:T '环境管理'}" Style="{StaticResource AppQuietButton}" Margin="8,0,0,0" Click="ShowEnvironment"/>
             <TextBlock x:Name="Status" DockPanel.Dock="Right" Text="{l:T '离线试算 · 应用前不会改动原件'}" VerticalAlignment="Center"
                        MaxWidth="500" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextSecondary}"/>
             <TextBlock x:Name="Role" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource TextPrimary}"/>
@@ -135,7 +135,7 @@
                 <TextBlock x:Name="RightContact" Grid.Column="1" Foreground="#FFABB2" HorizontalAlignment="Right" Margin="14,12" VerticalAlignment="Top"/>
                 <Rectangle x:Name="Band" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"
                            Stroke="#5CE6A1" StrokeThickness="1.5" StrokeDashArray="4 3" Fill="#225CE6A1"/>
-                <TextBlock x:Name="Gesture" Grid.ColumnSpan="2" Text="{l:T '拖动旋转    ·    Shift 拖动平移    ·    滚轮缩放    ·    双击复位'}"
+                <TextBlock x:Name="Gesture" Grid.ColumnSpan="2" Text="{l:T '拖动旋转    ·    中键或 Shift 拖动平移    ·    滚轮缩放    ·    双击复位'}"
                            VerticalAlignment="Bottom" HorizontalAlignment="Center" Foreground="#AABBD2" Margin="0,10"/>
                 <Border Grid.ColumnSpan="2" x:Name="MessageBox" Background="#142132" Margin="4">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">

@@ -79,15 +79,19 @@ public sealed record RetargetResult(
 	IReadOnlyDictionary<string, string> JiggleAnchors,
 	RetargetMetrics Metrics)
 {
+	internal IReadOnlyDictionary<int, Vec3> BlinkDeltas { get; init; } = new Dictionary<int, Vec3>();
 	internal IReadOnlySet<string> NativeFittedHands { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 	internal IReadOnlyDictionary<int, Mat4> PmxBodyTransforms { get; init; } = new Dictionary<int, Mat4>();
 	internal IReadOnlyList<IReadOnlyDictionary<uint, Mat4>> SkinReviewPoses { get; init; } = [];
+	internal IReadOnlyDictionary<int, (int Left, int Right, double Blend, double RightShare)>? HemFollow { get; init; }
 
 	internal bool ShoulderTwist { get; init; }
 
+	internal bool IasShoulderBlend { get; init; }
 	internal bool ShoulderFix { get; init; }
 
 	internal bool KneeBlend { get; init; }
+	internal bool FitCollapsedKnees { get; init; }
 
 	internal IReadOnlyList<uint> DepthAdjustedKnees { get; init; } = [];
 

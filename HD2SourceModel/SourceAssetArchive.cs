@@ -27,6 +27,7 @@ public static class SourceAssetArchive
 		if (name.EndsWith(".vpk", StringComparison.Ordinal)) return "求生 VPK";
 		if (name.EndsWith(".gma", StringComparison.Ordinal)) return "GMod";
 		if (name.EndsWith(".pmx.zip", StringComparison.Ordinal)) return "PMX";
+		if (IsBlendPath(path)) return "Blender";
 		if (name.EndsWith(".glb", StringComparison.Ordinal)) return "GLB";
 		if (name.EndsWith(".fbx", StringComparison.Ordinal)) return "FBX";
 		if (name.EndsWith(".vrm", StringComparison.Ordinal)) return "VRM";
@@ -57,18 +58,21 @@ public static class SourceAssetArchive
 		HasSourceExtension(path) || PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
 	public static bool HasSourceExtension(string path) =>
-		IsGlbPath(path) || AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
+		IsBlendPath(path) || IsGlbPath(path) || AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		path.EndsWith(".gma", StringComparison.OrdinalIgnoreCase) ||
 		path.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase);
 
+	public static bool IsBlendPath(string path) => path.EndsWith(".blend", StringComparison.OrdinalIgnoreCase);
+
 	public static bool IsGlbPath(string path) => path.EndsWith(".glb", StringComparison.OrdinalIgnoreCase);
 
-	public static bool IsEmbeddedCharacterPath(string path) => IsGlbPath(path) ||
+	public static bool IsEmbeddedCharacterPath(string path) => IsBlendPath(path) || IsGlbPath(path) ||
 		AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || path.EndsWith(".pmx.zip", StringComparison.OrdinalIgnoreCase) ||
 		PmxAssetArchive.ContainsModel(path) || AvatarPackage.Contains(path);
 
-	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null, bool iasVariants = false) =>
-		IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
+	public static EmbeddedCharacterArchive OpenEmbeddedCharacter(string path, string? modelStem = null, bool iasVariants = false,
+		CancellationToken cancellationToken = default, IProgress<string>? progress = null) =>
+		IsBlendPath(path) ? BlenderProject.Open(path, cancellationToken, progress) : IsGlbPath(path) ? GlbAssetArchive.Open(path) : AvatarPackage.IsModel(path) || AvatarPackage.IsContainer(path) || AvatarPackage.Contains(path)
 			? AvatarPackage.Open(path, modelStem) : PmxAssetArchive.Open(path, modelStem, iasVariants);
 
 	public static IReadOnlyList<string> ListPmxModels(string path) =>

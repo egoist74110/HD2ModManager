@@ -36,6 +36,7 @@ public partial class IasModelFitDialog : Window
     private int frameVersion;
     private IasFitModel? posedLeft, posedRight;
     private Point? drag;
+    private Vector pan;
     private bool overlay;
     private bool busy;
     private bool closed;
@@ -48,6 +49,7 @@ public partial class IasModelFitDialog : Window
         this.fullBodyOnHelmet = fullBodyOnHelmet;
         Themes.IasTools.Apply(this);
         InitializeComponent();
+        IasViewportPan.Attach(Stage, LeftView, delta => { pan += delta; UpdateCamera(); });
         if (Application.Current?.MainWindow is { IsLoaded: true } owner) Owner = owner;
         RoleName.Text = name;
         playback.Tick += AdvanceFrame;
@@ -238,7 +240,7 @@ public partial class IasModelFitDialog : Window
         var width = Math.Max(0.1, Math.Max(2.84 * radius, (hi - lo) * aspect) * 1.16);
         var distance = Math.Max(width, hi - lo) * 4;
         var look = new Vector3D(-Math.Sin(angle), Math.Cos(angle), 0);
-        var eye = new Point3D(0, 0, (lo + hi) * .5) - look * distance;
+        var eye = new Point3D(0, 0, (lo + hi) * .5) - look * distance + IasViewportPan.Offset(look, pan);
         var camera = new OrthographicCamera(eye, look, new(0, 0, 1), width / zoom) { FarPlaneDistance = distance * 3 };
         LeftView.Camera = RightView.Camera = camera;
     }

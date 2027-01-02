@@ -11,6 +11,16 @@ namespace HD2ModCli.Tests;
 public sealed class SourceRegressionTests
 {
 	[Theory]
+	[InlineData(0, 0)]
+	[InlineData(.9f, .45)]
+	public void MidShinDetectsFootInfluenceDespitePerfectShoeTracking(float footWeight, double expected)
+	{
+		var ankle = Mat4.FromSource3x4([1,0,0,0, 0,1,0,.2f, 0,0,1,0]);
+		var sample = new FinalVertex(new(0, 0, .2), [new("l_knee", 1 - footWeight, 0), new("l_foot", footWeight, 1)]);
+		Assert.Equal(expected, RegressionMotion.SegmentError(sample, [Mat4.Identity, ankle], 0, .4), 5);
+	}
+
+	[Theory]
 	[InlineData(0.0, true)]
 	[InlineData(0.64, false)]
 	public void VerifiesFinalFootPlacementEvenWhenTheVerticesFollowTheirAnkle(double height, bool fitted)

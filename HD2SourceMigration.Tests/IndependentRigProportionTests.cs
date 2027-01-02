@@ -1,3 +1,4 @@
+using HD2ModAdaptation.PatchReconstruction.UnitMesh;
 using HD2SourceMigration.IasPackaging;
 using HD2SourceMigration.Retarget;
 using HD2SourceModel;
@@ -6,6 +7,36 @@ namespace HD2SourceMigration.Tests;
 
 public sealed class IndependentRigProportionTests
 {
+	[Fact]
+	public void AmbiguousOrIncompletePatchRigPreservesOriginal()
+	{
+		foreach (var avatar in new[] { UnitTransformInfo.Empty, UnitTransformInfo.Empty with { NameHashes = [1, 1] } })
+		{
+			var warnings = new List<string>();
+			var result = PatchExtractor.FitOrdinaryBody(avatar, UnitBoneNames.Empty, new HashSet<ulong>(), new(), [], warnings, default);
+			Assert.Same(avatar, result);
+			Assert.Contains("保留原绑定", Assert.Single(warnings));
+		}
+	}
+
+	[Theory]
+	[InlineData(-1)]
+	[InlineData(1)]
+	public void RelaxedLegKeepsLengthAndAvoidsCrossing(double sign)
+	{
+		var hip = new Vec3(.095 * sign, 0, 1);
+		var opposite = new Vec3(-hip.X, 0, 1);
+		var foot = new Vec3(.163 * sign, -.06, .09);
+		var angle = IasStance.LegAngle(hip, opposite, foot);
+		var after = hip + RetargetMath.RotAxisAngle(new Vec3(0, 1, 0), angle).Transform(foot - hip);
+		Assert.Equal(hip.X, after.X, 7);
+		Assert.Equal(foot.Y, after.Y, 7);
+		Assert.Equal((foot - hip).Length, (after - hip).Length, 7);
+		Assert.Equal(0, IasStance.LegAngle(hip, opposite, after), 7);
+		Assert.Equal(0, IasStance.LegAngle(hip, opposite, hip));
+		Assert.True(Math.Abs(IasStance.LegAngle(hip, opposite, new Vec3(sign, 0, 0))) <= 8 * Math.PI / 180);
+	}
+
 	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]
@@ -46,46 +77,38 @@ public sealed class IndependentRigProportionTests
 		return new Retargeter(source, geometry, rig, BodyPoseProfile.Parse("{}"), options).Run().Output.ToArray();
 	}
 
-	private static readonly Vec3 NativeUpper = new(-.866, .049, -.498), NativeFore = new(-.641, .675, -.364);
+	[Theory]
+	[InlineData(.20, .58)]
+	[InlineData(.32, .54)]
+	[InlineData(.12, .42)]
+	public void ArmsAndPalmsMirrorAndKeepLength(double span, double reach)
+	{
+		var left = IasStance.Arm("l", span, reach);
+		var right = IasStance.Arm("r", span, reach);
+		static void Mirror(Vec3 a, Vec3 b)
+		{
+			Assert.Equal(1, a.Length, 6);
+			Assert.Equal(-a.X, b.X, 6);
+			Assert.Equal(a.Y, b.Y, 6);
+			Assert.Equal(a.Z, b.Z, 6);
+		}
+		Mirror(left.Upper, right.Upper);
+		Mirror(left.Fore, right.Fore);
+		Assert.InRange(left.Upper.Z, -.60, -.52);
+		Assert.True(left.Upper.Y < 0 && left.Fore.Y > 0);
+		var l = IasStance.Palm("l", left.Fore);
+		var r = IasStance.Palm("r", right.Fore);
+		foreach (var finger in new[]{"thumb","index","middle","ring","pinky"})
+			for (int i = 0; i < 3; i++)
+				Mirror(IasStance.Finger(l,"l",finger,i), IasStance.Finger(r,"r",finger,i));
+	}
 
 	[Fact]
-	public void ElbowFollowsTheModelWhileReachAndBendStayNative()
+	public void ShoulderCorrectionOnlyNarrowsWideFramesAndIsBounded()
 	{
-		// An A-pose arm with its elbow behind the shoulder-wrist line.
-		var (upper, fore) = CustomProportionRetarget.ArmDirections(new(-.813, -.044, -.58), new(-.82, .021, -.572), NativeUpper, NativeFore);
-		Vec3 a = NativeUpper.Normalized(), b = NativeFore.Normalized();
-		Assert.Equal(Vec3.Dot(a, b), Vec3.Dot(upper, fore), 3);
-		var reach = (a + b).Normalized();
-		Assert.InRange(Vec3.Dot(reach, (upper + fore).Normalized()), .99999, 1.00001);
-		Assert.True(Math.Abs(upper.X) < Math.Abs(a.X)); // Less flare above the elbow,
-		Assert.True(Math.Abs(fore.X) > Math.Abs(b.X)); // carried on below it.
-	}
-
-	[Theory]
-	[InlineData(3, 8)]
-	[InlineData(-3, 8)] // Bent the other way: only the amount counts.
-	[InlineData(0, 6.5)]
-	[InlineData(25, 13)] // Never past the native wrist.
-	public void WristBendsTheNativeWayHalfwayBetweenModelAndNative(double bend, double expected)
-	{
-		static Mat3 Rot(Vec3 axis, double degrees) => RetargetMath.RotAxisAngle(axis, degrees * Math.PI / 180);
-		Vec3 x = new(1, 0, 0), y = new(0, 1, 0), z = new(0, 0, 1);
-		var arm = Rot(z, 5); // The fitted forearm is not quite the native one.
-		var native = Rot(y, 13); // The forearm runs along X, the palm width along Y.
-		var model = arm * Rot(x, 60) * Rot(y, bend);
-		var palm = CustomProportionRetarget.PalmRotation(native, model, x, arm.Transform(x)) * model;
-		var wanted = arm * Rot(y, expected);
-		foreach (var axis in new[] { x, y, z })
-			Assert.InRange(Vec3.Distance(wanted.Transform(axis), palm.Transform(axis)), 0, 1e-6);
-	}
-
-	[Theory]
-	[InlineData(0)] // Straight.
-	[InlineData(.2)] // Elbow in front of the line.
-	public void UnreliableElbowKeepsTheNativeArm(double forward)
-	{
-		var (upper, fore) = CustomProportionRetarget.ArmDirections(new(-.8, forward, -.6), new(-.8, -forward, -.6), NativeUpper, NativeFore);
-		Assert.InRange(Vec3.Distance(upper, NativeUpper.Normalized()), 0, 1e-9);
-		Assert.InRange(Vec3.Distance(fore, NativeFore.Normalized()), 0, 1e-9);
+		Vec3 left = new(-.1, 0, 1);
+		Assert.Equal(left, IasStance.Shoulder(left, new(.1,0,1), .56));
+		Assert.Equal(left, IasStance.Shoulder(left, left, 0));
+		Assert.Equal(-.086, IasStance.Shoulder(left, new(.4,0,1), .56).X, 6);
 	}
 }

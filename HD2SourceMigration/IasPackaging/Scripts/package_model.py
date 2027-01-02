@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 from ias_patch_payloads import decode, encode
+from ias_unit_identity import compile_part_physics
 import preview_capacity
 import ias_socket_fit
 from hd2_system import (  # type: ignore
@@ -549,7 +550,7 @@ def compile_helmet_jobs(plan, jobs, rig_document):
         uid = int(row["unit_id"], 16)
         if uid not in jobs:
             continue
-        compiled = physics_compiler.compile_physics_pack(
+        compiled = compile_part_physics(physics_compiler,
             *jobs[uid], {**rig_document, "profiles": [profiles[uid]]}, physbone_build)
         unit, = compiled["manifest"]["units"]
         name = unit["physics_file"]
@@ -617,6 +618,7 @@ def build_domain_package(
     warnings: list[str],
     capacity: dict,
     pmx_physics: dict | None = None,
+    blink_materials=None,
 ) -> tuple[str, bool]:
     archive_hex = str(domain_meta["archive"]).lower()
     active_unit_ids = [int(x) for x in domain_meta["stockUnitIdsDecimal"]]
@@ -647,6 +649,7 @@ def build_domain_package(
 
     candidate_entries: list[SimpleEntry] = []
 
+    blink_rows = {}
     unit_snapshots = []
     weighted_by_unit: dict[int, list[str]] = {}
     required_rigonly_by_unit: dict[int, list[str]] = {}
@@ -661,6 +664,8 @@ def build_domain_package(
         gpu_bytes = Path(row["gpuPath"]).read_bytes()
         candidate_entries.append(SimpleEntry(pub_id, UNIT_TYPE, bytearray(toc_bytes), bytearray(gpu_bytes), bytearray()))
 
+        if row.get("blink"):
+            blink_rows[pub_id] = row
         nodes = row["snapshotNodes"]
         unit_snapshots.append({
             "unit_id": pub_id,
@@ -698,6 +703,16 @@ def build_domain_package(
 
     entries_to_patch_files(isolated_entries, staging_dir / "main_mod" / f"{archive_hex}.patch_0")
 
+    blink_files = {}
+    if blink_rows:
+        try:
+            import ias_blink
+            units = {e.FileID:e for e in isolated_entries if e.TypeID == UNIT_TYPE}
+            blink_files[project_filename(project_id, archive_hex, "hd2morph")] = ias_blink.build(
+                project_id, archive_hex, blink_rows, units, blink_materials)
+        except (ImportError, AttributeError, KeyError, ValueError, IndexError, RuntimeError, TypeError, AssertionError, OSError) as error:
+            warnings.append(f"{archive_hex} 未启用原生眨眼，保留静态表情：{error}")
+
     # 1. Rig-Only Companion Member ZIP
     rig_doc = urig.build_rig_document(
         authoring_project,
@@ -720,7 +735,7 @@ def build_domain_package(
     sockets = ias_socket_fit.generate(project_id, archive_hex, rig_doc, authored_units, warnings) if domain_kind == "BODY" else {}
     with zipfile.ZipFile(member_rigonly_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(rigbin_name, rigbin_bytes)
-        for name, data in sockets.items():
+        for name, data in {**sockets, **blink_files}.items():
             zf.writestr(f"HD2IndependentRig/{name}", data)
         if diff_doc is not None:
             zf.writestr(f"HD2IndependentRig/{diff_doc['file_name']}", diff_doc["text"].encode("utf-8"))
@@ -895,7 +910,7 @@ def build_domain_package(
                     # The single-part compiler independently rejects chains with more
                     # than one consumer; nothing is dropped to fit the shared rig.
                     try:
-                        compiled_phys = physics_compiler.compile_physics_pack(
+                        compiled_phys = compile_part_physics(physics_compiler,
                             plan, phys_authoring, weights, phys_rig_doc, physbone_build,
                         )
                     except ValueError as independent_error:
@@ -903,7 +918,7 @@ def build_domain_package(
                     if steady_rules:
                         warnings.append("IAS 分部位物理不带姿态规则，布料走动时仍会跟着胯部摆动。")
             else:
-                compiled_phys = physics_compiler.compile_physics_pack(
+                compiled_phys = compile_part_physics(physics_compiler,
                     plan,
                     phys_authoring,
                     weights,
@@ -934,6 +949,7 @@ def build_domain_package(
                 compiled_phys["files"][preview[0]] = preview[1]
             if sockets and not any(name.endswith(".hd2sockets") for name in compiled_phys["files"]):
                 compiled_phys["files"].update(sockets)
+            compiled_phys["files"].update(blink_files)
             runtime_payloads = {
                 fname: fbytes
                 for fname, fbytes in compiled_phys["files"].items()
@@ -1040,6 +1056,7 @@ def pack(raw_dir: Path, out_dir: Path, staging: Path, model_id: UUID, display_na
                 avatar_source_bones=avatar_source_bones,
                 stock_lookup=stock,
                 material_alias_map=mat_alias_map,
+                blink_materials=isolated_mats,
                 staging_dir=staging,
                 rig_gender=rig_gender,
                 jiggle_rows=jiggle_rows,

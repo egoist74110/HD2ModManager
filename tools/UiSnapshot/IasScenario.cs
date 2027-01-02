@@ -27,7 +27,7 @@ namespace UiSnapshot;
 internal static class IasScenario
 {
     private const string Windows = "ias-win-";
-    private static readonly string[] WindowNames = ["editor", "gear", "fit", "physics", "skins", "settings", "nosettings", "picker", "files", "python", "loader", "confirm"];
+    private static readonly string[] WindowNames = ["editor", "gear", "fit", "physics", "skins", "settings", "nosettings", "picker", "modimport", "blender", "files", "python", "setup", "loader", "confirm"];
 
     public static IEnumerable<string> Names =>
         new[] { "ias-new", "ias-page", "ias-features", "ias-armor", "ias-update", "ias-old", "ias-options", "ias-capacity", "ias-parts" }
@@ -140,8 +140,11 @@ internal static class IasScenario
             "settings" => new IasPanelSkinsWindow(folder, folder, showSettings: true),
             "nosettings" => new IasPanelSkinsWindow(folder, Path.Combine(folder, "none"), showSettings: true),
             "picker" => new IasLibraryPickerDialog(FakeIasModuleService.Candidates),
+            "modimport" => IasFilePicker.ForModImport(null, folder),
+            "blender" => new IasFilePicker(null, HD2ModCore.Localization.L.T("选择 Blender 5.3 的 blender.exe"), [".exe"], start: folder),
             "files" => new IasFilePicker(null, HD2ModCore.Localization.L.T("选择 IAS 官方离线更新包"), [".zip"], start: folder),
-            "python" => (Window)Activator.CreateInstance(typeof(IasPythonGuide), nonPublic: true)!,
+            "python" => new EnvironmentWindow(),
+            "setup" => new EnvironmentWindow(true, @"C:\Blender Foundation\Blender 5.3\blender.exe"),
             "loader" => new IasPageDialog(false),
             _ => new IasPageDialog(new IasConfirmation(HD2ModCore.Localization.L.T("关掉管理器的物理和内置 Lua？"),
                 HD2ModCore.Localization.L.T("IAS 接管潜兵身上的护甲，和带物理的普通 Mod 会冲突。NPC 不受影响。关闭管理器物理后，管理器物理 Mod 不再生效。也建议关掉管理器的内置 Lua。以后可以在设置里重新打开这两项。"),

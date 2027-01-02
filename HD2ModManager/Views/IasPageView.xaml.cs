@@ -8,7 +8,7 @@ public partial class IasPageView : UserControl
 {
     public IasPageView() => InitializeComponent();
 
-    private void ShowPythonGuide(object sender, RoutedEventArgs args) => IasPythonGuide.Show(Window.GetWindow(this));
+    private void ShowEnvironment(object sender, RoutedEventArgs args) => EnvironmentWindow.Show(Window.GetWindow(this));
 
     private async void ImportOfflineUpdate(object sender, RoutedEventArgs args)
     {

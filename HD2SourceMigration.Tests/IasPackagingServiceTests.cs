@@ -8,6 +8,39 @@ public sealed class IasPackagingServiceTests : IDisposable
 	private readonly string root = Directory.CreateTempSubdirectory("ias-pack-tests-").FullName;
 
 	[Fact]
+	public void WorkerAndSdkChangesInvalidatePreflight()
+	{
+		var archive = Path.Combine(root, "worker.zip");
+		var sdk = Directory.CreateDirectory(Path.Combine(root, "hd2_system")).FullName;
+		string Key(bool physics = true) => IasPackagingService.EnvironmentKey(archive, root, root, physics);
+		File.WriteAllText(archive, "a");
+		var original = Key();
+		Assert.Equal(original, Key());
+		Assert.NotEqual(original, Key(false));
+		File.WriteAllText(archive, "b");
+		Assert.NotEqual(original, Key());
+		var updated = Key();
+		File.WriteAllText(Path.Combine(sdk, "physics.py"), "new");
+		Assert.NotEqual(updated, Key());
+	}
+
+	[Fact]
+	public void EncodedTexturesAreIsolatedAndEvictedBySize()
+	{
+		var cache = new HD2SourceMigration.VpkConversion.EncodedTextureCache(4);
+		byte[] bytes = [1, 2];
+		cache.Store("a", bytes);
+		bytes[0] = 3;
+		cache.Store("b", bytes);
+		cache.Read("a")![0] = 4;
+		cache.Store("c", bytes);
+		Assert.Null(cache.Read("b"));
+		Assert.Equal(1, cache.Read("a")![0]);
+		cache.Store("large", new byte[5]);
+		Assert.Null(cache.Read("large"));
+	}
+
+	[Fact]
 	public void DeepDestinationKeepsOneShortWorkerAcrossBudgetRetries()
 	{
 		// Exercise separate volumes when the checkout and TEMP are on different drives.

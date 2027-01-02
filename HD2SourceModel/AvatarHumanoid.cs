@@ -85,6 +85,8 @@ internal static class AvatarHumanoid
 	{
 		if (name.StartsWith(SourceRigRecognition.Prefix, StringComparison.Ordinal)) return name;
 		var s = name.Split(':')[^1].Trim().ToLowerInvariant();
+		if (s.StartsWith("cf_j_", StringComparison.Ordinal))
+			return KkRole(s[5..]);
 		var side = "";
 		if (s.StartsWith("left", StringComparison.Ordinal)) { side = "L_"; s = s[4..]; }
 		else if (s.StartsWith("right", StringComparison.Ordinal)) { side = "R_"; s = s[5..]; }
@@ -101,6 +103,25 @@ internal static class AvatarHumanoid
 			"lowerarm" or "forearm" => "Forearm", "hand" or "wrist" => "Hand",
 			"upperleg" or "upleg" or "thigh" => "Thigh", "lowerleg" or "calf" or "shin" or "leg" => "Calf",
 			"foot" or "ankle" => "Foot", "toes" or "toe" or "toebase" => "Toe0", _ => Finger(s)
+		};
+		return role is null ? null : SourceRigRecognition.Prefix + side + role;
+	}
+
+	private static string? KkRole(string name)
+	{
+		var side = name.EndsWith("_l", StringComparison.Ordinal) ? "L_" :
+			name.EndsWith("_r", StringComparison.Ordinal) ? "R_" : "";
+		if (side.Length > 0) name = name[..^2];
+		string? role = side.Length == 0 ? name switch
+		{
+			"hips" => "Pelvis", "spine01" => "Spine", "spine02" => "Spine2",
+			"spine03" => "Spine4", "neck" => "Neck1", "head" => "Head1", _ => null
+		} : name switch
+		{
+			"shoulder" => "Clavicle", "arm00" => "UpperArm", "forearm01" => "Forearm",
+			"hand" => "Hand", "thigh00" => "Thigh", "leg01" => "Calf", "foot" => "Foot",
+			"toes" => "Toe0", _ when name.Length > 2 && name[^2] == '0' => Finger(name[..^2] + name[^1]),
+			_ => null
 		};
 		return role is null ? null : SourceRigRecognition.Prefix + side + role;
 	}

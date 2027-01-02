@@ -124,8 +124,8 @@ public static class IasPreviewPython
             if (sdk.Ready && (!physics || sdk.Lua)) return sdk.Path;
         }
         throw new InvalidOperationException(physics
-            ? "物理计算需要 Python 和 lupa。请打开 IAS 页的「Python 环境」安装或检查。"
-            : "模型工具需要 Python。请打开 IAS 页的「Python 环境」安装或检查。");
+            ? "物理计算需要 Python 和 lupa。请打开 IAS 页的「环境管理」安装或检查。"
+            : "模型工具需要 Python。请打开 IAS 页的「环境管理」安装或检查。");
     }
 
     public static async Task<IasPythonStatus> DetectAsync(bool refresh, CancellationToken ct)

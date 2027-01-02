@@ -10,19 +10,8 @@ namespace HD2ModCli.Regression;
 
 internal static class RegressionBlender
 {
-	private static string ResolveBlender()
-	{
-		var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-		var executable = Environment.GetEnvironmentVariable("HD2_BLENDER");
-		if (string.IsNullOrWhiteSpace(executable) && !string.IsNullOrWhiteSpace(local))
-		{
-			var cache = Path.Combine(local, "HD2ModManager", "blender.path");
-			if (File.Exists(cache)) executable = File.ReadAllText(cache).Trim();
-		}
-		if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable) || !File.Exists(executable))
-			throw new FileNotFoundException($"找不到 Blender 5.3（{executable}）。请用 HD2_BLENDER 指定可执行文件的绝对路径。", executable);
-		return executable;
-	}
+	private static string ResolveBlender() => BlenderLocator.Resolve();
+
 	private static readonly string[] Deliverables = ["poses.blend", "stand-front.png", "rifle-side.png", "rifle-left-hand.png", "rifle-right-hand.png"];
 
 	public static async Task<string[]> RunAsync(RegressionPatch patch, RegressionMotion motion, string id, string scratch,

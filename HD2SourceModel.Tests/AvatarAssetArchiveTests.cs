@@ -7,6 +7,18 @@ namespace HD2SourceModel.Tests;
 public sealed class AvatarAssetArchiveTests
 {
 	[Theory]
+	[InlineData(1, true)]
+	[InlineData(0, false)]
+	[InlineData(2, false)]
+	public void ReadsExplicitOneByteDoubleSidedFlag(int flag, bool expected)
+	{
+		var material = new Assimp.Material();
+		Assert.False(AvatarAssetArchive.IsDoubleSided(material));
+		material.AddProperty(new Assimp.MaterialProperty("$mat.twosided", new byte[] { (byte)flag }));
+		Assert.Equal(expected, AvatarAssetArchive.IsDoubleSided(material));
+	}
+
+	[Theory]
 	[InlineData(0)]
 	[InlineData(1)]
 	public void StandaloneFbxImportsSkinAndBindsIsolatedUnweightedVerticesToMeshOwner(int unweighted)

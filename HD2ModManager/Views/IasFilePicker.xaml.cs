@@ -23,6 +23,11 @@ public partial class IasFilePicker : Window
     internal string[] FileNames { get; private set; } = [];
     internal string FileName => FileNames[0];
 
+    internal static IasFilePicker ForModImport(Window? owner, string? start = null) =>
+        new(owner, L.T("选择要导入的 Mod 文件"),
+            [".zip", ".rar", ".7z", ".pmx", ".vpk", ".gma", ".blend", ".glb", ".fbx", ".vrm", ".unitypackage"],
+            start, multiple: true);
+
     internal IasFilePicker(Window? owner, string title, string[] extensions, string? start = null,
         bool multiple = false, string? saveAs = null, bool selectFolder = false)
     {

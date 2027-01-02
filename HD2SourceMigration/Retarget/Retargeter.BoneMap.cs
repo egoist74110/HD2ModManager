@@ -79,6 +79,7 @@ public sealed partial class Retargeter
 		var subtreeCache = new Dictionary<int, HashSet<int>>();
 		var limbCache = new Dictionary<int, string>();
 		var chain = new HashSet<int>();
+		Dictionary<int, Vec3>? legCenters = null;
 
 		foreach (var bone in _model.Bones)
 		{
@@ -115,7 +116,8 @@ public sealed partial class Retargeter
 			var point = AlignedSourceJoint(index);
 			// 上臂、前臂上的扭转和辅助骨跟着所在的那一段走。按最近关节分，原点靠近肘的
 			// 上臂辅助骨会把整段上臂交给肘，手臂一弯肩头就支出去。
-			if (ancestor >= 0 && _sourceToHd2.TryGetValue(ancestor, out var segment) && OnArmSegment(segment, ancestor, point))
+			if (ancestor >= 0 && _sourceToHd2.TryGetValue(ancestor, out var segment)
+				&& (OnArmSegment(segment, ancestor, point) || OnLegSegment(segment, ancestor, index)))
 			{
 				resolved[index] = segment;
 				continue;
@@ -164,6 +166,77 @@ public sealed partial class Retargeter
 		}
 
 		return new BoneMapResult(resolved, hops, byDistance);
+
+		// 扭转辅助链常以空节点开头。用源绑定空间的链根和实际蒙皮中心双重确认，
+		// 不让靠近下一个关节的辅助骨把整片大腿交给膝盖、小腿交给脚。
+		bool OnLegSegment(int hd2, int ancestor, int index)
+		{
+			var next = _nameByIndex[hd2] switch
+			{
+				"l_thigh" => "l_knee", "r_thigh" => "r_knee",
+				"l_knee" => "l_foot", "r_knee" => "r_foot", _ => null,
+			};
+			if (next is null || _options.Fallback != RetargetFallback.Region) return false;
+			int end = -1;
+			foreach (var (src, dst) in _sourceToHd2)
+			{
+				if (_nameByIndex[dst] != next) continue;
+				if (end >= 0) return false;
+				end = src;
+			}
+			if (end < 0) return false;
+			var start = _model.Bones[ancestor].WorldOrigin;
+			var axis = _model.Bones[end].WorldOrigin - start;
+			var length = axis.Length;
+			if (length < 1e-6) return false;
+			bool Within(Vec3 pos, double radius)
+			{
+				var delta = pos - start;
+				var t = Vec3.Dot(delta, axis) / (length * length);
+				return t is > 0 and < 1 && (delta - axis * t).Length <= radius * length;
+			}
+			if (!Within(_model.Bones[index].WorldOrigin, .15)) return false;
+			legCenters ??= HelperCenters();
+			return legCenters.TryGetValue(index, out var center) && Within(center, .22);
+		}
+
+		Dictionary<int, Vec3> HelperCenters()
+		{
+			var totals = new double[_sourceParents.Length];
+			var sums = new Vec3[totals.Length];
+			foreach (var vertex in _geometry.Vertices)
+			{
+				Add(vertex.Weight0, vertex.Position);
+				Add(vertex.Weight1, vertex.Position);
+				Add(vertex.Weight2, vertex.Position);
+			}
+			var roots = new Dictionary<int, (Vec3 Sum, double Weight)>();
+			for (int i = 0; i < totals.Length; i++)
+			{
+				if (totals[i] <= 0 || _sourceToHd2.ContainsKey(i)) continue;
+				var root = i;
+				for (int hop = 0; hop < RetargetConstants.MaxSourceAncestorHops; hop++)
+				{
+					var parent = _sourceParents[root];
+					if ((uint)parent >= totals.Length) break;
+					if (_sourceToHd2.ContainsKey(parent))
+					{
+						var current = roots.GetValueOrDefault(root);
+						roots[root] = (current.Sum + sums[i], current.Weight + totals[i]);
+						break;
+					}
+					root = parent;
+				}
+			}
+			return roots.ToDictionary(pair => pair.Key, pair => pair.Value.Sum * (1 / pair.Value.Weight));
+
+			void Add(SourceVertexWeight influence, Vec3 point)
+			{
+				if (influence.Weight <= 0 || (uint)influence.BoneIndex >= totals.Length) return;
+				totals[influence.BoneIndex] += influence.Weight;
+				sums[influence.BoneIndex] += point * influence.Weight;
+			}
+		}
 
 		bool OnArmSegment(int hd2, int ancestor, Vec3 point)
 		{

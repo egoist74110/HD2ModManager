@@ -310,6 +310,96 @@ public static class SourceRigRecognition
 
 	internal static bool IsRequiredRole(string? name) => PartIndex(name) >= 0;
 
+	// Parent-first import order. A wearable may contain its own humanoid hierarchy.
+	// Only demote a conflicting alias when there is a matching clean candidate
+	// under the main pelvis. Independent rigs remain subject to ambiguity checks.
+	internal static bool[] AccessoryAliases(IReadOnlyList<(int Parent, string? Role)> nodes)
+	{
+		var nested = new bool[nodes.Count];
+		var pelvis = new bool[nodes.Count];
+		var branch = new int[nodes.Count];
+		var clean = new HashSet<string>(StringComparer.Ordinal);
+		for (int i = 0; i < nodes.Count; i++)
+		{
+			var (parent, role) = nodes[i];
+			int part = PartIndex(role);
+			int ancestor = parent < 0 ? -1 : branch[parent];
+			// The head and paired limbs are separate branches. Never restart an
+			// arm, leg or torso farther down a different limb (even via helpers).
+			nested[i] = parent >= 0 && (nested[parent] ||
+				(ancestor >= 2 && part >= 0 && !Continues(ancestor, part)));
+			branch[i] = part >= 2 ? part : ancestor;
+			pelvis[i] = part == 0 || (parent >= 0 && pelvis[parent]);
+			if (pelvis[i] && !nested[i] && role != null) clean.Add(role);
+		}
+		for (int i = 0; i < nodes.Count; i++)
+			nested[i] &= nodes[i].Role is { } role && clean.Contains(role);
+		return nested;
+
+		static bool Continues(int previous, int next) => previous == next ||
+			(previous >= 3 && next > previous && Side(previous) == Side(next) &&
+			 (previous < 11) == (next < 11));
+	}
+
+	// A helper may own all skin weights. Resolve aliases before choosing orientation,
+	// without removing nodes or moving any weights. Parent indices precede children.
+	internal static HashSet<int> DuplicateAliases(IReadOnlyList<(int Parent, string? Role, bool Weighted)> nodes)
+	{
+		var live = nodes.Select(node => node.Weighted).ToArray();
+		for (int i = nodes.Count - 1; i >= 0; i--)
+			if (nodes[i].Parent >= 0 && live[i]) live[nodes[i].Parent] = true;
+
+		var roles = Enumerable.Range(0, nodes.Count)
+			.Where(i => nodes[i].Role?.StartsWith(Prefix, StringComparison.Ordinal) == true)
+			.ToLookup(i => nodes[i].Role![Prefix.Length..], StringComparer.Ordinal);
+		var excluded = new HashSet<int>();
+		var heads = roles["Head1"].Where(i => live[i]).ToArray();
+		var trunk = heads.Length == 1 ? Parents(heads[0]).ToHashSet() : [];
+		foreach (var group in roles)
+		{
+			if (group.Count() < 2) continue;
+			var name = group.Key;
+			var candidates = group.Where(i => live[i]).ToArray();
+			if (candidates.Length == 0) candidates = group.ToArray();
+			if (name is "Pelvis" or "Spine" or "Spine1" or "Spine2" or "Spine4" or "Neck1")
+			{
+				var connected = group.Where(trunk.Contains).ToArray();
+				if (connected.Length != 0) candidates = connected;
+			}
+			else if (name.StartsWith("L_", StringComparison.Ordinal) || name.StartsWith("R_", StringComparison.Ordinal))
+			{
+				var driver = name[2..] switch
+				{
+					"Toe0" => "Foot",
+					var part when part.StartsWith("Finger", StringComparison.Ordinal) => "Hand",
+					_ => null
+				};
+				if (driver != null)
+				{
+					var anchors = roles[name[..2] + driver].Where(i => live[i]).ToHashSet();
+					var connected = group.Where(i => Parents(i).Any(anchors.Contains)).ToArray();
+					if (connected.Length != 0)
+					{
+						var weighted = connected.Where(i => live[i]).ToArray();
+						candidates = weighted.Length != 0 ? weighted : connected;
+					}
+				}
+			}
+			// The public paired-limb solver compares complete chains, not individual joints.
+			if (candidates.Length > 1 && (name is "Pelvis" or "Spine" or "Head1" ||
+				name is "Neck1" or "Spine1" or "Spine2" or "Spine4" ||
+				name.Contains("_Finger", StringComparison.Ordinal) || name.EndsWith("_Toe0", StringComparison.Ordinal)))
+				throw new InvalidDataException($"骨架识别把握不足。{name} 存在多条候选骨链，无法唯一确定关节：{string.Join("、", candidates)}。");
+			excluded.UnionWith(group.Except(candidates));
+		}
+		return excluded;
+
+		IEnumerable<int> Parents(int index)
+		{
+			for (int i = nodes[index].Parent; i >= 0; i = nodes[i].Parent) yield return i;
+		}
+	}
+
 	private static int PartIndex(string? name) => name is null ? -1 : PartIndices.GetValueOrDefault(name, -1);
 	private static int Side(int part) => (part - 3) % 2;
 	private static bool IsFinite(Vec3 p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);

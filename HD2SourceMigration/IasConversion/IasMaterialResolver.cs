@@ -10,6 +10,14 @@ internal static partial class IasMaterialResolver
 	internal static GameAssetLookup CreateLookup(IGameDataPackageResolver game) =>
 		new(game, new HashSet<ulong> { MaterialDependencyResolver.MaterialTypeId, MaterialDependencyResolver.TextureTypeId });
 
+	// A stock child can expose albedo and opacity without owning any vertex
+	// program. Replacing it with a generic Ultra root changes the face even
+	// at weight zero. Keep the authored material and defer GPU validation to IAS.
+	internal static HashSet<ulong> MaterialsWithPrograms(string patch) =>
+		new PatchTocScanner().ScanEntries(File.ReadAllBytes(patch), patch)
+			.Where(e => e.AssetKey.TypeId == MaterialDependencyResolver.MaterialTypeId && e.GpuResourceSize > 0)
+			.Select(e => e.AssetKey.FileId).ToHashSet();
+
 	internal static async Task<Dictionary<ulong, byte[]>> ResolveAsync(
 		IReadOnlyDictionary<ulong, byte[]> materials, IReadOnlySet<ulong> provided, GameAssetLookup game,
 		CancellationToken ct, IReadOnlyDictionary<ulong, byte[]>? templates = null,

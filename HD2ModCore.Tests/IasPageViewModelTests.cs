@@ -20,6 +20,18 @@ namespace HD2ModCore.Tests;
 [Collection("WpfApplication")]
 public sealed class IasPageViewModelTests
 {
+    [Fact]
+    public void PackagingStagesSurviveBothProgressThrottles()
+    {
+        var received = new List<string>();
+        var publish = new IasOperationProgress(value => received.Add(value.Title));
+        var dispatch = new IasOperationProgress(publish.Report);
+        dispatch.Report(new("准备工具", null, null, true));
+        dispatch.Report(new("导出模型", null, null, true) { StageChange = true });
+        dispatch.Report(new("转换贴图", null, null, true) { StageChange = true });
+        Assert.Equal(new[] { "准备工具", "导出模型", "转换贴图" }, received);
+    }
+
     [Theory]
     [InlineData("{}",true)]
     [InlineData("{\"IasAnimeRendering\":false}",true)]
@@ -272,17 +284,22 @@ public sealed class IasPageViewModelTests
                 Assert.True(componentPage.AnimeRendering);
                 canvas.UpdateLayout();
                 Assert.DoesNotContain(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content,"PMX (MMD)"));
-                Assert.Single(VisibleElements(canvas).OfType<Button>(), b => Equals(b.Content,"适用来源 · 已选 6 / 9 ▾")).Command.Execute(null);
+                Assert.Single(VisibleElements(canvas).OfType<Button>(), b => Equals(b.Content,"适用来源 · 已选 7 / 10 ▾")).Command.Execute(null);
                 canvas.UpdateLayout();
                 var sources = VisibleElements(canvas).OfType<CheckBox>().Where(c => c.DataContext is HD2ModManager.ViewModels.IasRenderSourceRow).ToArray();
-                Assert.Equal(9,sources.Length);
+                Assert.Equal(10,sources.Length);
                 Assert.All(sources, c => Assert.Same(app.Resources["AppCheckBox"],c.Style));
                 Assert.Equal(new object[]{"求生之路 2 VPK","GMod","IAS 原包"},sources.Where(c=>c.IsChecked==false).Select(c=>c.Content));
+                var blender = sources.Single(c=>Equals(c.Content,"Blender (.blend)"));
+                Assert.True(blender.IsChecked);
+                blender.SetCurrentValue(CheckBox.IsCheckedProperty,false);
+                Assert.Contains("6 / 10",componentPage.RenderSourcesLabel);
+                blender.SetCurrentValue(CheckBox.IsCheckedProperty,true);
                 var gmod = sources.Single(c=>Equals(c.Content,"GMod"));
                 gmod.SetCurrentValue(CheckBox.IsCheckedProperty,true);
-                Assert.Contains("7 / 9",componentPage.RenderSourcesLabel);
+                Assert.Contains("8 / 10",componentPage.RenderSourcesLabel);
                 gmod.SetCurrentValue(CheckBox.IsCheckedProperty,false);
-                Assert.Contains("6 / 9",componentPage.RenderSourcesLabel);
+                Assert.Contains("7 / 10",componentPage.RenderSourcesLabel);
                 var quality = Assert.Single(VisibleElements(canvas).OfType<CheckBox>(), c => Equals(c.Content, "高质量物理"));
                 Assert.False(quality.IsChecked);
                 Assert.Same(app.Resources["AppToggleSwitch"], quality.Style);
@@ -301,6 +318,7 @@ public sealed class IasPageViewModelTests
                 Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkArmor);
                 Assert.Contains(pickers, picker => picker.DataContext == componentPage.VpkHelmet);
             });
+            Save("official-render-sources", "Blender (.blend)", componentPage, sizeOverride: new Size(1200, 720));
         }
 
         var trial = new IasOptionPromptViewModel(new("示例护甲", "当前组合已试转成功",
@@ -397,7 +415,7 @@ public sealed class IasPageViewModelTests
         Save("helmet-conflict", blocked.Message, retargetPage, w53, ["换成这个"]);
 
         void Save(string name, string expectedText, IasPageViewModel? model = null, string? destination = null,
-            string[]? additional = null, Action<Border>? interact = null)
+            string[]? additional = null, Action<Border>? interact = null, Size? sizeOverride = null)
         {
             var view = new HD2ModManager.Views.IasPageView { DataContext = model ?? page };
             var canvas = new Border
@@ -406,7 +424,7 @@ public sealed class IasPageViewModelTests
                 Padding = new Thickness(16),
                 Child = view
             };
-            var size = new Size(1000, name == "retarget-panel" ? 1140 : 960);
+            var size = sizeOverride ?? new Size(1000, name == "retarget-panel" ? 1140 : 960);
             canvas.Measure(size);
             canvas.Arrange(new Rect(size));
             canvas.UpdateLayout();

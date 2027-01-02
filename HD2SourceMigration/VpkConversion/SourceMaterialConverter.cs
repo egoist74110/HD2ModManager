@@ -4185,11 +4185,13 @@ public sealed class SourceMaterialConverter
 		}
 
 		var mask = new byte[checked(pixelCount * 4)];
+		int begin = dithered ? OpacityEdgeFade.Rows(sourceRgba,width,height,false,false) * width * 4 : 0;
+		int end = mask.Length - (dithered ? OpacityEdgeFade.Rows(sourceRgba,width,height,true,false) * width * 4 : 0);
 		for (var offset = 0; offset < mask.Length; offset += 4)
 		{
 			var value = sourceRgba[offset + 3];
 			if (dithered)
-				value = DitherAlpha(value, offset / 4, width, ditherGain, ditherScale, ditherDensity, ditherPattern);
+				value = offset < begin || offset >= end ? (byte)0 : DitherAlpha(value, offset / 4, width, ditherGain, ditherScale, ditherDensity, ditherPattern);
 			if (inverted)
 				value = (byte)(255 - value);
 			var grey = inAlpha ? (byte)255 : value;

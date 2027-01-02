@@ -57,7 +57,7 @@ internal static class PmxRegionMatcher
 	private const float Tolerance = 1f / 700;
 
 	/// <returns>For each source face the index of the region that claims it, or -1. A later region wins.</returns>
-	internal static int[] Match(SourceGeometry geometry, IReadOnlyList<int[]> sourcePieces, IasBodyFrame frame,
+	internal static (int[] Owners, int[] Matched) Match(SourceGeometry geometry, IReadOnlyList<int[]> sourcePieces, IasBodyFrame frame,
 		IReadOnlyList<IasPhysicsRegion> regions, CancellationToken ct)
 	{
 		var pieceOf = new int[geometry.Vertices.Count];
@@ -82,6 +82,8 @@ internal static class PmxRegionMatcher
 		bool flipped = Hits(true) > Hits(false);
 
 		var result = Enumerable.Repeat(-1, triangles.Count).ToArray();
+		// 一个源面可对应成品的正反面和多个分件。按成品面统计命中，源面归属仍只写一次。
+		var matched = new int[regions.Count];
 		for (int r = 0; r < regions.Count; r++)
 			foreach (var piece in regions[r].Pieces)
 			{
@@ -110,13 +112,14 @@ internal static class PmxRegionMatcher
 						if ((centres[nearest] - face.Centre).Length < .6)
 						{
 							taken.Add(nearest);
+							matched[r]++;
 							result[nearest] = r;
 						}
 						return true;
 					});
 				}
 			}
-		return result;
+		return (result, matched);
 
 		(SourceVertex, SourceVertex, SourceVertex) Corners(int t) =>
 			(geometry.Vertices[triangles[t].A], geometry.Vertices[triangles[t].B], geometry.Vertices[triangles[t].C]);
@@ -261,7 +264,7 @@ internal static partial class PmxGarmentRig
 			var hip = (left.WorldOrigin + right.WorldOrigin) * .5;
 			double thigh = Role("L_Calf") is { } knee ? Math.Max(1e-3, hip.Z - knee.WorldOrigin.Z) : .65 * frame.Height;
 			double half = .5 * Math.Abs(left.WorldOrigin.X - right.WorldOrigin.X);
-			var faces = PmxRegionMatcher.Match(inputs.Geometry, Pieces(), frame, regions, ct);
+			var (faces, matched) = PmxRegionMatcher.Match(inputs.Geometry, Pieces(), frame, regions, ct);
 			int made = 0;
 			for (int r = 0; r < regions.Count; r++)
 			{
@@ -269,7 +272,7 @@ internal static partial class PmxGarmentRig
 				var region = regions[r];
 				var own = inputs.Geometry.Triangles.Where((_, t) => faces[t] == r).ToArray();
 				int wanted = region.Pieces.Sum(p => p.Length / IasPhysicsRegion.Stride);
-				if (own.Length < .5 * wanted && !regions.Skip(r + 1).Any()) missed.Add(region);
+				if (matched[r] < .5 * wanted && r == regions.Count - 1) missed.Add(region);
 				var members = own.SelectMany(f => new[] { f.A, f.B, f.C }).Distinct().ToArray();
 				if (members.Length == 0) continue;
 				foreach (int v in members)

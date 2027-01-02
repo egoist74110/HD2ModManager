@@ -11,6 +11,7 @@ public sealed class IasRenderSourceRow(string key, IIasModuleService service, Ac
     public string Label => key switch
     {
         "pmx" => "PMX (MMD)",
+        "blender" => "Blender (.blend)",
         "l4d2" => L.T("求生之路 2 VPK"),
         "gmod" => "GMod",
         "vrchat" => L.T("VRChat / Unity 包"),

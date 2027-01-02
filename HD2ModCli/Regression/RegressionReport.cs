@@ -178,7 +178,7 @@ internal sealed record RegressionReport(int Version, IReadOnlyList<RegressionSam
 					"权重合法" when key == "maxError" => now > before + WeightErrorTolerance,
 					"权重合法" or "贴图" => now > before,
 					"肩缝站姿" or "持枪手腕" or "步行跟随" => now > before + 0.001,
-					"足底定位" => false, // Sole-to-ankle distance varies with shoe design. Compare pass/fail.
+					"足底定位" or "腿段弯曲" => false, // Compare pass/fail across proportions.
 					"手部拉伸" or "手臂拉伸" when key.EndsWith(".max", StringComparison.Ordinal) => now > before + 0.001,
 					"手部拉伸" or "手臂拉伸" => now > before,
 					_ => now < before

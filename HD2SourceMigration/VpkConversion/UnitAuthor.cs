@@ -87,6 +87,13 @@ public sealed class UnitAuthor
 
 		bool IsCullingMesh(UnitMeshInfo mesh) =>
 			mesh.LodIndex < 0 || (nativeLods is not null && mesh.SemanticInfo.IsCullingBody);
+		// IAS native vertex morphs use the stock float-UV, single skin bank ABI.
+		if (request.Mesh.Vertices.Any(v => v.BlinkDelta.Length > 1e-8))
+		{
+			var renderStreams = target.Meshes.Where(m => !IsCullingMesh(m)).Select(m => (int)m.StreamIndex).ToHashSet();
+			target = target with { Streams = target.Streams.Select(stream => renderStreams.Contains(stream.Index)
+				? BlinkStream(stream) : stream).ToArray() };
+		}
 		if (!target.Meshes.Any(mesh => !IsCullingMesh(mesh)))
 		{
 			diagnostics.Add("外壳没有任何可视 LOD 网格。");
@@ -470,6 +477,22 @@ public sealed class UnitAuthor
 
 		return new BuiltRawMesh(raw, boneInfo, provenance);
 	}
+
+	private static UnitStreamInfo BlinkStream(UnitStreamInfo stream) => stream with
+	{
+		NumComponents = 8,
+		VertexStride = 56,
+		VertexBufferSize = checked(stream.NumVertices * 56),
+		Components = [
+			new(5, "color", 4, "rgba_r8g8b8a8", 0, 0, 4),
+			new(0, "position", 2, "vec3_float", 0, 0, 12),
+			new(1, "normal", 30, "unk_normal", 0, 0, 4),
+			new(4, "uv", 1, "vec2_float", 0, 0, 8),
+			new(4, "uv", 1, "vec2_float", 1, 0, 8),
+			new(4, "uv", 1, "vec2_float", 2, 0, 8),
+			new(7, "bone_weight", 35, "vec4_half", 0, 0, 8),
+			new(6, "bone_index", 28, "vec4_uint8", 0, 0, 4)]
+	};
 
 	/// <summary>
 	/// 按目标流的组件表构造顶点，同时保留源材质用到的额外通道，由流编译器扩展声明。

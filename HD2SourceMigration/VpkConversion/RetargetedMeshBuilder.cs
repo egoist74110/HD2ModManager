@@ -44,15 +44,15 @@ public static class RetargetedMeshBuilder
 		var vertices = new RetargetedVertex[group.VertexIndices.Count];
 		var influencesByVertex = new IReadOnlyList<RetargetedInfluence>[group.VertexIndices.Count];
 		var fingerWeights = new FingerJointWeights(result.Fingers, avatarTransformInfo);
-		var shoulderWeights = result.ShoulderFix ? new ShoulderWeights(avatarTransformInfo) : null;
-		var jointWeights = result.ShoulderTwist || result.KneeBlend
-			? new JointWeights(avatarTransformInfo, result.ShoulderTwist, result.KneeBlend, result.DepthAdjustedKnees)
+		var shoulderWeights = result.ShoulderFix || result.IasShoulderBlend ? new ShoulderWeights(avatarTransformInfo, result.IasShoulderBlend) : null;
+		var jointWeights = result.ShoulderTwist || result.KneeBlend || result.FitCollapsedKnees
+			? new JointWeights(avatarTransformInfo, result.ShoulderTwist, result.KneeBlend, result.DepthAdjustedKnees, result.FitCollapsedKnees)
 			: null;
 		for (var i = 0; i < vertices.Length; i++)
 		{
 			var source = geometry.Vertices[group.VertexIndices[i]];
 			influencesByVertex[i] = CollectInfluences(
-				source, result, avatarTransformInfo, result.Output[group.VertexIndices[i]], fingerWeights, jointWeights, shoulderWeights);
+				source, result, avatarTransformInfo, group.VertexIndices[i], fingerWeights, jointWeights, shoulderWeights, geometry);
 		}
 
 		// 三角形按 **(源材质, 变体)** 分段：
@@ -106,7 +106,7 @@ public static class RetargetedMeshBuilder
 				normals[i],
 				source.U,
 				flipVForUnit ? 1f - source.V : source.V,
-				influencesByVertex[i]);
+				influencesByVertex[i]) { BlinkDelta = result.BlinkDeltas.GetValueOrDefault(sourceIndex) };
 		}
 
 		var sections = keyOrder
@@ -126,9 +126,10 @@ public static class RetargetedMeshBuilder
 	/// 归一化放在这里而不是交给编码器：编码器也会归一化，但先归一化能让"权重和"这个诊断数字有意义。
 	/// </summary>
 	private static IReadOnlyList<RetargetedInfluence> CollectInfluences(
-		SourceVertex vertex, RetargetResult result, UnitTransformInfo avatarTransformInfo, Vec3 finalPosition,
-		FingerJointWeights fingerWeights, JointWeights? jointWeights, ShoulderWeights? shoulderWeights)
+		SourceVertex vertex, RetargetResult result, UnitTransformInfo avatarTransformInfo, int sourceIndex,
+		FingerJointWeights fingerWeights, JointWeights? jointWeights, ShoulderWeights? shoulderWeights, SourceGeometry geometry)
 	{
+		var finalPosition = result.Output[sourceIndex];
 		var byHash = new Dictionary<uint, double>();
 		foreach (var (boneIndex, weight) in new[]
 		{
@@ -149,19 +150,61 @@ public static class RetargetedMeshBuilder
 			byHash[hash] = byHash.GetValueOrDefault(hash) + weight;
 		}
 
+		if (geometry.FourthWeights is { } fourth && fourth.TryGetValue(sourceIndex, out var entry)
+			&& entry.Original == vertex && !result.JiggleWeightTargets.ContainsKey(entry.Fourth.BoneIndex)
+			&& result.Resolved.TryGetValue(entry.Fourth.BoneIndex, out int slot)
+			&& (uint)slot < avatarTransformInfo.NameHashes.Count)
+			RestoreKneeInfluence(byHash, avatarTransformInfo.NameHashes[slot], entry.Fourth.Weight);
+
 		// 小臂/手腕的权重重分配（`reweight_forearm_twist.py`）。
 		// 必须在**归一化之前**做：它按"三根臂骨占多少"重新切分，前提是权重还是原始比例。
 		// 判据用**最终位置**与**最终骨架的骨头**，所以放在这里（两者都已就绪）。
 		if (byHash.Count > 0)
 			ForearmWeightReweight.Apply(byHash, finalPosition, avatarTransformInfo, result.NativeFittedHands);
 		fingerWeights.Apply(byHash, finalPosition, MaxInfluences);
-		jointWeights?.Apply(byHash, finalPosition, MaxInfluences);
+		// Require multiple indirect skinning influences. A rigid holster or an explicitly
+		// weighted two-bone leg must keep its authored binding even in the same mesh.
+		bool helperSkin = result.FitCollapsedKnees && vertex.Weight1.Weight > 0
+			&& result.Hops.GetValueOrDefault(vertex.Weight0.BoneIndex) > 0
+			&& result.Hops.GetValueOrDefault(vertex.Weight1.BoneIndex) > 0;
+		jointWeights?.Apply(byHash, finalPosition, MaxInfluences, helperSkin);
 		shoulderWeights?.Apply(byHash, finalPosition, MaxInfluences);
 
 		if (byHash.Count == 0)
 			return [];
 
+		if (result.HemFollow?.TryGetValue(sourceIndex, out var follow) == true)
+		{
+			var left = avatarTransformInfo.NameHashes[follow.Left];
+			var right = avatarTransformInfo.NameHashes[follow.Right];
+			double total = byHash.Values.Sum();
+			foreach (uint key in byHash.Keys.ToArray()) byHash[key] *= 1 - follow.Blend;
+			if (follow.RightShare < 1)
+				byHash[left] = byHash.GetValueOrDefault(left) + total * follow.Blend * (1 - follow.RightShare);
+			if (follow.RightShare > 0)
+				byHash[right] = byHash.GetValueOrDefault(right) + total * follow.Blend * follow.RightShare;
+		}
 		return PackWeights(byHash);
+	}
+
+	private static readonly (uint Thigh, uint Knee)[] Legs =
+	[
+		(Hd2NameHash.Of("l_thigh"), Hd2NameHash.Of("l_knee")),
+		(Hd2NameHash.Of("r_thigh"), Hd2NameHash.Of("r_knee"))
+	];
+
+	internal static void RestoreKneeInfluence(Dictionary<uint, double> weights, uint fourth, double weight)
+	{
+		foreach (var (thigh, knee) in Legs)
+		{
+			if (fourth != thigh && fourth != knee) continue;
+			var sum = weights.GetValueOrDefault(thigh) + weights.GetValueOrDefault(knee);
+			if (Math.Abs(sum - 1) > 1e-5) return;
+			weights[fourth] = weights.GetValueOrDefault(fourth) + weight;
+			foreach (var key in weights.Keys)
+				weights[key] /= sum + weight;
+			return;
+		}
 	}
 
 	internal static IReadOnlyList<RetargetedInfluence> PackWeights(IEnumerable<KeyValuePair<uint, double>> weights)

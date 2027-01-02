@@ -21,6 +21,7 @@ public sealed record RetargetedVertex(
 	float V,
 	IReadOnlyList<RetargetedInfluence> Influences)
 {
+	internal Vec3 BlinkDelta { get; init; }
 	internal IReadOnlyList<UnitVertexComponentValue>? NativeSurfaceComponents { get; init; }
 }
 

@@ -70,6 +70,26 @@ public sealed class PmxGarmentRigTests
 		Assert.Contains(result.Model.PmxPhysics!.Bodies, c => c is { Mode: 0, Mask: not 0 } && c.Dimensions.X == 4);
 	}
 
+	[Theory]
+	[InlineData("L", 5, -1, 3)]
+	[InlineData("R", 6, 1, 3)]
+	[InlineData("R", 6, 1, 22)]
+	public void HemGenerationPreservesWideFootAndToeComponents(string side, int calf, int sign, int top)
+	{
+		var input = Person();
+		int foot = input.Bones.Count, toe = foot + 1;
+		input.Bones.Add(TestRig.SourceBone(foot, "foot", sign * 3, 0, 3) with
+			{ Name = $"ValveBiped.Bip01_{side}_Foot", ParentIndex = calf, IsPmxHumanoid = true });
+		input.Bones.Add(TestRig.SourceBone(toe, "toe", sign * 3, -3, 1) with
+			{ Name = $"ValveBiped.Bip01_{side}_Toe0", ParentIndex = foot, IsPmxHumanoid = true });
+		var hem = AddTube(input, default, 42, 24, z => 6 + (42-z)*.15, Pelvis);
+		var sole = AddTube(input, new(sign * 6,0,0), top, 0, _ => 3.5, toe);
+		var result = PmxGarmentRig.Apply(input.Inputs, out var report, default);
+		Assert.True(report.Columns > 0);
+		Assert.All(hem[^1], i => Assert.NotEqual(Pelvis, result.Geometry.Vertices[i].Weight0.BoneIndex));
+		Assert.All(sole.SelectMany(row => row), i => Assert.Equal(input.Vertices[i], result.Geometry.Vertices[i]));
+	}
+
 	[Fact]
 	public void WeldedSkirtGetsColumnsThatCarryTheHem()
 	{
@@ -171,6 +191,21 @@ public sealed class PmxGarmentRigTests
 		var result = PmxGarmentRig.Apply(input.Inputs, out var report, default, [elsewhere]);
 		Assert.Single(report.Missed);
 		Assert.All(result.Model.Bones, b => Assert.Null(b.PmxMotion));
+	}
+
+	[Fact]
+	public void RepeatedPreviewFacesCountAsMatchesWithoutDuplicatingChains()
+	{
+		var input = Person();
+		var strip = AddTube(input, new(0, 6, 0), 50, 24, _ => .5, 1).SelectMany(r => r).ToArray();
+		Unwrap(input);
+		var region = Pick(input, strip, IasPhysicsKind.Ribbon);
+		var once = PmxGarmentRig.Apply(input.Inputs, out _, default, [region]);
+		var copies = region with { Pieces = [.. region.Pieces, .. region.Pieces, .. region.Pieces] };
+		var repeated = PmxGarmentRig.Apply(input.Inputs, out var report, default, [copies]);
+		Assert.Empty(report.Missed);
+		Assert.Equal(1, report.Regions);
+		Assert.Equal(once.Model.Bones.Count, repeated.Model.Bones.Count);
 	}
 
 	[Fact]

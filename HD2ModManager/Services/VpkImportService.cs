@@ -490,6 +490,8 @@ public sealed class VpkImportService
 
 	private async Task<PlanResult> PlanAsync(string executable, IReadOnlyList<string> vpkPaths, CancellationToken cancellationToken)
 	{
+		if (vpkPaths.Any(SourceAssetArchive.IsBlendPath))
+			await Task.Run(BlenderLocator.Resolve, cancellationToken).ConfigureAwait(false);
 		// 清单文件：一次导入上百个 VPK 时，把它们全拼进命令行会超过 Windows 的 32767 字符上限
 		// （报的是「文件名或扩展名太长」，看着像路径问题，其实是命令行太长）。
 		var listPath = WritePathList(Path.GetTempPath(), "hd2modmanager-vpk2patch-plan-" + Guid.NewGuid().ToString("N")[..8] + ".txt", vpkPaths);

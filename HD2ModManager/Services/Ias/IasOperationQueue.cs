@@ -199,7 +199,7 @@ internal sealed class IasOperationProgress(Action<IasPageProgress> next) : IProg
     public void Report(IasPageProgress value)
     {
         var percent = value.Percent is double number && double.IsFinite(number) ? Math.Clamp(number, 0, 100) : 0;
-        if (_tracker.ShouldReport((value.Title, value.Detail, value.Percent is null ? null : Math.Round(percent), value.CanCancel)))
+        if (value.StageChange || _tracker.ShouldReport((value.Title, value.Detail, value.Percent is null ? null : Math.Round(percent), value.CanCancel)))
             next(value);
     }
 }

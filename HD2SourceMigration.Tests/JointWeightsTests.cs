@@ -13,6 +13,56 @@ public sealed class JointWeightsTests
 	private static readonly uint Knee = Hd2NameHash.Of("l_knee");
 	private const uint Other = 1;
 
+	[Theory]
+	[InlineData(.30f, 0, .50)]
+	[InlineData(.60f, .07, .25)]
+	[InlineData(.45f, -.07, .75)]
+	[InlineData(.45f, -.14, 1)]
+	public void CollapsedKneeGradientScalesWithShorterSegment(float scale, double offset, double expected)
+	{
+		var rig = Rig(("l_thigh", 0, scale * 2.2f), ("l_knee", 0, scale), ("l_foot", 0, 0));
+		var joint = new JointWeights(rig, false, false, [], fitCollapsedKnees: true);
+		var point = new Vec3(0, -.09 * scale, scale * (1 + offset));
+		foreach (var original in new[] { .2, .7 })
+		{
+			var weights = new Dictionary<uint, double> { [Thigh] = 1 - original, [Knee] = original };
+			joint.Apply(weights, point, 4, helperSkin: true);
+			Assert.Equal(expected, weights[Knee], 6);
+			Assert.Equal(1, weights.Values.Sum(), 6);
+		}
+	}
+
+	[Theory]
+	[InlineData(false, 0, 0, 0)]
+	[InlineData(true, .2, 0, 0)]
+	[InlineData(true, 0, .2, 0)]
+	[InlineData(true, 0, 0, .05)]
+	public void CollapsedKneeSkipsDirectDistantAndMixedSkin(bool helper, double x, double z, double extra)
+	{
+		var rig = Rig(("l_thigh", 0, 1), ("l_knee", 0, .5f), ("l_foot", 0, 0));
+		var weights = new Dictionary<uint, double> { [Thigh] = 1 - extra };
+		if (extra > 0) weights[Other] = extra;
+		new JointWeights(rig, false, false, [], fitCollapsedKnees: true)
+			.Apply(weights, new Vec3(x, 0, .5 + z), 4, helper);
+		Assert.DoesNotContain(Knee, weights.Keys);
+		Assert.Equal(1 - extra, weights[Thigh]);
+	}
+
+	[Fact]
+	public void FourthInfluenceMergesAfterAliasResolutionOnlyOnOneKnee()
+	{
+		var weights = new Dictionary<uint, double> { [Thigh] = .75, [Knee] = .25 };
+		RetargetedMeshBuilder.RestoreKneeInfluence(weights, Hd2NameHash.Of("r_knee"), .25);
+		Assert.Equal(.75, weights[Thigh]);
+		RetargetedMeshBuilder.RestoreKneeInfluence(weights, Knee, .25);
+		Assert.Equal(.6, weights[Thigh], 6);
+		Assert.Equal(.4, weights[Knee], 6);
+		weights[Thigh] = .5;
+		weights[Other] = .1;
+		RetargetedMeshBuilder.RestoreKneeInfluence(weights, Knee, .25);
+		Assert.Equal(.4, weights[Knee], 6);
+	}
+
 	private static UnitTransformInfo Rig(params (string Name, float X, float Z)[] bones) =>
 		UnitTransformInfo.Empty with
 		{

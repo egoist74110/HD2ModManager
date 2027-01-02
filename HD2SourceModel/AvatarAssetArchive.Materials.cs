@@ -8,6 +8,11 @@ namespace HD2SourceModel;
 
 public sealed partial class AvatarAssetArchive
 {
+	// Some glTF importers expose ai_bool as a one-byte buffer. AssimpNetter’s
+	// typed getter can return false for that representation even when the byte is 1.
+	internal static bool IsDoubleSided(Material material) => material.IsTwoSided ||
+		material.GetProperty("$mat.twosided", TextureType.None, 0) is { PropertyType: PropertyType.Buffer, RawData: [1] };
+
 	private static List<string> ReadMaterials(Scene scene, string model, AvatarPackage package, SourceGeometry geometry,
 		string prefix, Dictionary<string, MaterialEntry> entries, Dictionary<string, SourceBaseImage> originals,
 		List<SourceModelDiagnostic> diagnostics)
@@ -60,7 +65,7 @@ public sealed partial class AvatarAssetArchive
 			var material = $"{prefix}_m{i}";
 			var alpha = MaterialAlpha.Measure(texture.Data.AsSpan(64), texture.Width, texture.Height, geometry.Vertices, triangles[i]);
 			var vmt = new StringBuilder("VertexLitGeneric\n{\n").AppendLine($"\"$basetexture\" \"{texture.Stem}\"");
-			if (m.IsTwoSided) vmt.AppendLine("\"$nocull\" \"1\"");
+			if (IsDoubleSided(m)) vmt.AppendLine("\"$nocull\" \"1\"");
 			if (alpha.Mode == MaterialAlphaMode.Cutout) vmt.AppendLine("\"$alphatest\" \"1\"");
 			if (alpha.Mode == MaterialAlphaMode.Translucent) vmt.AppendLine("\"$translucent\" \"1\"");
 			Add(material, "vmt", Encoding.UTF8.GetBytes(vmt.AppendLine("}").ToString()));

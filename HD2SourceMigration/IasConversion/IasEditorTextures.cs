@@ -123,7 +123,7 @@ internal static partial class IasMaterialResolver
         var local = entries.GroupBy(e=>e.AssetKey).ToDictionary(g=>g.Key,g=>g.Count()==1 ? g.Single() : null);
         var materials = new Dictionary<ulong,byte[]>();
         var output = new Dictionary<ulong,IasPreviewTexture>();
-        var cache = new Dictionary<ulong,PreviewPixels?>();
+        var cache = new Dictionary<(ulong Id,bool Mask),PreviewPixels?>();
         Bc7Encoder? codec = null;
         foreach (var id in wanted)
         {
@@ -157,13 +157,18 @@ internal static partial class IasMaterialResolver
                 System.Diagnostics.Trace.TraceWarning($"预览仅使用原始贴图引用：{ex.Message}");
             }
         }
-        foreach (var (id,material) in materials)
+        var requests = materials.Select(m => (m.Key,m.Value,Slots:PreviewSlots(m.Value)))
+            .Where(m => m.Slots.HasValue).ToArray();
+        int side = PreviewSide(requests.Length);
+        var remaining = requests.GroupBy(m => m.Slots!.Value.Color).ToDictionary(g=>g.Key,g=>g.Count());
+        foreach (var (id,material,request) in requests)
         {
             ct.ThrowIfCancellationRequested();
-            if (PreviewSlots(material) is not { } slots) continue;
+            var slots = request!.Value;
             var map = await Decode(slots.Color).ConfigureAwait(false);
+            if (--remaining[slots.Color] == 0) cache.Remove((slots.Color,false));
             if (map == null) continue;
-            var mask = slots.Mask is { } maskId ? await Decode(maskId).ConfigureAwait(false) : null;
+            var mask = slots.Mask is { } maskId ? await Decode(maskId,mask:true).ConfigureAwait(false) : null;
             // 只有本管理器写出的镂空材质，底图透明通道才表示不透明度。
             bool cutout = LilToon.IsCutout(material);
             var bgra = new byte[map.Rgba.Length];
@@ -177,6 +182,8 @@ internal static partial class IasMaterialResolver
                 // Albedo alpha can encode metalness or emission, never assume opacity.
                 bgra[i+3]=cutout ? map.Rgba[i+3] : mask is { } a ? a.Rgba[4*((y*a.Height/map.Height)*a.Width+x*a.Width/map.Width)] : (byte)255;
             }
+            // Older patches have the faint fade baked into their dithered opacity mask.
+            if (mask != null && !cutout) OpacityEdgeFade.CleanPreview(bgra,map.Width,map.Height,mask.Height);
             output[id]=new(map.Width,map.Height,bgra,mask==null && !cutout)
             {
                 ColorId=slots.Color, Direct=LilToon.Color(material)!=null,
@@ -192,9 +199,9 @@ internal static partial class IasMaterialResolver
         static bool Unreadable(Exception ex) => ex is IOException or InvalidDataException or UnauthorizedAccessException
             or OverflowException or System.ComponentModel.Win32Exception;
 
-        async ValueTask<PreviewPixels?> Decode(ulong id)
+        async ValueTask<PreviewPixels?> Decode(ulong id,bool mask=false)
         {
-            if (cache.TryGetValue(id,out var cached)) return cached;
+            if (cache.TryGetValue((id,mask),out var cached)) return cached;
             ct.ThrowIfCancellationRequested();
             const uint maxGpu = 384 * 1024 * 1024;
             var key = new AssetKey(MaterialDependencyResolver.TextureTypeId,id);
@@ -203,13 +210,13 @@ internal static partial class IasMaterialResolver
                 if (local.TryGetValue(key,out var entry))
                 {
                     if (entry is { TocDataSize: Hd2TextureAsset.TocSize, GpuResourceSize: >0 and <=maxGpu, StreamSize: 0 })
-                        return cache[id]=DecodePixels(Read(entry,false),Read(entry,true),ref codec,ct);
+                        return cache[(id,mask)]=DecodePixels(Read(entry,false),Read(entry,true),ref codec,ct,mask,mask ? Math.Min(side,512) : side);
                 }
                 else if (game != null && await game.ReadWithGpuAsync(key,Hd2TextureAsset.TocSize,maxGpu,ct).ConfigureAwait(false) is { } data)
-                    return cache[id]=DecodePixels(data.Toc,data.Gpu,ref codec,ct);
+                    return cache[(id,mask)]=DecodePixels(data.Toc,data.Gpu,ref codec,ct,mask,mask ? Math.Min(side,512) : side);
             }
             catch (Exception ex) when (Unreadable(ex)) { System.Diagnostics.Trace.TraceWarning($"贴图 {id:x16} 预览失败：{ex.Message}"); }
-            return cache[id]=null;
+            return cache[(id,mask)]=null;
         }
 
         byte[] Read(PatchTocEntry entry,bool gpu)
@@ -225,8 +232,19 @@ internal static partial class IasMaterialResolver
         }
     }
 
-    private static PreviewPixels? DecodePixels(byte[] toc,byte[] gpu,ref Bc7Encoder? codec,CancellationToken ct)
+    // Bound the retained BGRA output per preview, excluding WPF copies and decoder scratch.
+    // Independent masks retain their filtering scale to avoid resolving the dither pattern.
+    internal static int PreviewSide(int count)
     {
+        const long pixels = 160L * 1024 * 1024 / 4;
+        int limit = (int)Math.Sqrt(pixels / Math.Max(1,count));
+        return limit >= 2048 ? 2048 : Math.Max(1,Math.Min(1024,limit));
+    }
+
+    private static PreviewPixels? DecodePixels(byte[] toc,byte[] gpu,ref Bc7Encoder? codec,CancellationToken ct,bool mask=false,int side=0)
+    {
+        bool preview = side > 0;
+        if (!preview) side=512; // Preserve the separate lilToon bake path.
         var asset=Hd2TextureAsset.Read(toc);
         int w=asset.Width,h=asset.Height;
         if (asset.ArraySize!=1 || w is <1 or >8192 || h is <1 or >8192 ||
@@ -248,7 +266,7 @@ internal static partial class IasMaterialResolver
                 61 => w*h, 88 => w*h*4,
                 _ => Hd2TextureAsset.ExpectedMipSize(w,h,format)
             };
-            if (level==0 || Math.Max(width,height)>512)
+            if (level==0 || (preview ? Math.Max(w,h)>=side : Math.Max(width,height)>side))
                 (start,size,width,height)=(offset,bytes,w,h);
             offset=checked(offset+bytes);
             w=Math.Max(1,w/2);
@@ -266,11 +284,22 @@ internal static partial class IasMaterialResolver
             start=0;
         }
         // Cache only the preview, not an entire 4K/8K image per material.
-        int step=(Math.Max(width,height)+511)/512;
-        w=Math.Max(1,width/step);
-        h=Math.Max(1,height/step);
+        int longest=Math.Max(side,Math.Max(width,height));
+        if (!preview) longest=((longest+side-1)/side)*side;
+        w=Math.Max(1,width*side/longest);
+        h=Math.Max(1,height*side/longest);
         var rgba=new byte[w*h*4];
         int red=format is 87 or 88 ? 2 : 0;
+        if (mask && longest>side)
+        {
+            ReduceOpacity(source.AsSpan(start+red),format==61 ? 1 : 4,width,height,rgba,w,h,ct);
+            return new(w,h,rgba,asset.DxgiFormat,asset.MipCount);
+        }
+        if (longest>side && preview)
+        {
+            ReduceColor(source.AsSpan(start),format,width,height,rgba,w,h,ct);
+            return new(w,h,rgba,asset.DxgiFormat,asset.MipCount);
+        }
         for(int y=0;y<h;y++)
         for(int x=0;x<w;x++)
         {
@@ -281,5 +310,57 @@ internal static partial class IasMaterialResolver
             rgba[dst+3]=format==98 ? source[src+3] : (byte)255;
         }
         return new(w,h,rgba,asset.DxgiFormat,asset.MipCount);
+    }
+
+    // Single-mip assets need filtering too. Sample the whole footprint, including thin strokes.
+    internal static void ReduceColor(ReadOnlySpan<byte> source,uint format,int width,int height,
+        Span<byte> rgba,int w,int h,CancellationToken ct)
+    {
+        int stride=format==61 ? 1 : 4;
+        int red=format is 87 or 88 ? 2 : 0;
+        for (int y=0;y<h;y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int top=y*height/h, bottom=(y+1)*height/h;
+            for (int x=0;x<w;x++)
+            {
+                int left=x*width/w, right=(x+1)*width/w;
+                int count=(right-left)*(bottom-top), dst=4*(y*w+x);
+                long r=0,g=0,b=0,a=0;
+                for (int row=top;row<bottom;row++)
+                for (int col=left;col<right;col++)
+                {
+                    int i=(row*width+col)*stride;
+                    r+=source[i+red];
+                    g+=source[i+(stride==1 ? 0 : 1)];
+                    b+=source[i+(stride==1 ? 0 : 2-red)];
+                    a+=format==98 ? source[i+3] : 255;
+                }
+                rgba[dst]=(byte)((r+count/2)/count);
+                rgba[dst+1]=(byte)((g+count/2)/count);
+                rgba[dst+2]=(byte)((b+count/2)/count);
+                rgba[dst+3]=(byte)((a+count/2)/count);
+            }
+        }
+    }
+
+    // Only the mask's red channel is consumed. Point sampling aliases dither into diagonal stripes.
+    internal static void ReduceOpacity(ReadOnlySpan<byte> red,int stride,int width,int height,
+        Span<byte> rgba,int w,int h,CancellationToken ct)
+    {
+        for (int y=0;y<h;y++)
+        {
+            ct.ThrowIfCancellationRequested();
+            int top=y*height/h, bottom=(y+1)*height/h;
+            for (int x=0;x<w;x++)
+            {
+                int left=x*width/w, right=(x+1)*width/w;
+                int sum=0, count=(right-left)*(bottom-top);
+                for (int row=top;row<bottom;row++)
+                for (int col=left;col<right;col++)
+                    sum+=red[(row*width+col)*stride];
+                rgba[4*(y*w+x)]=(byte)((sum+count/2)/count);
+            }
+        }
     }
 }

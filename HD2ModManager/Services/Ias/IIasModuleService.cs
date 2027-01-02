@@ -238,7 +238,10 @@ public sealed record IasDropClassification(IReadOnlyList<(string Path, IasDropIt
     public bool NeedsConversion => Items.Any(i => i.Kind is IasDropItemKind.PatchMod or IasDropItemKind.L4d2Vpk or IasDropItemKind.SourceModel);
 }
 
-public sealed record IasPageProgress(string Title, double? Percent, string? Detail, bool CanCancel);
+public sealed record IasPageProgress(string Title, double? Percent, string? Detail, bool CanCancel)
+{
+    internal bool StageChange { get; init; }
+}
 
 public sealed record IasOperationResult(bool Success, string Message, IReadOnlyList<string> Warnings, string? CreatedModId = null)
 {

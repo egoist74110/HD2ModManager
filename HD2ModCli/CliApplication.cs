@@ -6859,7 +6859,7 @@ public static class CliApplication
 	{
 		var lines = new List<string>
 		{
-			inspection.Format is "glb" or "pmx"
+			inspection.Format is "glb" or "pmx" or "blend"
 				? $"源模型：{inspection.ModelPath}（{inspection.Format.ToUpperInvariant()}，{inspection.ModelName}）"
 				: $"源模型：{inspection.ModelPath}（MDL v{inspection.Version}，{inspection.ModelName}）",
 		};
@@ -9283,7 +9283,7 @@ Unit 数据视图（只读；直接解析 Patch 内的 Unit 网格与骨骼，�
 	  hd2mod import validate --plan import-plan.json --manager-root <管理器目录> --json
 	  hd2mod import apply --plan import-plan.json --manager-root <管理器目录> --confirm --json
 	  hd2mod context export --library <Mod库目录> --output context.json
-	  hd2mod source inspect <VPK/GMA/GLB/PMX ZIP/VRChat ZIP/FBX/VRM/Unity包> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
+	  hd2mod source inspect <VPK/GMA/BLEND/GLB/PMX ZIP/VRChat ZIP/FBX/VRM/Unity包> [<模型名片段>] [--output source-model-report.json] [--overwrite] --json
 	  hd2mod ias review <IAS_MainMod.zip> [--companion <*.hd2irpack.zip>] [--source <源模型>] --out <目录> [--id <名称>] [--blender] --manager-root <管理器目录>
 	    IAS 角色包的指骨/手臂/双腿/物理评审：读回主包最终补丁，在包自带比例骨架上套原版站立/持枪/步行动作，
 	    指标与 source regress 同口径；--source 对照源模型物理骨；--blender 另出四张 PNG 和 poses.blend。IAS 运行时有手部 IK，离线回放没有。

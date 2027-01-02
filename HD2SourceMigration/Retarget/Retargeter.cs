@@ -196,7 +196,15 @@ public sealed partial class Retargeter
 			hd2Joints.Add(_restHd2[hd2Bone.Index].Origin);
 		}
 
-		_alignment = _options.Alignment switch
+		// 独立骨架用角色两侧关节确定水平朝向，避免手的初始摆放影响躯干。
+		var across = Vec3.Zero;
+		if (_options.IndependentHead.HasValue)
+			foreach (var joint in new[] { "UpperArm", "Thigh" })
+				if (_shortByName.TryGetValue("L_" + joint, out var l) && _shortByName.TryGetValue("R_" + joint, out var r))
+					across += _sourceWorldMetres[r].Origin - _sourceWorldMetres[l].Origin;
+		_alignment = across.X * across.X + across.Y * across.Y > 1e-8
+			? RetargetMath.RotAxisAngle(new(0, 0, 1), -Math.Atan2(across.Y, across.X))
+			: _options.Alignment switch
 		{
 			RetargetAlignment.Kabsch => RetargetMath.Kabsch(sourceJoints, hd2Joints),
 			RetargetAlignment.Yaw => RetargetMath.YawRotation(sourceJoints, hd2Joints),
@@ -249,6 +257,7 @@ public sealed partial class Retargeter
 		var headHd2 = _byName.TryGetValue("head", out var headBone)
 			? _restHd2[headBone.Index].Origin
 			: Vec3.Zero;
+		headHd2 = _options.IndependentHead ?? headHd2;
 		const double referenceGroundZ = 0.0; // HD2 自己的脚底在 z = 0（实测 l_ball = +0.0081 m，见 RetargetOptions.GroundLift）
 		var sourceHeight = (_alignment.Transform(_sourceHeadJoint)).Z - (_alignment.Transform(_sole)).Z;
 		_scale = _options.Scale > 0
@@ -521,8 +530,22 @@ public sealed partial class Retargeter
 			DepthAdjustedKnees = depthAdjustedKnees,
 			NativeFittedHands = fittedHands,
 			PmxBodyTransforms = PmxBodyTransforms(resolved),
+			BlinkDeltas = AlignedBlinkDeltas(),
 			SkinReviewPoses = _rig.SkinReviewPoses,
 		};
+	}
+
+	private Dictionary<int, Vec3> AlignedBlinkDeltas()
+	{
+		var result = new Dictionary<int, Vec3>();
+		for (var i = 0; i < _geometry.Vertices.Count; i++)
+		{
+			var delta = _geometry.Vertices[i].BlinkDelta;
+			if (delta.Length > 1e-7)
+				result[i] = AlignSourcePoint(_sourcePoints[i] + delta * RetargetConstants.InchesToMetres)
+					- AlignSourcePoint(_sourcePoints[i]);
+		}
+		return result;
 	}
 
 	private Dictionary<int, Mat4> PmxBodyTransforms(IReadOnlyDictionary<int, int> resolved)

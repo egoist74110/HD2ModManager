@@ -7,6 +7,94 @@ namespace HD2SourceMigration.Tests;
 
 public sealed class IasMaterialDefaultsTests
 {
+    [Fact]
+    public async Task BlinkDoesNotPromoteStockChildrenWithMatchingTextureSlots()
+    {
+        var dir = Directory.CreateTempSubdirectory("ias-blink-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "0000000000000001.patch_0");
+            var header = new byte[72];
+            BinaryPrimitives.WriteUInt32LittleEndian(header, 4026531857u);
+            File.WriteAllBytes(path, header);
+            var dest = Path.Combine(dir.FullName, "main");
+            const ulong mat = MaterialDependencyResolver.MaterialTypeId;
+            await new PatchArchiveWriter().WriteAsync(path, dest, [], [
+                new(new(mat,1),Material(Parent,(0xe67ac0c7,10)),[],[]),
+                new(new(mat,2),Material(Parent,(0xcbde381b,11),(0x848ba63b,10)),[],[]),
+                new(new(mat,3),Material(0,(0xff2c91cc,12)),[],[1])]);
+            var programs = IasMaterialResolver.MaterialsWithPrograms(Path.Combine(dest, Path.GetFileName(path)));
+            Assert.Equal(3UL, Assert.Single(programs));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void PreviewMaskPreservesCoverageAndLace(int stride)
+    {
+        // Same coverage at opposite phases, then solid and empty lace cells.
+        var source = new byte[8*8*stride];
+        for (int y=0;y<4;y++)
+        {
+            source[(y*8+y)*stride]=255;
+            source[(y*8+7-y)*stride]=255;
+            for (int x=0;x<4;x++) source[((y+4)*8+x)*stride]=255;
+        }
+        var result = new byte[16];
+        IasMaterialResolver.ReduceOpacity(source,stride,8,8,result,2,2,default);
+        Assert.Equal(new byte[]{64,64,255,0},new[]{result[0],result[4],result[8],result[12]});
+    }
+
+    [Fact]
+    public void PreviewMaskIncludesLastRowAndColumn()
+    {
+        var source = new byte[15];
+        source[^1]=255;
+        var result = new byte[8];
+        IasMaterialResolver.ReduceOpacity(source,1,5,3,result,2,1,default);
+        Assert.Equal(0,result[0]);
+        Assert.Equal(28,result[4]);
+    }
+
+    [Theory]
+    [InlineData(1,2048)]
+    [InlineData(38,1024)]
+    [InlineData(160,512)]
+    [InlineData(640,256)]
+    public void PreviewBudgetScalesWithMaterialCount(int count,int expected)
+    {
+        int side=IasMaterialResolver.PreviewSide(count);
+        Assert.Equal(expected,side);
+        Assert.True(4L*side*side*count<=160L*1024*1024);
+    }
+
+    [Fact]
+    public void PreviewFiltersThinLinesWithoutTreatingMetalAsOpacity()
+    {
+        byte[] result=new byte[4];
+        IasMaterialResolver.ReduceColor([255,0,0,0, 0,0,255,255],98,2,1,result,1,1,default);
+        Assert.Equal(new byte[]{128,0,128,128},result);
+        IasMaterialResolver.ReduceColor([12,20,80,0, 12,20,80,0],87,2,1,result,1,1,default);
+        Assert.Equal(new byte[]{80,20,12,255},result);
+    }
+
+    [Fact]
+    public void HigherResolutionKeepsMixedMaskEdgeAndClearsFade()
+    {
+        var pixels=new byte[64*64*4];
+        for(int i=0;i<64*64;i++)
+        {
+            int row=i/64/2;
+            pixels[4*i+3]=(byte)(row<16 ? row*2 : row==16 ? 90 : 255);
+        }
+        OpacityEdgeFade.CleanPreview(pixels,64,64,32);
+        Assert.Equal(0,pixels[31*64*4+3]);
+        Assert.Equal(90,pixels[32*64*4+3]);
+        Assert.Equal(255,pixels[34*64*4+3]);
+    }
+
 	private const ulong Parent = 123;
 	private const uint Slot = 10;
 	private static readonly StingrayMaterialReferenceReader References = new();

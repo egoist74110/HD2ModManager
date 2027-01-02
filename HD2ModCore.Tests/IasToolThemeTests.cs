@@ -16,6 +16,23 @@ namespace HD2ModCore.Tests;
 [Collection("WpfApplication")]
 public class IasToolThemeTests
 {
+    [Theory]
+    [InlineData(0, 1, 0)]
+    [InlineData(1, 0, 0)]
+    [InlineData(-1, 1, 3)]
+    public void ViewportPanTracksPointerAtAnyAngle(double x, double y, double z)
+    {
+        var look = new System.Windows.Media.Media3D.Vector3D(x, y, z);
+        var move = IasViewportPan.Delta(new Vector(30, -40), 2, 500);
+        var offset = IasViewportPan.Offset(look, move);
+        Assert.Equal(-.12, move.X, 8);
+        Assert.Equal(-.16, move.Y, 8);
+        Assert.Equal(.2, offset.Length, 8);
+        Assert.Equal(0, System.Windows.Media.Media3D.Vector3D.DotProduct(look, offset), 8);
+        Assert.Equal(move / 2, IasViewportPan.Delta(new Vector(30, -40), 1, 500));
+        Assert.Equal(default(Vector), IasViewportPan.Delta(new Vector(30, -40), 2, 0));
+    }
+
     [Fact]
     public void SettingsUseThemedWindowsAndDynamicControls()
     {
@@ -128,6 +145,11 @@ public class IasToolThemeTests
         var editor = new IasEditorWindow(null!, "", "编辑");
         var confirm = new IasPageDialog(true);
         var picker = new IasFilePicker(null, "选择补丁", [".patch_*"]);
+        var import = IasFilePicker.ForModImport(null);
+        Assert.True(import.Matches("人物.BLEND"));
+        Assert.True(import.Matches("人物.fbx"));
+        Assert.False(import.Matches("人物.blend1"));
+        Assert.False(import.Matches("人物.blend.log"));
         Assert.True(picker.Matches("mod.PATCH_12"));
         Assert.False(picker.Matches("mod.patch_12.gpu_resources"));
         Assert.False(picker.Matches("mod.patch_"));
@@ -135,7 +157,9 @@ public class IasToolThemeTests
         Assert.Equal("模型.ZIP", IasFilePicker.ZipName("模型.ZIP"));
         Assert.Null(IasFilePicker.ZipName(@"..\模型.zip"));
         Assert.Null(IasFilePicker.ZipName("nul.zip"));
-        var windows = new Window[] {gear, fit, physics, editor, confirm, picker};
+        var setup = new EnvironmentWindow(true, null);
+        var detected = new EnvironmentWindow(true, @"C:\Blender 5.3\blender.exe");
+        var windows = new Window[] {gear, fit, physics, editor, confirm, picker, new EnvironmentWindow(), setup, detected};
         // Layout only. Loaded starts game-data reads, so keep these windows off screen.
         foreach (var window in windows)
         {
@@ -150,6 +174,11 @@ public class IasToolThemeTests
             root.UpdateLayout();
             Snapshot(root, window.GetType().Name);
         }
+        static Button[] SetupActions(Window window) =>
+            ((StackPanel)((ScrollViewer)window.Content).Content).Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
+        Assert.Equal(Visibility.Collapsed, SetupActions(setup)[0].Visibility);
+        Assert.Equal(Visibility.Visible, SetupActions(detected)[0].Visibility);
+        Assert.All(SetupActions(detected), button => Assert.NotNull(button.Style));
         foreach (Control control in new Control[] { gear.Item, gear.Single, gear.Phase, fit.PoseChoice, fit.HeadValue,
             physics.ShowTextures, physics.Timeline, confirm.LoaderMdl })
             Assert.NotNull(control.Style);

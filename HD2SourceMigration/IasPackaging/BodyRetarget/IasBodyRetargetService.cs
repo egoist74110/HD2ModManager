@@ -289,7 +289,7 @@ public sealed class IasBodyRetargetService(string version, string generator, str
 		};
 		foreach (var name in new[] { "TEMP", "TMP", "APPDATA", "LOCALAPPDATA" }) start.Environment[name] = work;
 		foreach (var arg in new[] { "-I", "-B", "-X", "utf8", script, request }) start.ArgumentList.Add(arg);
-		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动换护甲环境，请检查 IAS 页的「Python 环境」。");
+		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动换护甲环境，请检查 IAS 页的「环境管理」。");
 		using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
 		timeout.CancelAfter(TimeSpan.FromMinutes(2));
 		var stdout = process.StandardOutput.ReadToEndAsync();

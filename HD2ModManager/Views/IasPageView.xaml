@@ -487,7 +487,7 @@
                     </Expander>
                     <StackPanel Orientation="Horizontal" Margin="12,6,0,0">
                         <Button Content="{l:T 打开官方页面}" Style="{StaticResource AppQuietButton}" Command="{Binding OpenOfficialPageCommand}"/>
-                        <Button Content="{l:T 'Python 环境'}" Style="{StaticResource AppQuietButton}" Click="ShowPythonGuide" Margin="8,0,0,0"/>
+                        <Button Content="{l:T '环境管理'}" Style="{StaticResource AppQuietButton}" Click="ShowEnvironment" Margin="8,0,0,0"/>
                     </StackPanel>
                 </StackPanel>
             </Border>

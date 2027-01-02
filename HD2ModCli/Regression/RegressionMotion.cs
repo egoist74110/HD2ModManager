@@ -19,7 +19,7 @@ internal sealed class RegressionMotion
 	private const double WalkP95LimitMm = 30;
 	private const string HandStretchName = "手部拉伸";
 	private const string ArmStretchName = "手臂拉伸";
-	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", HandStretchName, ArmStretchName, "步行跟随", "足底定位"];
+	internal static readonly string[] MetricNames = ["肩缝站姿", "持枪手腕", HandStretchName, ArmStretchName, "步行跟随", "足底定位", "腿段弯曲"];
 	private static readonly string[] Sides = ["l", "r"];
 	private readonly Hd2Rig avatar;
 
@@ -67,7 +67,8 @@ internal sealed class RegressionMotion
 				: new(MetricNames[1], RegressionStatus.Unavailable, "IAS 自带比例，见持枪手腕偏移（参考）"),
 			.. Stretch(surfaces, stand, rifle, token),
 			WalkFollow(feet, rigs, token),
-			FootPlacement(feet)
+			FootPlacement(feet),
+			LegBending(surfaces, rigs, token)
 		];
 	}
 
@@ -309,6 +310,66 @@ internal sealed class RegressionMotion
 		return new(MetricNames[4], failed ? RegressionStatus.Fail : values.Count == 4 ? RegressionStatus.Pass : RegressionStatus.Unavailable,
 			FormattableString.Invariant($"{Walk.Length} 帧，P95 ≤ {WalkP95LimitMm} mm，") + string.Join(" / ", summaries), values);
 	}
+
+	// 鞋能跟脚并不代表腿没弯。每帧在绑定态选定的中段比较实际表面与所属骨刚性随动的差值。
+	private RegressionMetric LegBending(IReadOnlyList<RegressionSurface> surfaces,
+		Dictionary<RegressionRig, IasFitRig> rigs, CancellationToken token)
+	{
+		var samples = new Dictionary<string, List<(RegressionRig Rig, FinalVertex Vertex, int Slot, double Length)>>();
+		foreach (var side in Sides)
+		foreach (var (start, end) in new[] { ("thigh", "knee"), ("knee", "foot") })
+		{
+			var key = side + "_" + start;
+			var points = samples[key] = [];
+			foreach (var surface in surfaces)
+			{
+				var rig = surface.Rig.Rig;
+				if (rig.Find(key) is not { } a || rig.Find(side + "_" + end) is not { } b) continue;
+				var axis = b.WorldOrigin - a.WorldOrigin;
+				var length = axis.Length;
+				if (length < 1e-6) continue;
+				foreach (var v in surface.Vertices)
+				{
+					var delta = v.Position - a.WorldOrigin;
+					var t = Vec3.Dot(delta, axis) / (length * length);
+					if (t is < .4 or > .65 || (delta - axis * t).Length > .23 * length) continue;
+					double weight = 0;
+					foreach (var w in v.Influences)
+						if (w.Slot == a.Index || w.Slot == b.Index) weight += w.Weight;
+					if (weight > .9) points.Add((surface.Rig, v, a.Index, length));
+				}
+			}
+		}
+		var peaks = new Dictionary<string, double>();
+		var worst = new Dictionary<string, int>();
+		var errors = new double[samples.Values.Max(list => list.Count)];
+		for (int frame = 0; frame < Walk.Length; frame++)
+		{
+			token.ThrowIfCancellationRequested();
+			var palettes = rigs.ToDictionary(row => row.Key, row => row.Value.Palette(Walk[frame]));
+			foreach (var (key, points) in samples)
+			{
+				if (points.Count < 10) continue;
+				int i = 0;
+				foreach (var (rig, vertex, slot, length) in points)
+					errors[i++] = SegmentError(vertex, palettes[rig], slot, length);
+				Array.Sort(errors, 0, i);
+				var p95 = errors[(int)Math.Ceiling(i * .95) - 1];
+				if (peaks.TryGetValue(key, out var peak) && p95 <= peak) continue;
+				peaks[key] = p95;
+				worst[key] = frame + 1;
+			}
+		}
+		// 只拦截大幅错绑。相对骨长的 10% 为诊断阈值，不能替代膝盖轮廓检查。
+		var status = peaks.Values.Any(p => p > .1) ? RegressionStatus.Fail
+			: peaks.Count == samples.Count ? RegressionStatus.Pass : RegressionStatus.Unavailable;
+		var summary = samples.Keys.Select(k => peaks.TryGetValue(k, out var p)
+			? $"{k} {p:P1}（第 {worst[k]} 帧）" : $"{k} 样本不足");
+		return new("腿段弯曲", status, "中段随动偏差 P95 峰值 / 骨长，限 10%：" + string.Join("，", summary), peaks);
+	}
+
+	internal static double SegmentError(FinalVertex vertex, Mat4[] palette, int slot, double length) =>
+		Vec3.Distance(Skin(vertex, palette), palette[slot].TransformPoint(vertex.Position)) / length;
 
 	internal static Vec3 Skin(FinalVertex vertex, Mat4[] palette)
 	{

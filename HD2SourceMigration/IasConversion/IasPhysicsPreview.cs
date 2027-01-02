@@ -290,8 +290,8 @@ public sealed partial class IasStandardConverter
 			await process.WaitForExitAsync(token).ConfigureAwait(false);
 			var error = await errors.ConfigureAwait(false);
 			if (process.ExitCode != 0) throw new InvalidDataException((error.Contains("lupa", StringComparison.OrdinalIgnoreCase) || error.Contains("luajit21", StringComparison.OrdinalIgnoreCase))
-				? "无法加载物理组件 lupa。请在 IAS 页「Python 环境」中重新检测或修复。" : string.IsNullOrWhiteSpace(error) || error.Contains("Python was not found",StringComparison.OrdinalIgnoreCase)
-                    ? "Python 未能运行。请打开 IAS 页「Python 环境」重新检测。"
+				? "无法加载物理组件 lupa。请在 IAS 页「环境管理」中重新检测或修复。" : string.IsNullOrWhiteSpace(error) || error.Contains("Python was not found",StringComparison.OrdinalIgnoreCase)
+                    ? "Python 未能运行。请打开 IAS 页「环境管理」重新检测。"
                     : $"IAS 脚本执行失败 · {error}");
 			return JsonSerializer.Deserialize<T>(await output.ConfigureAwait(false))
 				?? throw new InvalidDataException("求解器未返回动作。");

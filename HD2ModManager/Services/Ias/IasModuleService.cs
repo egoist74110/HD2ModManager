@@ -2004,6 +2004,11 @@ public sealed partial class IasModuleService(
     {
         if (conversion.Kind != IasDropItemKind.SourceModel) return conversion;
         var path = conversion.Path;
+        if (SourceAssetArchive.IsBlendPath(path))
+        {
+            await Task.Run(BlenderLocator.Resolve, ct).ConfigureAwait(false);
+            return conversion;
+        }
         var pmx = SourceAssetArchive.ListPmxModels(path);
         if (pmx.Count == 1) return conversion;
         if (pmx.Count > 1)
@@ -2614,7 +2619,7 @@ public sealed partial class IasModuleService(
 
     private sealed class ConversionProgress(IProgress<IasPageProgress> progress) : IProgress<string>
     {
-        public void Report(string value) => progress.Report(new(value, null, null, true));
+        public void Report(string value) => progress.Report(new(value, null, null, true) { StageChange = true });
     }
 }
 

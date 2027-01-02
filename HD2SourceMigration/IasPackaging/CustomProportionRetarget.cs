@@ -22,8 +22,8 @@ internal sealed record CustomProportionSolution(
 	object? PmxPhysics);
 
 /// <summary>
-/// 保留 VPK 的肩宽和四肢比例，使用原版 HD2 骨骼的静止旋转，让 IAS 沿原版轴驱动。
-/// 以刚体变换对齐手臂，将掌部旋转分配给前臂扭转和手腕摆动，再把手指关节对齐原版方向。
+/// 保留角色四肢比例，使用原版 HD2 骨骼的静止旋转，让 IAS 沿原版轴驱动。
+/// 以刚体变换对齐手臂，将掌部旋转分配给前臂扭转和手腕摆动，再在掌坐标系内摆放手指。
 /// </summary>
 internal static class CustomProportionRetarget
 {
@@ -43,9 +43,10 @@ internal static class CustomProportionRetarget
 		{
 			Alignment = RetargetAlignment.Yaw,
 			SpineMap = RetargetSpineMap.Mesh,
-			HeadOffset = -0.015,
+			IndependentHead = new Vec3(0, 0, 1.66),
+			HeadOffset = 0,
 			LegTilt = 5.7,
-			LegSplay = 4.0,
+			LegSplay = 0,
 			Skeleton = RetargetSkeleton.Snap,
 			AxisDeltas = false,
 			AxisRoundtrip = false,
@@ -71,6 +72,80 @@ internal static class CustomProportionRetarget
 			BodyPoseProfile.Parse("{}"),
 			unposedOptions).Run();
 
+		var (customWorld, fullPointTransformsByBone, pts, limbDeform, fingerRows, handRows, handDiags) =
+			FitStance(rig, unposed.WorkingRest, inputs.Geometry, unposed.Output, unposed.Resolved);
+
+		// 更新摆动骨姿态，计算 IAS .hd2phys 所需的末端位置。
+		var posedExtras = new List<RetargetExtraBone>(unposed.ExtraBones.Count);
+		var names = new IasBoneNames(nativeHashes);
+		foreach (var planned in unposed.ExtraBones)
+		{
+			var extra = authoredPmxPhysics ? names.PmxNode(planned, inputs.Model.Bones[planned.SourceIndex]) : planned;
+			if (!fullPointTransformsByBone.TryGetValue(extra.AnchorIndex, out var pose))
+			{
+				posedExtras.Add(extra);
+				continue;
+			}
+			var posedOrigin = pose(extra.WorldOrigin);
+			var axes = extra.SourceAxes;
+			if (authoredPmxPhysics || sourceJiggle)
+			{
+				Vec3 Axis(Vec3 axis) => (pose(extra.WorldOrigin + axes.Transform(axis) * .001) - posedOrigin).Normalized();
+				axes = Mat3.FromColumns(Axis(new(1, 0, 0)), Axis(new(0, 1, 0)), Axis(new(0, 0, 1)));
+			}
+			posedExtras.Add(extra with { WorldOrigin = posedOrigin, SourceAxes = axes });
+		}
+
+		var tipWorldBySourceIndex = ComputeJiggleTipWorlds(
+			inputs.Model,
+			unposed,
+			posedExtras,
+			customWorld, authoredPmxPhysics, sourceJiggle);
+
+		var updatedMetrics = unposed.Metrics with
+		{
+			HeightAfter = pts.Max(p => p.Z) - pts.Min(p => p.Z),
+			SoleZ = pts.Min(p => p.Z),
+		};
+
+		var finalResult = new RetargetResult(
+			SourcePoints: unposed.SourcePoints,
+			Aligned: unposed.Aligned,
+			Output: pts,
+			IdleOutput: pts,
+			WorkingRest: unposed.WorkingRest,
+			ShippedRest: customWorld,
+			Deform: limbDeform,
+			Resolved: unposed.Resolved,
+			Hops: unposed.Hops,
+			Fingers: fingerRows,
+			HandReorient: handRows,
+			PalmGirth: unposed.PalmGirth,
+			ExtraBones: posedExtras,
+			JiggleWeightTargets: unposed.JiggleWeightTargets,
+			JiggleAnchors: unposed.JiggleAnchors,
+			Metrics: updatedMetrics)
+		{
+			BlinkDeltas = unposed.BlinkDeltas,
+			IasShoulderBlend = true,
+			FitCollapsedKnees = inputs.Geometry.FourthWeights is { Count: > 0 },
+		};
+
+		var pmxPhysics = pmxTrial != IasPmxPhysicsTrial.Off
+			? PmxPhysicsAuthoring.Export(inputs.Model, unposed with { ExtraBones = posedExtras }, rig, customWorld, fullPointTransformsByBone,
+				pmxTrial)
+			: null;
+		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldBySourceIndex, pmxPhysics);
+	}
+
+	internal sealed record Stance(Dictionary<int, Mat4> World, Dictionary<int, Func<Vec3, Vec3>> Move,
+		Vec3[] Points, Dictionary<int, Mat4> Limbs, List<FingerPoseRow> Fingers,
+		List<HandReorientRow> Hands, List<CustomHandDiagnostics> Diagnostics);
+
+	// 普通补丁有自己的分组骨表与多级网格，只共用骨架求解及逐骨变换。
+	internal static Stance FitStance(Hd2Rig rig, IReadOnlyDictionary<int, Mat4> workingRest,
+		SourceGeometry geometry, IReadOnlyList<Vec3> points, IReadOnlyDictionary<int, int> resolved, bool prebound = false)
+	{
 		var byName = rig.Bones
 			.Where(b => b.HasName)
 			.ToDictionary(b => b.Name!, b => b, StringComparer.Ordinal);
@@ -83,7 +158,7 @@ internal static class CustomProportionRetarget
 		foreach (var b in rig.Bones)
 		{
 			restHd2[b.Index] = b.WorldBind;
-			var origin = unposed.WorkingRest.TryGetValue(b.Index, out var wr)
+			var origin = workingRest.TryGetValue(b.Index, out var wr)
 				? wr.Origin
 				: b.WorldBind.Origin;
 			customWorld[b.Index] = MakeWorld(Mat3.FromMat4(b.WorldBind), origin);
@@ -93,9 +168,9 @@ internal static class CustomProportionRetarget
 		}
 
 		// 绕自定义肩和肘刚性旋转上臂与前臂，保留骨长。
-		var armDeform = new Dictionary<int, Mat4>(boneCount);
+		var limbDeform = new Dictionary<int, Mat4>(boneCount);
 		for (var i = 0; i < boneCount; i++)
-			armDeform[i] = Mat4.Identity;
+			limbDeform[i] = Mat4.Identity;
 
 		var sideArmMeta = new Dictionary<string, (
 			Vec3 S,
@@ -114,21 +189,22 @@ internal static class CustomProportionRetarget
 			var elIdx = byName[$"{side}_elbow"].Index;
 			var haIdx = byName[$"{side}_hand"].Index;
 
-			var sPos = unposed.WorkingRest[shIdx].Origin;
-			var e0 = unposed.WorkingRest[elIdx].Origin;
-			var w0 = unposed.WorkingRest[haIdx].Origin;
+			var shoulder = workingRest[shIdx].Origin;
+			var e0 = workingRest[elIdx].Origin;
+			var w0 = workingRest[haIdx].Origin;
 
-			var lUpper = (e0 - sPos).Length;
+			var lUpper = (e0 - shoulder).Length;
 			var lFore = (w0 - e0).Length;
 
-			var (uUpper, uFore) = ArmDirections(e0 - sPos, w0 - e0,
-				restHd2[elIdx].Origin - restHd2[shIdx].Origin, restHd2[haIdx].Origin - restHd2[elIdx].Origin);
+			var other = workingRest[byName[side == "l" ? "r_shoulder" : "l_shoulder"].Index].Origin;
+			var sPos = IasStance.Shoulder(shoulder, other, lUpper + lFore);
+			var (uUpper, uFore) = IasStance.Arm(side, (other - shoulder).Length, lUpper + lFore);
 
 			var eCustom = sPos + (uUpper * lUpper);
 			var wCustom = eCustom + (uFore * lFore);
 
-			var rSh = RetargetMath.MinArcRotation(e0 - sPos, uUpper);
-			var dSh = AroundPoint(sPos, rSh);
+			var rSh = RetargetMath.MinArcRotation(e0 - shoulder, uUpper);
+			var dSh = RetargetMath.Trans(sPos - shoulder) * AroundPoint(shoulder, rSh);
 
 			var vForeAfterSh = rSh.Transform(w0 - e0);
 			var rEl = RetargetMath.MinArcRotation(vForeAfterSh, uFore);
@@ -136,16 +212,16 @@ internal static class CustomProportionRetarget
 
 			// 先为肩部子树应用 D_sh，再用 D_el 覆盖肘部子树。
 			foreach (var sub in Subtree(children, shIdx))
-				armDeform[sub] = dSh;
+				limbDeform[sub] = dSh;
 			foreach (var sub in Subtree(children, elIdx))
-				armDeform[sub] = dEl;
+				limbDeform[sub] = dEl;
 
 			customWorld[shIdx] = MakeWorld(Mat3.FromMat4(restHd2[shIdx]), sPos);
 			customWorld[elIdx] = MakeWorld(Mat3.FromMat4(restHd2[elIdx]), eCustom);
 			customWorld[haIdx] = MakeWorld(Mat3.FromMat4(restHd2[haIdx]), wCustom);
 
 			if (byName.TryGetValue($"{side}_shoulder_twist", out var shTwist))
-				customWorld[shTwist.Index] = MakeWorld(Mat3.FromMat4(restHd2[shTwist.Index]), sPos + ((eCustom - sPos) * 0.42));
+				customWorld[shTwist.Index] = MakeWorld(Mat3.FromMat4(restHd2[shTwist.Index]), prebound ? dSh.TransformPoint(workingRest[shTwist.Index].Origin) : sPos + ((eCustom - sPos) * 0.42));
 			if (byName.TryGetValue($"{side}_hand_twist", out var haTwist))
 				customWorld[haTwist.Index] = MakeWorld(Mat3.FromMat4(restHd2[haTwist.Index]), wCustom);
 
@@ -161,8 +237,27 @@ internal static class CustomProportionRetarget
 				RetargetMath.AngleAxis(rEl).Degrees);
 		}
 
-		// 用刚性手臂变换更新网格蒙皮。
-		var pts = SkinMesh(inputs.Geometry, unposed.Output, unposed.Resolved, armDeform);
+		foreach (var (side, other) in new[] { ("l", "r"), ("r", "l") })
+		{
+			if (!byName.TryGetValue($"{side}_thigh", out var thigh) ||
+				!byName.TryGetValue($"{other}_thigh", out var opposite) ||
+				!byName.TryGetValue($"{side}_foot", out var foot)) continue;
+			var hip = customWorld[thigh.Index].Origin;
+			var ankle = customWorld[foot.Index].Origin;
+			var angle = IasStance.LegAngle(hip, customWorld[opposite.Index].Origin, ankle);
+			if (Math.Abs(angle) < 1e-6) continue;
+			var leg = AroundPoint(hip, RetargetMath.RotAxisAngle(new Vec3(0, 1, 0), angle));
+			var shoe = RetargetMath.Trans(leg.TransformPoint(ankle) - ankle);
+			var feet = Subtree(children, foot.Index).ToHashSet();
+			foreach (var index in Subtree(children, thigh.Index))
+			{
+				var move = feet.Contains(index) ? shoe : leg;
+				limbDeform[index] = move;
+				customWorld[index] = MakeWorld(Mat3.FromMat4(restHd2[index]), move.TransformPoint(customWorld[index].Origin));
+			}
+		}
+
+		var pts = SkinMesh(geometry, points, resolved, limbDeform);
 
 		// 分解掌部的扭转和摆动，再求解 30 节手指骨的 FK。
 		var fingerRows = new List<FingerPoseRow>();
@@ -171,7 +266,7 @@ internal static class CustomProportionRetarget
 		var fullPointTransformsByBone = new Dictionary<int, Func<Vec3, Vec3>>();
 		for (var i = 0; i < boneCount; i++)
 		{
-			var d = armDeform[i];
+			var d = limbDeform[i];
 			fullPointTransformsByBone[i] = p => d.TransformPoint(p);
 		}
 
@@ -181,11 +276,9 @@ internal static class CustomProportionRetarget
 			var haIdx = byName[$"{side}_hand"].Index;
 			var elIdx = byName[$"{side}_elbow"].Index;
 
-			// 比较应用 D_el 后的掌部坐标系和原版 HD2 掌部坐标系。
-			var fHd2 = ComputePalmFrame(byName, side, idx => restHd2[idx].Origin);
-			var fEl = ComputePalmFrame(byName, side, idx => meta.DEl.TransformPoint(unposed.WorkingRest[idx].Origin));
-			var rPalm = PalmRotation(fHd2, fEl,
-				RetargetMath.SafeNormalize(restHd2[haIdx].Origin - restHd2[elIdx].Origin), meta.UFore);
+			var targetPalm = IasStance.Palm(side, meta.UFore);
+			var fEl = ComputePalmFrame(byName, side, idx => meta.DEl.TransformPoint(workingRest[idx].Origin));
+			var rPalm = targetPalm * fEl.Transposed();
 
 			var (rTwist, twistRad, rSwing, swingAxis, swingRad) = DecomposeSwingTwist(rPalm, meta.UFore);
 
@@ -195,7 +288,7 @@ internal static class CustomProportionRetarget
 			// 沿肘到腕方向平滑分配前臂扭转，并在腕部衰减摆动。
 			for (var v = 0; v < pts.Length; v++)
 			{
-				var (wForeDistal, wHand) = GetGroupWeights(inputs.Geometry.Vertices[v], unposed.Resolved, distalSet, handOnlySet);
+				var (wForeDistal, wHand) = GetGroupWeights(geometry.Vertices[v], resolved, distalSet, handOnlySet);
 				if (wForeDistal <= 1e-6)
 					continue;
 
@@ -219,7 +312,7 @@ internal static class CustomProportionRetarget
 				if (wHand > 1e-6 && Math.Abs(swingRad) > 1e-9)
 				{
 					var wristAxial = Vec3.Dot(p - meta.WCustom, meta.UFore);
-					var wristRamp = wHand >= 0.85 && IsPureFingerVertex(inputs.Geometry.Vertices[v], unposed.Resolved, byName, side)
+					var wristRamp = wHand >= 0.85 && IsPureFingerVertex(geometry.Vertices[v], resolved, byName, side)
 						? 1.0
 						: Smoothstep(RetargetMath.Clamp((wristAxial + 0.025) / 0.050, 0.0, 1.0));
 					var swingFrac = wHand * wristRamp;
@@ -254,7 +347,7 @@ internal static class CustomProportionRetarget
 				};
 			}
 
-			// 将这一侧的五指（15 个关节）从掌部对齐姿态转向原版 HD2 手指方向。
+			// 将这一侧的五指（15 个关节）在掌坐标系中分节摆姿。
 			var fingerFrames = new Dictionary<int, Mat4>();
 			var maxFingerResDeg = 0.0;
 
@@ -271,7 +364,7 @@ internal static class CustomProportionRetarget
 				var working = new Vec3[3];
 				for (var k = 0; k < 3; k++)
 				{
-					working[k] = unposed.WorkingRest[indices[k]].Origin;
+					working[k] = workingRest[indices[k]].Origin;
 					var afterEl = meta.DEl.TransformPoint(working[k]);
 					joints[k] = meta.WCustom + rPalm.Transform(afterEl - meta.WCustom);
 				}
@@ -288,15 +381,9 @@ internal static class CustomProportionRetarget
 					RetargetMath.SafeNormalize(joints[2] - joints[1]),
 				};
 
-				var targets = new[]
-				{
-					RetargetMath.SafeNormalize(restHd2[indices[1]].Origin - restHd2[indices[0]].Origin),
-					RetargetMath.SafeNormalize(restHd2[indices[2]].Origin - restHd2[indices[1]].Origin),
-					RetargetMath.SafeNormalize(new Vec3(
-						restHd2[indices[2]].M11,
-						restHd2[indices[2]].M21,
-						restHd2[indices[2]].M31)),
-				};
+				// 潜兵手套的指节已经按握持动作绑定，随掌面转动，避免二次卷曲。
+				var targets = prebound ? segments :
+					Enumerable.Range(0, 3).Select(k => IasStance.Finger(targetPalm, side, stem, k)).ToArray();
 
 				var chain = Mat4.Identity;
 				var angles = new double[3];
@@ -341,7 +428,7 @@ internal static class CustomProportionRetarget
 				fingerRows.Add(new FingerPoseRow(side, stem, hd2Names, srcNames, angles, residuals, sourceBend));
 			}
 
-			pts = SkinMeshSubset(inputs.Geometry, pts, unposed.Resolved, fingerFrames);
+			pts = SkinMeshSubset(geometry, pts, resolved, fingerFrames);
 
 			// 把姿态传给手部挂点等非指骨子节点，之后再求解握持骨。
 			foreach (var childIdx in Subtree(children, haIdx))
@@ -358,15 +445,15 @@ internal static class CustomProportionRetarget
 			}
 
 			var fAfter = ComputePalmFrame(byName, side, idx => customWorld[idx].Origin);
-			var palmResDeg = RetargetMath.AngleAxis(fHd2 * fAfter.Transposed()).Degrees;
-			var meanFingerDistM = MeasureFingerMeshToBoneDistance(inputs.Geometry, pts, unposed.Resolved, byName, customWorld, side);
+			var palmResDeg = RetargetMath.AngleAxis(targetPalm * fAfter.Transposed()).Degrees;
+			var meanFingerDistM = MeasureFingerMeshToBoneDistance(geometry, pts, resolved, byName, customWorld, side);
 
 			handRows.Add(new HandReorientRow(
 				side,
 				swingRad * 180.0 / Math.PI,
 				null,
 				meanFingerDistM,
-				CountHandVertices(inputs.Geometry, unposed.Resolved, handOnlySet)));
+				CountHandVertices(geometry, resolved, handOnlySet)));
 
 			handDiags.Add(new CustomHandDiagnostics(
 				Side: side,
@@ -379,62 +466,35 @@ internal static class CustomProportionRetarget
 				MeanFingerMeshToBoneMm: Math.Round(meanFingerDistM * 1000.0, 2)));
 		}
 
-		// 更新摆动骨姿态，计算 IAS .hd2phys 所需的末端位置。
-		var posedExtras = new List<RetargetExtraBone>(unposed.ExtraBones.Count);
-		var names = new IasBoneNames(nativeHashes);
-		foreach (var planned in unposed.ExtraBones)
+		if (prebound)
 		{
-			var extra = authoredPmxPhysics ? names.PmxNode(planned, inputs.Model.Bones[planned.SourceIndex]) : planned;
-			if (!fullPointTransformsByBone.TryGetValue(extra.AnchorIndex, out var pose))
+			// 成品护甲常把邻近顶点分给不同骨。在肩缝两侧用同一个连续变换，避免硬切。
+			foreach (var side in new[] { "l", "r" })
 			{
-				posedExtras.Add(extra);
-				continue;
+				var shoulder = byName[$"{side}_shoulder"].Index;
+				var origin = workingRest[shoulder].Origin;
+				var shift = limbDeform[shoulder];
+				var width = Math.Min(Math.Abs(origin.X) * .8, .16);
+				if (width < .01) continue;
+				foreach (var key in new[] { "chest", $"{side}_clavicle", $"{side}_shoulder", $"{side}_shoulder_twist" })
+				{
+					if (!byName.TryGetValue(key, out var bone)) continue;
+					var prior = fullPointTransformsByBone[bone.Index];
+					fullPointTransformsByBone[bone.Index] = p =>
+					{
+						var distance = (p - origin).Length / width;
+						if (distance >= 1) return prior(p);
+						var t = Smoothstep(Math.Max(0, (distance - .65) / .35));
+						var outward = (p.X - origin.X) * IasStance.Side(side);
+						var amount = Smoothstep(Math.Clamp(.5 + outward / width, 0, 1));
+						var shared = p + (shift.TransformPoint(p) - p) * amount;
+						return shared + (prior(p) - shared) * t;
+					};
+				}
 			}
-			var posedOrigin = pose(extra.WorldOrigin);
-			var axes = extra.SourceAxes;
-			if (authoredPmxPhysics || sourceJiggle)
-			{
-				Vec3 Axis(Vec3 axis) => (pose(extra.WorldOrigin + axes.Transform(axis) * .001) - posedOrigin).Normalized();
-				axes = Mat3.FromColumns(Axis(new(1, 0, 0)), Axis(new(0, 1, 0)), Axis(new(0, 0, 1)));
-			}
-			posedExtras.Add(extra with { WorldOrigin = posedOrigin, SourceAxes = axes });
 		}
 
-		var tipWorldBySourceIndex = ComputeJiggleTipWorlds(
-			inputs.Model,
-			unposed,
-			posedExtras,
-			customWorld, authoredPmxPhysics, sourceJiggle);
-
-		var updatedMetrics = unposed.Metrics with
-		{
-			HeightAfter = pts.Max(p => p.Z) - pts.Min(p => p.Z),
-			SoleZ = pts.Min(p => p.Z),
-		};
-
-		var finalResult = new RetargetResult(
-			SourcePoints: unposed.SourcePoints,
-			Aligned: unposed.Aligned,
-			Output: pts,
-			IdleOutput: pts,
-			WorkingRest: unposed.WorkingRest,
-			ShippedRest: customWorld,
-			Deform: armDeform,
-			Resolved: unposed.Resolved,
-			Hops: unposed.Hops,
-			Fingers: fingerRows,
-			HandReorient: handRows,
-			PalmGirth: unposed.PalmGirth,
-			ExtraBones: posedExtras,
-			JiggleWeightTargets: unposed.JiggleWeightTargets,
-			JiggleAnchors: unposed.JiggleAnchors,
-			Metrics: updatedMetrics);
-
-		var pmxPhysics = pmxTrial != IasPmxPhysicsTrial.Off
-			? PmxPhysicsAuthoring.Export(inputs.Model, unposed with { ExtraBones = posedExtras }, rig, customWorld, fullPointTransformsByBone,
-				pmxTrial)
-			: null;
-		return new CustomProportionSolution(finalResult, customWorld, handDiags, tipWorldBySourceIndex, pmxPhysics);
+		return new(customWorld, fullPointTransformsByBone, pts, limbDeform, fingerRows, handRows, handDiags);
 	}
 
 	private static Dictionary<int, Vec3> ComputeJiggleTipWorlds(
@@ -516,22 +576,6 @@ internal static class CustomProportionRetarget
 			forward.X, width.X, normal.X,
 			forward.Y, width.Y, normal.Y,
 			forward.Z, width.Z, normal.Z);
-	}
-
-	/// <summary>
-	/// 掌面朝向和腕部折弯的方位沿用原版，跟随前臂；弯度取模型与原版的中间值。
-	/// 完全照搬原版时，比原版直的手腕在站姿里会多折一次；完全照搬模型时，手掌会偏离握持姿势。
-	/// </summary>
-	internal static Mat3 PalmRotation(Mat3 nativePalm, Mat3 modelPalm, Vec3 nativeFore, Vec3 fore)
-	{
-		static Vec3 Forward(Mat3 palm) => palm.Transform(new(1, 0, 0));
-		static double Bend(Mat3 palm, Vec3 axis) => RetargetMath.SafeAcos(Vec3.Dot(Forward(palm), axis));
-		var target = RetargetMath.MinArcRotation(nativeFore, fore) * nativePalm;
-		var bend = Bend(target, fore);
-		var excess = bend - Bend(modelPalm, fore);
-		if (excess > 0 && bend > 1e-6)
-			target = RetargetMath.RotAxisAngle(Vec3.Cross(Forward(target), fore).Normalized(), excess / 2) * target;
-		return target * modelPalm.Transposed();
 	}
 
 	private static (Mat3 RTwist, double TwistRad, Mat3 RSwing, Vec3 SwingAxis, double SwingRad) DecomposeSwingTwist(
@@ -854,29 +898,6 @@ internal static class CustomProportionRetarget
 
 	private static Mat4 AroundPoint(Vec3 pivot, Mat3 rot) =>
 		RetargetMath.Trans(pivot) * rot.ToMat4() * RetargetMath.Trans(pivot * -1.0);
-
-	/// <summary>
-	/// 肩到腕的连线和肘弯幅度沿用原版，让动作和握持保持一致；肘尖朝向取自模型。
-	/// 原版肘尖为厚护甲外撑，照搬到纤细角色上，站立时上臂外张而前臂垂直，肘部像折断。
-	/// </summary>
-	internal static (Vec3 Upper, Vec3 Fore) ArmDirections(Vec3 sourceUpper, Vec3 sourceFore, Vec3 nativeUpper, Vec3 nativeFore)
-	{
-		var (lUpper, lFore) = (sourceUpper.Length, sourceFore.Length);
-		var upper = RetargetMath.SafeNormalize(nativeUpper);
-		var fore = RetargetMath.SafeNormalize(nativeFore);
-		var axis = RetargetMath.SafeNormalize(upper * lUpper + fore * lFore);
-		var sourceAxis = RetargetMath.SafeNormalize(sourceUpper + sourceFore);
-		var nativeElbow = upper - axis * Vec3.Dot(upper, axis);
-		var turned = RetargetMath.MinArcRotation(sourceAxis, axis).Transform(RetargetMath.SafeNormalize(sourceUpper));
-		var sourceElbow = turned - axis * Vec3.Dot(turned, axis);
-		// 手臂几乎伸直，或肘尖与原版相差过大时，模型没有给出可信的弯肘方向。
-		if (sourceElbow.Length < Math.Sin(Math.PI / 180) || nativeElbow.Length < 1e-6) return (upper, fore);
-		var pole = sourceElbow.Normalized();
-		if (Vec3.Dot(pole, nativeElbow.Normalized()) < Math.Cos(Math.PI / 4)) return (upper, fore);
-		var elbow = axis * Vec3.Dot(upper, axis) * lUpper + pole * (nativeElbow.Length * lUpper);
-		var wrist = axis * (upper * lUpper + fore * lFore).Length;
-		return (RetargetMath.SafeNormalize(elbow), RetargetMath.SafeNormalize(wrist - elbow));
-	}
 
 	private static Mat4 MakeWorld(Mat3 rot, Vec3 origin) =>
 		new(

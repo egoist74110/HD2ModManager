@@ -5,7 +5,7 @@ using static HD2SourceMigration.VpkConversion.ForearmWeightReweight;
 namespace HD2SourceMigration.VpkConversion;
 
 /// <summary>在绑定肩部重分配上臂与躯干的权重，位置和绑定矩阵不参与修改。</summary>
-internal sealed class ShoulderWeights(UnitTransformInfo rig)
+internal sealed class ShoulderWeights(UnitTransformInfo rig, bool independent = false)
 {
 	private sealed record Side(uint Arm, uint Twist, uint Elbow, uint[] Torso, Vec3 Head, double Outward);
 
@@ -40,6 +40,25 @@ internal sealed class ShoulderWeights(UnitTransformInfo rig)
 			var total = arm + torso;
 			if (total <= 0)
 				continue;
+
+			if (independent)
+			{
+				// 源角色腋下常有胸骨与上臂间的硬切。只平滑这对骨，保留锁骨、手肘及附属物。
+				var chest = Trunk[0];
+				var pair = weights.GetValueOrDefault(side.Arm) + weights.GetValueOrDefault(chest);
+				if (pair < .98 || weights.Count >= maxInfluences && (!weights.ContainsKey(chest) || !weights.ContainsKey(side.Arm)))
+					continue;
+				var lateral = relative.X * side.Outward;
+				var radius = Math.Min(.09, Math.Abs(side.Head.X) * .65);
+				if (radius <= .001 || relative.Length >= radius * 1.6) continue;
+				var fade = 1 - SmoothStep(radius, radius * 1.6, relative.Length);
+				var fraction = SmoothStep(-radius * .6, radius * .6, lateral);
+				var before = weights.GetValueOrDefault(side.Arm);
+				var after = before + (fraction * pair - before) * fade;
+				if (after > 1e-6) weights[side.Arm] = after; else weights.Remove(side.Arm);
+				if (pair - after > 1e-6) weights[chest] = pair - after; else weights.Remove(chest);
+				continue;
+			}
 
 			// 用绑定姿势的横向坐标定交接，避免斜下的上臂轴把腋下过早划到上臂一侧。
 			// 少量其它影响连续降低修正强度，避免在有无辅助骨权重的边界上制造新的折线。

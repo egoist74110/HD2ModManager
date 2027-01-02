@@ -80,7 +80,7 @@ public sealed class GameDataLocator : IGameDataLocator
 		return null;
 	}
 
-	private static IReadOnlyList<string> DiscoverCandidateLibraries()
+	public static IReadOnlyList<string> DiscoverCandidateLibraries()
 	{
 		var libraries = new List<string>();
 

@@ -42,7 +42,7 @@ internal static class VpkExtractor
 		IasBudgetPass budgetPass = IasBudgetPass.Original, IReadOnlyList<IasPmxAccessory>? pmxAccessories = null,
 		IReadOnlySet<int>? includedVisibilityChoices = null, Dictionary<int, string>? availableChoices = null,
 		bool autoFitEquipment = true, IReadOnlyList<IasPhysicsRegion>? physicsRegions = null,
-		IasPartMenuChooser? partMenu = null)
+		IasPartMenuChooser? partMenu = null, IProgress<string>? progress = null)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var vpkPath = opts["--vpk"];
@@ -77,8 +77,10 @@ internal static class VpkExtractor
 
 		// 自包含来源（GLB / PMX / FBX / VRM / Unity 包 / VRChat zip）：只开一次档案，模型和材质都从这一份读，
 		// 与普通 Mod 路径（CliApplication.ConvertVpkAsync）同一规则；.vpk / .gma 仍走原来的按路径打开。
+		progress?.Report(SourceAssetArchive.IsBlendPath(vpkPath) ? "正在读取 Blender 工程并准备模型。" : "正在读取源模型。");
 		using var embedded = SourceAssetArchive.IsEmbeddedCharacterPath(vpkPath)
-			? timing.Measure("打开来源包", () => SourceAssetArchive.OpenEmbeddedCharacter(vpkPath, opts.GetValueOrDefault("--model-stem"), iasVariants: true)) : null;
+			? timing.Measure("打开来源包", () => SourceAssetArchive.OpenEmbeddedCharacter(vpkPath, opts.GetValueOrDefault("--model-stem"), iasVariants: true,
+				cancellationToken: cancellationToken, progress: progress)) : null;
 		var inputs = embedded is null
 			? SourceRetargetPipeline.LoadSource(vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record)
 			: SourceRetargetPipeline.LoadSource(embedded, vpkPath, opts.GetValueOrDefault("--model-stem"), timing.Record);
@@ -98,8 +100,10 @@ internal static class VpkExtractor
 		var authoredPmxPhysics = withIasPhysics && embedded is PmxAssetArchive || inferred;
 		if (jiggleChains is not null)
 			inputs = inputs with { Model = IasJiggleChains.Apply(inputs.Model, jiggleChains) };
-		if (opts.GetValueOrDefault("--two-sided-materials") is { } twoSided)
-			inputs = inputs with { Geometry = IasTwoSidedMaterials.Apply(inputs.Geometry, inputs.Model.MaterialPaths, twoSided) };
+		var panels = (embedded as AvatarAssetArchive)?.DoubleSidedPanels;
+		var twoSided = opts.GetValueOrDefault("--two-sided-materials");
+		if (twoSided is not null || panels is { Count: > 0 })
+			inputs = inputs with { Geometry = IasTwoSidedMaterials.Apply(inputs.Geometry, inputs.Model.MaterialPaths, twoSided, panels) };
 		if (opts.GetValueOrDefault("--mesh-switches") is { } meshSwitches)
 		{
 			var switched = IasMeshSwitches.Apply(inputs.Model, inputs.Geometry, meshSwitches);
@@ -143,6 +147,7 @@ internal static class VpkExtractor
 		// 导出身体与头盔的原版资源，供 AQSDK 查表。
 		var stockBodyDir = Path.Combine(outDir, "stock_body");
 		var stockHelmetDir = Path.Combine(outDir, "stock_helmet");
+		progress?.Report("正在读取原版护甲和头盔。");
 		var stockBodyManifest = await timing.MeasureAsync("读取原版身体归档",
 			() => DumpStockArchiveAsync(resolver, tocScanner, bodyArchive, stockBodyDir, cancellationToken, inventoryOnly: true)).ConfigureAwait(false);
 		var stockHelmetManifest = await timing.MeasureAsync("读取原版头盔归档",
@@ -299,6 +304,9 @@ internal static class VpkExtractor
 			return transform;
 		}
 
+		if (panels is { Count: > 0 })
+			iasRetarget = IasHemClearance.Apply(inputs.Geometry, iasRetarget, rig, panels, inferred, cancellationToken);
+
 		// Preserve the original bind pose, vertex partitions and rig budget.
 		// Only the final skin channels may change for a second fixed end.
 		var pinnedVertices = 0;
@@ -406,7 +414,7 @@ internal static class VpkExtractor
 			warnings.Add($"模型超出 IAS 的 256 骨上限，已减少 {collapsedExtras} 根附属骨，保留主骨架和网格，合并权重后重试。");
 		else if (fitBoneBudget && skirtDiagnostic is null)
 			warnings.Add("模型超出 IAS 的 256 骨上限，使用必要的物理链末端节点重新打包。");
-		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code is "PMX_TEXTURE_MISSING" or "GLB_FINGERS_UNRESOLVED")
+		warnings.AddRange(inputs.Model.Diagnostics.Where(diagnostic => diagnostic.Code is "KKBP_BLINK_MISSING" or "PMX_TEXTURE_MISSING" or "GLB_FINGERS_UNRESOLVED")
 			.Select(diagnostic => diagnostic.Code == "GLB_FINGERS_UNRESOLVED"
 				? $"[{diagnostic.Code}] {diagnostic.Message}" : diagnostic.Message));
 		var switchPaths = switches.Select(item => item.VpkPath).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -460,6 +468,7 @@ internal static class VpkExtractor
 		var matOutDir = Path.Combine(outDir, "materials_patch");
 		Directory.CreateDirectory(matOutDir);
 		var assembler = new VpkPatchAssembler(resolver);
+		progress?.Report("正在转换材质与贴图。");
 		var matPkgResult = await timing.MeasureAsync("材质与贴图转换",
 			async () => await assembler.AssembleAsync(
 			plans: [],
@@ -475,7 +484,7 @@ internal static class VpkExtractor
 			materialConverter: matConverter,
 			materialPackFileName: $"{bodyArchive}.patch_1",
 			materialSourceIndices: requiredMaterialIndices).ConfigureAwait(false)).ConfigureAwait(false);
-		timing.Record($"BC7 编码（{bc7Count} 次，并发累计）", TimeSpan.FromTicks(bc7Ticks));
+		timing.Record($"BC7 编码（{bc7Count} 次，复用 {encoder.CacheHits} 次，并发累计）", TimeSpan.FromTicks(bc7Ticks));
 		if (!matPkgResult.IsValid)
 			throw new InvalidOperationException($"材质包生成失败：{string.Join("；", matPkgResult.Diagnostics)}");
 
@@ -486,6 +495,22 @@ internal static class VpkExtractor
 		if (missing.Length != 0)
 			throw new InvalidDataException($"IAS 网格缺少随包材质：{string.Join("、", missing.Select(index =>
 				(uint)index < materialPaths.Length ? materialPaths[index] : $"#{index}"))}。");
+
+		if (iasRetarget.BlinkDeltas.Count > 0)
+		{
+			var programs = matPkgResult.MaterialPackPath is { } patch
+				? IasMaterialResolver.MaterialsWithPrograms(patch) : new HashSet<ulong>();
+			var deltas = iasRetarget.BlinkDeltas;
+			// Decide before UnitAuthor selects the morph stream. An incomplete
+			// blink would move the eyelids independently of the other eye layers.
+			if (inputs.Geometry.Triangles.Any(t =>
+				materialIdsBySourceMaterial.TryGetValue(t.MaterialIndex, out var id) && !programs.Contains(id)
+				&& (deltas.ContainsKey(t.A) || deltas.ContainsKey(t.B) || deltas.ContainsKey(t.C))))
+			{
+				iasRetarget = iasRetarget with { BlinkDeltas = new Dictionary<int, Vec3>() };
+				warnings.Add("眨眼涉及的材质没有独立顶点程序，已保留原材质和默认表情，未启用 IAS 原生眨眼。");
+			}
+		}
 
 		// 沿用 VpkPatchAssembler 的眼睛 UV 重投影口径。
 		var (geometry, _) = timing.Measure("眼睛 UV 投影",
@@ -587,6 +612,7 @@ internal static class VpkExtractor
 		var toggles = inputs.Model.VisibilityOptions.Concat(
 			IasMaterialVisibility.FromSwitches(inputs.Model.MaterialPaths, switches)).ToArray();
 		var materialVisibility = new IasMaterialVisibility(toggles) { WholeLooks = wholeLooks };
+		progress?.Report("正在写入身体和头盔模型。");
 		var unitsStart = System.Diagnostics.Stopwatch.GetTimestamp();
 		var bodyUnitsMeta = await BuildDomainUnitsAsync(
 			domain: "BODY",
@@ -706,7 +732,7 @@ internal static class VpkExtractor
 	/// <summary>写 Unit 几何时是否翻 V：与普通 Mod 路径同一规则（自包含来源翻，.vpk/.gma 不翻）。</summary>
 	internal static bool FlipsV(string sourcePath) => SourceAssetArchive.IsEmbeddedCharacterPath(sourcePath);
 
-	private static void SolveGripBones(Hd2Rig stockRig, Dictionary<int, Mat4> customWorld)
+	internal static void SolveGripBones(Hd2Rig stockRig, Dictionary<int, Mat4> customWorld)
 	{
 		var byName = stockRig.Bones
 			.Where(b => b.HasName)
@@ -789,7 +815,7 @@ internal static class VpkExtractor
 
 	}
 
-	private static UnitTransformInfo BuildCustomTransformInfo(
+	internal static UnitTransformInfo BuildCustomTransformInfo(
 		UnitTransformInfo stockAvatar,
 		IReadOnlyDictionary<int, Mat4> customWorldByIndex)
 	{
@@ -1238,6 +1264,10 @@ internal static class VpkExtractor
 					nativeUnitIdHex = nativeId.ToString("x16", CultureInfo.InvariantCulture),
 					tocPath = tocFile,
 					gpuPath = gpuFile,
+					blink = variantMesh.Vertices.Select((v, i) => (v, i))
+						.Where(x => x.v.BlinkDelta.Length > 1e-8)
+						.Select(x => new double[] { x.i, x.v.Position.X, x.v.Position.Y, x.v.Position.Z,
+							x.v.BlinkDelta.X, x.v.BlinkDelta.Y, x.v.BlinkDelta.Z }).ToArray(),
 					vertexCount = variantMesh.VertexCount,
 					triangleCount = variantMesh.TriangleCount,
 					accessory = visibilityChoice is null ? accessory : null,

@@ -101,6 +101,7 @@ public sealed record SourceModelInspection(
 	IReadOnlyList<SourceJiggleWeightFact> JiggleWeights,
 	IReadOnlyList<SourceModelDiagnostic> Diagnostics)
 {
+	public string? BlendIndexPath { get; init; }
 	/// <summary>模型的原始几何格式。</summary>
 	public string Format { get; init; } = "mdl";
 	public SourceRigReport? RigRecognition { get; init; }
@@ -181,7 +182,8 @@ public static class SourceModelInspector
 			jiggleWeights,
 			model.Diagnostics)
 		{
-			Format = archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", AvatarAssetArchive => "vrchat", _ => "mdl" },
+			BlendIndexPath = SourceAssetArchive.IsBlendPath(vpkPath) ? BlenderProject.IndexPath(vpkPath) : null,
+			Format = SourceAssetArchive.IsBlendPath(vpkPath) ? "blend" : archive switch { GlbAssetArchive => "glb", PmxAssetArchive => "pmx", AvatarAssetArchive => "vrchat", _ => "mdl" },
 			RigRecognition = character.RecognizeRig(),
 			MaterialFolders = model.MaterialFolders,
 			MaterialRefs = model.MaterialRefs.Select(reference => reference.Path).ToArray(),

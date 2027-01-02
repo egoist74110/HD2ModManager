@@ -59,7 +59,7 @@ public sealed class IasPackagingService
 	}
 
 	internal const string SourceInputRequirement =
-		"输入必须是散装 GMod 插件目录或受支持角色源文件（.vpk、.gma、.glb、.fbx、.vrm、.unitypackage、PMX / VRChat .zip）。";
+		"输入必须是散装 GMod 插件目录或受支持角色源文件（.vpk、.gma、.blend、.glb、.fbx、.vrm、.unitypackage、PMX / VRChat .zip）。";
 
 	private async Task<IasPackagingResult> ConvertAsync(string input, IasPackagingOptions options, bool isVpk,
 		IProgress<string>? progress, CancellationToken ct)
@@ -148,7 +148,8 @@ public sealed class IasPackagingService
 			var boneHash = options.BoneHashPath is not null ? NormalizePath(options.BoneHashPath, "骨名哈希表")
 				: File.Exists(bundledBoneHash) ? bundledBoneHash
 				: Path.Combine(AppContext.BaseDirectory, "data", "resources", "bonehash.txt");
-			if (!File.Exists(script) || !File.Exists(Path.Combine(scripts, "package_model.py")))
+			if (!File.Exists(script) || !File.Exists(Path.Combine(scripts, "package_model.py")) ||
+				!File.Exists(Path.Combine(scripts, "ias_unit_identity.py")))
 				throw new FileNotFoundException($"找不到随程序分发的 IAS 打包脚本：{scripts}");
 			if (!File.Exists(boneHash))
 				throw new FileNotFoundException($"找不到 IAS 转换所需的 bonehash.txt：{boneHash}");
@@ -159,14 +160,20 @@ public sealed class IasPackagingService
 				?? throw new ArgumentException("输出目录必须有父目录。");
 			workspace = new IasPackagingWorkspace(parent, warnings);
 			var staging = workspace.Staging;
-			progress?.Report("正在检查 IAS 打包环境和 SDK 接口。");
-			var generator = tools.WorkerArchive is { } worker ? workspace.ExtractWorkerOnce(worker) : tools.GeneratorDirectory;
+			progress?.Report("正在准备 IAS 打包工具。");
+			var generator = tools.WorkerArchive is { } worker
+				? timing.Measure("解压 IAS Worker", () => workspace.ExtractWorkerOnce(worker))
+				: tools.GeneratorDirectory;
 			ProcessStartInfo Start(string exe, string directory) =>
 				CreateStart(tools, generator, exe, script, directory, options.WithIasPhys);
 			var bundled = tools.WorkerArchive is null ? tools.PythonPath : Path.Combine(generator, "runtime", "python.exe");
-			var python = await SelectPackagingPythonAsync(PackagingCandidates(bundled),
-				exe => Start(exe, staging), ct).ConfigureAwait(false);
-			progress?.Report($"IAS 打包环境已验证：{python}");
+			var environment = tools.WorkerArchive is null ? null : timing.Measure("核对打包工具", () =>
+				EnvironmentKey(tools.WorkerArchive, tools.AqSdkDirectory, scripts, options.WithIasPhys));
+			var reuse = environment != null && environment == Volatile.Read(ref verifiedEnvironment) && File.Exists(bundled);
+			var python = reuse ? bundled : await timing.MeasureAsync("预检 IAS 打包环境", () =>
+				SelectPackagingPythonAsync(PackagingCandidates(bundled), exe => Start(exe, staging), ct)).ConfigureAwait(false);
+			if (reuse) timing.Record("复用 IAS 内置环境预检", TimeSpan.Zero);
+			if (python == bundled && environment != null) Volatile.Write(ref verifiedEnvironment, environment);
 			var raw = Path.Combine(staging, "raw");
 			var packaged = Path.Combine(staging, "output");
 			Func<string, IasBudgetPass, Task<IReadOnlyList<string>>> extractSource;
@@ -209,7 +216,7 @@ public sealed class IasPackagingService
 					return VpkExtractor.RunAsync(attempt, materialVpks, options.WithIasPhys, options.TextureEncodingDevice,
 						timing, ct, pmxPhysics, budgetPass, options.PmxAccessories,
 						options.IncludedVisibilityChoices, availableChoices, options.AutoFitEquipment, options.PhysicsRegions,
-						options.PartMenu);
+						options.PartMenu, progress);
 				};
 			}
 			else
@@ -238,9 +245,22 @@ public sealed class IasPackagingService
 						autoPhysics = await timing.MeasureAsync("自动补 IAS 物理",
 							() => IasAutoPhysics.ApplyAsync(input, raw, boneHash, isVpk, ct)).ConfigureAwait(false);
 					progress?.Report("正在生成 IAS 主包与配套包。");
-					warnings.AddRange(await timing.MeasureAsync("Python 打包",
-						() => PackageAsync(Start(python, attemptDirectory), raw, packaged, id.Value, name, options, timing, ReadCapacity, ct))
-						.ConfigureAwait(false));
+					Task<IReadOnlyList<string>> Pack() => PackageAsync(Start(python, attemptDirectory), raw,
+						packaged, id.Value, name, options, timing, ReadCapacity, ct);
+					try
+					{
+						warnings.AddRange(await timing.MeasureAsync("Python 打包", Pack).ConfigureAwait(false));
+					}
+					catch (Exception error) when (reuse && error is PackagingEnvironmentException or Win32Exception)
+					{
+						// The script rejected the environment before writing any package. Reuse the raw export.
+						reuse = false;
+						Volatile.Write(ref verifiedEnvironment, null);
+						progress?.Report("内置环境已变化，正在重新检查 Python 依赖。");
+						python = await SelectPackagingPythonAsync(PackagingCandidates(bundled),
+							exe => Start(exe, attemptDirectory), ct).ConfigureAwait(false);
+						warnings.AddRange(await timing.MeasureAsync("Python 重新打包", Pack).ConfigureAwait(false));
+					}
 					break;
 				}
 				catch (IasUnitRigBudgetException error) when (pass != IasBudgetPass.Conservative &&
@@ -268,6 +288,7 @@ public sealed class IasPackagingService
 			or OverflowException or Win32Exception or NotSupportedException)
 		{
 			missingSlotArchive = (error as VpkExtractor.MissingSlotException)?.Archive;
+			Volatile.Write(ref verifiedEnvironment, null);
 			errors = [error.Message];
 		}
 		finally
@@ -298,6 +319,28 @@ public sealed class IasPackagingService
 		}
 	}
 
+	private sealed class PackagingEnvironmentException(string message) : InvalidOperationException(message);
+	private static string? verifiedEnvironment;
+
+	// Only remember the bundled interpreter. The actual pack always runs check_sdk again.
+	internal static string EnvironmentKey(string worker, string sdk, string scripts, bool physics)
+	{
+		using var stream = File.OpenRead(worker);
+		var key = new StringBuilder(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)));
+		key.Append('|').Append(physics);
+		foreach (var folder in new[] { Path.Combine(sdk, "hd2_system"), scripts })
+		{
+			key.Append('|').Append(folder);
+			if (!Directory.Exists(folder)) continue;
+			foreach (var file in Directory.EnumerateFiles(folder, "*.py").Order(StringComparer.Ordinal))
+			{
+				using var input = File.OpenRead(file);
+				key.Append('|').Append(file).Append(':').Append(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)));
+			}
+		}
+		return key.ToString();
+	}
+
 	private static IEnumerable<string> PackagingCandidates(string bundled)
 	{
 		yield return bundled;
@@ -326,7 +369,7 @@ public sealed class IasPackagingService
 			catch (OperationCanceledException) when (!ct.IsCancellationRequested) { failures.Add($"{path}：检查超时"); }
 			catch (Win32Exception error) { failures.Add($"{path}：{error.Message}"); }
 		}
-		throw new InvalidOperationException("IAS 打包环境检查失败。请检查 IAS 组件，缺少 Python 依赖时可在「Python 环境」修复内置环境。"
+		throw new InvalidOperationException("IAS 打包环境检查失败。请检查 IAS 组件，缺少 Python 依赖时可在「环境管理」修复内置环境。"
 			+ Environment.NewLine + (failures.Count == 0 ? "未找到 Python。" : string.Join(Environment.NewLine, failures)));
 	}
 
@@ -364,7 +407,7 @@ public sealed class IasPackagingService
 	private static async Task<(int Code, string[] Logs)> RunPythonAsync(ProcessStartInfo start, CancellationToken ct)
 	{
 		ct.ThrowIfCancellationRequested();
-		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动模型打包环境，请检查 IAS 页的「Python 环境」。");
+		using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动模型打包环境，请检查 IAS 页的「环境管理」。");
 		var stdout = process.StandardOutput.ReadToEndAsync();
 		var stderr = process.StandardError.ReadToEndAsync();
 		try
@@ -407,6 +450,7 @@ public sealed class IasPackagingService
 		if (code != 0)
 		{
 			var message = $"IAS 打包失败（退出码 {code}，{start.FileName}）。{Environment.NewLine}{string.Join(Environment.NewLine, logs).Trim()}";
+			if (code == 2) throw new PackagingEnvironmentException(message);
 			if (logs[1].Contains("UnitRigProfileError: Unit Rig Profile 骨骼超过运行时上限 256", StringComparison.Ordinal)
 				|| logs[1].Contains("SharedPhysicsError: 共享规范骨架超过本轮 256 骨上限", StringComparison.Ordinal))
 				throw new IasUnitRigBudgetException(message, runtimeOverflow: true);

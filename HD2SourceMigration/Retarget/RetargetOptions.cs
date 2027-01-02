@@ -82,6 +82,7 @@ public enum HandReorientMode
 /// </summary>
 public sealed record RetargetOptions
 {
+	internal Vec3? IndependentHead { get; init; }
 	internal bool MatchPhysicsToStance { get; init; }
 	internal bool ImportPmxBodyContacts { get; init; }
 

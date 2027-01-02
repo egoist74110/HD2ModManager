@@ -139,6 +139,11 @@ internal static partial class PatchExtractor
 		if (looks.Count > 0 && bodyTarget is not null)
 			BindAttachments(looks, partSlots, bodyTarget.OwnedUnits, stockAvatarTransform, boneNames, warnings, cancellationToken);
 
+		var fittedAvatar = bodyTarget is null ? stockAvatarTransform :
+			FitOrdinaryBody(stockAvatarTransform, boneNames,
+				helmetTarget is null ? bodyTarget.OwnedUnits : bodyTarget.OwnedUnits.Union(helmetTarget.OwnedUnits).ToHashSet(),
+				modUnits, looks, warnings, cancellationToken);
+
 		var authoredUnitsDir = Path.Combine(outDir, "units_authored");
 		var pointUnitsDir = Path.Combine(outDir, "units_point");
 		Directory.CreateDirectory(authoredUnitsDir);
@@ -208,7 +213,7 @@ internal static partial class PatchExtractor
 		await DumpRawEntriesAsync(modNonUnits, rawMatDir, cancellationToken).ConfigureAwait(false);
 
 		// 将原版 Avatar 骨骼和 Mod 的自定义骨写入骨架编译输入。
-		var authoringProject = BuildAuthoringProject(stockAvatarTransform, nameByHash, extraSharedBones);
+		var authoringProject = BuildAuthoringProject(stockAvatarTransform, fittedAvatar, nameByHash, extraSharedBones);
 		await File.WriteAllTextAsync(
 			Path.Combine(outDir, "authoring_project.json"),
 			JsonSerializer.Serialize(authoringProject, new JsonSerializerOptions { WriteIndented = true }), cancellationToken).ConfigureAwait(false);
@@ -767,7 +772,7 @@ internal static partial class PatchExtractor
 	}
 
 	private static object BuildAuthoringProject(
-		UnitTransformInfo stockAvatar,
+		UnitTransformInfo stockAvatar, UnitTransformInfo fittedAvatar,
 		IReadOnlyDictionary<uint, string> nameByHash,
 		IReadOnlyDictionary<string, (string? Parent, double[] RestLocal)> extraSharedBones)
 	{
@@ -779,6 +784,7 @@ internal static partial class PatchExtractor
 		];
 
 		var stockCount = stockAvatar.NameHashes.Count;
+		var fitted = fittedAvatar.Matrices.Select(m => Hd2RigReader.FromHd2RowVector(m.Values)).ToArray();
 		var stockWorld = new Mat4[stockCount];
 		for (var i = 0; i < stockCount; i++)
 			stockWorld[i] = Hd2RigReader.FromHd2RowVector(stockAvatar.Matrices[i].Values);
@@ -804,7 +810,7 @@ internal static partial class PatchExtractor
 				name = NameOf(i),
 				parent = parentName,
 				is_avatar_source = true,
-				rest_local = mat34,
+				rest_local = ToMat34(pIdx < 0 ? fitted[i] : fitted[pIdx].Inverse() * fitted[i]),
 				avatar_source_rest_local = mat34,
 			});
 		}

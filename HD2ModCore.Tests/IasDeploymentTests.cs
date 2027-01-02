@@ -718,7 +718,7 @@ public sealed class IasDeploymentTests
 	public void RenderSourcesCoverEveryFormatAndKeepDefaults()
 	{
 		var none = new Dictionary<string,bool>();
-		foreach (var file in new[]{"a.pmx.zip","a.glb","a.fbx","a.vrm","a.unitypackage","a.rar"})
+		foreach (var file in new[]{"a.pmx.zip","a.blend","a.BLEND","a.glb","a.fbx","a.vrm","a.unitypackage","a.rar"})
 			Assert.True(IasRenderSources.Applies(none,IasPackageDetector.DescribeSourceFormat(file)),file);
 		foreach (var file in new[]{"a.vpk","a.gma"})
 			Assert.False(IasRenderSources.Applies(none,IasPackageDetector.DescribeSourceFormat(file)),file);
@@ -728,6 +728,9 @@ public sealed class IasDeploymentTests
 		Assert.True(IasRenderSources.Applies(changes,"求生 VPK"));
 		Assert.False(IasRenderSources.Applies(changes,"PMX"));
 		Assert.True(IasRenderSources.Applies(changes,"VRM"));
+		var blender = IasPackageDetector.DescribeSourceFormat("a.blend");
+		Assert.True(IasRenderSources.Applies(changes,blender));
+		Assert.False(IasRenderSources.Applies(new Dictionary<string,bool> { ["blender"] = false },blender));
 		Assert.Equal(IasRenderSources.All.Count,IasRenderSources.All.Select(s=>s.Key).Distinct().Count());
 	}
 

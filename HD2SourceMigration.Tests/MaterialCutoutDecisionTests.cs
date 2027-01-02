@@ -387,6 +387,52 @@ public sealed class MaterialCutoutDecisionTests
 		Assert.Equal(255, mask[7]);
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FaintBlackFadeStopsBeforeLace(bool bottom)
+	{
+		var source = Image(64, 32, i =>
+		{
+			int row = bottom ? 31 - i / 64 : i / 64;
+			byte alpha = row < 16 ? (byte)(row * 2) :
+				row == 16 ? (byte)140 : row == 17 || i % 3 == 0 ? (byte)255 : (byte)0;
+			return ((byte)0, (byte)0, (byte)0, alpha);
+		});
+		var preview = source.ToArray();
+		OpacityEdgeFade.CleanPreview(preview,64,32);
+		var mask = Mask(source,64,32,dithered:true);
+		var raw = Mask(source,64,32);
+		for (int i=0; i<64*32; i++)
+		{
+			int row = bottom ? 31 - i/64 : i/64;
+			byte alpha = source[4*i+3];
+			Assert.Equal(alpha,raw[4*i]);
+			Assert.Equal(row < 16 ? (byte)0 : alpha,preview[4*i+3]);
+			if (row != 16) Assert.Equal(row < 16 ? (byte)0 : alpha,mask[4*i]);
+		}
+	}
+
+	[Fact]
+	public void PreserveThinDetailsColorAndUniformSheerFabric()
+	{
+		foreach (var variant in new[] { "stroke", "color", "uniform", "noBoundary" })
+		{
+			var source = Image(64,32,i =>
+			{
+				int y=i/64;
+				byte a = y >= 16 ? (byte)(variant=="noBoundary" ? 100 : 255)
+					: variant=="uniform" ? (byte)22 : (byte)(y*2);
+				if (variant=="stroke" && i==64*14+5) a=255;
+				return ((byte)(variant=="color" ? 60 : 0),(byte)0,(byte)0,a);
+			});
+			Assert.Equal(0,OpacityEdgeFade.Rows(source,64,32,false,false));
+			var preview = source.ToArray();
+			OpacityEdgeFade.CleanPreview(preview,64,32);
+			Assert.Equal(source,preview);
+		}
+	}
+
 	[Fact]
 	public void DitheringProducesOnlyTwoValues()
 	{

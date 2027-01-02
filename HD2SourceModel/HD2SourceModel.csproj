@@ -21,6 +21,8 @@
     <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.159.0"
                       Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('linux-'))" />
+    <EmbeddedResource Include="blend_export.py" />
+    <EmbeddedResource Include="kkbp_layers.py" />
     <InternalsVisibleTo Include="HD2SourceModel.Tests" />
   </ItemGroup>
 

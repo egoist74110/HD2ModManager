@@ -401,7 +401,7 @@ public static class CutoutMesh
 			Split(triangle, 0, sampler);
 		}
 
-		var result = new SourceGeometry(vertices, triangles, parts);
+		var result = geometry with { Vertices = vertices, Triangles = triangles, Parts = parts };
 		var report = indices
 			.Select(index => new MaterialCut(
 				index,
@@ -464,7 +464,7 @@ public static class CutoutMesh
 				(a.V + b.V) / 2,
 				weight,
 				a.Weight1,
-				a.Weight2));
+				a.Weight2) { BlinkDelta = Lerp(a.BlinkDelta, b.BlinkDelta) });
 			var index = vertices.Count - 1;
 			midpoints[key] = index;
 			return index;

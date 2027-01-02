@@ -1185,7 +1185,7 @@ namespace HD2ModManager.ViewModels
                     }
                     var inputType = iasPackage is not null ? "Ias" : Path.GetExtension(item.Path).ToLowerInvariant() switch
                     {
-                        ".vpk" => "Vpk", ".gma" => "Gma", ".glb" => "Glb",
+                        ".vpk" => "Vpk", ".gma" => "Gma", ".glb" => "Glb", ".blend" => "Blend",
                         ".zip" or ".7z" or ".rar" => "Archive", ".patch" => "Patch", _ => "Other",
                     };
                     using var diagnostic = DiagnosticOperations.Begin(DiagnosticAction.Import, code: inputType);
@@ -1684,12 +1684,7 @@ namespace HD2ModManager.ViewModels
 
         private async void BrowseAndImport()
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = L.T("选择要导入的 Mod 文件"),
-                Filter = L.T("Mod 文件（压缩包、PMX、VPK、GMA、GLB、FBX、VRM、Unity 包）|*.zip;*.rar;*.7z;*.pmx;*.vpk;*.gma;*.glb;*.fbx;*.vrm;*.unitypackage|所有文件|*.*"),
-                Multiselect = true,
-            };
+            var dialog = Views.IasFilePicker.ForModImport(System.Windows.Application.Current.MainWindow);
             if (dialog.ShowDialog() == true)
             {
                 await ProcessImportQueueAsync(dialog.FileNames);
